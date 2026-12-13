@@ -1,9 +1,10 @@
 <!-- This repo's additions to the global finish-changes skill, by its step
 names. Only what differs from that skill goes here. -->
 
-- **Checks:** `npm run check` (the `tools/check.mjs` header lists its steps
-  and fixes). CI and deploys run the same command; the pre-push hook runs
-  only its `--changed` form, so run the whole command here.
+- **Checks:** run the whole `npm run check` (the `tools/check.mjs` header
+  lists its steps and fixes), not `run-check.sh`: `.claude/project.json`'s
+  check is only the `--changed` form the Stop and pre-push hooks run. CI and
+  deploys run the whole command.
 - **Screenshots:** headless Playwright, a couple in the PR body via
   `npm run pr-shots -- before.png after.png`. Never for a paid scene. For a
   visualization change, also run `npm run dev` and give the scene link it
