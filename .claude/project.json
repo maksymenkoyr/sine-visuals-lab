@@ -1,0 +1,3 @@
+{
+  "check": "if [ -f tools/check.mjs ]; then node tools/check.mjs --changed; else npm run -s typecheck; fi"
+}

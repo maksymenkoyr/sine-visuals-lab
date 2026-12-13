@@ -57,7 +57,8 @@ A browser-based, real-time WebGL2 audio visualizer.
 - Hand work on with `/handoff`: issues for a later session. Once a change is
   settled (I asked for it, straight away or after we discussed or researched
   it), build it with `/plan-build` (you plan, a `builder` agent builds on the
-  model and effort `~/projects/agent-models.md` gives the build) when I name
+  model and effort `~/projects/agent-models.md` gives the build, its
+  difficulty rated by `docs/issue-labels.md`) when I name
   it ("plan-build", "plan build"; "haiku coder" means plan-build on Haiku),
   or unasked when it's plainly large and mechanical (new modules with tests,
   one edit across many files). If it might fit but isn't obvious, suggest
