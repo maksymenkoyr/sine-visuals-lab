@@ -64,26 +64,3 @@ A browser-based, real-time WebGL2 audio visualizer.
   one edit across many files). If it might fit but isn't obvious, suggest
   it; don't weigh it.
 - Finish every change with `/finish-changes`, and close a session with `/wrap`.
-
-Before touching one of these, read what is listed:
-
-- Any broad question — architecture, adding a scene, tuning, what's in flight → `docs/index.md`
-- Spawning any agent or workflow agent → `~/projects/agent-models.md` (the only model + effort pairs allowed; one table for every project, kept outside this repo)
-- The binary feature-frame format (host to screens) → `src/net/protocol.ts` header
-- The room, pairing, the phone controller, or the TV's look → `src/net/roomMessages.ts` header (the JSON message vocabulary) and `server/roomRules.ts` header (who may join and send); `src/net/lookSync.ts` header for how the look stays in step
-- Why a setting resolves the way it does under Auto → `src/render/autoTune.ts` and `src/render/musicProfile.ts` headers
-- The settings/uniform system itself → `src/render/sceneSettings.ts` header
-- A scene's per-item settings or a custom widget in its Scene card → `src/render/sceneItems.ts` header, then `src/ui/widgets/registry.ts` header
-- Making a setting audio-reactive → `src/render/drives.ts` header — a scene reads `<key>Drive(…)`, never a signal directly
-- Any word the panel shows for signals, jacks, wires or reactive settings → `docs/vocabulary.md`
-- Anything the site records about its visitors, or `PRIVACY.md` → `server/usage.ts` header; `server/roomRules.ts` and `server/roomCore.ts` headers for what a claimed room keeps
-- The pop-out output window, Cue/Play, or a localStorage store that changes how a scene looks → `src/net/outputSync.ts` header — such a store must register with `src/net/syncedStores.ts` to reach the output or a room's TV
-- The Cue/Play keys, or a setting that must not glide (`glide: false`) → `src/ui/outputKeys.ts` header, then `src/net/outputGlide.ts` header
-- The saved-look share-code format → `src/render/sceneLooks.ts` header — links in the wild outlive the schema
-- The build target (`es2017`) → `vite.config.ts`, the comment at `target:`
-- A scene that hashes a noise lattice, or grows a phase on a noise coordinate → `src/render/noiseHash.ts` header
-- The audio engine or the tempo tracker (`src/audio/engine/`, `src/render/animClock.ts`, `src/render/metronome.ts`, `src/render/tempoSettle.ts`) → `tests/tempoEval.test.ts` header — run `npm run eval:tempo` before and after; don't change detection in `src/audio/engine/{bands,onsets,tempo}.ts` without rerunning the audio-subsystem bench
-- The version label, the Stable/Insiders channels, or releasing → `src/version.ts` header
-- A scene's own version → `tools/sceneVersionLib.mjs` header
-- A `?url` import, or any file the page fetches from its own origin after load → `src/pinnedAssets.ts` header
-- `npm run check`, a code rule in `rules/`, `biome.json`, `knip.jsonc` or `check-baseline.json` → `tools/check.mjs` header
