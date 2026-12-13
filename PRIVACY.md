@@ -66,7 +66,8 @@ everyone has left, the room waits a fixed period
 (`ROOM_IDLE_TTL_MS` in [`server/roomRules.ts`](server/roomRules.ts)) and then
 deletes all of it. The relay also reads your IP address from Cloudflare's
 `CF-Connecting-IP` header to rate-limit how often one visitor can create
-rooms, ask to pair a screen or connect to a room, keeping only recent
+rooms, ask to pair a screen, connect to a room or send the usage count
+described below, keeping only recent
 timestamps per IP in memory for that purpose (for an IPv6 address, only its
 first half, the /64 network). It keeps no logs of the relayed data, and apart
 from a claimed room's settings, device records and key hashes, the only thing it stores at
