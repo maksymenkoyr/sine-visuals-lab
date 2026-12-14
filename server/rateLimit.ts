@@ -23,17 +23,17 @@
  * IPv6 addresses are keyed by their /64 prefix, since one connection usually
  * holds a whole /64 and could otherwise rotate through it for fresh limits.
  *
- * The backstop that stops a flood before the Worker is the zone's one Free
- * plan WAF rate-limiting rule (dashboard: Security → WAF → Rate limiting
- * rules; it lives only there, not in wrangler.toml). It blocks any IP for
- * 10 s once it sends more than 100 requests to a path starting `/api/` within
- * 10 s, counted per data center. Free allows only that window and block, and
- * only the path to match on. 100 sits well above a busy room behind one home
- * IP: each device redials a dropped socket (src/net/reconnect.ts) about five
- * times in 10 s, plus room creation, adopts and usage beacons. Lower it only
- * once nothing real has tripped it. Only a socket's connect is an HTTP request
- * it sees, never its messages. It caps bursts, not a day's total: 100 per 10 s
- * from one IP can still use up the daily quota in a few hours (#529).
+ * What stops a flood before it reaches the Worker is the zone's one free-plan
+ * rate-limiting rule, "API flood backstop" (dashboard: sinevisualslab.com →
+ * Security rules; it lives only there, not in wrangler.toml): an IP that
+ * sends more than 100 requests to paths starting `/api/` within 10 s is
+ * blocked for 10 s, counted per data center. The free plan allows only that
+ * window and block, and only the path to match on. 100 sits well above a busy
+ * room behind one IP (each device redials a dropped socket on
+ * src/net/reconnect.ts's backoff, plus room creation, adopts and usage
+ * beacons). It sees a socket's connect but never its messages, covers only
+ * the zone's own hostnames (not workers.dev previews), and caps bursts, not a
+ * day's total.
  */
 
 export interface RateLimiter {
