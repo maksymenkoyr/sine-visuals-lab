@@ -31,9 +31,10 @@
  * window and block, and only the path to match on. 100 sits well above a busy
  * room behind one IP (each device redials a dropped socket on
  * src/net/reconnect.ts's backoff, plus room creation, adopts and usage
- * beacons). It sees a socket's connect but never its messages, covers only
- * the zone's own hostnames (not workers.dev previews), and caps bursts, not a
- * day's total.
+ * beacons). It sees a socket's connect but never its messages, and caps
+ * bursts, not a day's total. It covers only the zone's own hostnames: any
+ * workers.dev address skips it, production's own included while
+ * wrangler.toml keeps `workers_dev` on.
  */
 
 export interface RateLimiter {
