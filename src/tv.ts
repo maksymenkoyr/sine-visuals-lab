@@ -3,6 +3,7 @@
 import "./net/tvStorageBoot.ts";
 import { preloadScenes } from "./render/scenes/index.ts"; // also registers built-in scenes (side effect)
 import { createGL, resizeCanvasToDisplaySize, watchContextLoss } from "./render/gl.ts";
+import { autoReloadDelayMs } from "./render/reloadFuse.ts";
 import { deferProgramChecks } from "./render/programCache.ts";
 import { detectQuality, presetAllows, qualitySettings, type QualityPreset, type QualitySettings } from "./render/quality.ts";
 import type { QualityChoice } from "./render/qualityPref.ts";
@@ -780,7 +781,9 @@ async function main(): Promise<void> {
     () => {
       glLost = true;
     },
-    () => location.reload(),
+    () => {
+      window.setTimeout(() => location.reload(), autoReloadDelayMs(performance.now()));
+    },
   );
 
   detectedPreset = await detectQuality();

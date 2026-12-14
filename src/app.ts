@@ -43,6 +43,7 @@ import {
   type SourceState,
 } from "./audio/sourcePref.ts";
 import { createGL, refreshCssSize, resizeCanvasToDisplaySize, watchContextLoss } from "./render/gl.ts";
+import { autoReloadDelayMs } from "./render/reloadFuse.ts";
 import {
   detectQuality,
   parseQualityPreset,
@@ -2658,7 +2659,11 @@ async function boot(): Promise<void> {
       glLost = true;
       showHud("graphics reset — reloading", true);
     },
-    () => location.reload(),
+    () => {
+      const wait = autoReloadDelayMs(performance.now());
+      if (wait > 0) showHud(`graphics keep resetting — reloading in ${Math.round(wait / 1000)} s`, true);
+      window.setTimeout(() => location.reload(), wait);
+    },
   );
 
   const params = new URLSearchParams(location.search);
