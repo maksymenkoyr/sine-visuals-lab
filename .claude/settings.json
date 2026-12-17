@@ -37,25 +37,9 @@
         ]
       }
     ],
-    "Stop": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "\"$HOME\"/.claude/hooks/check-on-stop.sh",
-            "timeout": 300
-          }
-        ]
-      }
-    ],
     "SubagentStop": [
       {
         "hooks": [
-          {
-            "type": "command",
-            "command": "\"$HOME\"/.claude/hooks/check-on-stop.sh",
-            "timeout": 300
-          },
           {
             "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR\"/tools/workflow-stats.mjs handoff-hook",
