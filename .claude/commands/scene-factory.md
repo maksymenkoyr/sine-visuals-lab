@@ -36,9 +36,10 @@ already under it: older directions still hold unless a newer one replaces them.
    needs no edit to try: `--set <key>=<value>,<key>=<value>` draws the scene with
    other values, on its own sheet. Then the real-song table of
    `tools/tune-real.mjs`, which CLAUDE.md asks for.
-6. Fill in `what` in the `pairs.json` that run wrote and pass it to the workflow
-   `scene-judge`. A scene the judges refuse goes back to step 4 once, with their
-   reasons as `notes`. Refused twice, the picture goes back to what it was and the control
+6. Pass the `pairs.json` that run wrote to the workflow `scene-judge`, with `what`
+   still true of the new picture. A scene the judges refuse goes back to step 4
+   once, with their reasons as `notes`; so does one that still misses a bold point
+   of the bar. Refused twice, the picture goes back to what it was and the control
    fixes stay.
 7. The record: what changed, what was cut and why, the numbers before and after,
    what was refused. Then `/finish-changes`, one draft per scene, with the

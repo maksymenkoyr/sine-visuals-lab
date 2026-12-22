@@ -524,10 +524,15 @@ function writePairs(ids) {
     const [a, b] = ["a", "b"].map((side) => join(dir, `${id}-${side}.jpg`));
     copyFileSync(newIs === "a" ? now : old, a);
     copyFileSync(newIs === "a" ? old : now, b);
-    pairs.push({ id, what: "", a, b, newIs });
+    const what = existsSync(planFile(id)) ? (JSON.parse(readFileSync(planFile(id), "utf8")).what ?? "") : "";
+    pairs.push({ id, what, a, b, newIs });
   }
-  writeFileSync(file, JSON.stringify({ pairs }, null, 1));
+  writeFileSync(file, JSON.stringify({ bar: join(ROOT, "docs/scene-factory.md"), pairs }, null, 1));
   console.log(`\npairs for the judges: ${file}`);
+}
+
+function planFile(id) {
+  return join(outRoot, "plans", `${id}.json`);
 }
 
 function fail(text) {
@@ -540,8 +545,8 @@ if (plansFrom) {
   mkdirSync(join(outRoot, "plans"), { recursive: true });
   for (const { id, plan, kept } of JSON.parse(readFileSync(plansFrom, "utf8")).result) {
     if (!plan) continue;
-    writeFileSync(join(outRoot, "plans", `${id}.json`), JSON.stringify({ plan, keep: kept.keeps, known_faults: kept.known_faults }, null, 1));
-    console.log(join(outRoot, "plans", `${id}.json`));
+    writeFileSync(planFile(id), JSON.stringify({ what: kept.what, plan, keep: kept.keeps, known_faults: kept.known_faults }, null, 1));
+    console.log(planFile(id));
   }
   process.exit(0);
 }

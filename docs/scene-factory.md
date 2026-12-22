@@ -12,7 +12,7 @@ with `/scene-factory <id>` for a scene that exists, or `/scene-factory new <idea
 | 3. Deep check | `.claude/workflows/scene-deep-check.js`, three agents | one list of changes, each with what it rests on and how to test it |
 | 4. Build | a builder, from that list | the scene, its card and its record changed |
 | 5. Fast check again | `npm run scene-check -- <id> --at scene-<id> --against origin/main` | the same table, before and after |
-| 6. Blind judges | `.claude/workflows/scene-judge.js`, two agents | yes or no to the new look |
+| 6. Blind judges | `.claude/workflows/scene-judge.js`, three agents | yes or no to the new look, and how much of the bar each picture holds |
 | 7. Pull request | `/finish-changes` | one draft per scene, with both tables and both pictures |
 
 The line runs to the end on its own. The owner can step in anywhere, by saying
@@ -44,7 +44,8 @@ against the numbers.
 
 The judges see two unlabelled pictures of the same scene, old and new, sides
 shuffled, and may only refuse. They can't invent a change, and they can't overrule
-what the owner made or asked for.
+what the owner made or asked for. A third agent, just as blind, scores both
+pictures on the bar below. It has no vote; it says how far the scene still is.
 
 ## Rules for controls
 
