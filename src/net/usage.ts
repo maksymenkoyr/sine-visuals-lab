@@ -23,9 +23,12 @@
  * Autopilot's quickest switch (the shortest of AUTOPILOT_EVERY_BARS)
  * stays well under the limit, and someone flipping scenes by hand only loses
  * the changes past it; a loop runs through the refusals at once.
+ *
+ * Each event also carries where this page load came from, as one coarse
+ * word (server/usage.ts's `visitFrom`); the referrer itself stays here.
  */
 import { createRateLimiter } from "../../server/rateLimit.ts";
-import type { UsageEvent, UsageSource } from "../../server/usage.ts";
+import { type UsageEvent, type UsageSource, visitFrom } from "../../server/usage.ts";
 import { isLocalHost } from "./config.ts";
 
 const ME_KEY = "svl.usageMe";
@@ -47,6 +50,7 @@ const BEACON_WINDOW_MS = 60_000;
 const beaconLimiter = createRateLimiter({ limit: BEACON_LIMIT, windowMs: BEACON_WINDOW_MS });
 let refused = 0;
 let fuseBlown = false;
+const from = visitFrom(document.referrer, new URLSearchParams(location.search).get("utm_source"));
 
 let lastSceneId: string | null = null;
 
@@ -54,7 +58,7 @@ let lastSceneId: string | null = null;
  *  Safe to call repeatedly — only a change of scene sends anything. */
 export function reportSceneRunning(sceneId: string, src: UsageSource): void {
   if (!enabled || fuseBlown || sceneId === lastSceneId) return;
-  const event: UsageEvent = { e: lastSceneId === null ? "start" : "scene", s: sceneId, src, me: isMe ? 1 : 0 };
+  const event: UsageEvent = { e: lastSceneId === null ? "start" : "scene", s: sceneId, src, me: isMe ? 1 : 0, from };
   lastSceneId = sceneId;
   if (!beaconLimiter.allow("page")) {
     refused++;
