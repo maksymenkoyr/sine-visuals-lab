@@ -1,10 +1,10 @@
 /**
  * Paces the reloads a page does by itself (gl.ts's watchContextLoss restore,
  * in app.ts and tv.ts). A GPU that drops its context soon after every load
- * would otherwise reload in a loop, and each load spends Worker requests from
- * the free plan's daily quota, shared by every visitor: the homepage runs the
- * Worker first (wrangler.toml's run_worker_first), and the TV page creates or
- * rejoins a room. The pop-out loads from static assets, so it needs no fuse.
+ * would otherwise reload in a loop, and each load of the TV page creates or
+ * rejoins a room, which spends Worker requests from the free plan's daily
+ * quota, shared by every visitor. The homepage loads from static assets and is
+ * paced only to spare the visitor the loop.
  *
  * Only a quick reload counts: one whose page lost its context within
  * QUICK_RELOAD_MS of loading. A phone backgrounded now and then lives longer

@@ -29,11 +29,11 @@ new_sqlite_classes = ["Room"]
 # Paths that don't match a file in dist/ (i.e. /api/*) fall through to fetch().
 [assets]
 directory = "./dist"
-binding = "ASSETS"
-# Only the homepage runs the Worker first, so it can 301 the bare domain to
-# www, and Insiders' old insider. hosts to insiders. (server/worker.ts);
-# everything else is still served straight from dist/.
-run_worker_first = ["/"]
+# No run_worker_first: a path it names costs a Worker request and answers 429
+# to everyone once the account's free daily quota is spent, while a file served
+# straight from here is free and stays up. So the homepage's redirects (the bare
+# domain to www, Insiders' old insider. hosts to insiders.) are Redirect Rules
+# on the zone (Cloudflare dashboard: Rules → Redirect Rules), not Worker code.
 
 # Custom Domains, not route patterns: this Worker serves the site as well as the
 # API, so every path on these hostnames must reach it. Cloudflare creates the
@@ -74,7 +74,7 @@ custom_domain = true
 # as Stable does, for anyone who types the www habitually — a custom domain gets
 # its own certificate, which the zone's Universal SSL (one level deep) wouldn't.
 # The channel's first domains, insider. and www.insider., stay attached so links
-# already shared keep working: their homepage 301s to insiders. (server/worker.ts),
+# already shared keep working: their homepage 301s to insiders. (a Redirect Rule, see [assets]),
 # and every other path is served as before, so a tab already open there never
 # loses its files.
 [env.insider]

@@ -19,8 +19,8 @@
  * switches scenes in a loop (two things fighting over the route, say) would
  * otherwise send a beacon per switch from every visitor at once, and the
  * server's per-address limits can't add those up: each one still spends a
- * Worker request from the free plan's daily quota, shared with rooms and the
- * homepage. Autopilot's quickest switch (the shortest of AUTOPILOT_EVERY_BARS)
+ * Worker request from the free plan's daily quota, shared with rooms.
+ * Autopilot's quickest switch (the shortest of AUTOPILOT_EVERY_BARS)
  * stays well under the limit, and someone flipping scenes by hand only loses
  * the changes past it; a loop runs through the refusals at once.
  */
