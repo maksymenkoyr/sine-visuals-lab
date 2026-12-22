@@ -3,7 +3,7 @@
 // it fill the frame, follow the music and rest in silence, and does every
 // control change the picture over its whole range?
 //
-//   npm run scene-check -- caustics,sky          # the scene and every control
+//   npm run scene-check -- caustics sky          # the scene and every control
 //   npm run scene-check -- --all                 # every scene outside the drafts
 //   npm run scene-check -- caustics --only scene # just the scene measures (seconds)
 //   npm run scene-check -- caustics --controls grain,flare

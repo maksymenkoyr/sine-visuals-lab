@@ -21,7 +21,7 @@
 // until `drop`, so a sweep compares many runs with one baseline without moving
 // pixels out of the page.
 
-import { AB_SCALE, CELL_BYTES, compareRuns, GRID, lookDistance, lookOf, measureRun, miniOf } from "./sceneCheckLib.mjs";
+import { AB_SCALE, CELL_BYTES, compareRuns, GRID, lookDistance, lookOf, measureRun, miniOf } from "../sceneCheckLib.mjs";
 import { FEED_FPS, FIELDS, frameAt } from "./feedFormat.mjs";
 
 const clock = window.__clock;

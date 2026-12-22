@@ -42,16 +42,16 @@ const SEEN_PEAK = 0.14;
 
 export const median = (a) => quantile(a, 0.5);
 
-export function quantile(a, p) {
+function quantile(a, p) {
   if (a.length === 0) return 0;
   const s = [...a].sort((x, y) => x - y);
   return s[Math.min(s.length - 1, Math.max(0, Math.round(p * (s.length - 1))))];
 }
 
-export const mean = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0);
+const mean = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0);
 
 /** Share of cells that visibly differ, and the mean colour step. */
-export function sampleDiff(p, q) {
+function sampleDiff(p, q) {
   let seen = 0;
   let sum = 0;
   for (let i = 0; i < p.length; i += CELL_BYTES) {
@@ -213,7 +213,7 @@ function smooth(a, n) {
   return out;
 }
 
-export function correlation(a, b) {
+function correlation(a, b) {
   const n = Math.min(a.length, b.length);
   if (n < 8) return null;
   const ma = mean(a.slice(0, n));
@@ -287,7 +287,7 @@ export function miniOf(samples, hz) {
 }
 
 /** Mean colour step between two minis. */
-export function miniStep(a, b) {
+function miniStep(a, b) {
   const n = Math.min(a.length, b.length);
   let sum = 0;
   for (let i = 0; i < n; i += 3) {
@@ -442,7 +442,7 @@ export function lookNoise(looks) {
 
 /** The pass rule for a scene (#866). The values are the plan's of 22 December
  *  2026; docs/scene-factory.md says what each one is for. */
-export const SCENE_RULES = {
+const SCENE_RULES = {
   used: 0.6,
   songOverQuiet: 2,
   kick: 1.2,
@@ -586,7 +586,7 @@ export function effectOf(cmp, { used = 1, chaotic = false } = {}) {
 }
 
 /** What is wrong with a picture the default settings draw well, or null. */
-export function healthFault(m, base) {
+function healthFault(m, base) {
   if (!m) return "fails to draw";
   const sec = m.windowSec ?? 5;
   if (m.blackSec > sec * 0.4 && base.blackSec < sec * 0.1) return "goes black";
