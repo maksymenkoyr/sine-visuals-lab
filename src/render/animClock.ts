@@ -1,4 +1,4 @@
-import { type FeatureFrame } from "../audio/types.ts";
+import { type FeatureFrame, SONG_LEVELS } from "../audio/types.ts";
 import type { OnsetDiag } from "../audio/onsetDiag.ts";
 import { createFlowClock, type FlowClock } from "./flowClock.ts";
 import { BeatClock } from "../audio/engine/clock.ts";
@@ -6,14 +6,12 @@ import { LockMeter, type LockMeaning } from "./lockMeaning.ts";
 import { createMetronome, type Metronome } from "./metronome.ts";
 import { createBeatTrimmer, getBeatTrim, type BeatTrimmer } from "./beatTrim.ts";
 import { createTapGuide, type TapGuide } from "./tapTempo.ts";
-import { createBandEnergy, slewLevel, type BandEnergy } from "./bandEnergy.ts";
+import { createBandEnergy, GROUP_TUNING, slewLevel, type BandEnergy } from "./bandEnergy.ts";
 import { createSectionIntensity, type SectionIntensity } from "./sectionIntensity.ts";
 import { createMusicProfile, type MusicProfile, type DialValues } from "./musicProfile.ts";
 import { createSpectralCentroid, type SpectralCentroid } from "./spectralCentroid.ts";
-import { createBandPick, type BandPick } from "./bandPick.ts";
-import { getBandSplit } from "../audio/bandSplit.ts";
 import { SMOOTHING_DEFAULT, smoothingRateScale } from "../audio/sensitivity.ts";
-import { silenceGateDimmer, type SilenceGateMarks } from "../audio/silenceGate.ts";
+import { musicHoldsGate, silenceGateDimmer, type SilenceGateMarks } from "../audio/silenceGate.ts";
 import { hitStrength, pulseDecayScales, UNIT_TAILS, type HitShape, type HitParts, type HitTails } from "../audio/hitStrength.ts";
 
 // Bundles every per-frame renderer-side clock a scene might want, so
@@ -29,6 +27,52 @@ import { hitStrength, pulseDecayScales, UNIT_TAILS, type HitShape, type HitParts
 // solo capture's AudioContext times both work. Lock (`tempoLock`) is one of
 // lockMeaning.ts's meanings, picked per clock. metronome.ts sits on top of the
 // beat clock, advanced right after it off its bpm/beats and Lock.
+/**
+ * FeatureFrame.song as a scene reads it (audio v6, #798). One object per clock,
+ * mutated in place each tick, so a reader that wants a past value copies it.
+ * The levels ease like `hats` and `lead` and carry the silence gate's dimmer
+ * the same way, and an edge counts only while the gate is at least half open
+ * (SONG_EDGE_MIN_DIMMER); a quiet room otherwise reads hiss as hats. Each
+ * pulse is 1 on its counted edge, then decays as the matching lane's pulse
+ * does in bandEnergy.ts. With no song reading, no edge fires and every level
+ * eases down to 0.
+ */
+export interface AnimSong {
+  /** True only on the tick the song layer fired the edge. */
+  kickOnset: boolean;
+  clapOnset: boolean;
+  hatOnset: boolean;
+  chordOnset: boolean;
+  /** Decays as the Bass lane's pulse. */
+  kickPulse: number;
+  /** Decays as the Mid lane's pulse; so does `chordPulse`. */
+  clapPulse: number;
+  /** Decays as the Treble lane's pulse. */
+  hatPulse: number;
+  chordPulse: number;
+  clapLevel: number;
+  hatLevel: number;
+  chordLevel: number;
+  keys: number;
+  loudness: number;
+  dropLevel: number;
+  playing: number;
+}
+
+/** The gate dimmer a song edge needs: the song layer's edges carry no strength for hitPasses to weigh, so a half-shut gate is the cut-off. */
+export const SONG_EDGE_MIN_DIMMER = 0.5;
+
+/** The Drop edge fires when audio v6's ranged drop level (FeatureFrame.song.dropLevel) climbs up through DROP_MARK, and re-arms once it has fallen under DROP_MARK - DROP_REARM_GAP. Both measured on audio-subsystem's rich test (#803): the edge found the drop starts through the mic cases and on line-in where the Section trend's old drop detector and the quantile triggers found almost none. */
+export const DROP_MARK = 0.75;
+const DROP_REARM_GAP = 0.1;
+/** Per second; the Drop edge's pulse falls at this rate, gateWindow.ts's Graded release too. */
+export const DROP_PULSE_DECAY_PER_SEC = 2.5;
+
+/** A pulse after `dtSec` of the decay bandEnergy.ts gives the lane's own pulse. */
+function decayLanePulse(pulse: number, lane: "low" | "mid" | "high", dtSec: number, rateScale: number, tails: HitTails): number {
+  return pulse * Math.exp(-dtSec * GROUP_TUNING[lane].pulseDecayRate * rateScale * tails[lane]);
+}
+
 export interface AnimFrame {
   dtSec: number;
   timeSec: number;
@@ -92,9 +136,12 @@ export interface AnimFrame {
   /** FeatureFrame.hats/lead (src/audio/stemSplit.ts), eased with the same
    *  slew as `low`/`mid`/`high` and multiplied by the silence gate's dimmer
    *  (`gateDimmer`), so a quiet room's hiss never reads as hats or a melody:
-   *  the split's own scale is relative and has no idea what silence is. */
+   *  the split's own scale is relative and has no idea what silence is. Only
+   *  `lead` is a signal now (signals.ts); `hats` stays for the tuning probe. */
   hats: number;
   lead: number;
+  /** The song layer's edges, pulses and levels; see AnimSong. */
+  song: AnimSong;
   /** One-shot edges, true only on the tick each group's onset fired. JS-side
    *  only (not uploaded as uniforms) — for scenes that want to trigger a
    *  discrete JS-side effect (e.g. a ripple) rather than read a continuous
@@ -102,11 +149,9 @@ export interface AnimFrame {
   lowOnset: boolean;
   midOnset: boolean;
   highOnset: boolean;
-  /** The one low band that pulses most clearly right now, its level (silence-gate dimmed like low/mid/high) and its index — see bandPick.ts. src/render/signals.ts's "Kick band" reads kickBand. */
-  kickBand: number;
-  kickBandIndex: number;
-  /** Section-level loudness trend and drop flash — see sectionIntensity.ts. */
+  /** Section-level loudness trend — see sectionIntensity.ts. */
   sectionIntensity: number;
+  /** The Drop edge (true only on the tick the song layer's drop level crossed DROP_MARK, while the silence gate is at least half open) and its decaying flash; nothing fires with no song reading. */
   dropPulse: number;
   dropOnset: boolean;
   /** The dials in MUSIC_DIALS' description of the track's character — see
@@ -179,24 +224,22 @@ export interface AnimFrame {
   metronomeBarPulse: number;
   /** Each lane's pulseDecayScale for this tick's HitShape (all 1 when none
    *  was passed): the factor that lane's pulse decay rate carries, here so
-   *  drives.ts's Fixed/Loud heights and grid pulses can fall at the same
+   *  drives.ts's Graded heights and grid pulses can fall at the same
    *  stretched rate as the pulses they stand in for. */
   hitTail: HitTails;
   /** This tick's silence-gate dimmer (src/audio/silenceGate.ts) — the same
    *  value bandEnergy.advance() was called with above, computed once here
-   *  from `gate`/`frame.level` (see advance()'s own doc). 1 with no gate or
-   *  a fully open room, down toward 0 the quieter the room reads. The Hits
-   *  card's hits history reads this to shade the ground (alpha
-   *  proportional to `1 - gateDimmer`, so a half-open gate reads lighter
-   *  than a shut one); a BeatListener's "bass"/"mid"/"high" sources are
-   *  gated by construction (lowOnset/midOnset/highOnset are already false
-   *  while this sits near 0). */
+   *  from `gate`/`frame.level` and the frame's engine reading (see
+   *  advance()'s own doc). 1 with no gate, a fully open room or music
+   *  holding it open, down toward 0 the quieter the room reads. The band
+   *  signals (signals.ts's BAND_SIGNALS) scale by it, and so do the song
+   *  levels; the song edges count only while it is at least half open. */
   gateDimmer: number;
   /** Per-group onset diagnostics (bandEnergy.ts's lowDiag/midDiag/highDiag)
    *  — JS-only like `raw`, per-tick readings, NOT edges: unlike
    *  lowOnset/midOnset/highOnset above, these are not folded into
    *  renderLatch.ts's one-shot latch, so a scene must not read them as
-   *  triggers — only the meters panel's hit history does, on its own
+   *  triggers — only the meters panel's Hits drum roll does, on its own
    *  every-rAF-tick update ahead of the render cap. A fresh snapshot each
    *  frame (unlike bandEnergy's own lowDiag/midDiag/highDiag, which alias
    *  their mutated source) so a caller holding an old AnimFrame never sees
@@ -206,7 +249,7 @@ export interface AnimFrame {
    *  the `hit` param below. Copies, same reasoning as `hits` above copying
    *  bandEnergy's own diags: these hold the *last fired hit's* numbers
    *  (they only change on that detector's own onset), which is exactly what
-   *  the Hits card's own Shape section (audioMeters.ts) wants to watch
+   *  the Hits drum roll (audioMeters.ts) draws a note's brightness from,
    *  without an old AnimFrame changing under it later. */
   hitStrength: { beat: HitParts; low: HitParts; mid: HitParts; high: HitParts };
 }
@@ -217,11 +260,12 @@ export interface AnimClock {
    *  driving the visuals this tick. `smoothing` defaults to 1x (today's
    *  behavior) — see sensitivity.ts's smoothingRateScale. Its derived
    *  rateScale now reaches bandEnergy, sectionIntensity's INTENSITY_SLEW and
-   *  musicProfile's eases alike, so `smoothing` at the Smoothing row's Off
-   *  stop (0 -> Infinity) makes sectionIntensity/profile land exactly on the
+   *  musicProfile's eases alike, so `smoothing` at 0
+   *  (0 -> Infinity) makes sectionIntensity/profile land exactly on the
    *  `raw` counterparts already exposed below — see the meters panel's RAW
    *  chip (src/ui/audioMeters.ts). `gate` (src/audio/silenceGate.ts), when
-   *  given, is turned into this tick's dimmer from `frame.level` right here
+   *  given, is turned into this tick's dimmer from `frame.level` (and
+   *  `frame.engine`'s music, silenceGate.ts's musicHoldsGate) right here
    *  and threaded into bandEnergy's own advance() — animClock stays
    *  param-driven and never reads the store itself, so only the real
    *  app.ts/tv.ts entry points pass marks; omitted by every preview/
@@ -253,7 +297,7 @@ export interface AnimClock {
   lockReadings(): Readonly<Record<LockMeaning, number>>;
 }
 
-// Exported so src/render/drives.ts's Fixed/Loud hit heights can decay a
+// Exported so src/render/drives.ts's Graded hit heights can decay a
 // broadband ("Any hit") source at exactly this same rate rather than
 // hand-duplicating it (its own header explains why: "read it from
 // animClock/bandEnergy; don't invent one").
@@ -293,16 +337,36 @@ export function createAnimClock(opts: { lockMeaning?: LockMeaning } = {}): AnimC
   // raw bpm.
   const tapGuide: TapGuide = createTapGuide();
   const bandEnergy: BandEnergy = createBandEnergy();
-  const kickBand: BandPick = createBandPick();
   // AnimFrame.hitTail, cached against the HitShape it was built from.
   let tailShape: HitShape | undefined;
   let tailScales: HitTails = UNIT_TAILS;
   const section: SectionIntensity = createSectionIntensity();
   const profile: MusicProfile = createMusicProfile();
   const centroid: SpectralCentroid = createSpectralCentroid();
+  // musicHoldsGate()'s last answer for this clock's frames.
+  let gateMusicHeld = false;
   let beatPulse = 0;
   let hats = 0;
   let lead = 0;
+  let dropArmed = true;
+  let dropPulse = 0;
+  const song: AnimSong = {
+    kickOnset: false,
+    clapOnset: false,
+    hatOnset: false,
+    chordOnset: false,
+    kickPulse: 0,
+    clapPulse: 0,
+    hatPulse: 0,
+    chordPulse: 0,
+    clapLevel: 0,
+    hatLevel: 0,
+    chordLevel: 0,
+    keys: 0,
+    loudness: 0,
+    dropLevel: 0,
+    playing: 0,
+  };
   let metronomePulse = 0;
   let metronomeBarPulse = 0;
   // The "Any hit" lane's last graded hit — mutated in place by
@@ -328,15 +392,33 @@ export function createAnimClock(opts: { lockMeaning?: LockMeaning } = {}): AnimC
         tailScales = pulseDecayScales(tailShape);
       }
       const hitTail = tailScales;
-      const dimmer = gate ? silenceGateDimmer(frame.level, gate) : 1;
+      gateMusicHeld = musicHoldsGate(frame.engine, gateMusicHeld);
+      const dimmer = gate ? silenceGateDimmer(frame.level, gate, gateMusicHeld) : 1;
       // A follower's hits carry the level of the frame they came in (EngineReading.hitLevel).
       const hitLevel = frame.engine?.hitLevel;
-      const hitDimmer = gate && hitLevel !== undefined ? silenceGateDimmer(hitLevel, gate) : dimmer;
+      const hitDimmer = gate && hitLevel !== undefined ? silenceGateDimmer(hitLevel, gate, gateMusicHeld) : dimmer;
       const flowPhase = flow.advance(dtSec, frame.energy);
       bandEnergy.advance(dtSec, frame, rateScale, hitDimmer, hit?.shape);
-      kickBand.advance(dtSec, frame.bands, getBandSplit().lowMid);
       hats = slewLevel(hats, frame.hats * dimmer, dtSec, rateScale);
       lead = slewLevel(lead, frame.lead * dimmer, dtSec, rateScale);
+      const heard = frame.song;
+      const edgesOpen = dimmer >= SONG_EDGE_MIN_DIMMER;
+      song.kickOnset = edgesOpen && !!heard?.kick;
+      song.clapOnset = edgesOpen && !!heard?.clap;
+      song.hatOnset = edgesOpen && !!heard?.hat;
+      song.chordOnset = edgesOpen && !!heard?.chord;
+      song.kickPulse = song.kickOnset ? 1 : decayLanePulse(song.kickPulse, "low", dtSec, rateScale, hitTail);
+      song.clapPulse = song.clapOnset ? 1 : decayLanePulse(song.clapPulse, "mid", dtSec, rateScale, hitTail);
+      song.hatPulse = song.hatOnset ? 1 : decayLanePulse(song.hatPulse, "high", dtSec, rateScale, hitTail);
+      song.chordPulse = song.chordOnset ? 1 : decayLanePulse(song.chordPulse, "mid", dtSec, rateScale, hitTail);
+      // Reads the frame's own level, before the easing below.
+      const dropLevel = heard?.dropLevel ?? 0;
+      if (dropLevel < DROP_MARK - DROP_REARM_GAP) dropArmed = true;
+      const dropCrossed = dropArmed && dropLevel >= DROP_MARK;
+      if (dropCrossed) dropArmed = false;
+      const dropOnset = edgesOpen && dropCrossed;
+      dropPulse = dropOnset ? 1 : dropPulse * Math.exp(-dtSec * DROP_PULSE_DECAY_PER_SEC);
+      for (const key of SONG_LEVELS) song[key] = slewLevel(song[key], heard ? heard[key] * dimmer : 0, dtSec, rateScale);
       const beatRatio = frame.engine?.surge ?? 0;
       // Tap tempo (tapTempo.ts's header). The seed lands before either
       // clock advances, so its phase is the tapped beat's at the previous
@@ -430,14 +512,13 @@ export function createAnimClock(opts: { lockMeaning?: LockMeaning } = {}): AnimC
         highPulse: bandEnergy.highPulse,
         hats,
         lead,
+        song,
         lowOnset: bandEnergy.lowOnset,
         midOnset: bandEnergy.midOnset,
         highOnset: bandEnergy.highOnset,
-        kickBand: kickBand.value * dimmer,
-        kickBandIndex: kickBand.band,
         sectionIntensity: section.intensity,
-        dropPulse: section.dropPulse,
-        dropOnset: section.dropOnset,
+        dropPulse,
+        dropOnset,
         profile: {
           pulse: profile.pulse,
           tempo: profile.tempo,

@@ -126,8 +126,6 @@ Darker means more important.
     `src/ui/scenePicker.ts`
   - ●○○ **Back to gallery, Stop, Room badge** — the top-left row ·
     `src/app.ts`
-  - ○○○ **Load chip** — the top-left row's frame rate and a load colour; a
-    click opens Power in the panel's Setup view · `src/ui/loadChip.ts`
   - ○○○ **Wake lock** — keeps the screen on while a scene plays ·
     `src/ui/wakeLock.ts`
 - ●○○ **Controls panel** — the left column, opened with the gear or S ·
@@ -136,27 +134,26 @@ Darker means more important.
     a scene setting can go past its slider, which stretches to fit, marked ⚠ ·
     `src/ui/typedValue.ts`, `src/render/customValues.ts`
   - ●○○ **Sound in**
-    - ●○○ **Input card** — Source, device, Sensitivity, Expansion,
-      Smoothing, the silence gate, and one Auto for the whole mic ·
-      `src/ui/deviceMenu.ts`, `src/audio/silenceGate.ts`
-    - ●○○ **Bands card** — in the Setup view: the live spectrum, a fader per
-      band, and a line you draw across it · `src/ui/spectrumStrip.ts`,
-      `src/ui/bandFaders.ts`, `src/ui/bandLineEditor.ts`
-    - ○○○ **Meters: Sound, Hits, Beat, Song** — live readouts of
+    - ●○○ **Input card** — Source and device; nothing else about the sound
+      is a setting · `src/ui/deviceMenu.ts`
+    - ○○○ **Meters: Sound, Stems, Hits, Beat, Song** — live readouts of
       what the analysis hears; each row's jack is a signal you can wire.
-      Sound is a thin spectrum over Level, Bass, Mid + Lead and Treble +
-      Hats ·
+      Sound is a thin spectrum over Level, Bass, Mid, Treble
+      and a row for each band you click on the spectrum (or wire), then
+      the Hits roll: Any, an instrument track for each of the song layer's
+      hits with its level as the track's floor (two jacks, and a dashed
+      firing line on the device that hears the music), and Onset surge;
+      Stems holds Lead and Keys; Song holds Playing, Section, a Drop track
+      like an instrument's on the Hits roll (the drop level as its floor, two
+      jacks, a dashed firing line every device shows) and the dials ·
       `src/ui/audioMeters.ts`, the dials are `MUSIC_DIALS`
-    - ○○○ **Setup view** — the panel footer's Setup button opens a column of
-      the rows you check once per set: Input check (waveform, input level,
-      loudness, the gate, centroid), Hit shape (the sliders and curves that grade a
-      hit), the Bands card and Heat history; each row keeps its jack · `src/ui/audioMeters.ts`
+    - ○○○ **Heat history** — the last meter card, folded by default: one
+      strip per wired setting and per signal, second by second · `src/ui/audioMeters.ts`
       - ●○○ **Tap tempo** — tap Ctrl or the Beat card's Tap to set the
         tracker's BPM. For DJs · `src/render/tapTempo.ts`
   - ●○○ **Look**
     - ●○○ **Master card** — Scale, Expansion and its shape for the whole
-      scene, the picture meter, and Auto for everything ·
-      `src/ui/leashGauge.ts`, `src/render/pictureMeter.ts`
+      scene, and Auto for everything · `src/ui/leashGauge.ts`
     - ●○○ **Scene card** — the scene's own settings, each with Auto and
       Reset, plus any custom widget the scene declares ·
       `src/render/sceneSettings.ts`, `src/ui/widgets/registry.ts`
@@ -185,9 +182,8 @@ Darker means more important.
       who own a controller · `src/ui/midiCard.ts`, `src/ui/midiInput.ts`
   - ○○○ **Machine**
     - ○○○ **Power card** — Quality, Energy saving, Panel blur, and live load
-      readouts. It lives in the Setup view, opened from the load chip in the
-      top-left bar (fps and a load colour). Titled Preview while an output
-      window is open · `src/ui/powerCard.ts`, `src/ui/loadChip.ts`
+      readouts. Titled Preview while an output window is open ·
+      `src/ui/powerCard.ts`
     - ○○○ **Output card** — the pop-out window's own Quality and Resolution ·
       `src/render/outputPower.ts`
   - ●○○ **Keys list, keycaps and tooltips** — every shortcut, from
@@ -198,6 +194,9 @@ Darker means more important.
 
 - ●●○ **Pop-out output** — a chrome-free second window for a projector or a
   second monitor. For DJs · `src/output.ts`, `src/net/outputSync.ts`
+  - ●○○ **Projector grade** — Black floor, Midtones and Colour on the Output
+    card, for a cheap projector's grey blacks and washed-out colour ·
+    `src/render/pictureGrade.ts`, `src/ui/powerCard.ts`
   - ●●○ **Cue and Play** — hold Cue to try a change on the output, Play to
     send it; hold Play to glide · `src/ui/outputControls.ts`,
     `src/ui/outputKeys.ts`

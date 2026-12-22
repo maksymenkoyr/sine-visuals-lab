@@ -1,5 +1,5 @@
 /**
- * The generic gate window, and the Fixed/Loud height envelope for a catalogue
+ * The generic gate window, and the Graded height envelope for a catalogue
  * hit. Two users share this one copy: a setting's own generic gate (drives.ts
  * accumulate() and forScene()) and a wire's modifier (wireMod.ts). It holds
  * the gate tracker (a peak that jumps up and eases back down toward a floor
@@ -9,16 +9,16 @@
  * (GATE_FORMULAS: a dev build can pick one per setting while PR #544 picks
  * the one to keep, gateFormulas.ts), the generic defaults for Min, Max and
  * Smoothness, and stepHeightEnv, the
- * Fixed/Loud envelope a hit-kind catalogue entry gets, with the lane and decay
+ * Graded envelope a hit-kind catalogue entry gets, with the lane and decay
  * rate each entry borrows from its own pulse.
  *
  * It is its own module because driveStore.ts and wireMod.ts read it at load,
  * and drives.ts imports both: importing a value from drives.ts here would
  * form a runtime cycle. This file imports nothing from drives.ts.
  */
-import { type AnimFrame, BEAT_PULSE_DECAY_PER_SEC } from "./animClock.ts";
+import { type AnimFrame, BEAT_PULSE_DECAY_PER_SEC, DROP_PULSE_DECAY_PER_SEC } from "./animClock.ts";
 import { GROUP_TUNING } from "./bandEnergy.ts";
-import type { HitLane } from "../audio/hitStrength.ts";
+import { HIT_KNEE_DEFAULT, hitStandout, type HitLane } from "../audio/hitStrength.ts";
 import { SIGNALS, type SignalId } from "./signals.ts";
 
 /** The generic engine gate's own threshold default (drives.ts's header's
@@ -81,12 +81,6 @@ const GLIDE_TAU_MAX_SEC = 0.6;
 const FALL_TAU_MAX_SEC = 1.2;
 const RISE_TAU_SEC = 0.01;
 const SMOOTH_FIRST_TAU_MAX_SEC = 0.4;
-
-// matches src/render/sectionIntensity.ts's own DROP_PULSE_DECAY (kept in
-// step by hand — that module doesn't export it, same convention as
-// LINE_DRIVE_RELEASE_PER_SEC in drives.ts until animClock's own constant was
-// exported for GRID_PULSE_DECAY_PER_SEC).
-const DROP_PULSE_DECAY_PER_SEC = 2.5;
 
 function clamp01(x: number): number {
   return x < 0 ? 0 : x > 1 ? 1 : x;
@@ -223,17 +217,32 @@ function ease(y: number, target: number, tau: number, dtSec: number): number {
   return tau <= 0 ? target : y + (target - y) * (1 - Math.exp(-dtSec / tau));
 }
 
+/** The Smoothness that counts as an edit when there is no window to soften:
+ *  what the slider holds above its resting value, GENERIC_SMOOTHNESS_DEFAULT,
+ *  so a wire nobody touched still reads its plain value. */
+export function glideSmoothness(smoothness: number): number {
+  return Math.max(0, smoothness - GENERIC_SMOOTHNESS_DEFAULT);
+}
+
+/** One step of a window-less wire's Smoothness: `y` eases toward `target`,
+ *  rising and falling alike, over up to GLIDE_TAU_MAX_SEC at full `s`
+ *  (glideSmoothness). */
+export function glideStep(y: number, target: number, s: number, dtSec: number): number {
+  return Number.isFinite(y) ? ease(y, target, s * GLIDE_TAU_MAX_SEC, dtSec) : target;
+}
+
 /** Which Length row (AnimFrame.hitTail) stretches a hit-kind source's
- *  Fixed/Loud release — the lane whose pulse edgeDecayPerSec below borrows
- *  its rate from. Null for Drop: its slow pulse (sectionIntensity.ts) is a
+ *  Graded release — the lane whose pulse edgeDecayPerSec below borrows
+ *  its rate from. Null for Drop: its slow pulse (animClock.ts's DROP_PULSE_DECAY_PER_SEC) is a
  *  section swell, not a hit's ring-out, so no Length row stretches it. */
 function edgeTailLane(id: SignalId): HitLane | null {
   switch (id) {
-    case "anim.lowOnset":
+    case "anim.kickOnset":
       return "low";
-    case "anim.midOnset":
+    case "anim.clapOnset":
+    case "anim.chordOnset":
       return "mid";
-    case "anim.highOnset":
+    case "anim.hats":
       return "high";
     case "anim.dropOnset":
       return null;
@@ -242,18 +251,19 @@ function edgeTailLane(id: SignalId): HitLane | null {
   }
 }
 
-/** Fixed/Loud's own release rate for a hit-kind catalogue entry — reused
+/** Graded's own release rate for a hit-kind catalogue entry — reused
  *  directly from the module that owns the Graded pulse it stands in for
  *  (drives.ts's header). Only ever called for an edge-kind catalogue entry. */
 function edgeDecayPerSec(id: SignalId): number {
   switch (id) {
     case "feature.onset":
       return BEAT_PULSE_DECAY_PER_SEC;
-    case "anim.lowOnset":
+    case "anim.kickOnset":
       return GROUP_TUNING.low.pulseDecayRate;
-    case "anim.midOnset":
+    case "anim.clapOnset":
+    case "anim.chordOnset":
       return GROUP_TUNING.mid.pulseDecayRate;
-    case "anim.highOnset":
+    case "anim.hats":
       return GROUP_TUNING.high.pulseDecayRate;
     case "anim.dropOnset":
       return DROP_PULSE_DECAY_PER_SEC;
@@ -265,39 +275,62 @@ function edgeDecayPerSec(id: SignalId): number {
   }
 }
 
-/** Loud height's own target on a hit-kind catalogue entry's edge — "that band
- *  group's level" (drives.ts's header): the group's own slewed level for a
- *  band onset, sectionIntensity's trend for Drop (its own composite
- *  "loudness" — Drop has no group level of its own to read), and the
- *  sensitivity-applied broadband level (`driveEnergy`, matching Level
- *  exactly) for Any hit and the metronome (Metronome/Metronome bar), since
- *  none of those is band-specific. */
-function edgeLoudLevel(id: SignalId, anim: AnimFrame, driveEnergy: number): number {
+/** Graded applies only to a catalogue hit that measures its own size
+ *  (hasHitStrength below); every other source ignores it. Absent means
+ *  Fixed, HIT_HEIGHT_DEFAULT. */
+export type HitHeight = "fixed" | "graded";
+export const HIT_HEIGHT_DEFAULT: HitHeight = "fixed";
+
+/** A stored or shared height as a HitHeight, or null when it names none.
+ *  "loud", the retired third height, loads as the nearest one that varies. */
+export function parseHitHeight(raw: unknown): HitHeight | null {
+  if (raw === "fixed" || raw === "graded") return raw;
+  return raw === "loud" ? "graded" : null;
+}
+
+/** Hits that have a level to grade against, so a Graded height has something
+ *  to grade; every other hit-kind entry (the metronome, Drop) is a bare
+ *  trigger and Graded would only repeat Fixed. */
+const GRADED_EDGES: ReadonlySet<SignalId> = new Set<SignalId>(["feature.onset", "anim.kickOnset", "anim.clapOnset", "anim.hats", "anim.chordOnset"]);
+
+export function hasHitStrength(id: SignalId): boolean {
+  return GRADED_EDGES.has(id);
+}
+
+/** Graded height's target on a hit-kind entry's edge: for an instrument, its
+ *  own level jack's value at the edge (the level it was picked from); for Any
+ *  hit, the stand-out of the strongest lane that fired (hitStrength.ts's
+ *  hitStandout on the engine's ratio). A bare trigger reads 1. */
+function edgeGradedLevel(id: SignalId, anim: AnimFrame): number {
   switch (id) {
-    case "anim.lowOnset":
+    case "anim.kickOnset":
       return anim.low;
-    case "anim.midOnset":
-      return anim.mid;
-    case "anim.highOnset":
-      return anim.high;
-    case "anim.dropOnset":
-      return anim.sectionIntensity;
-    case "anim.metronome":
-    case "anim.metronomeBar":
-      return driveEnergy; // same broadband level as "feature.onset" (Any hit)
+    case "anim.clapOnset":
+      return anim.song.clapLevel;
+    case "anim.hats":
+      return anim.song.hatLevel;
+    case "anim.chordOnset":
+      return anim.song.chordLevel;
+    case "feature.onset": {
+      let best = 0;
+      if (anim.lowOnset) best = Math.max(best, hitStandout(anim.hits.low.ratio, HIT_KNEE_DEFAULT));
+      if (anim.midOnset) best = Math.max(best, hitStandout(anim.hits.mid.ratio, HIT_KNEE_DEFAULT));
+      if (anim.highOnset) best = Math.max(best, hitStandout(anim.hits.high.ratio, HIT_KNEE_DEFAULT));
+      return best;
+    }
     default:
-      return driveEnergy; // "feature.onset" (Any hit) and unreached edge cases
+      return 1;
   }
 }
 
-/** One step of a hit-kind catalogue entry's height envelope (drives.ts's
+/** One step of a hit-kind catalogue entry's Graded envelope (drives.ts's
  *  header, "Heights"): decays `env` at the entry's own pulse rate, stretched by
- *  its Length row, and on an edge lifts it to 1 (Fixed) or to the entry's
- *  Loud level. Returns the new envelope. */
-export function stepHeightEnv(env: number, id: SignalId, height: "fixed" | "loud", dtSec: number, anim: AnimFrame, driveEnergy: number): number {
+ *  its Length row, and on an edge lifts it to that hit's stand-out. Returns
+ *  the new envelope. */
+export function stepHeightEnv(env: number, id: SignalId, dtSec: number, anim: AnimFrame): number {
   const lane = edgeTailLane(id);
   const rate = edgeDecayPerSec(id) * (lane === null ? 1 : anim.hitTail[lane]);
   let out = env * Math.exp(-dtSec * rate);
-  if (SIGNALS[id].edge!(anim)) out = Math.max(out, height === "fixed" ? 1 : edgeLoudLevel(id, anim, driveEnergy));
+  if (SIGNALS[id].edge!(anim)) out = Math.max(out, edgeGradedLevel(id, anim));
   return out;
 }

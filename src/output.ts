@@ -1,7 +1,7 @@
 // Must stay the first import: installs the output's private localStorage
 // before any store module seeds its cache (net/outputStorage.ts).
 import { outputStorage } from "./net/outputStorage.ts";
-import "./render/scenes/index.ts"; // side-effect: registers built-in scenes
+import { preloadScenes } from "./render/scenes/index.ts"; // also registers built-in scenes (side effect)
 import { createGL, resizeCanvasToDisplaySize, watchContextLoss } from "./render/gl.ts";
 import { detectQuality, parseQualityPreset, presetAllows, qualitySettings, type QualityPreset, type QualitySettings } from "./render/quality.ts";
 import { getScene, FULL_VIEWPORT, type Scene, type SceneContext } from "./render/scene.ts";
@@ -20,7 +20,7 @@ import { createFpsMeter } from "./render/fpsMeter.ts";
 import { createDriveEngine } from "./render/drives.ts";
 import { createOverlayLayer } from "./render/overlayLayer.ts";
 import { createFrameMisses } from "./render/frameMisses.ts";
-import { getSilenceGate } from "./audio/silenceGate.ts";
+import { SILENCE_GATE_SEED } from "./audio/silenceGate.ts";
 import { getHitShape } from "./audio/hitStrength.ts";
 import { applySensitivity } from "./audio/sensitivity.ts";
 import { pinEverything, pinSceneMedia } from "./pinnedAssets.ts";
@@ -38,6 +38,7 @@ import {
   type ToOutput,
 } from "./net/outputSync.ts";
 import { CAST_BUFFER_HEIGHT, CAST_FPS, CAST_SOFT_BLUR_PX, clampResolution, RESOLUTION_DEFAULT } from "./render/outputPower.ts";
+import { clampGrade, NEUTRAL_GRADE } from "./render/pictureGrade.ts";
 import { applySyncedStorage } from "./net/syncedStores.ts";
 import { requestWakeLock } from "./ui/wakeLock.ts";
 
@@ -123,7 +124,8 @@ window.addEventListener("pagehide", () => {
   if (!reloading) transport.post({ t: "bye" });
 });
 
-pinEverything();
+// The sweep waits for the scene bodies, which get the bandwidth first.
+void preloadScenes().then(pinEverything);
 // The pop-out is only ever opened for a show: pin every scene's media too
 // (src/pinnedAssets.ts's header, "Scene media").
 pinSceneMedia();
@@ -134,10 +136,11 @@ let quality: QualitySettings = qualitySettings("mid");
 /** What detectQuality() found on this window; used only while the output's
  *  Quality choice is Auto (or a dev pin, which stands in for it). */
 let detectedPreset: QualityPreset = "mid";
-/** The output's own Quality, Energy saving and Resolution (render/outputPower.ts),
- *  as the main window's Output Power card last sent them. The defaults are the
- *  stores' own, for the moment before the first `power` message arrives. */
-let power: OutputPower = { quality: "high", mode: "off", resolution: RESOLUTION_DEFAULT, cast: "off" };
+/** The output's own Quality, Energy saving, Resolution and grade
+ *  (render/outputPower.ts), as the main window's Output Power card last sent
+ *  them. The defaults are the stores' own, for the moment before the first
+ *  `power` message arrives. */
+let power: OutputPower = { quality: "high", mode: "off", resolution: RESOLUTION_DEFAULT, cast: "off", grade: NEUTRAL_GRADE };
 /** A dev pin wins over the choice so headless `?quality=` captures stay
  *  reproducible; otherwise Auto falls back to this window's benchmark. */
 const resolvePreset = (): QualityPreset => (pinned || power.quality === "auto" ? detectedPreset : power.quality);
@@ -321,6 +324,7 @@ transport.onMessage((m) => {
   } else if (m.t === "power") {
     power = m.power;
     canvas.style.filter = power.cast === "soft" ? `blur(${CAST_SOFT_BLUR_PX}px)` : "";
+    compositor?.setGrade(clampGrade(power.grade));
     if (host) applyQuality();
   } else if (m.t === "effects") {
     heldEffects = parseEffects(m.effects);
@@ -364,10 +368,16 @@ async function main(): Promise<void> {
   quality = qualitySettings(resolvePreset());
   governor = pinned ? null : createQualityGovernor(quality, targetFrameIntervalMs(quality.preset));
   governor?.setEnabled(power.mode === "auto");
-  host = createSceneHost(gl, quality);
+  host = createSceneHost(gl, quality, {
+    onLateMountError(failed, err) {
+      console.error(`Output: "${failed.name}" failed to start:`, err);
+      if (failed === scene) scene = null;
+    },
+  });
   sceneCtx = host.ctx;
   compositor = createCompositor(gl, { onOutgoingDone: (outgoing) => host.unmount(outgoing) });
   compositor.setEffects(heldEffects);
+  compositor.setGrade(clampGrade(power.grade));
   // The text-and-logo overlay (render/overlayLayer.ts): its settings are a
   // synced store, so the main window's reach this window like any look.
   const overlay = createOverlayLayer(gl);
@@ -432,7 +442,7 @@ async function main(): Promise<void> {
     // The controller's resolved marks (its Auto room-floor tracker moves them,
     // and nothing in this window feeds that tracker); this window's own stored
     // marks only stand in for a controller that doesn't send any.
-    const anim = animClock.advance(dtSec, frame, p.smoothing, frame.gate ?? getSilenceGate(), { shape: getHitShape() });
+    const anim = animClock.advance(dtSec, frame, p.smoothing, frame.gate ?? SILENCE_GATE_SEED, { shape: getHitShape() });
     advanceAutoTune(dtSec, anim.profile);
     renderLatch.accumulate(anim);
     const displayFrame = applySensitivity(frame, p.sens, p.exp);

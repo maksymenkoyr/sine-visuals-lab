@@ -1,7 +1,24 @@
 import { BEAT_GRIDS, type BeatGridIndex } from "../audio/beatGrid.ts";
 import { sourceSlot, type DriveSourceChoice, type HitHeight } from "../render/drives.ts";
-import { DIAL_SIGNALS, type DialSignalId, type SignalId } from "../render/signals.ts";
-import { AUTO_SKY, BANDS_AMBER, HOT_RED, HOT_YELLOW, INPUT_GREEN, POWER_TEAL, STRIP_HIGH, STRIP_LOW, STRIP_MID } from "./controlsTheme.ts";
+import { bandCenterHz, formatHz, nominalBandEdgesHz } from "../audio/bandScale.ts";
+import { BAND_SIGNALS, DIAL_SIGNALS, SIGNALS, type BandSignalId, type DialSignalId, type SignalId } from "../render/signals.ts";
+import {
+  AUTO_SKY,
+  BAND_COLORS,
+  BANDS_AMBER,
+  CHORD_LILAC,
+  CLAP_CREAM,
+  HOT_RED,
+  HOT_YELLOW,
+  INPUT_GREEN,
+  KICK_GREEN,
+  POWER_TEAL,
+  STEM_HATS,
+  STEM_LEAD,
+  STRIP_HIGH,
+  STRIP_LOW,
+  STRIP_MID,
+} from "./controlsTheme.ts";
 
 /**
  * One place naming every drive source's colour and panel label (the patch
@@ -31,20 +48,31 @@ const DIAL_SOURCE_LABEL: Record<DialSignalId, string> = {
   "dial.loudness": "Room loudness",
 };
 
+/** Written out per id: SignalId's `band.${number}` member lets the records
+ *  below miss a band entry without a type error (tests/driveSources.test.ts
+ *  checks every one is there). */
+const BAND_SOURCE_LABEL = Object.fromEntries(BAND_SIGNALS.map((id) => [id, SIGNALS[id].label])) as Record<BandSignalId, string>;
+
 const SIGNAL_SOURCE_LABEL: Record<SignalId, string> = {
   "feature.onset": "Any hit",
   "feature.flux": "Onset surge",
   "feature.level": "Input level",
-  "anim.lowOnset": "Bass hit",
-  "anim.kickBand": "Kick band",
-  "anim.midOnset": "Mid hit",
-  "anim.highOnset": "Treble hit",
+  "anim.kickOnset": "Kick",
+  "anim.clapOnset": "Clap",
+  "anim.chordOnset": "Chord",
   "anim.dropOnset": "Drop",
   "anim.low": "Bass level",
   "anim.mid": "Mid level",
   "anim.high": "Treble level",
   "anim.hats": "Hats",
+  "anim.kickLevel": "Kick level",
+  "anim.clapLevel": "Clap level",
+  "anim.hatsLevel": "Hats level",
+  "anim.chordLevel": "Chord level",
   "anim.lead": "Lead",
+  "anim.keys": "Keys",
+  "anim.playing": "Playing",
+  "anim.dropLevel": "Drop level",
   "anim.energy": "Level",
   "anim.sectionIntensity": "Section",
   "anim.centroid": "Centroid",
@@ -55,6 +83,7 @@ const SIGNAL_SOURCE_LABEL: Record<SignalId, string> = {
   "anim.metronome": "Metronome",
   "anim.metronomeBar": "Metronome bar",
   ...DIAL_SOURCE_LABEL,
+  ...BAND_SOURCE_LABEL,
 };
 
 /** Plain-language descriptions for every source a jack can plug in — the
@@ -70,17 +99,23 @@ const SIGNAL_SOURCE_DESCRIPTION: Record<SignalId, string> = {
   "feature.onset": "any sudden jump across the whole spectrum.",
   "feature.flux": "how sharply the sound is changing right now, compared with the hit threshold.",
   "feature.level": "how loud the room is on a fixed scale, before auto-gain: silence reads 0.",
-  "anim.lowOnset": "kicks and bass notes landing.",
-  "anim.kickBand": "the one bass band that pulses most clearly right now, picked by itself and re-picked when the song changes.",
-  "anim.midOnset": "snares, claps and vocal attacks.",
-  "anim.highOnset": "hi-hats, cymbals and sharp highs.",
-  "anim.dropOnset": "fires once when a drop lands.",
+  "anim.kickOnset": "each kick drum, found while music plays.",
+  "anim.clapOnset": "each clap and snare, found while music plays.",
+  "anim.chordOnset": "each new chord or stab, found while music plays.",
+  "anim.dropOnset": "fires once when a drop lands: the drop level climbing past its mark.",
   "anim.low": "how loud the bass is right now, moving smoothly.",
   "anim.mid": "how loud the mids are right now, moving smoothly.",
   "anim.high": "how loud the treble is right now, moving smoothly.",
-  "anim.hats": "how loud the hi-hats and cymbals are, with held bright sounds left out. Measured on the device with the mic.",
+  "anim.hats": "each hi-hat and cymbal, found while music plays.",
+  "anim.kickLevel": "how much kick there is right now, the level Kick is picked from: the same reading as Bass level.",
+  "anim.clapLevel": "how clap-like the sound is right now, the level Clap is picked from.",
+  "anim.hatsLevel": "how much hi-hat and cymbal there is right now, the level Hats is picked from.",
+  "anim.chordLevel": "how strongly a chord or stab sounds right now, the level Chord is picked from.",
   "anim.lead": "how loud the melody is — vocals, synths, guitar — with the drums left out. Measured on the device with the mic.",
-  "anim.energy": "overall loudness across every band.",
+  "anim.keys": "how loud the keys are, found while music plays.",
+  "anim.playing": "whether music is playing: up while it is, down when it stops.",
+  "anim.dropLevel": "what rises at a drop's start, the level Drop is picked from.",
+  "anim.energy": "how loud the song is overall, on a fixed scale so a quiet room reads low.",
   "anim.sectionIntensity": "how intense this part of the song is, over the last few seconds.",
   "anim.centroid": "where the sound's energy sits, from dark and low to bright and high.",
   "anim.beatWave": "a smooth swing that peaks once every beat (or every few, with its own divider), fading out once the metronome stops.",
@@ -96,7 +131,18 @@ const SIGNAL_SOURCE_DESCRIPTION: Record<SignalId, string> = {
   "dial.dynamics": "flat and even to big swings between quiet and loud, judged over a long stretch of the track.",
   "dial.attack": "soft swells to sharp hits, settling over several seconds.",
   "dial.loudness": "how loud the room is, following the input level over a few seconds and keeping its last reading through silence.",
+  ...bandDescriptions(),
 };
+
+function bandDescriptions(): Record<BandSignalId, string> {
+  const edges = nominalBandEdgesHz();
+  return Object.fromEntries(
+    BAND_SIGNALS.map((id, n) => [
+      id,
+      `how loud one band around ${formatHz(bandCenterHz(edges, n))} is on its own — a bar you picked on the Sound card's spectrum.`,
+    ]),
+  ) as Record<BandSignalId, string>;
+}
 
 const GRID_SOURCE_DESCRIPTION = "the tracker's beat when it's sure of the tempo; the raw hits while it isn't.";
 const LINE_SOURCE_DESCRIPTION = "your own curve on the spectrum — bars that rise above it drive the setting.";
@@ -109,16 +155,22 @@ const SIGNAL_SOURCE_COLOR: Record<SignalId, string> = {
   "feature.onset": HOT_RED,
   "feature.flux": DRIVE_WHITE,
   "feature.level": INPUT_GREEN,
-  "anim.lowOnset": STRIP_LOW,
-  "anim.kickBand": STRIP_LOW,
-  "anim.midOnset": STRIP_MID,
-  "anim.highOnset": STRIP_HIGH,
+  "anim.kickOnset": KICK_GREEN,
+  "anim.clapOnset": CLAP_CREAM,
+  "anim.chordOnset": CHORD_LILAC,
   "anim.dropOnset": HOT_YELLOW,
   "anim.low": STRIP_LOW,
   "anim.mid": STRIP_MID,
   "anim.high": STRIP_HIGH,
-  "anim.hats": STRIP_HIGH,
-  "anim.lead": STRIP_MID,
+  "anim.hats": STEM_HATS,
+  "anim.kickLevel": KICK_GREEN,
+  "anim.clapLevel": CLAP_CREAM,
+  "anim.hatsLevel": STEM_HATS,
+  "anim.chordLevel": CHORD_LILAC,
+  "anim.lead": STEM_LEAD,
+  "anim.keys": BAND_COLORS[2],
+  "anim.playing": DRIVE_WHITE,
+  "anim.dropLevel": HOT_YELLOW,
   "anim.energy": INPUT_GREEN,
   "anim.sectionIntensity": POWER_TEAL,
   "anim.centroid": AUTO_SKY,
@@ -129,6 +181,7 @@ const SIGNAL_SOURCE_COLOR: Record<SignalId, string> = {
   "anim.metronome": DRIVE_WHITE,
   "anim.metronomeBar": DRIVE_WHITE,
   ...(Object.fromEntries(DIAL_SIGNALS.map((id) => [id, AUTO_SKY])) as Record<DialSignalId, string>),
+  ...(Object.fromEntries(BAND_SIGNALS.map((id, n) => [id, BAND_COLORS[n % BAND_COLORS.length]])) as Record<BandSignalId, string>),
 };
 
 function isGridChoice(choice: DriveSourceChoice): choice is { source: "beat"; grid: number } {
@@ -216,7 +269,7 @@ export interface DriveAddGroup {
 
 /** Every "+ Add by name" group, in the order the patch panel lists them. */
 export const DRIVE_ADD_GROUPS: readonly DriveAddGroup[] = [
-  { label: "Hits", choices: ["feature.onset", "anim.lowOnset", "anim.kickBand", "anim.midOnset", "anim.highOnset", "anim.dropOnset"] },
+  { label: "Hits", choices: ["feature.onset", "anim.kickOnset", "anim.clapOnset", "anim.hats", "anim.chordOnset", "anim.dropOnset"] },
   {
     label: "Levels",
     choices: [
@@ -226,15 +279,22 @@ export const DRIVE_ADD_GROUPS: readonly DriveAddGroup[] = [
       "anim.low",
       "anim.mid",
       "anim.high",
+      "anim.kickLevel",
+      "anim.clapLevel",
+      "anim.hatsLevel",
+      "anim.chordLevel",
       "anim.lead",
-      "anim.hats",
+      "anim.keys",
       "feature.flux",
       "anim.centroid",
     ],
   },
   // Room loudness sits by Level under Levels, not here: it follows the
   // input level, not the track.
-  { label: "Song", choices: ["anim.sectionIntensity", ...DIAL_SIGNALS.filter((id) => id !== "dial.loudness")] },
+  {
+    label: "Song",
+    choices: ["anim.playing", "anim.sectionIntensity", "anim.dropOnset", "anim.dropLevel", ...DIAL_SIGNALS.filter((id) => id !== "dial.loudness")],
+  },
   {
     label: "Tempo",
     choices: [
@@ -250,9 +310,8 @@ export const DRIVE_ADD_GROUPS: readonly DriveAddGroup[] = [
   { label: "Line", choices: [{ source: "line" }] },
 ];
 
-/** The Fixed/Loud/Graded height choices a hit-kind wire takes. */
+/** The Fixed/Graded height choices a hit wire takes. */
 export const HEIGHT_OPTIONS: readonly { h: HitHeight; label: string; hint: string }[] = [
-  { h: "graded", label: "Graded", hint: "Each hit is as tall as how hard it hit — shaped by the Shape sliders." },
   { h: "fixed", label: "Fixed", hint: "Every hit is a full-height pulse, however quiet." },
-  { h: "loud", label: "Loud", hint: "Each hit is as tall as its band was loud at that moment." },
+  { h: "graded", label: "Graded", hint: "Each hit is as tall as how hard it hit: a whisper lands short, a slam lands tall." },
 ];

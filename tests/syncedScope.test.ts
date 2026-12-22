@@ -42,22 +42,7 @@ const CLASSIFIED: Record<string, boolean> = {
   "vibe.sceneExpansionShape": true,
   "vibe.drives": true,
   "vibe.shapingNodes": true, // retired; each window reads it once at load to convert old wires (render/wireMod.ts)
-  "vibe.sensitivity": true,
-  "vibe.expansion": true,
-  "vibe.smoothing": true,
-  "vibe.acceleration": true, // legacy names of the Expansion store
-  "vibe.dynamics": true,
-  "vibe.bandSplit": true,
-  "vibe.bandFader.": true, // prefix: one key per fader
   "vibe.beatGrid": true,
-  "vibe.hitAmount": true,
-  "vibe.hitKnee": true,
-  "vibe.hitLoudness": true,
-  "vibe.hitFloor": true,
-  "vibe.hitTailBeat": true,
-  "vibe.hitTailLow": true,
-  "vibe.hitTailMid": true,
-  "vibe.hitTailHigh": true,
   // The Overlay (render/overlayStore.ts): text/position/size/opacity and a
   // room-sized logo ride in the look; a logo too big for it stays on the device.
   "vibe.overlay": true,
@@ -67,19 +52,17 @@ const CLASSIFIED: Record<string, boolean> = {
   "vibe.set": true,
   // Cut or Fade between scenes (render/sceneTransition.ts): a TV switches the same way.
   "vibe.transition": true,
-  // Rewritten by the laptop's own analysis (the extractor), so it stays there.
+  // Retired keys an older version stored for the silence gate and auto-gain
+  // (net/syncedStores.ts's VOLATILE_PREFIXES): kept out of a look.
   "vibe.silenceGate": false,
   "vibe.silenceGateClosed": false,
-  "vibe.silenceGateOpen": false,
-  "vibe.silenceGateAuto": false,
   "vibe.autoGain": false,
-  "vibe.autoGainAuto": false,
   // This device's own chrome and choices.
   "vibe.deviceId": false,
   "vibe.keyTips": false,
   "vibe.panelFolds": false,
   "vibe.historySpans": false,
-  "vibe.hitTailLinked": false,
+  "vibe.bandPicks": false,
   "vibe.hiddenInputs": false,
   "vibe.bakeToast": false,
   "vibe.audioSource": false,
@@ -94,6 +77,7 @@ const CLASSIFIED: Record<string, boolean> = {
   "vibe.output.powerMode": false,
   "vibe.output.cast": false,
   "vibe.output.resolution": false,
+  "vibe.output.grade": false,
   "vibe.preview.": false,
   "vibe.preview.quality": false,
   "vibe.preview.size": false,

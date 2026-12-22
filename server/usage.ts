@@ -18,7 +18,17 @@
  *
  * The blob order below is the dataset's schema — Analytics Engine columns
  * are positional (blob1, blob2, …), so append new fields, never reorder.
+ *
+ * The route (recordUsageBeacon) drops an event past the per-address limiter
+ * server/worker.ts hands it, or longer than USAGE_MAX_BODY_BYTES, before
+ * parsing it: otherwise one script could fake visitors as fast as it likes,
+ * or make every post parse a body of any size. The client keeps its own
+ * fuse (src/net/usage.ts), since an event dropped here has already cost a
+ * Worker request against the free plan's daily quota.
  */
+
+import { readCappedText } from "./cappedBody.ts";
+import { rateLimitKey, type RateLimiter } from "./rateLimit.ts";
 
 /** A scene started running on live audio: `start` for the first one in a
  *  page load, `scene` for each different scene after it. */
@@ -78,4 +88,41 @@ interface AnalyticsDataPoint {
   indexes: string[];
   blobs: string[];
   doubles: number[];
+}
+
+/** The most bytes a beacon body may have; a real event is a small fraction
+ *  of it. */
+export const USAGE_MAX_BODY_BYTES = 512;
+
+/** Where accepted events go: the USAGE binding, typed structurally like
+ *  AnalyticsDataPoint. Absent outside prod (wrangler.toml). */
+export interface UsageSink {
+  writeDataPoint(point: AnalyticsDataPoint): void;
+}
+
+/** Records the beacon in `request` if its address is within `limiter`, its
+ *  body is small enough and well formed, and it isn't a bot. The route answers
+ *  204 whatever this decides, so nothing is returned. */
+export async function recordUsageBeacon(
+  request: Request,
+  sink: UsageSink | undefined,
+  limiter: RateLimiter,
+  country: string,
+): Promise<void> {
+  if (!sink) return;
+  if (!limiter.allow(rateLimitKey(request.headers.get("CF-Connecting-IP")))) return;
+  const ua = request.headers.get("User-Agent") ?? "";
+  if (isBotUserAgent(ua)) return;
+  let body: unknown;
+  try {
+    // Throws too when the upload breaks off, as a closing page's beacon can;
+    // the route must still answer 204.
+    const text = await readCappedText(request, USAGE_MAX_BODY_BYTES);
+    if (text === null) return;
+    body = JSON.parse(text);
+  } catch {
+    return;
+  }
+  const ev = parseUsageEvent(body);
+  if (ev) sink.writeDataPoint(usageDataPoint(ev, country, ua));
 }

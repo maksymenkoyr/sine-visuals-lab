@@ -1,5 +1,5 @@
 import { createFullscreenScene } from "../fullscreenScene.ts";
-import type { SceneSetting } from "../sceneSettings.ts";
+import { card } from "./caustics.card.ts";
 import { NOISE_HASH_GLSL, NOISE_MASK, wrapFlow } from "../noiseHash.ts";
 import {
   advanceRingRate,
@@ -25,27 +25,11 @@ import {
   spotStartsRing,
   tickRippleSpots,
 } from "./causticsRippleSpots.ts";
-import { advanceStandout, advanceStandoutAmount, createStandoutState, STANDOUT_THRESHOLD_DEFAULT, standoutLine } from "../standout.ts";
+import { advanceStandout, advanceStandoutAmount, createStandoutState, standoutLine } from "../standout.ts";
 import { publishSettingMarks } from "../settingMarks.ts";
-import type { PanelSection, SceneContext } from "../scene.ts";
+import type { SceneContext } from "../scene.ts";
 import type { GLProgram } from "../gl.ts";
-import {
-  advanceSparkleHits,
-  createSparkleHits,
-  EFFECT_BLOOM,
-  EFFECT_FLARE,
-  EFFECT_GRAIN,
-  EFFECT_PRISM,
-  EFFECT_RINGS,
-  EFFECT_RUN,
-  EFFECT_SHIMMER,
-  EFFECT_TIGHTEN,
-  SHAPE_PLUCK,
-  SPARKLE_EFFECTS,
-  SPARKLE_HITS,
-  SPARKLE_PANEL_KEYS,
-  SPARKLE_SHAPES,
-} from "./causticsSparkle.ts";
+import { advanceSparkleHits, createSparkleHits, EFFECT_GRAIN, EFFECT_PRISM, EFFECT_RUN, MODE_ADAPTIVE } from "./causticsSparkle.ts";
 
 // The bright wandering filaments you see on the floor of a sunlit pool.
 // Domain-warped value noise, sharpened into thin ridges. Motion comes from
@@ -69,8 +53,8 @@ import {
 // file's git history),
 // Caustic density scales how many filaments the ridge noise resolves into,
 // at the same filament width and over the same warp (it is not a zoom; 0.5 is
-// exactly the old fixed frequency) — wirable
-// (its source lifts the slider toward a finer mesh, Section by default), and
+// exactly the old fixed frequency); Density reach is how far its own source
+// lifts that toward a finer mesh (Section by default), and the result is
 // eased in by advanceDensityFlow rather than applied on the frame it changes,
 // uBreathe is the depth of a zoom its own source moves — Bar wave by
 // default, once per bar (breatheDrive in FRAG) — uRipple drives a continuous ring emitter (rippleEmitter.ts) seated
@@ -129,11 +113,9 @@ import {
 // uBass/uTurbulence/
 // uSparkle give the low/mid/high bands each a distinct visual (swell / churn
 // / whichever sparkle effect is picked — crest glints by default; each
-// treble hit plays the picked shape, causticsSparkle.ts's header). Every
+// hat hit plays the picked shape, causticsSparkle.ts's header). Every
 // music-driven term is a slider times its drive, so
-// with the sliders at 0 the picture only drifts on its own clock. The
-// exception is Caustic density, whose source still lifts the slider
-// (densityTargetFor, #453).
+// with the sliders at 0 the picture only drifts on its own clock.
 //
 // Precision, or why nothing the shader hashes ever grows with session
 // length: the drift phase only ever accumulates (advanceDensityFlow's
@@ -156,644 +138,6 @@ import {
 // only what reaches the GPU does. The hash, the period and wrapFlow now live
 // in noiseHash.ts (its header is the standing explanation) so other drifting
 // scenes share them.
-// The master treble-sparkle knob. Defined outside SETTINGS so the sub-params
-// further down (density, brightness ceiling, grain, warp, spread, sustain —
-// all `advanced`, in the Look group) can name it directly as their `macro`
-// driver: a spec reference costs nothing extra to resolve and can't drift
-// out of sync with a key string. See their own leading comment further down
-// for what each sub-param actually does; this one just carries the auto
-// weights and stays the everyday slider.
-const SPARKLE: SceneSetting = {
-  key: "sparkle",
-  label: "Treble sparkle",
-  description: "How strongly hats and cymbals act on the pool, through the sparkle effect picked above",
-  group: "Look",
-  min: 0,
-  max: 1,
-  step: 0.05,
-  default: 0.41,
-  // Directly the hats/cymbals dial.
-  auto: { brightness: 0.45, attack: 0.15 },
-  // Two signals across two layers (a treble hit, or — with Sparkle sustain
-  // dialed up — the sustained treble level too), not one, so the default
-  // is Scene — see the sparkle block in extraUniforms. Used to have its own
-  // continuous "Sparkle from line" dial blending toward the sensitivity
-  // line; that's now Frequencies, a discrete alternative source on this
-  // same picker. Each edge starts the picked shape (causticsSparkle.ts).
-  // Not a hit driver: no standout detector, so its graph has no reach line,
-  // reaction dots or Reaction row. The built-in treble hit is still sized by
-  // the graded treble pulse, so a soft hat sparkles less than a hard one.
-  drive: {
-    default: "scene",
-    sceneLabel: "Scene: treble hits + sustain wash",
-    sceneSources: ["anim.highOnset", "anim.high"],
-    noStandout: "The user wanted no reaction dots or standout Threshold on sparkle (2026-10-15)",
-  },
-};
-
-const SETTINGS: SceneSetting[] = [
-  {
-    key: "causticDensity",
-    label: "Caustic density",
-    description:
-      "How many filaments the pattern resolves into — fewer at low values, more at high, each keeping its width. Whatever is wired in pushes it finer (a chorus, by default); a change — from the slider or a wire — eases in rather than snapping.",
-    group: "Form",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.35, // 0.5 on this dial was the scene's old fixed noise-sampling frequency
-    // Pure framing geometry the user tunes to taste, same reasoning as
-    // sparkleGrain's weight: 0 — not something the music profile should
-    // silently redecide underneath a chosen look (no `auto` table).
-    // Wirable, on Section by default: the pool resolves into a finer mesh as
-    // the song builds, lifted on top of the slider (densityTargetFor), so an
-    // unplugged jack leaves exactly the slider's own density. The result is
-    // only a target — advanceDensityFlow glides the drawn density toward it,
-    // so neither a drag nor a source can snap the field.
-    drive: { default: "anim.sectionIntensity" },
-  },
-  {
-    key: "breathe",
-    label: "Breathe",
-    description: "How far the pool zooms in and out with whatever is wired in — once a bar by default",
-    group: "Motion",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.11,
-    // The depth a wired signal swings the zoom through, not a signal of its
-    // own — pure taste, so no auto table (same reasoning as causticDensity
-    // above): what it reacts to is the patch bay's choice. Bar wave is the
-    // default rather than a Scene composite that reacts to nothing: it's
-    // what the once-per-bar zoom rode before #147 removed Breathe's own
-    // direct beatClock read, brought back here through the drive system.
-    // Identity at drive 0 either way (breatheDrive(0.0) in FRAG), so an
-    // unplugged jack still leaves the pool exactly where its slider sits.
-    drive: { default: "anim.barWave" },
-  },
-  {
-    key: "ripple",
-    label: "Beat ripple",
-    description: "Each hit sends a ring out like a drop on water, from the center or a random spot (Rings start) — a busy driver can't rise as far between hits, so it makes lighter, denser rings instead of stacking full ones",
-    group: "Motion",
-    // One colour for this row and the ring controls under it, so the
-    // ripple's own set reads apart from Breathe above and Drift below.
-    family: "Beat ripple",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.21,
-    // Waves read best against punchy, uncluttered material.
-    auto: { attack: 0.35, pulse: 0.25, density: -0.2 },
-    // A bass onset OR a broadband beat, unconditionally — no single
-    // catalogue source reproduces that union, so the default is Scene (see
-    // the `extraUniforms` closure below, and drives.ts's header for why a
-    // Scene default is still bit-identical to today). Fed to
-    // standout.ts's advanceStandoutAmount as a continuous envelope rather
-    // than read as a one-shot trigger — see that file's header for why: a
-    // busy driver naturally ducks itself there (each rise only launches a
-    // ring for however far the envelope climbed since it last fell back),
-    // where a yes/no trigger stacked a full ring on every tick regardless.
-    // This slider scales the *display* — crest brightening and slope-based
-    // refraction, in FRAG — not a launched ring's own amplitude (see
-    // RIPPLE_REFRACT/RIPPLE_CEIL_KNEE's own comment there): the emitter
-    // always launches a full-strength ring for a full hit no matter this
-    // dial's value, the same split the scene's very first ring pool used. A
-    // drop still emits its own stronger ring on top, independent of this
-    // choice.
-    // No `drive.threshold`: the Threshold row under this graph is the same
-    // engine gate every other drive setting has (drives.ts's header's
-    // threshold paragraph), applied to the signal before the emitter sees
-    // it. What decides whether a climb that got through sends a ring is
-    // Ring threshold, the next setting. The Reaction row (`hit`) starts on
-    // Sized, the amount above; Flat launches one full ring per climb that
-    // earns half a standout instead.
-    drive: {
-      default: "scene",
-      sceneLabel: "Scene: bass or beat hit",
-      sceneSources: ["anim.lowOnset", "feature.onset"],
-      hit: { ownDetector: true, readout: "sized" },
-    },
-  },
-  {
-    key: "ringThreshold",
-    label: "Ring threshold",
-    description:
-      "How far a hit has to stand out from the everyday sounds to send a ring — the \"reach to ring\" line on Beat ripple's graph. Left: more rings, even from quiet sounds. Right: only clear standouts.",
-    group: "Motion",
-    family: "Beat ripple",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: STANDOUT_THRESHOLD_DEFAULT,
-    // The adaptive line's margin over its learned noise floor
-    // (standout.ts's standoutBar), read only by advanceStandoutAmount —
-    // a response-shape, so no `auto` and no `drive`, like Ring width below.
-  },
-  {
-    key: "ringWidth",
-    label: "Ring width",
-    description: "How wide each ring is — wider rings bend the light more softly",
-    group: "Motion",
-    family: "Beat ripple",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.5,
-    // Response-shape, not an amount — same bucket as Wave speed/Wave fade
-    // below (drives.ts's header lists this kind of setting among what's
-    // deliberately not a drive). Read only in rippleEmitter.ts's
-    // rippleWidthFor, never uploaded to FRAG directly — only through the
-    // crest/slope profile it shapes.
-  },
-  {
-    key: "ringStyle",
-    label: "Ring style",
-    description:
-      "Bump: soft rings. Wave: each ring has a crest and a trough, like real ripples — stays visible when rings come fast. Merge: rings that come close together join into one stronger ring.",
-    group: "Motion",
-    family: "Beat ripple",
-    min: 0,
-    max: 2,
-    step: 1,
-    default: 0,
-    type: "enum",
-    options: ["Bump", "Wave", "Merge"],
-    // A shape/combining-rule pick, not an amount or a reactive coupling —
-    // same bucket as Ring width/Wave speed/Wave fade around it (no `auto`,
-    // no `drive`); ringStyleFor (rippleEmitter.ts) maps this setting's own
-    // 0/1/2 to the RingStyle emit()/buildProfile actually take.
-  },
-  {
-    key: "ringOrigin",
-    label: "Rings start",
-    description:
-      "Center: every ring starts in the middle. Random spot: each hit starts its ring somewhere new on the water, the way Physarum 2's Dose drops each colony in a new place.",
-    group: "Motion",
-    family: "Beat ripple",
-    min: 0,
-    max: 1,
-    step: 1,
-    default: 0,
-    type: "enum",
-    options: ["Center", "Random spot"],
-    // A placement pick, like Ring style above — no `auto`, no `drive`;
-    // ringOriginFor (causticsRippleSpots.ts) maps this setting's 0/1 to the
-    // RingOrigin extraUniforms reads.
-  },
-  {
-    key: "waveSpeed",
-    label: "Wave speed",
-    description: "How fast a ring travels outward from where it starts",
-    group: "Motion",
-    family: "Beat ripple",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.5,
-    // Response-shape, not an amount — same bucket as Wave fade/Ring width
-    // above (drives.ts's header lists this kind of setting among what's
-    // deliberately not a drive). Read only in rippleEmitter.ts's
-    // rippleSpeedFor, never uploaded to FRAG.
-  },
-  {
-    key: "waveFade",
-    label: "Wave fade",
-    description: "How fast a ring loses energy as it travels — low keeps it visible all the way to the far edge, high dies out quickly",
-    group: "Motion",
-    family: "Beat ripple",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.3,
-    // Read only in rippleEmitter.ts's rippleDecayFor.
-  },
-  {
-    key: "drift",
-    label: "Drift speed",
-    description: "How fast the filaments wander, independent of the beat. 0.5 = the scene's original speed, 1 = double that.",
-    group: "Motion",
-    family: "Drift speed",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.44,
-    // Wander speed tracks the music's own tempo. Deliberately no `pulse`
-    // weight: driftPump already tracks punchiness (pulse: 0.35 below), and
-    // weighting both the same way would let Auto walk them up together on
-    // the same music, compounding the "these read as the same knob" problem
-    // a shared weight always risks between two motion dials.
-    auto: { tempo: 0.4 },
-  },
-  {
-    key: "driftLevel",
-    label: "Speed boost",
-    description: "Drift runs faster the louder the music is right now, and drops straight back to Drift speed when it quietens",
-    group: "Motion",
-    family: "Drift speed",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.4,
-    // Swells with volume read best on tracks with real quiet->loud range;
-    // an already-dense mix doesn't need more.
-    auto: { dynamics: 0.3, density: -0.15 },
-    // Driven by this scene's own calibrated loudSwell (advanceLoudSwell,
-    // below) — a bespoke per-scene calibration of FeatureFrame.level, not a
-    // catalogue signal (see that function's own comment for why it isn't
-    // just frame.energy/anim.sectionIntensity: quiet stays quiet over the
-    // tens of seconds AGC'd energy takes to re-adapt), so the default is
-    // Scene. A non-default pick instead reads that source's 0..1 value
-    // directly as levelValue in driftRatePerSec below. Rate-only: one jack
-    // read, rest 0 (an unplugged jack adds no extra speed).
-    drive: { default: "scene", sceneLabel: "Scene: this track's own calibrated loudness" },
-  },
-  {
-    key: "driftPump",
-    label: "Speed pump",
-    description: "Each push accelerates the drift like a gas pedal; the extra speed then coasts back down to Drift speed",
-    group: "Motion",
-    family: "Drift speed",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.35,
-    // Speed pump only reads as a pump on music with real hits to push against.
-    auto: { pulse: 0.35, attack: 0.2 },
-    // Driven continuously by anim.lowPulse today — a plain Bass hit default
-    // (drives.ts's decaying-envelope reading of it, same field): a kick is
-    // the natural pedal to push against; rewire it to energy or anything
-    // else in the picker.
-    drive: { default: "anim.lowOnset" },
-  },
-  {
-    key: "bass",
-    label: "Bass swell",
-    description: "Low end bulges and warms the center",
-    group: "Motion",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 1,
-    // A dark mix wants the low-end swell emphasized; a bright one doesn't need it.
-    auto: { brightness: -0.4 },
-    // uLowPulse directly — a plain Bass hit default.
-    drive: { default: "anim.lowOnset" },
-  },
-  {
-    key: "turbulence",
-    label: "Mid turbulence",
-    description: "Vocals and synths churn the filaments",
-    group: "Motion",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0,
-    // Busy mids churn the filaments; a bright mix reads as more mid-heavy too.
-    auto: { density: 0.35, brightness: 0.1 },
-    // uMid directly (the slewed level, not a hit pulse) — a plain Mid level default.
-    drive: { default: "anim.mid" },
-  },
-  {
-    key: "fog",
-    label: "Fog",
-    description: "How hazy and soft the ridges sit at rest, between beats",
-    group: "Look",
-    // Fog and Fog pulse together own "the haze": one sets how hazy the
-    // ridges sit at rest, the other how much haze a beat adds on top — so
-    // they render in one shared colour family (see sceneSettings.ts's
-    // `family`).
-    family: "Fog",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.57, // sat near the old fixed resting sharpness/floor-cut this dial replaced
-    // A busy mix wants the filaments legible (less fog); a dark mix reads as
-    // moodier with more haze around them.
-    auto: { density: -0.3, brightness: -0.2 },
-  },
-  {
-    key: "focus",
-    label: "Fog pulse",
-    description: "How much a beat hazes the ridges softer than their resting state; 0 = no pulse at all",
-    group: "Look",
-    family: "Fog",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.86,
-    // Beat-haze only reads as a pulse on music with actual beats to pulse
-    // to. The auto *weights* are kept low (not the ~0.9 that `pulse` alone
-    // would floor near on almost any locked-tempo track — 60% tempoLock
-    // saturates for basically all steady music) so Auto can't walk the
-    // resolved value the rest of the way to sitting near 1 all track, where
-    // every hit would pull the same near-max haze rather than responding to
-    // a specific one — the resting look itself never moves with this slider
-    // (see the Fog setting above and focusSharp below), so the old worry
-    // about pinning the *floor* doesn't apply any more, but a saturated
-    // pulse is just as flat a result. The default itself is a baked look
-    // (Option+D), not a weight choice.
-    auto: { pulse: 0.2, attack: 0.15 },
-    // uBeatPulse directly — a plain Beat default.
-    drive: { default: "feature.onset" },
-  },
-  {
-    key: "flash",
-    label: "Beat flash",
-    description: "Overall brightness punch on each beat — pick Level instead of Any hit for a long loud stretch to stay lit rather than flashing once",
-    group: "Look",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.75,
-    // Same reasoning as ripple, for brightness punch instead of ring shape.
-    auto: { attack: 0.3, pulse: 0.2, density: -0.15 },
-    // uBeatPulse directly — a plain Beat default. Used to be a continuous
-    // blend toward uEnergy via a separate "Flash from level" dial; that's
-    // now a discrete alternative source (Level) on this same picker
-    // instead of a second setting.
-    drive: { default: "feature.onset" },
-  },
-  {
-    key: "levelGlow",
-    label: "Level glow",
-    description: "The whole pool brightens with whatever is wired in, Level by default; 0 = loudness no longer brightens it",
-    group: "Look",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.5, // 0.5 on this dial was the scene's old fixed level brightening (LEVEL_GLOW_GAIN)
-    // The brightness that used to ride uEnergy with no setting at all (#449).
-    // A plain Level default reads exactly what uEnergy did (signals.ts
-    // header), so existing looks are unchanged. A multiply, not a lift: this
-    // brightening exists only with music, so an unplugged jack reads 0 and
-    // the glow goes, like Beat flash. No auto table, because this is taste.
-    drive: { default: "anim.energy" },
-  },
-  {
-    key: "centroidHue",
-    label: "Spectral hue",
-    description: "Colours lean one way when the mix is brighter than usual for this track, the other way when it's darker",
-    group: "Look",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.68,
-    // Already music-driven by construction (it reads the live centroid
-    // directly, see FRAG's huePhase) — no auto table needed on top of that.
-    reads: ["anim.centroid"],
-  },
-  {
-    key: "colourStyle",
-    label: "Colour",
-    description:
-      "Shades: the palette from its darkest colour in the dim water to its brightest on the crests. Shades + accent: the same, with the palette's accent on loud crests. Rainbow: every colour of the palette cycling along the ridges.",
-    group: "Look",
-    min: 0,
-    max: 2,
-    step: 1,
-    default: 1,
-    type: "enum",
-    // Indexes match COLOUR_SHADES / COLOUR_RAINBOW, which FRAG branches on.
-    // A taste pick, so no auto table and no drive.
-    options: ["Shades", "Shades + accent", "Rainbow"],
-  },
-  SPARKLE,
-  // The two picks and their own dials (causticsSparkle.ts's header). The
-  // panel's Sparkle section (PANEL below) shows these with a preview of the
-  // shape, mounting only the rows the picked effect and shape use, so they
-  // never appear in the flat list. Time and count dials opt out of the
-  // Master card's Scale: it would stretch a hit's length or change how fast
-  // a Bell trembles, not how much sparkle there is.
-  {
-    key: "sparkleEffect",
-    label: "Sparkle effect",
-    description: "What a treble hit does to the pool: Grain, Rings and Bloom add light on top, the rest change the filaments themselves",
-    group: "Look",
-    min: 0,
-    max: SPARKLE_EFFECTS.length - 1,
-    step: 1,
-    default: EFFECT_GRAIN, // the glints this scene always had
-    type: "enum",
-    options: SPARKLE_EFFECTS,
-  },
-  {
-    key: "sparkleShape",
-    label: "Sparkle shape",
-    description: "How the effect moves over time after each hit — the preview draws it",
-    group: "Look",
-    min: 0,
-    max: SPARKLE_SHAPES.length - 1,
-    step: 1,
-    default: SHAPE_PLUCK,
-    type: "enum",
-    options: SPARKLE_SHAPES,
-  },
-  {
-    key: "sparkleLength",
-    label: "Length",
-    description: "How long each hit's effect lasts, in seconds",
-    group: "Look",
-    min: 0.15,
-    max: 2.5,
-    step: 0.01,
-    // With Pluck, a fade as fast as the treble pulse the glints used to
-    // ride (PLUCK_TAU's comment), so the default look stays as it was.
-    default: 0.6,
-    masterScale: false,
-  },
-  {
-    key: "sparkleVibration",
-    label: "Vibration",
-    description: "How strongly a Bell hit trembles",
-    group: "Look",
-    min: 0,
-    max: 1,
-    step: 0.01,
-    default: 0.5,
-  },
-  {
-    key: "sparkleSpeed",
-    label: "Speed",
-    description: "How many times a second a Bell hit trembles. A 60 Hz screen shows at most 30; faster reads as a strobe",
-    group: "Look",
-    min: 12,
-    max: 60,
-    step: 1,
-    default: 39,
-    masterScale: false,
-  },
-  {
-    key: "sparkleVibDecay",
-    label: "Vibration decay",
-    description: "How long a Bell hit's trembling rings on: left dies fast, right rings through the whole length",
-    group: "Look",
-    min: 0.05,
-    max: 1,
-    step: 0.01,
-    default: 0.5,
-    masterScale: false,
-  },
-  {
-    key: "sparkleBounces",
-    label: "Bounces",
-    description: "How many times a Bounce hit lands",
-    group: "Look",
-    min: 1,
-    max: 8,
-    step: 1,
-    default: 4,
-    masterScale: false,
-  },
-  {
-    key: "sparkleAttack",
-    label: "Attack",
-    description: "How a Pluck, Bell or Bounce hit lands: left at once, right swelling up first, then playing out from its peak",
-    group: "Look",
-    min: 0,
-    max: 1,
-    step: 0.01,
-    default: 0, // at once, as the shapes were first built
-    masterScale: false,
-  },
-  {
-    key: "sparkleDecay",
-    label: "Hit decay",
-    description: "How long the hit itself takes to fade in Pluck, Bell and Bounce: left fast, right slow",
-    group: "Look",
-    min: 0,
-    max: 1,
-    step: 0.01,
-    default: 0.5, // each shape's own fade (causticsSparkle.ts's SparkleShapeParams.decay)
-    masterScale: false,
-  },
-  {
-    key: "sparkleRise",
-    label: "Rise",
-    description: "How much of the length a Swell hit spends growing before it lets go",
-    group: "Look",
-    min: 0.1,
-    max: 0.95,
-    step: 0.01,
-    default: 0.75,
-    masterScale: false,
-  },
-  {
-    key: "sparkleRelease",
-    label: "Release",
-    description: "How a Swell hit lets go at its peak: left a hard cut, right a soft fade",
-    group: "Look",
-    min: 0,
-    max: 1,
-    step: 0.01,
-    default: 0.5, // the cut Swell was first built with
-    masterScale: false,
-  },
-  {
-    key: "sparkleRingWidth",
-    label: "Sparkle ring width",
-    description: "How thick each ring Rings strikes is, against Spot size",
-    group: "Look",
-    min: 0.04,
-    max: 0.4,
-    step: 0.01,
-    default: 0.12,
-  },
-  {
-    key: "sparkleSize",
-    label: "Spot size",
-    description: "How far each spot Rings or Bloom strikes spreads",
-    group: "Look",
-    min: 0.03,
-    max: 0.2,
-    step: 0.005,
-    default: 0.08,
-  },
-  // The constants that used to be hardcoded on the sparkle line in FRAG —
-  // how bright, how many, how fine, how far the glints spread, and whether
-  // they persist through a sustained wash instead of only flashing on a hit.
-  // Each tracks SPARKLE as a macro: dragging the master knob moves them all
-  // together, and each snaps to manual (stops following) the moment it's
-  // touched directly, same as any auto-capable setting. Kept `advanced` —
-  // real, but not worth doubling the Look group's row count for settings
-  // most people will only ever move via the master.
-  {
-    key: "sparkleBright",
-    label: "Sparkle brightness",
-    description: "How bright each glint gets at its peak",
-    group: "Look",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 1, // 0.5 on this dial was the old fixed 1.5x gain (see the *3.0 in FRAG)
-    advanced: true,
-    macro: { driver: SPARKLE, weight: 0.5 },
-  },
-  {
-    key: "sparkleDensity",
-    label: "Sparkle density",
-    description: "How many glints appear at once",
-    group: "Look",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.52, // 0.5 on this dial was the old fixed pow() exponent of 8.0
-    advanced: true,
-    macro: { driver: SPARKLE, weight: 0.35 },
-  },
-  {
-    key: "sparkleGrain",
-    label: "Sparkle grain",
-    description: "How coarse each glint is",
-    group: "Look",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.11, // 0.5 on this dial was the old fixed noise scale of 38.0
-    advanced: true,
-    // Left off the master: glint size reads as a taste choice, not an
-    // intensity one, and tying it to SPARKLE would make "stronger" also
-    // silently resize every glint.
-    macro: { driver: SPARKLE, weight: 0 },
-  },
-  {
-    key: "sparkleWarp",
-    label: "Sparkle distortion",
-    description: "How curved and warped the glint pattern reads, independent of the ridges' own warp",
-    group: "Look",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0, // -> no extra warp: bit-for-bit the old glint sampling until touched
-    advanced: true,
-    // Same reasoning as sparkleGrain: a shape choice, not an intensity one.
-    macro: { driver: SPARKLE, weight: 0 },
-  },
-  {
-    key: "sparkleSpread",
-    label: "Sparkle spread",
-    description: "How far into dim water glints can reach",
-    group: "Look",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.73, // 0.4 on this dial was the old fixed crest-gate smoothstep(0.15, 0.6, acc)
-    advanced: true,
-    macro: { driver: SPARKLE, weight: 0.2 },
-  },
-  {
-    key: "sparkleSustain",
-    label: "Sparkle sustain",
-    description: "Cymbal wash glints continuously, not just on hits",
-    group: "Look",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.03, // 0 on this dial is glints following only the onset pulse — the behavior before this dial existed
-    advanced: true,
-    macro: { driver: SPARKLE, weight: 0.3 },
-  },
-];
 
 // Beat ripple's display-side read of the continuous emitter (rippleEmitter.ts
 // owns emission and profile-building; see that file's header). uRipple (the
@@ -857,26 +201,24 @@ const BREATHE_ZOOM = 0.10;
 // clamp and no ceiling to saturate against.
 const FOCUS_SNAP_RATIO = 1.3;
 
-// Caustic density's reach (causticDensityScale below): 0.5 is exactly today's old fixed
-// noise-sampling frequency (densScale = 1); the endpoints sit half the span
-// either side of that in octaves. Widened once (#454) when density stopped
+// Caustic density's span (causticDensityScale below): the endpoints sit half
+// the span either side of the dial's middle in octaves. Widened once (#454) when density stopped
 // zooming: with the filament width held, a wide range reads as a sparse web
 // at one end and a dense mesh at the other, still this scene's own look.
 const DENSITY_SPAN_OCTAVES = 3.2;
-// How far Caustic density's own source lifts the slider toward the finest
-// mesh at a full reading. A lift, identity at drive 0 (drives.ts's header's
-// "Nothing plugged in" paragraph), so an unplugged jack leaves the slider's
-// own density; kept well under a full push because the field spans
-// DENSITY_SPAN_OCTAVES and a chorus shouldn't re-scale the whole pool.
-const DENSITY_DRIVE_LIFT = 0.15;
+// Every Caustic density position resolves this share of the filaments the
+// span alone gives — halved on the owner's ask that the slider read sparser
+// (2026-10-27).
+const DENSITY_FILAMENTS = 0.5;
 
 /** Caustic density's target (advanceDensityFlow glides toward it): the
- *  slider lifted toward 1 by its drive's reading — the slider exactly at
- *  drive 0, never outside 0..1 (a patched source's weight can exceed 1). */
-export function densityTargetFor(slider: number, drive: number): number {
+ *  slider lifted toward 1 by `reach` (Density reach) times its drive's
+ *  reading — the slider exactly at reach 0 or drive 0, never outside 0..1
+ *  (a patched source's weight can exceed 1). */
+export function densityTargetFor(slider: number, reach: number, drive: number): number {
   const s = Math.min(1, Math.max(0, slider));
   const d = Number.isFinite(drive) ? drive : 0;
-  return Math.min(1, Math.max(0, s + (1 - s) * DENSITY_DRIVE_LIFT * d));
+  return Math.min(1, Math.max(0, s + (1 - s) * reach * d));
 }
 
 /** uFog (0..1) -> the sharpness the ridges sit at with no beat driving them.
@@ -906,11 +248,10 @@ export function focusSharp(fog: number, focus: number, beatPulse: number): numbe
 }
 
 /** Caustic density (0..1) -> the ridge noise's sampling frequency multiplier,
- *  i.e. how many filaments there are relative to the default. 0.5 -> 1.0, the
- *  old fixed frequency exactly. FRAG computes the same curve from
- *  uDensityLive. */
+ *  i.e. how many filaments there are relative to the scene's original fixed
+ *  frequency. FRAG computes the same curve from uDensityLive. */
 export function causticDensityScale(density: number): number {
-  return Math.pow(2, (density - 0.5) * DENSITY_SPAN_OCTAVES);
+  return DENSITY_FILAMENTS * Math.pow(2, (density - 0.5) * DENSITY_SPAN_OCTAVES);
 }
 
 // Level glow (the "levelGlow" setting, #449): how far the whole pool's
@@ -1025,22 +366,23 @@ export function sparkleBrightGain(sparkleBright: number): number {
   return sparkleBright * SPARKLE_BRIGHT_GAIN;
 }
 
-// The sparkle effects (causticsSparkle.ts). Each reads sparkleE in FRAG:
-// Treble sparkle times the hits' summed, signed shape (uSparkleEnv). The
-// distances are in FRAG's p units, where the frame is 3 tall.
-//
-// Flare: how much hotter a crest burns at sparkleE 1, on top of its own
-// brightness raised to FLARE_CURVE, so the brightest crests gain the most.
+// Flare and Tighten, at a full slider and a full reading of their drives.
+// Flare: how much hotter a crest burns, on top of its own brightness raised
+// to FLARE_CURVE, so the brightest crests gain the most.
 const FLARE_GAIN = 0.7;
 const FLARE_CURVE = 1.8;
-// Tighten: the ridge exponent is multiplied by exp(TIGHTEN_GAIN * sparkleE),
-// so a swing below 0 loosens the filaments as much as a hit sharpens them.
+// Tighten: the ridge exponent is multiplied by exp(TIGHTEN_GAIN * reading).
 const TIGHTEN_GAIN = 1.25;
-// Shimmer: a fine jitter field (SHIMMER_FREQ cycles per p unit, scrolling at
-// SHIMMER_RATE) pushes p by up to SHIMMER_REACH at sparkleE 1.
-const SHIMMER_FREQ = 40.0;
-const SHIMMER_RATE = 31.0;
-const SHIMMER_REACH = 0.022;
+// Contour: the light snaps to CONTOUR_STEPS flat levels of the Shades tone,
+// with a white line of CONTOUR_RIM_MIX along each step's edge. The top level
+// stops at CONTOUR_TOP because the tone only reaches 1 at infinite light.
+const CONTOUR_STEPS = 5;
+const CONTOUR_RIM_MIX = 0.85;
+const CONTOUR_TOP = 0.97;
+// The sparkle effects (causticsSparkle.ts). Each reads sparkleE in FRAG:
+// Sparkle times the hits' summed, signed shape (uSparkleEnv). The distances
+// are in FRAG's p units, where the frame is 3 tall.
+//
 // Prism: the red and blue copies of the ridges are sampled this far either
 // side of the pixel at sparkleE 1, and their fringes drawn at PRISM_GAIN.
 const PRISM_REACH = 0.022;
@@ -1057,25 +399,6 @@ const RUN_IDLE_RATE = 0.6;
 const RUN_PUSH_RATE = 9.0;
 const RUN_BASE = 0.35;
 const RUN_GAIN = 2.2;
-// Rings / Bloom: each struck spot sits in its own cell of SPOT_CELL × Spot
-// size (wide enough that a spot never reaches past the 3x3 cells FRAG
-// visits), and fires on a hit with a chance set by Sparkle density, scaled
-// by the cell's area against SPOT_AREA_REF so density means the same spots
-// per screen at any Spot size. Each spot is bent by the water's own flow: a
-// noise field SPOT_BEND_FREQ cycles per p unit, so a quarter cycle or so
-// crosses a spot at the default size, pushing its edge by up to SPOT_BEND
-// × Spot size. SPOT_GROW_TAU is how fast a spot spreads, as a fraction of
-// Length. Overlapping spots saturate toward SPOT_KNEE instead of stacking.
-const SPOT_CELL = 1.6;
-const SPOT_AREA_REF = 0.11 * 0.11;
-const SPOT_MAX_CHANCE = 0.95;
-const SPOT_BEND_FREQ = 3.0;
-const SPOT_BEND = 1.6;
-const SPOT_KNEE = 2.0;
-const SPOT_GROW_TAU = 0.3;
-const RING_GAIN = 3.0;
-const BLOOM_GAIN = 1.2;
-
 // The ridge loop's octave count, and the flow multipliers FRAG applies per
 // use of the drift phase — named here because driftFlows has to reproduce
 // exactly the offsets the shader adds, one wrapped entry each. FLOW_X/FLOW_Y
@@ -1371,7 +694,7 @@ float ridgeField(inout vec2 q, int iterations, float sharp, float ridgeGain, flo
       // crisp resting look (uFog low). Fog pulse only ever lowers sharp, so
       // it widens lines and never triggers this; the cap stays for the
       // resting case, for any drive patch that might push sharp up, and for
-      // the Tighten sparkle effect, which does. Capping
+      // Tighten, which does. Capping
       // the exponent used here (never the uniform "sharp" itself, so
       // ridgeGain's brightness still tracks the real value) keeps the
       // rendered line at least ~1px wide regardless of how sharp moves.
@@ -1387,7 +710,7 @@ float ridgeField(inout vec2 q, int iterations, float sharp, float ridgeGain, flo
 void main() {
   vec2 uv = roomUv(vUv);
   vec2 aspectFix = vec2(uResolution.x / uResolution.y, 1.0);
-  vec2 p = (uv - 0.5) * aspectFix * 3.0;
+  vec2 p = (uv - 0.5) * aspectFix * 3.0 / uZoom;
 
   // Breathe: the pool zooms on whatever source is patched onto the breathe
   // setting, at BREATHE_ZOOM depth scaled by uBreathe — Bar wave by default,
@@ -1404,25 +727,17 @@ void main() {
   // is a one-shot ring rather than a standing bulge.
   float pLen0 = length(p);
   vec2 dir0 = pLen0 > 1e-4 ? p / pLen0 : vec2(1.0, 0.0);
-  float bassBulge = uBass * bassDrive(uLowPulse);
+  float bassBulge = uBass * bassDrive(uKickPulse);
   // Faded to zero at the origin: dir0 flips sign across the center, so a
   // displacement that's still nonzero there tears the field at a single
   // point — every filament near the middle gets dragged into a pinch.
   p += dir0 * bassBulge * 0.22 * exp(-pLen0 * 0.8) * smoothstep(0.0, 0.4, pLen0);
 
-  // Treble sparkle (causticsSparkle.ts): the picked effect, driven by
-  // sparkleE — Treble sparkle times the hits' summed, signed shape. Shimmer
-  // acts here, on the coordinate everything below samples; the others act on
-  // the ridges further down.
-  int sparkleFx = int(uSparkleEffect + 0.5);
+  // Sparkle (causticsSparkle.ts): the picked effect, driven by sparkleE —
+  // Sparkle times the hits' summed, signed shape. Each acts on the ridges
+  // further down.
+  int sparkleFx = int(uSparkleFx + 0.5);
   float sparkleE = uSparkle * uSparkleEnv;
-  if (sparkleFx == ${EFFECT_SHIMMER} && sparkleE != 0.0) {
-    vec2 jitter = vec2(
-      noise(p * ${SHIMMER_FREQ.toFixed(1)} + vec2(uSparkleShimmer, 0.0)),
-      noise(p * ${SHIMMER_FREQ.toFixed(1)} + vec2(17.0, -uSparkleShimmer))
-    ) - 0.5;
-    p += jitter * ${SHIMMER_REACH.toFixed(3)} * sparkleE;
-  }
 
   // uDensityLive scales only the ridge noise's sampling frequency — more
   // filaments at higher values, laid over the same warp field. It is the
@@ -1435,7 +750,7 @@ void main() {
   // of them. The ridge drift offsets in uDriftFlow carry the factor, folded
   // in per tick JS-side (advanceDensityFlow), so a denser pattern doesn't
   // also drift faster on screen.
-  float densScale = pow(2.0, (uDensityLive - 0.5) * ${DENSITY_SPAN_OCTAVES.toFixed(2)});
+  float densScale = ${DENSITY_FILAMENTS.toFixed(2)} * pow(2.0, (uDensityLive - 0.5) * ${DENSITY_SPAN_OCTAVES.toFixed(2)});
 
   // This scene's own drift (uDriftFlow, uploaded by extraUniforms below)
   // replaces the shared uFlowPhase so drift speed is dialable. It arrives
@@ -1515,9 +830,7 @@ void main() {
   float sharpRest = mix(${FOG_SHARP_CRISP.toFixed(1)}, ${FOG_SHARP_HAZY.toFixed(1)}, uFog);
   float sharp = (sharpRest / (1.0 + uFocus * focusDrive(uBeatPulse) * ${FOCUS_SNAP_RATIO.toFixed(2)}))
     * (1.0 - bassBulge * 0.25);
-  // Tighten (causticsSparkle.ts): a hit sharpens every filament; a swing
-  // below 0 (Bell's vibration) softens them past rest.
-  if (sparkleFx == ${EFFECT_TIGHTEN}) sharp *= exp(${TIGHTEN_GAIN.toFixed(2)} * sparkleE);
+  sharp *= exp(${TIGHTEN_GAIN.toFixed(2)} * uTighten * tightenDrive(uHatPulse));
   float ridgeGain = sqrt(sharp / 4.0); // a wider ridge is proportionally dimmed, so Fog pulse eases intensity too, not just width
   // Warp compresses screen space into q-space, and near its own fold points
   // that compression runs unbounded — arbitrarily fine screen-space detail,
@@ -1560,58 +873,16 @@ void main() {
     prismB = max(ridgeField(qB, iterations, sharp, ridgeGain, densScale, warpAmt, flowFwd, flowBack) - acc, 0.0);
   }
 
-  // The sparkle effects that act on the finished ridges (causticsSparkle.ts;
-  // Shimmer and Tighten acted above, Prism's fringes are added to the colour
-  // below). Each reads sparkleE, so at Treble sparkle 0 or between hits
-  // they leave the pool exactly as it is.
-  if (sparkleFx == ${EFFECT_FLARE}) {
-    // The brightest crests gain the most; dim water stays dim.
-    acc += ${FLARE_GAIN.toFixed(2)} * sparkleE * pow(max(acc, 0.0), ${FLARE_CURVE.toFixed(2)}) * smoothstep(0.45, 1.0, acc);
-  } else if (sparkleFx == ${EFFECT_RUN}) {
+  // Flare: the brightest crests gain the most; dim water stays dim.
+  acc += ${FLARE_GAIN.toFixed(2)} * uFlare * flareDrive(uHatPulse) * pow(max(acc, 0.0), ${FLARE_CURVE.toFixed(2)}) * smoothstep(0.45, 1.0, acc);
+  // Run acts on the finished ridges here; Prism's fringes are added to the
+  // colour below. Both read sparkleE, so at Sparkle 0 or between hits they
+  // leave the pool exactly as it is.
+  if (sparkleFx == ${EFFECT_RUN}) {
     // Bands of light slide along the warped filaments (q), pushed forward
     // by each hit (uSparkleRun's rate, JS-side) and glowing brighter on one.
     float bands = pow(0.5 + 0.5 * sin(q.x * ${RUN_FREQ_X.toFixed(2)} + q.y * ${RUN_FREQ_Y.toFixed(2)} - uSparkleRun), ${RUN_SHARP.toFixed(1)});
     acc += acc * smoothstep(0.25, 0.8, acc) * bands * uSparkle * (${RUN_BASE.toFixed(2)} + ${RUN_GAIN.toFixed(2)} * abs(uSparkleEnv));
-  } else if ((sparkleFx == ${EFFECT_RINGS} || sparkleFx == ${EFFECT_BLOOM}) && uSparkle > 0.0) {
-    // Struck spots: each hit in the ring buffer (uSparkleHit*) fires a few
-    // cells of a SPOT_CELL × Spot size grid (Sparkle density sets the
-    // chance), and each fired cell draws a ring or a bloom around its own
-    // jittered spot. The spot's shape is bent by the water's own flow (q)
-    // and shows only where the filaments are lit, so it reads as light
-    // moving through the pool rather than a circle laid over it.
-    float lit = smoothstep(0.25, 0.85, acc);
-    vec2 bend = (vec2(noise(q * ${SPOT_BEND_FREQ.toFixed(1)} + 3.0), noise(q * ${SPOT_BEND_FREQ.toFixed(1)} + 9.0)) - 0.5) * uSparkleSize * ${SPOT_BEND.toFixed(2)};
-    float cell = uSparkleSize * ${SPOT_CELL.toFixed(2)};
-    vec2 baseCell = floor(p / cell);
-    float chance = min(uSparkleDensity * uSparkleDensity * cell * cell / ${SPOT_AREA_REF.toFixed(4)}, ${SPOT_MAX_CHANCE.toFixed(2)});
-    float spots = 0.0;
-    for (int cx = -1; cx <= 1; cx++) {
-      for (int cy = -1; cy <= 1; cy++) {
-        vec2 cellId = baseCell + vec2(float(cx), float(cy));
-        vec2 spot = (cellId + 0.2 + 0.6 * hash2Cell(cellId, ${NOISE_MASK}, 11u)) * cell;
-        float dist = length(p - spot + bend);
-        // Past a grown ring plus three of its widths, nothing of this spot
-        // shows here, whichever hit struck it.
-        if (dist > uSparkleSize * (1.0 + 3.0 * uSparkleRingWidth) + 0.009) continue;
-        for (int k = 0; k < ${SPARKLE_HITS}; k++) {
-          float age = uSparkleHitAge[k];
-          if (age < 0.0) continue;
-          if (hashCell(cellId, ${NOISE_MASK}, 100u + uint(uSparkleHitSeed[k])) > chance) continue;
-          float grow = 1.0 - exp(-age / (${SPOT_GROW_TAU.toFixed(2)} * uSparkleLength));
-          if (sparkleFx == ${EFFECT_RINGS}) {
-            float dr = (dist - uSparkleSize * grow) / (uSparkleRingWidth * uSparkleSize + 0.003);
-            spots += abs(uSparkleHitEnv[k]) * exp(-dr * dr) * (0.25 + 0.75 * lit) * ${RING_GAIN.toFixed(2)};
-          } else {
-            float rad = uSparkleSize * (0.35 + 0.65 * grow);
-            spots += uSparkleHitEnv[k] * (1.0 - smoothstep(rad * 0.3, rad, dist)) * lit * ${BLOOM_GAIN.toFixed(2)};
-          }
-        }
-      }
-    }
-    // Overlapping hits saturate rather than stack into a white-out, and an
-    // already-bright pixel gains at most what a fully lit one does.
-    spots *= ${SPOT_KNEE.toFixed(1)} / (${SPOT_KNEE.toFixed(1)} + abs(spots));
-    acc += uSparkle * spots * (0.6 + min(acc, 1.0));
   }
 
   // Grain: fine glints gated to where the pattern is already bright (ridge
@@ -1619,7 +890,7 @@ void main() {
   // uSparkleBright/Density/Grain/Spread/Sustain used to be fixed constants
   // here (1.5, 8.0, 38.0, smoothstep(0.15, 0.6, ...), pulse-only); each
   // defaults to reproduce its old constant exactly (see the
-  // sparkleBright..sparkleSustain entries in SETTINGS above) and is a macro
+  // sparkleBright..sparkleSustain entries in SETTINGS in caustics.card.ts) and is a macro
   // of uSparkle, so the master knob still moves all of them together.
   // sparkleGlintDrive is the hits' shape (uSparkleEnv's positive part),
   // which already folds in Sparkle sustain's wash JS-side; before the Shape
@@ -1648,7 +919,7 @@ void main() {
     acc += uSparkle * sparkleGlintDrive * crestGate * pow(sparkleNoise, sparkleExp) * sparkleGain;
   }
 
-  // Soft center bloom on a bass hit, on top of the geometric bulge above.
+  // Soft center bloom on a kick, on top of the geometric bulge above.
   acc += bassBulge * exp(-pLen0 * 1.5) * 0.6;
 
   // Level glow, Beat flash and the ripple crest: each is its slider times what
@@ -1663,6 +934,21 @@ void main() {
   // (0.08), so filaments read as bright threads on black water; uFog=1 clips
   // nothing at all, so the dim wash the haze sits in actually glows instead.
   acc = max(0.0, acc - mix(${FOG_FLOOR_CRISP.toFixed(2)}, ${FOG_FLOOR_HAZY.toFixed(2)}, uFog));
+  // Contour steps the Shades tone and maps it back to light, so Rainbow,
+  // whose hue rides the light, steps its colours too. The lowest edge gets
+  // no line, or every speck of dark water would be outlined.
+  float contourAmt = clamp(uContour * contourDrive(uChordPulse), 0.0, 1.0);
+  float contourRim = 0.0;
+  if (contourAmt > 0.001) {
+    float cx = acc * ${SHADE_GAIN.toFixed(2)};
+    float ct = cx / (1.0 + cx);
+    float tn = ct * ${CONTOUR_STEPS.toFixed(1)};
+    float tf = fract(tn);
+    float tw = fwidth(tn);
+    contourRim = (1.0 - smoothstep(tw * 0.7, tw * 2.0, min(tf, 1.0 - tf))) * step(0.7, tn) * contourAmt;
+    ct = mix(ct, min(floor(tn) / ${(CONTOUR_STEPS - 1).toFixed(1)}, ${CONTOUR_TOP.toFixed(2)}), contourAmt);
+    acc = ct / (1.0 - ct) / ${SHADE_GAIN.toFixed(2)};
+  }
   // Prism's fringes (prismR/prismB above), lit like the ridges they split
   // off and in fixed prism colours rather than the palette's.
   vec3 prism = (vec3(1.0, 0.25, 0.45) * prismR + vec3(0.35, 0.45, 1.0) * prismB) * ${PRISM_GAIN.toFixed(2)} * brightMul;
@@ -1684,6 +970,7 @@ void main() {
     }
     // Screen the fringes over the shade: col is already in 0..1.
     col = 1.0 - (1.0 - col) * (1.0 - prism / (1.0 + prism));
+    col = mix(col, vec3(1.0), contourRim * ${CONTOUR_RIM_MIX.toFixed(2)});
     outColor = vec4(col, 1.0);
     return;
   }
@@ -1718,29 +1005,15 @@ void main() {
   vec3 hueDamp = exp(-${HUE_DAMP_K.toFixed(2)} * fwidth(hueArg) * fwidth(hueArg));
   col = (uPalA + uPalB * cos(hueArg) * hueDamp) * acc + prism;
   col = col / (1.0 + col); // tonemap — the shader had no ceiling before, so bright hits clipped flat
+  col = mix(col, vec3(1.0), contourRim * ${CONTOUR_RIM_MIX.toFixed(2)});
 
   outColor = vec4(col, 1.0);
 }
 `;
 
-// The Scene card's Sparkle section (src/ui/widgets/causticsSparkle.ts): the
-// effect and shape picks, a preview of the shape, Treble sparkle, and the
-// rows the picks use.
-const PANEL: readonly PanelSection[] = [
-  {
-    widget: "causticsSparkle",
-    title: "Sparkle",
-    hint: "What a treble hit does to the pool, and how that moves after the hit. The preview plays one hit on loop.",
-    settings: SPARKLE_PANEL_KEYS,
-  },
-];
-
-// This scene's gallery section and the day it was added (scenes/sceneModules.ts).
-export const gallery = { stage: "released", added: "2026-08-27" } as const;
-
 export const causticsScene = createFullscreenScene(
-  "caustics",
-  "Caustics",
+  card.id,
+  card.name,
   FRAG,
   (() => {
     const densityFlow = createDensityFlowState();
@@ -1796,16 +1069,14 @@ export const causticsScene = createFullscreenScene(
       prog.setI("uRippleSpotTex", 0);
     }
 
-    // Treble sparkle's hits (causticsSparkle.ts) and the two phases its
-    // Shimmer and Run effects scroll by — own clocks, advanced here and
-    // wrapped before upload, like the drift (this file's header).
+    // Sparkle's hits (causticsSparkle.ts) and the phase its Run effect
+    // scrolls by — its own clock, advanced here and wrapped before upload,
+    // like the drift (this file's header).
     const sparkleHits = createSparkleHits();
-    let shimmerClock = 0;
     let runPhase = 0;
 
     return {
-      settings: SETTINGS,
-      panel: PANEL,
+      settings: card.settings,
       extraUniformDecls: `
 uniform float uDriftFlow[${DRIFT_FLOW_LEN}];
 // The glided, drive-scaled Caustic density (advanceDensityFlow) — see
@@ -1815,16 +1086,10 @@ uniform float uRippleCrest[${PROFILE_SAMPLES}];
 uniform float uRippleSlope[${PROFILE_SAMPLES}];
 uniform vec4 uRippleSpot[${RIPPLE_SPOTS}];
 uniform sampler2D uRippleSpotTex;
-// Treble sparkle (causticsSparkle.ts): the hits' summed, signed shape plus
-// Sparkle sustain's wash; Shimmer's jitter scroll and Run's band phase,
-// both wrapped JS-side; and the hit ring buffer Rings and Bloom strike from
-// (age -1 = empty slot).
+// Sparkle (causticsSparkle.ts): the hits' summed, signed shape plus
+// Sparkle sustain's wash, and Run's band phase, wrapped JS-side.
 uniform float uSparkleEnv;
-uniform float uSparkleShimmer;
 uniform float uSparkleRun;
-uniform float uSparkleHitAge[${SPARKLE_HITS}];
-uniform float uSparkleHitEnv[${SPARKLE_HITS}];
-uniform float uSparkleHitSeed[${SPARKLE_HITS}];
 // Linear interpolation into a profile array built by rippleEmitter.ts's
 // buildProfile — see FRAG's own comment above the Beat ripple block for how
 // these two feed the display.
@@ -1862,21 +1127,19 @@ float softCeil(float x, float knee, float ceil) {
         const levelValue = drives.value("driftLevel", loudSwellCalibrated);
         // Speed pump's own accelerate-then-release velocity, advanced before the
         // rate below reads pump.vel, so this tick's push already counts.
-        // Bass hit's own decaying envelope at driftPump's Beat-hit default —
+        // Kick's own decaying envelope at driftPump's Beat-hit default —
         // see the "driftPump" SceneSetting's own comment.
-        advancePump(pump, anim.dtSec, drives.value("driftPump", anim.lowPulse), getSetting("driftPump"));
+        advancePump(pump, anim.dtSec, drives.value("driftPump", anim.song.kickPulse), getSetting("driftPump"));
         const phaseStep = anim.dtSec * driftRatePerSec({
           drift: getSetting("drift"),
           driftLevel,
           levelValue,
           pumpVel: pump.vel,
         });
-        // Caustic density: the slider lifted toward a finer mesh by its own
-        // source (densityTargetFor — the slider exactly when nothing is
-        // plugged in). advanceDensityFlow glides toward it and folds the live
+        // advanceDensityFlow glides toward the target and folds the live
         // value into the drift phase. The sceneDefault is the reading the
         // default (Section) equals, for a stale stored "scene".
-        const densityTarget = densityTargetFor(getSetting("causticDensity"), drives.value("causticDensity", anim.sectionIntensity));
+        const densityTarget = densityTargetFor(getSetting("causticDensity"), getSetting("densityReach"), drives.value("densityReach", anim.sectionIntensity));
         advanceDensityFlow(densityFlow, anim.dtSec, densityTarget, phaseStep);
 
         // Beat ripple: age every ring already in flight first, so a ring
@@ -1900,7 +1163,7 @@ float softCeil(float x, float knee, float ceil) {
         // setting's own comment and advanceStandoutAmount's own doc comment for
         // why a continuous rise-based read is what makes a busy driver duck
         // itself instead of stacking full rings).
-        const sceneDefaultSignal = Math.max(anim.lowPulse, anim.beatPulse);
+        const sceneDefaultSignal = Math.max(anim.song.kickPulse, anim.beatPulse);
         const rawSignal = drives.value("ripple", sceneDefaultSignal);
         // rawSignal has already been through the shared Threshold gate (when
         // it's on); Ring threshold then sets how far a climb must stand out
@@ -1951,14 +1214,19 @@ float softCeil(float x, float knee, float ceil) {
           buildProfile(emitter, profileParams, crestBuf, slopeBuf, ringStyle);
         }
 
-        // Treble sparkle: each edge of the sparkle drive starts the picked
-        // shape (the "sparkle" setting's own comment). A treble onset plays
-        // at the graded pulse's height, so a soft hat is a smaller hit; a
-        // wire's edge plays at full size. Sparkle sustain's wash is a floor
-        // under the shape, as it was under the pulse, and keeps a below-zero
-        // swing's direction.
-        const sparkleFired = drives.fired("sparkle", anim.highOnset);
-        const sparkleSize = anim.highOnset ? anim.highPulse : 1;
+        // Sparkle: each edge of the sparkle drive starts a hit (the
+        // "sparkle" setting's own comment), played Basic or Adaptive. A
+        // Hats onset plays at the Hats pulse's height (a flat 1 while
+        // hitStrength.ts's shape is flat) and hands Adaptive the hat level at
+        // the hit as its stand-out;
+        // a wire's edge plays at full size with none. The drive's level is
+        // both Adaptive's ring test and Sparkle sustain's wash, a floor under
+        // the shape that keeps a below-zero swing's direction.
+        const sparkleFired = drives.fired("sparkle", anim.song.hatOnset);
+        const sparkleSize = anim.song.hatOnset ? anim.song.hatPulse : 1;
+        const sparkleStandout = anim.song.hatOnset ? anim.song.hatLevel : -1;
+        const sparkleLevel = drives.value("sparkle", anim.high);
+        const adaptive = Math.round(getSetting("sparkleAdapt")) === MODE_ADAPTIVE;
         const shapeEnv = advanceSparkleHits(sparkleHits, anim.dtSec, sparkleFired, sparkleSize, {
           shape: Math.round(getSetting("sparkleShape")),
           length: getSetting("sparkleLength"),
@@ -1970,19 +1238,14 @@ float softCeil(float x, float knee, float ceil) {
           decay: getSetting("sparkleDecay"),
           rise: getSetting("sparkleRise"),
           release: getSetting("sparkleRelease"),
-        });
-        const wash = getSetting("sparkleSustain") * drives.value("sparkle", anim.high);
+        }, adaptive, sparkleLevel, sparkleStandout);
+        const wash = getSetting("sparkleSustain") * sparkleLevel;
         const sparkleEnv = shapeEnv >= 0 ? Math.max(shapeEnv, wash) : shapeEnv + wash;
-        shimmerClock += anim.dtSec;
         runPhase = (runPhase + anim.dtSec * (RUN_IDLE_RATE + RUN_PUSH_RATE * Math.abs(sparkleEnv) * getSetting("sparkle"))) % (2 * Math.PI);
 
         return {
           uSparkleEnv: sparkleEnv,
-          uSparkleShimmer: wrapFlow(shimmerClock * SHIMMER_RATE),
           uSparkleRun: runPhase,
-          uSparkleHitAge: sparkleHits.age,
-          uSparkleHitEnv: sparkleHits.env,
-          uSparkleHitSeed: sparkleHits.seed,
           uDriftFlow: driftFlows(densityFlow.phase, densityFlow.scaledPhase, flowBuf),
           uDensityLive: densityFlow.live ?? densityTarget,
           uRippleCrest: crestBuf,

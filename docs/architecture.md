@@ -13,7 +13,8 @@ prompt and the Input card's Source row, where `src/audio/inputDevice.ts` also pi
 which input device the mic means (e.g. a USB interface fed from a DJ mixer) — and
 hands back a raw stream.
 `src/audio/analyser.ts` runs the FFT and splits it into bands
-(`src/audio/bandSplit.ts` / `bandScale.ts` decide the band edges). Beside it,
+(`src/audio/bandScale.ts` decides the band edges, `src/audio/bandSplit.ts` which
+of them are Bass, Mid and Treble). Beside it,
 `src/audio/engineSource.ts` taps the same capture and feeds the audio engine
 (`src/audio/engine/`), which makes everything rhythmic: the Bass, Mid and Treble
 levels, the kick, snare and hat hits, the tempo and whether music is playing.
@@ -25,17 +26,23 @@ the room's own loudness. That same adaptive shape is why `src/audio/
 silenceGate.ts` exists: its two marks weight the audio engine's hits
 (`src/audio/engine/`, gated in `src/render/bandEnergy.ts` via `src/render/animClock.ts`)
 against `FeatureFrame.level` — the one absolute-loudness reading in the pipeline —
-so a quiet room's own hiss can't fire on its own. Both marks can also be handed
-to an auto mode (on by default) that tracks the room's own quiet level instead
-of a manual drag, fed each tick by `feedSilenceGateMeasurement` — mirroring
-`src/audio/autoGain.ts`'s own auto flag rather than resolving through
-`musicProfile.ts`'s dials. `src/audio/sensitivity.ts` applies the user's
-Sensitivity/Expansion/Smoothing controls on top of that. Beside the bands,
+so a quiet room's own hiss can't fire on its own, while the engine hearing a clear
+beat holds it open for a quiet mic's music. The marks track the room's own
+quiet level, fed each tick by `feedSilenceGateMeasurement`, as
+`src/audio/autoGain.ts`'s amount tracks the room's band span; neither resolves
+through `musicProfile.ts`'s dials, and neither is a setting.
+`src/audio/sensitivity.ts`'s Sensitivity/Expansion/Smoothing curves shape the
+bands on top of that, at values `src/render/autoTune.ts` picks from the music.
+What a scene or a wire sees as Level is not that band mean: `levelOf` in
+`src/render/signals.ts` reads the song layer's Loudness off the frame, and falls
+back to `FeatureFrame.energy` only for a frame with no song reading. The music
+dials, Auto and the flow clock keep reading the band mean. Beside the bands,
 `src/audio/stemSplit.ts` reads the analyser's full FFT bins, before the AGC (which
-would level held sound away), and splits them into a drum part and a held part
-for the Hats and Lead signals; `app.ts` writes both into the frame, so a TV gets
+would level held sound away): the held part of the mids for Lead (and the hits
+at the top of the spectrum, which no signal reads now: the Hats hit comes from
+the song layer, `src/audio/song/`); `app.ts` writes both into the frame, so a TV gets
 them over the wire rather than working them out itself. The split runs only on
-ticks where something reads them; `src/render/stemReaders.ts` says who does.
+ticks where something reads Lead; `src/render/stemReaders.ts` says who does.
 
 Each render tick, `src/render/animClock.ts`'s `createAnimClock` takes the current
 `FeatureFrame` and produces one `AnimFrame` — flow phase, the audio engine's
@@ -66,14 +73,9 @@ its GL context's pool for the next mount that asks for the same shaders.
 scene), read by `src/app.ts`, which is the laptop/phone/gallery entry
 (`index.html`).
 
-The controls panel's meters (`src/ui/audioMeters.ts`, under the spectrum card
-in `src/ui/deviceMenu.ts`) are the one place that reads outside this pipeline:
-the Setup view's Input level row (Input check card) reads CLIP off
-`src/audio/waveformAnalyser.ts` (math in `waveform.ts`), time-domain samples
-straight off this device's own mic, separate from `FeatureFrame`/`AnimFrame`.
-A device following another one reads the followed device's clipping off the
-frame's wave tail in `src/net/protocol.ts` instead. The same card's Gate row
-reads `AnimFrame.gateDimmer`.
+The controls panel's meters (`src/ui/audioMeters.ts`, under the column head
+in `src/ui/deviceMenu.ts`) read `FeatureFrame`/`AnimFrame` and nothing else.
+The Sound card's shaded floor reads `AnimFrame.gateDimmer`.
 
 `src/render/signals.ts` is the seam between those meters and a scene's own
 `settings`: a scene can mark a `SceneSetting` with `reads`, naming which of
@@ -98,7 +100,9 @@ look and has no panel or audio of its own.
   the current layout and a legacy-decode fallback with its own sunset condition.
   The engine's reading rides in the frame, and `src/net/wireDecimator.ts` and
   `src/net/jitterBuffer.ts` keep its one-frame hits from being lost on the way
-  (`docs/audio-engine.md`, "From mic to TV").
+  (`docs/audio-engine.md`, "From mic to TV"). The song layer's reading rides
+  after it in a song tail on the same terms; the device that hears the music
+  fills it, and its edges are latched like the engine's hits.
 - `server/room.ts` (the Durable Object, class `Room`, bound as `ROOM` per
   `wrangler.toml`) is only the Cloudflare adapter. What a room does is
   `server/roomCore.ts`, which the tests drive with fake sockets; who may join and

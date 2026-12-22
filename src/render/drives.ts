@@ -6,8 +6,9 @@ import { SIGNALS, type SignalId } from "./signals.ts";
 import { createGridPulse, type GridPulse } from "./gridPulse.ts";
 import { beatGridBeats, type BeatGridIndex } from "../audio/beatGrid.ts";
 import { bandLineDrive } from "../audio/bandLine.ts";
-import { advanceGateTracker, createGateTracker, stepHeightEnv, windowReading, type GateTrackerState } from "./gateWindow.ts";
-import { getDriveLine, getDriveLineStrength, getDriveReadout, getDriveSetting, getDriveSmoothness, getDriveSmoothnessOn, getDriveThresholdState, getDriveWindowMax } from "./driveStore.ts";
+import { HIT_HEIGHT_DEFAULT, advanceGateTracker, createGateTracker, hasHitStrength, stepHeightEnv, windowReading, type GateTrackerState, type HitHeight } from "./gateWindow.ts";
+import { getDriveLine, getDriveLineStrength, getDriveReadout, getDriveSetting, getDriveSmoothness, getDriveSmoothnessOn, getDriveThresholdState, getDriveTrigger, getDriveWindowMax } from "./driveStore.ts";
+import { lineTriggerSettings, type LineTriggerSettings } from "./lineTrigger.ts";
 import { getGateFormula, getWireGateFormula } from "./gateFormulas.ts";
 import { createValueTrigger, stepValueTrigger, VALUE_TRIGGER_UPPER_DEFAULT, type ValueTrigger } from "./valueTrigger.ts";
 import { advanceStandout, advanceStandoutAmount, advanceStandoutSized, createStandoutState, standoutLine, type HitReadout, type StandoutState } from "./standout.ts";
@@ -38,7 +39,7 @@ import { createWireModState, freshWireMod, clampWireMod, sameWireMod, stepWireMo
  *   - **add** — Σ weight·value. The everyday case: two hits reinforcing
  *     each other, or a hit layered under a sustained level.
  *   - **max** — the single largest weight·value. "Whichever is louder right
- *     now", for two sources that should never simply stack (Bass hit *or*
+ *     now", for two sources that should never simply stack (Kick *or*
  *     Any hit, say, rather than a double-height pulse when both land).
  *   - **gate** — each source has a *role*, `DriveSource.when` (absent means
  *     "plays"; `true` marks it a *condition*). `plays = Σ over non-condition,
@@ -121,33 +122,30 @@ import { createWireModState, freshWireMod, clampWireMod, sameWireMod, stepWireMo
  * `fired()`'s gate check, but never to an edge itself or to
  * `sourceValues()`'s per-source traces.
  *
- * **Heights.** A hit-kind source (an edge-kind catalogue entry, or a beat
- * grid — never a level-kind entry or the drawn line, which ignore `height`
- * entirely) can read three ways:
+ * **Heights.** A hit-kind source can read two ways, and only a catalogue
+ * hit that measures its own size (`GRADED_EDGES` in gateWindow.ts) has a
+ * choice; every other source ignores `height`:
  *
- *   - **Graded** (the default, and the only height that existed before
- *     patches) — exactly today's reading: the catalogue's own decaying
- *     pulse (already shaped by src/audio/hitStrength.ts when a device has
- *     Dimension raised — see that module's header), or the grid's own pulse.
- *   - **Fixed** — a flat 1 on the source's own edge, decaying at that same
- *     source's own rate. "This hit is binary: it either lands or it
- *     doesn't", independent of how hard it hit or how loud the room is.
- *   - **Loud** — the source's own *band group's level* on its edge (bass/
- *     mid/high's slewed level for a band onset, the sensitivity-applied
- *     broadband level for Any hit/beat-grid, src/render/sectionIntensity.ts's
- *     own trend for Drop), decaying the same way. "This hit is exactly as
- *     tall as the room was loud when it landed" — a hit gate on a sustained
- *     reading, useful under `max`/`gate` against a Level source.
+ *   - **Fixed** (the default, and the only height that existed before
+ *     patches) — the catalogue's own decaying pulse, a flat 1 on every hit,
+ *     or the grid's own pulse. "This hit is binary: it either lands or it
+ *     doesn't", however hard it hit.
+ *   - **Graded** — the engine's own size for that hit: how far it stood
+ *     clear of its firing line (hitStrength.ts's `hitStandout`) for Any hit, or
+ *     for an instrument (Kick, Clap, Hats, Chord) how high its own level
+ *     stood at the edge, decaying at the source's own pulse-decay
+ *     rate. A whisper lands short, a slam lands tall. The envelope itself is
+ *     stepHeightEnv in gateWindow.ts.
  *
- *   Fixed/Loud decay at *that source's own* existing pulse-decay rate —
- *   src/render/animClock.ts's BEAT_PULSE_DECAY_PER_SEC for Any hit/beat-grid,
+ *   Graded decays at *that source's own* existing pulse-decay rate —
+ *   src/render/animClock.ts's BEAT_PULSE_DECAY_PER_SEC for Any hit,
  *   src/render/bandEnergy.ts's own GROUP_TUNING for a band onset — reused
- *   directly (never re-typed by hand) so a Fixed pulse decays exactly as
- *   fast as the Graded pulse it replaces, just with a different height. The
- *   envelope itself is stepHeightEnv in gateWindow.ts.
+ *   directly (never re-typed by hand) so a Graded pulse decays exactly as
+ *   fast as the Fixed pulse it replaces, just with a different height.
+ *   A saved wire that says "loud" (a retired height) loads as Graded.
  *
  * **Wire modifiers.** A catalogue source can carry a modifier
- * (`DriveSource.mod`, src/render/wireMod.ts): Window, Smoothness and Length
+ * (`DriveSource.mod`, src/render/wireMod.ts): Window, Smoothness, Length and Invert
  * on that one wire, after its Height. `accumulate()` steps every catalogue
  * wire's modifier state each tick, with or without a modifier, so the
  * panel can draw any wire's input before its Window is switched on; the
@@ -226,9 +224,10 @@ import { createWireModState, freshWireMod, clampWireMod, sameWireMod, stepWireMo
  * threshold` marks a setting scene-handled: the scene owns the whole idea of
  * "how far does this have to stand out before it counts" and reads the
  * user's own slider back with `drives.threshold(key)`, applying whatever
- * gate shape actually fits its signal — Physarum 2's Dose and Alien's Cut
- * read standout.ts's learned floor/peak trackers, not the generic one
- * below. (Caustics' Beat ripple takes both instead: the generic gate on its
+ * gate shape actually fits its signal — Physarum 2's Dose reads
+ * standout.ts's learned floor/peak trackers, and Alien's cuts read the
+ * threshold as their line (lineTrigger.ts), not the generic gate below.
+ * (Caustics' Beat ripple takes both instead: the generic gate on its
  * drive, then its own Ring threshold as a plain setting.) Declaring
  * `drive.threshold` is what opts a setting *out* of the engine's own gate;
  * every other patched setting (no `drive.threshold` on its spec) gets a
@@ -269,7 +268,7 @@ import { createWireModState, freshWireMod, clampWireMod, sameWireMod, stepWireMo
  * reset) declares `SceneSetting.drive.hit`, reads `fired()`, and scales its
  * reaction by `hitSize(key)`. Its threshold row is the standout detector
  * (src/render/standout.ts) instead of the generic gate, so a hit counts the
- * same way it does for Beat ripple, Dose and Cut. `fired()` runs that
+ * same way it does for Beat ripple and Dose. `fired()` runs that
  * detector itself, once per AnimFrame, on the setting's reading (or, on its
  * built-in reaction, on the `sceneSignal` the scene passes), and draws its
  * reach line and a dot per reaction on the setting's graph through
@@ -281,15 +280,25 @@ import { createWireModState, freshWireMod, clampWireMod, sameWireMod, stepWireMo
  * driver nobody has touched (Off, Flat) reads exactly what it did before hit
  * drivers existed. A `flatOnly` setting always reads Flat. A built-in
  * reaction whose scene passes no `sceneSignal` fires on the scene's own edge
- * at size 1, as before. A setting with `hit.ownDetector` (Beat ripple, Dose,
- * Cut) runs standout.ts itself and only reads `readout(key)`. The detector
+ * at size 1, as before. A setting with `hit.ownDetector` (Beat ripple, Dose)
+ * runs standout.ts itself and only reads `readout(key)`. The detector
  * learns from every frame it sees, so a scene calls `fired()` for a hit
  * driver every frame, never behind a check on its own amount. A setting
  * read with `fired()` that should stay out of all this declares
  * `drive.noStandout` (with its reason) instead of `drive.hit`, and its edges
  * pass through the generic gate as before hit drivers existed.
  *
- * **Advancing.** Grid pulses, line peak-holds and Fixed/Loud height
+ * **Trigger drivers.** A setting that does one thing each time its reading
+ * climbs through a line (Alien's cuts) declares `SceneSetting.drive.trigger`,
+ * beside the `threshold` that is its line. The wait's four values (Shortest,
+ * Longest, Sink, On the beat; lineTrigger.ts has the rule) live in its drive
+ * entry (driveStore.ts's getDriveTrigger) and show in the wire panel right
+ * under the line. The scene reads the line and the wait together with
+ * `lineTrigger(key)` and steps lineTrigger.ts itself. A trigger driver is
+ * scene-handled for its threshold, so the engine applies no generic gate to
+ * it.
+ *
+ * **Advancing.** Grid pulses, line peak-holds and Graded height
  * envelopes are per-tick state that has to see every rAF tick, not just the
  * ticks that end up rendering — a fast grid stop (1/8 at a high tempo) can
  * cross a boundary between two renders under framePace.ts's render cap, and
@@ -303,11 +312,12 @@ import { createWireModState, freshWireMod, clampWireMod, sameWireMod, stepWireMo
  * scene's own `uEnergy` sees this tick; app.ts's displayFrame is where that
  * shaping happens, computed once per tick just for this rather than only at
  * render time, since accumulate() itself needs it on every tick, both for
- * the "Level" catalogue source and as Loud height's own level for Any
- * hit/beat-grid) separately, because they're deliberately different frames —
+ * the "Level" catalogue source. It keeps it and the gained frame
+ * separate, because they're deliberately different frames —
  * see sceneCommon.ts's `uploadCommonUniforms` and app.ts's `loop()` for the
  * exact pipeline each one matches. The "Input level" source reads `gainedFrame`'s
- * own `level`, which neither frame's gain or sensitivity ever shapes.
+ * own `level`, which neither frame's gain or sensitivity ever shapes, and a
+ * single-band source (signals.ts's BAND_SIGNALS) its own `bands`.
  *
  * **Reading.** `forScene(sceneId, settings, anim)` returns a `SceneDrives`
  * view (each call builds a fresh view object and its closures; the key -> spec
@@ -317,7 +327,7 @@ import { createWireModState, freshWireMod, clampWireMod, sameWireMod, stepWireMo
  * scene's own render() gets one built from the render-latched AnimFrame
  * (renderLatch.ts's consume()
  * result, the same object passed to render() itself), so a plain-catalogue
- * edge choice (Beat, Bass hit, …) reads its per-source edge straight off
+ * edge choice (Beat, Kick, …) reads its per-source edge straight off
  * that already-latched boolean — no separate latch needed for those. Only a
  * grid source keeps its own pending-edge flag (set in accumulate(), since a
  * grid tick isn't an AnimFrame field at all), and only `.fired()` clears it,
@@ -364,10 +374,7 @@ export type DriveSourceChoice = SignalId | { source: "beat"; grid: BeatGridIndex
  *  patch. */
 export type DriveChoice = DriveSourceChoice | "scene";
 
-/** Fixed/Loud apply only to a hit-kind source (an edge-kind catalogue entry or
- *  a beat grid); level-kind entries and the drawn line ignore it. Absent means
- *  Graded. */
-export type HitHeight = "graded" | "fixed" | "loud";
+export { HIT_HEIGHT_DEFAULT, parseHitHeight, type HitHeight } from "./gateWindow.ts";
 
 /** Beats per swing for Beat wave's divider (DriveSource.every): multiples of a
  *  beat grid division. */
@@ -390,7 +397,7 @@ export interface DriveSource {
    *  elsewhere. Absent or 1 is the plain reading; `sourceRawImpl` branches only
    *  above 1. */
   every?: DriveEvery;
-  /** Catalogue sources only: this wire's own Window, Smoothness and Length
+  /** Catalogue sources only: this wire's own Window, Smoothness, Length and Invert
    *  (wireMod.ts). Absent reads as `freshWireMod()`, the plain wire. */
   mod?: WireMod;
 }
@@ -425,6 +432,10 @@ export interface SceneDrives {
    *  (`hit.ownDetector`). Undefined for a non-hit-driver or under
    *  PASSTHROUGH_DRIVES. */
   readout(key: string): HitReadout | undefined;
+  /** A trigger driver's line (its threshold, null while Off) and wait, for the
+   *  scene to step lineTrigger.ts with. Undefined for any other setting or
+   *  under PASSTHROUGH_DRIVES. */
+  lineTrigger(key: string): LineTriggerSettings | undefined;
   /** Per-band excess behind the line source (bandLine.ts's
    *  BandLineDrive.excess), for the panel overlay; null without a line source. */
   excess(key: string): Float32Array | null;
@@ -467,6 +478,7 @@ export const PASSTHROUGH_DRIVES: SceneDrives = {
   fired: (_key, sceneDefaultFired) => sceneDefaultFired,
   hitSize: () => 1,
   readout: () => undefined,
+  lineTrigger: () => undefined,
   excess: () => null,
   uniformPair: () => ({ drive: 0, custom: 0 }),
   sourceValues: () => null,
@@ -482,8 +494,7 @@ export const PASSTHROUGH_DRIVES: SceneDrives = {
 // source, so it reads its rest. Never stored.
 const SOLO_SILENCED: DrivePatch = { mix: "add", sources: [{ choice: "feature.level", weight: 1, off: true }] };
 
-// Imported so grid pulses and Any-hit/beat-grid Fixed/Loud heights release like
-// the beat pulse they stand in for.
+// Imported so grid pulses release like the beat pulse they stand in for.
 const GRID_PULSE_DECAY_PER_SEC = BEAT_PULSE_DECAY_PER_SEC;
 const LINE_DRIVE_RELEASE_PER_SEC = 6; // the line drive's release from the start: changing it changes how every Line wire feels
 
@@ -656,7 +667,7 @@ export function sameDriveSetting(a: DriveSetting, b: DriveSetting): boolean {
     const sb = b.sources[i]!;
     if (!sameDriveChoice(sa.choice, sb.choice)) return false;
     if (sa.weight !== sb.weight) return false;
-    if ((sa.height ?? "graded") !== (sb.height ?? "graded")) return false;
+    if ((sa.height ?? HIT_HEIGHT_DEFAULT) !== (sb.height ?? HIT_HEIGHT_DEFAULT)) return false;
     if (!!sa.when !== !!sb.when) return false;
     if (!!sa.off !== !!sb.off) return false;
     if ((sa.every ?? 1) !== (sb.every ?? 1)) return false;
@@ -705,7 +716,7 @@ export function normalizeDriveSetting(setting: DriveSetting): DriveSetting {
     if (seen.has(key)) continue;
     seen.add(key);
     const source: DriveSource = { choice: src.choice, weight: clampWeight(src.weight) };
-    if (src.height !== undefined && src.height !== "graded") source.height = src.height;
+    if (src.height === "graded") source.height = "graded";
     if (src.when === true) source.when = true;
     if (src.off === true) source.off = true;
     // Only a plain Beat wave source, and only a listed value.
@@ -845,7 +856,7 @@ interface SourceState {
   gridFiredPending: boolean;
   linePulse: number;
   lineExcess: Float32Array;
-  /** Fixed/Loud envelope; stays 0 for other sources. */
+  /** Graded envelope; stays 0 for other sources. */
   heightEnv: number;
   /** Schmitt state for a level-kind or line source's `fired()` edge
    *  (valueTrigger.ts). */
@@ -928,6 +939,7 @@ const driveFrameScratch: FeatureFrame = {
   hats: 0,
   lead: 0,
   engine: null,
+  song: null,
 };
 
 // forScene()'s key -> spec lookup, built once per `settings` array (called
@@ -1020,11 +1032,7 @@ export function createDriveEngine(): DriveEngine {
   // A source's reading before its modifier.
   function plainRawImpl(sceneId: string, key: string, src: DriveSource, anim: AnimFrame): number {
     const choice = src.choice;
-    const wantsHeight = src.height === "fixed" || src.height === "loud";
-    if (isGridChoice(choice)) {
-      const st = stateFor(sceneId, key, sourceKey(choice));
-      return wantsHeight ? st.heightEnv : st.gridPulse;
-    }
+    if (isGridChoice(choice)) return stateFor(sceneId, key, sourceKey(choice)).gridPulse;
     if (isLineChoice(choice)) return stateFor(sceneId, key, sourceKey(choice)).linePulse;
     // Beat wave every-N-beats. every=1 falls through to the catalogue read
     // below, kept bit-identical rather than routed through this formula
@@ -1033,7 +1041,7 @@ export function createDriveEngine(): DriveEngine {
       return anim.metronomeLevel * (0.5 + 0.5 * Math.cos(2 * Math.PI * wrap01(anim.metronomeBeats / src.every)));
     }
     const catalogue = SIGNALS[choice];
-    if (catalogue.kind === "edge" && wantsHeight) return stateFor(sceneId, key, sourceKey(choice)).heightEnv;
+    if (src.height === "graded" && hasHitStrength(choice)) return stateFor(sceneId, key, sourceKey(choice)).heightEnv;
     return catalogue.read(driveFrameScratch, anim);
   }
 
@@ -1062,6 +1070,8 @@ export function createDriveEngine(): DriveEngine {
     accumulate(dtSec, gainedFrame, driveEnergy, anim, sceneId, settings) {
       driveFrameScratch.energy = driveEnergy;
       driveFrameScratch.level = gainedFrame.level;
+      driveFrameScratch.song = gainedFrame.song;
+      driveFrameScratch.bands.set(gainedFrame.bands);
       const expansion = getSceneExpansion();
       const shape = getSceneExpansionShape();
       for (const spec of settings) {
@@ -1072,7 +1082,6 @@ export function createDriveEngine(): DriveEngine {
         for (const src of setting.sources) {
           const choice = src.choice;
           const st = stateFor(sceneId, spec.key, sourceKey(choice));
-          const wantsHeight = src.height === "fixed" || src.height === "loud";
 
           if (isGridChoice(choice)) {
             if (!st.grid) st.grid = createGridPulse();
@@ -1081,10 +1090,6 @@ export function createDriveEngine(): DriveEngine {
             st.gridPulse *= Math.exp(-dtSec * GRID_PULSE_DECAY_PER_SEC * anim.hitTail.beat);
             if (fired) st.gridPulse = 1;
             st.gridFiredPending ||= fired;
-            if (wantsHeight) {
-              st.heightEnv *= Math.exp(-dtSec * GRID_PULSE_DECAY_PER_SEC * anim.hitTail.beat);
-              if (fired) st.heightEnv = Math.max(st.heightEnv, src.height === "fixed" ? 1 : driveEnergy);
-            }
           } else if (isLineChoice(choice)) {
             const heights = getDriveLine(sceneId, spec);
             const strength = getDriveLineStrength(sceneId, spec);
@@ -1093,8 +1098,8 @@ export function createDriveEngine(): DriveEngine {
             if (result.drive > st.linePulse) st.linePulse = result.drive;
             st.lineExcess.set(result.excess);
           } else {
-            if (SIGNALS[choice].kind === "edge" && wantsHeight) {
-              st.heightEnv = stepHeightEnv(st.heightEnv, choice, src.height as "fixed" | "loud", dtSec, anim, driveEnergy);
+            if (src.height === "graded" && hasHitStrength(choice)) {
+              st.heightEnv = stepHeightEnv(st.heightEnv, choice, dtSec, anim);
             }
             // Every catalogue wire's modifier steps, switched on or not: the
             // panel draws a wire's input before its Window is on.
@@ -1345,6 +1350,14 @@ export function createDriveEngine(): DriveEngine {
         readout(key) {
           const spec = specByKey.get(key);
           return spec ? getDriveReadout(sceneId, spec) : undefined;
+        },
+
+        lineTrigger(key) {
+          const spec = specByKey.get(key);
+          const wait = spec && getDriveTrigger(sceneId, spec);
+          if (!spec || !wait) return undefined;
+          const state = getDriveThresholdState(sceneId, spec);
+          return lineTriggerSettings(state.on ? state.value : null, wait);
         },
 
         excess(key) {

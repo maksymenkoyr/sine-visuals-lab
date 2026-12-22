@@ -1,4 +1,5 @@
-import { DIAL_SIGNALS, SIGNALS, type SignalId } from "../../render/signals.ts";
+import { hasHitStrength } from "../../render/gateWindow.ts";
+import { BAND_SIGNALS, DIAL_SIGNALS, SIGNALS, type SignalId } from "../../render/signals.ts";
 import { DRIVE_EVERY_VALUES, type DriveMix, type DrivePatch, type DriveSource, type HitHeight } from "../../render/drives.ts";
 
 /**
@@ -105,9 +106,15 @@ export function valuesMatch(values: readonly number[], target: readonly number[]
 /** The signals the console's Random wires a lane to: every catalogue signal
  *  but the ones that hardly move while a song plays (Tempo, Tempo lock and
  *  the slow Song dials in DIAL_SIGNALS) — wired in, they would only
- *  hold a setting off its slider. */
+ *  hold a setting off its slider — and the single bands in BAND_SIGNALS: a
+ *  wired band always shows its row on the Sound card, so one roll floods that
+ *  card with rows nobody picked. */
 export const RANDOM_WIRE_SIGNALS: readonly SignalId[] = (Object.keys(SIGNALS) as SignalId[]).filter(
-  (id) => id !== "anim.tempo" && id !== "anim.tempoLock" && !(DIAL_SIGNALS as readonly SignalId[]).includes(id),
+  (id) =>
+    id !== "anim.tempo" &&
+    id !== "anim.tempoLock" &&
+    !(DIAL_SIGNALS as readonly SignalId[]).includes(id) &&
+    !(BAND_SIGNALS as readonly SignalId[]).includes(id),
 );
 /** How often Random gives a lane a second wire instead of one. */
 const RANDOM_SECOND_WIRE = 0.4;
@@ -115,7 +122,7 @@ const RANDOM_SECOND_WIRE = 0.4;
 export const RANDOM_WEIGHT_MIN = 0.4;
 export const RANDOM_WEIGHT_MAX = 1.6;
 const RANDOM_WEIGHT_STEP = 0.05;
-const HEIGHTS: readonly HitHeight[] = ["graded", "fixed", "loud"];
+const HEIGHTS: readonly HitHeight[] = ["fixed", "graded"];
 const MIXES: readonly DriveMix[] = ["add", "max", "gate"];
 
 function pick<T>(list: readonly T[], rnd: () => number): T {
@@ -127,7 +134,7 @@ function pick<T>(list: readonly T[], rnd: () => number): T {
 function randomSource(signal: SignalId, rnd: () => number): DriveSource {
   const w = RANDOM_WEIGHT_MIN + rnd() * (RANDOM_WEIGHT_MAX - RANDOM_WEIGHT_MIN);
   const src: DriveSource = { choice: signal, weight: Number((Math.round(w / RANDOM_WEIGHT_STEP) * RANDOM_WEIGHT_STEP).toFixed(2)) };
-  if (SIGNALS[signal].kind === "edge") src.height = pick(HEIGHTS, rnd);
+  if (hasHitStrength(signal)) src.height = pick(HEIGHTS, rnd);
   if (signal === "anim.beatWave") src.every = pick(DRIVE_EVERY_VALUES, rnd);
   return src;
 }

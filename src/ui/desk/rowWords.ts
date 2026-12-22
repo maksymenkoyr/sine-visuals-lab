@@ -34,6 +34,10 @@ const DRIVE_FIELD_WORDS: ReadonlyMap<string, string> = new Map([
   ["smoothness", "smoothness"],
   ["smoothnessOn", "smoothness"],
   ["readout", "reaction"],
+  ["triggerShortest", "shortest"],
+  ["triggerLongest", "longest"],
+  ["triggerSink", "sink"],
+  ["triggerOnBeat", "on the beat"],
 ]);
 
 /** Names for the storage keys that are not a scene's own settings. */
@@ -41,9 +45,6 @@ const KEY_NAMES: ReadonlyMap<string, string> = new Map([
   ["vibe.sceneMaster", "Master Scale"],
   ["vibe.sceneExpansion", "Master Expansion"],
   ["vibe.sceneExpansionShape", "Expansion shape"],
-  ["vibe.sensitivity", "Sensitivity"],
-  ["vibe.expansion", "Expansion"],
-  ["vibe.smoothing", "Smoothing"],
 ]);
 
 export function describeRow(row: LookRow, names: RowNames): RowWords {

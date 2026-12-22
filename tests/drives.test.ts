@@ -1,4 +1,4 @@
-import { UNIT_TAILS } from "../src/audio/hitStrength.ts";
+import { HIT_KNEE_DEFAULT, hitStandout, UNIT_TAILS } from "../src/audio/hitStrength.ts";
 import { describe, it, expect, afterEach } from "vitest";
 import {
   createDriveEngine,
@@ -22,32 +22,38 @@ import {
   type DriveSetting,
 } from "../src/render/drives.ts";
 import { createAnimClock, BEAT_PULSE_DECAY_PER_SEC } from "../src/render/animClock.ts";
-import { getDriveSetting, setDriveLine, setDriveLineStrength, setDriveSetting, setDriveSmoothness, setDriveSmoothnessOn, setDriveThreshold, setDriveThresholdOn, setDriveWindowMax } from "../src/render/driveStore.ts";
+import { getDriveSetting, setDriveLine, setDriveLineStrength, setDriveSetting, setDriveSmoothness, setDriveSmoothnessOn, setDriveThreshold, setDriveThresholdOn, setDriveTrigger, setDriveWindowMax } from "../src/render/driveStore.ts";
 import { clearDriveSolo, setDriveSolo } from "../src/render/driveSolo.ts";
 import { createWireModState, freshWireMod, stepWireMod, type WireMod } from "../src/render/wireMod.ts";
 import { bandLineDrive } from "../src/audio/bandLine.ts";
 import { SIGNALS, type SignalId } from "../src/render/signals.ts";
 import { GROUP_TUNING } from "../src/render/bandEnergy.ts";
 import { NUM_BANDS, type EngineReading, type FeatureFrame } from "../src/audio/types.ts";
-import { engineReading } from "./engineReading.ts";
+import { engineReading, ratioForStandout } from "./engineReading.ts";
+import { animSong, songFrame } from "./songFrame.ts";
 import type { SceneSetting } from "../src/render/sceneSettings.ts";
 import { listScenes } from "../src/render/scene.ts";
 // Side-effect import: registers every scene, same convention as signals.test.ts.
 import "../src/render/scenes/index.ts";
 import { causticsScene } from "../src/render/scenes/caustics.ts";
+import { LONGEST_NEVER_SEC } from "../src/render/lineTrigger.ts";
 import { STANDOUT_THRESHOLD_DEFAULT } from "../src/render/standout.ts";
-import { GATE_FORMULA_DEFAULT, GENERIC_THRESHOLD_DEFAULT } from "../src/render/gateWindow.ts";
+import { GATE_FORMULA_DEFAULT, GENERIC_THRESHOLD_DEFAULT, hasHitStrength } from "../src/render/gateWindow.ts";
 
 const DT = 1 / 60;
 
 /** The engine reading behind a frame whose every band reads `level`, with a
  *  hit of each kind when `hit`. */
-function heard(level: number, hit: boolean): EngineReading {
-  const strength = hit ? 2 : 0;
+function heard(level: number, hit: boolean, ratio = 2): EngineReading {
+  const strength = hit ? ratio : 0;
   return engineReading({ low: level, mid: level, high: level, kick: strength, snare: strength, hat: strength });
 }
 
+/** A frame whose engine reading carries a hit also carries the song layer's
+ *  matching edges (kick, clap and hat), as the app's two layers do together. */
 function frame(overrides: Partial<FeatureFrame> = {}): FeatureFrame {
+  const e = overrides.engine;
+  const song = e && (e.kick > 0 || e.snare > 0 || e.hat > 0) ? songFrame({ kick: e.kick > 0, clap: e.snare > 0, hat: e.hat > 0 }) : null;
   return {
     time: 0,
     bands: new Float32Array(NUM_BANDS),
@@ -60,6 +66,7 @@ function frame(overrides: Partial<FeatureFrame> = {}): FeatureFrame {
     bpm: 120,
     onsetPhase: 0,
     engine: null,
+    song,
     ...overrides,
   };
 }
@@ -83,7 +90,7 @@ function patchSetting(sceneId: string, key: string, patch: DrivePatch): SceneSet
 describe("drives: catalogue identity", () => {
   it("a plain SignalId choice reads exactly SIGNALS[id].read(frame, anim), with custom=1", () => {
     const clock = createAnimClock();
-    // A few ticks with a real onset so beatPulse/lowPulse aren't just 0.
+    // A few ticks with a real onset so beatPulse/song.kickPulse aren't just 0.
     const bands = new Float32Array(NUM_BANDS).fill(0.6);
     clock.advance(DT, frame({ bands, onset: true, engine: heard(bands[0], true) }));
     const anim = clock.advance(DT, frame({ bands, onset: true, engine: heard(bands[0], true) }));
@@ -106,6 +113,14 @@ describe("drives: catalogue identity", () => {
       expect(drives.uniformPair("k")).toEqual({ drive: expected, custom: 1 });
       expect(drives.value("k", -999)).toBe(expected);
     }
+  });
+
+  it("a wire on Level reads the song loudness when the gained frame carries a song reading", () => {
+    const anim = createAnimClock().advance(DT, frame());
+    const engine = createDriveEngine();
+    engine.accumulate(DT, frame({ song: songFrame({ loudness: 0.7 }) }), 0.42, anim, "level-song-scene", []);
+    const drives = engine.forScene("level-song-scene", [settingWithDrive("k", "anim.energy")], anim);
+    expect(drives.value("k", -999)).toBe(0.7);
   });
 
   it("kind: edge entries' fired() reads the paired render-latched boolean off anim", () => {
@@ -531,19 +546,21 @@ describe("drives: caustics defaults reproduce today's couplings exactly", () => 
     expect(drives.uniformPair("turbulence")).toEqual({ drive: anim.mid, custom: 1 });
   });
 
-  it("bass and driftPump default to Bass hit, matching anim.lowPulse exactly", () => {
+  it("bass and driftPump default to Kick, matching anim.song.kickPulse exactly", () => {
     const anim = animWith({ bands: new Float32Array(NUM_BANDS).fill(0.7), onset: true });
     const engine = createDriveEngine();
     const drives = engine.forScene("caustics", settings, anim);
-    expect(drives.uniformPair("bass")).toEqual({ drive: anim.lowPulse, custom: 1 });
-    expect(drives.value("driftPump", -1)).toBe(anim.lowPulse);
+    expect(drives.uniformPair("bass")).toEqual({ drive: anim.song.kickPulse, custom: 1 });
+    expect(anim.song.kickPulse).toBeGreaterThan(0);
+    expect(drives.value("driftPump", -1)).toBe(anim.song.kickPulse);
   });
 
-  it("driftPump defaults to Bass hit, matching anim.lowOnset exactly for fired()", () => {
+  it("driftPump defaults to Kick, matching anim.song.kickOnset exactly for fired()", () => {
     const anim = animWith({ bands: new Float32Array(NUM_BANDS).fill(0.9), onset: false, engine: engineReading({ low: 0.9, kick: 2 }) });
     const engine = createDriveEngine();
     const drives = engine.forScene("caustics", settings, anim);
-    expect(drives.fired("driftPump", false)).toBe(anim.lowOnset);
+    expect(anim.song.kickOnset).toBe(true);
+    expect(drives.fired("driftPump", false)).toBe(anim.song.kickOnset);
   });
 
   it("sparkle, ripple and driftLevel default to Scene", () => {
@@ -557,15 +574,16 @@ describe("drives: caustics defaults reproduce today's couplings exactly", () => 
   });
 
   // Neither was ever a real composite — breathe read a bare 0 (no reaction at
-  // all), causticDensity a bare 1 (an unfiltered pass-through) — so per
+  // all), Caustic density's a bare 1 (an unfiltered pass-through) — so per
   // drives.ts's header's "Nothing plugged in" paragraph they now each carry a
   // real catalogue default instead of "scene".
-  it("breathe defaults to Bar wave and causticDensity to Section, each Custom=1 with the drive equal to that catalogue reading", () => {
+  it("breathe defaults to Bar wave and densityReach to Section, each Custom=1 with the drive equal to that catalogue reading", () => {
     const anim = animWith({ bands: new Float32Array(NUM_BANDS).fill(0.8), onset: true });
     const engine = createDriveEngine();
     const drives = engine.forScene("caustics", settings, anim);
-    expect(byKey("causticDensity").drive!.default).toBe("anim.sectionIntensity");
-    expect(drives.value("causticDensity", -1)).toBe(anim.sectionIntensity);
+    expect(byKey("causticDensity").drive).toBeUndefined();
+    expect(byKey("densityReach").drive!.default).toBe("anim.sectionIntensity");
+    expect(drives.value("densityReach", -1)).toBe(anim.sectionIntensity);
     expect(byKey("breathe").drive!.default).toBe("anim.barWave");
     expect(drives.uniformPair("breathe")).toEqual({ drive: SIGNALS["anim.barWave"].read(frame(), anim), custom: 1 });
   });
@@ -574,11 +592,11 @@ describe("drives: caustics defaults reproduce today's couplings exactly", () => 
     const engine = createDriveEngine();
     // Bass hit only.
     const bassOnly = animWith({ bands: new Float32Array(NUM_BANDS).fill(0.9), onset: false, engine: engineReading({ low: 0.9, kick: 2 }) });
-    const sceneDefaultBass = bassOnly.lowOnset || bassOnly.onset;
+    const sceneDefaultBass = bassOnly.song.kickOnset || bassOnly.onset;
     expect(engine.forScene("caustics", settings, bassOnly).fired("ripple", sceneDefaultBass)).toBe(sceneDefaultBass);
     // Neither.
     const neither = animWith({});
-    const sceneDefaultNeither = neither.lowOnset || neither.onset;
+    const sceneDefaultNeither = neither.song.kickOnset || neither.onset;
     expect(sceneDefaultNeither).toBe(false);
     expect(engine.forScene("caustics", settings, neither).fired("ripple", sceneDefaultNeither)).toBe(false);
   });
@@ -1134,23 +1152,23 @@ function tickToOnset(
   return anim;
 }
 
-describe("drives: hit heights (Fixed/Loud) on a patch source", () => {
-  it("Graded (the default) is untouched — exactly the catalogue's own pulse", () => {
+describe("drives: hit heights (Fixed/Graded) on a patch source", () => {
+  it("Fixed (the default) is untouched — exactly the catalogue's own pulse", () => {
     const clock = createAnimClock();
     const engine = createDriveEngine();
-    const sceneId = "height-graded";
-    const spec = patchSetting(sceneId, "k", { mix: "add", sources: [{ choice: "anim.lowOnset", weight: 1 }] });
+    const sceneId = "height-default";
+    const spec = patchSetting(sceneId, "k", { mix: "add", sources: [{ choice: "anim.kickOnset", weight: 1 }] });
     const anim = tickToOnset(clock, engine, sceneId, [spec]);
-    expect(engine.forScene(sceneId, [spec], anim).uniformPair("k").drive).toBe(anim.lowPulse);
+    expect(engine.forScene(sceneId, [spec], anim).uniformPair("k").drive).toBe(anim.song.kickPulse);
   });
 
   it("Fixed jumps to 1 on the source's own edge and decays at that source's own pulse-decay rate", () => {
     const clock = createAnimClock();
     const engine = createDriveEngine();
     const sceneId = "height-fixed";
-    const spec = patchSetting(sceneId, "k", { mix: "add", sources: [{ choice: "anim.lowOnset", weight: 1, height: "fixed" }] });
+    const spec = patchSetting(sceneId, "k", { mix: "add", sources: [{ choice: "anim.kickOnset", weight: 1, height: "fixed" }] });
     const anim = tickToOnset(clock, engine, sceneId, [spec]);
-    expect(anim.lowOnset).toBe(true); // sanity: the tick really fired
+    expect(anim.song.kickOnset).toBe(true); // sanity: the tick really fired
     expect(engine.forScene(sceneId, [spec], anim).uniformPair("k").drive).toBe(1);
 
     // One further tick at the same (held) level: no new rise, so no new
@@ -1160,29 +1178,64 @@ describe("drives: hit heights (Fixed/Loud) on a patch source", () => {
     const held = new Float32Array(NUM_BANDS).fill(0.9);
     const anim2 = clock.advance(DT, frame({ bands: held, onset: false, engine: heard(0.9, false) }));
     engine.accumulate(DT, frame({ bands: held }), 0.9, anim2, sceneId, [spec]);
-    expect(anim2.lowOnset).toBe(false);
+    expect(anim2.song.kickOnset).toBe(false);
     const after = engine.forScene(sceneId, [spec], anim2).uniformPair("k").drive;
     expect(after).toBeCloseTo(Math.exp(-DT * GROUP_TUNING.low.pulseDecayRate), 6);
   });
 
-  it("Loud jumps to the source's own band-group level on the edge — anim.low for Bass hit", () => {
+  it("Graded jumps to the Kick level on the edge — the level its own hit was picked from", () => {
     const clock = createAnimClock();
     const engine = createDriveEngine();
-    const sceneId = "height-loud";
-    const spec = patchSetting(sceneId, "k", { mix: "add", sources: [{ choice: "anim.lowOnset", weight: 1, height: "loud" }] });
+    const sceneId = "height-graded";
+    const spec = patchSetting(sceneId, "k", { mix: "add", sources: [{ choice: "anim.kickOnset", weight: 1, height: "graded" }] });
     const anim = tickToOnset(clock, engine, sceneId, [spec]);
-    expect(anim.lowOnset).toBe(true);
-    expect(engine.forScene(sceneId, [spec], anim).uniformPair("k").drive).toBe(anim.low);
+    expect(anim.song.kickOnset).toBe(true);
+    const drive = engine.forScene(sceneId, [spec], anim).uniformPair("k").drive;
+    expect(drive).toBeCloseTo(anim.low, 9);
+    expect(drive).toBeLessThan(1);
   });
 
-  it("Loud on Any hit (broadband) uses driveEnergy, since it isn't band-specific", () => {
-    const clock = createAnimClock();
-    const engine = createDriveEngine();
-    const sceneId = "height-loud-broadband";
-    const spec = patchSetting(sceneId, "k", { mix: "add", sources: [{ choice: "feature.onset", weight: 1, height: "loud" }] });
-    const anim = tickToOnset(clock, engine, sceneId, [spec], 0.77);
-    expect(anim.onset).toBe(true);
-    expect(engine.forScene(sceneId, [spec], anim).uniformPair("k").drive).toBe(0.77);
+  it("Graded on Any hit takes the strongest lane that fired, so a harder hit lands taller", () => {
+    const landed = (ratio: number): number => {
+      const clock = createAnimClock();
+      const engine = createDriveEngine();
+      const sceneId = `height-graded-any-${ratio}`;
+      const spec = patchSetting(sceneId, "k", { mix: "add", sources: [{ choice: "feature.onset", weight: 1, height: "graded" }] });
+      const held = new Float32Array(NUM_BANDS).fill(0.9);
+      const anim = clock.advance(DT, frame({ bands: held, onset: true, engine: heard(0.9, true, ratio) }));
+      engine.accumulate(DT, frame({ bands: held }), 0.9, anim, sceneId, [spec]);
+      expect(anim.onset).toBe(true);
+      return engine.forScene(sceneId, [spec], anim).uniformPair("k").drive;
+    };
+    expect(landed(1.5)).toBeCloseTo(hitStandout(1.5, HIT_KNEE_DEFAULT), 9);
+    expect(landed(4)).toBeGreaterThan(landed(1.5));
+  });
+
+  it("a Hats wire is a hit: Fixed lands at 1, Graded at the hat level at the edge", () => {
+    const landed = (height: "fixed" | "graded"): { drive: number; level: number } => {
+      const clock = createAnimClock();
+      const engine = createDriveEngine();
+      const sceneId = `height-hats-${height}`;
+      const spec = patchSetting(sceneId, "k", { mix: "add", sources: [{ choice: "anim.hats", weight: 1, height }] });
+      for (let i = 0; i < 20; i++) {
+        const f = frame({ song: songFrame({ hatLevel: 0.6 }) });
+        engine.accumulate(DT, f, 0, clock.advance(DT, f), sceneId, [spec]);
+      }
+      const f = frame({ song: songFrame({ hat: true, hatLevel: 0.6 }) });
+      const anim = clock.advance(DT, f);
+      engine.accumulate(DT, f, 0, anim, sceneId, [spec]);
+      expect(anim.song.hatOnset).toBe(true);
+      return { drive: engine.forScene(sceneId, [spec], anim).uniformPair("k").drive, level: anim.song.hatLevel };
+    };
+    expect(landed("fixed").drive).toBe(1);
+    const graded = landed("graded");
+    expect(graded.drive).toBeCloseTo(graded.level, 9);
+    expect(graded.drive).toBeLessThan(1);
+  });
+
+  it("Graded on a bare trigger (the metronome) reads 1, like Fixed — it has no size to grade", () => {
+    expect(hasHitStrength("anim.metronome")).toBe(false);
+    expect(hasHitStrength("anim.kickOnset")).toBe(true);
   });
 
   it("Fixed on Any hit decays at animClock's own BEAT_PULSE_DECAY_PER_SEC, the same rate its Graded pulse uses", () => {
@@ -1232,7 +1285,7 @@ describe("drives: hit heights (Fixed/Loud) on a patch source", () => {
 
   it("the drawn line ignores height entirely, even if one is stored", () => {
     const sceneId = "height-ignored-line";
-    const spec = patchSetting(sceneId, "k", { mix: "add", sources: [{ choice: { source: "line" }, weight: 1, height: "loud" }] });
+    const spec = patchSetting(sceneId, "k", { mix: "add", sources: [{ choice: { source: "line" }, weight: 1, height: "graded" }] });
     setDriveLine(sceneId, spec, new Float32Array(NUM_BANDS).fill(0)); // flat-0: full headroom
     setDriveLineStrength(sceneId, spec, 1);
     const bands = Float32Array.from({ length: NUM_BANDS }, (_, i) => (i % 5) / 10);
@@ -1252,14 +1305,15 @@ describe("drives: fired() across multiple sources", () => {
     const spec = patchSetting(sceneId, "k", {
       mix: "add",
       sources: [
-        { choice: "anim.lowOnset", weight: 1 },
-        { choice: "anim.midOnset", weight: 1 },
+        { choice: "anim.kickOnset", weight: 1 },
+        { choice: "anim.chordOnset", weight: 1 },
       ],
     });
     const base = createAnimClock().advance(DT, frame());
-    expect(engine.forScene(sceneId, [spec], { ...base, lowOnset: false, midOnset: false }).fired("k", false)).toBe(false);
-    expect(engine.forScene(sceneId, [spec], { ...base, lowOnset: true, midOnset: false }).fired("k", false)).toBe(true);
-    expect(engine.forScene(sceneId, [spec], { ...base, lowOnset: false, midOnset: true }).fired("k", false)).toBe(true);
+    const withSong = (kickOnset: boolean, chordOnset: boolean) => ({ ...base, song: animSong({ kickOnset, chordOnset }) });
+    expect(engine.forScene(sceneId, [spec], withSong(false, false)).fired("k", false)).toBe(false);
+    expect(engine.forScene(sceneId, [spec], withSong(true, false)).fired("k", false)).toBe(true);
+    expect(engine.forScene(sceneId, [spec], withSong(false, true)).fired("k", false)).toBe(true);
   });
 
   it("gate: fires only when source 0's own edge coincides with the gate being open", () => {
@@ -1268,14 +1322,15 @@ describe("drives: fired() across multiple sources", () => {
     const spec = patchSetting(sceneId, "k", {
       mix: "gate",
       sources: [
-        { choice: "anim.lowOnset", weight: 1 },
+        { choice: "anim.kickOnset", weight: 1 },
         { choice: "anim.mid", weight: 1, when: true },
       ],
     });
     const base = createAnimClock().advance(DT, frame());
-    expect(engine.forScene(sceneId, [spec], { ...base, lowOnset: true, mid: 0.9 }).fired("k", false)).toBe(true);
-    expect(engine.forScene(sceneId, [spec], { ...base, lowOnset: true, mid: 0.1 }).fired("k", false)).toBe(false);
-    expect(engine.forScene(sceneId, [spec], { ...base, lowOnset: false, mid: 0.9 }).fired("k", false)).toBe(false);
+    const kick = animSong({ kickOnset: true });
+    expect(engine.forScene(sceneId, [spec], { ...base, song: kick, mid: 0.9 }).fired("k", false)).toBe(true);
+    expect(engine.forScene(sceneId, [spec], { ...base, song: kick, mid: 0.1 }).fired("k", false)).toBe(false);
+    expect(engine.forScene(sceneId, [spec], { ...base, song: animSong(), mid: 0.9 }).fired("k", false)).toBe(false);
   });
 });
 
@@ -1372,7 +1427,7 @@ describe("drives: sceneSources — display-only scene-mix metadata", () => {
 // catalogue entry driven directly by accumulate()'s own `driveEnergy`
 // argument) makes the tracker's own floor/peak fully controllable from a
 // test without needing a real onset; the fired()-blocked case below instead
-// uses an edge-kind source ("feature.onset") with height "loud", so a hit's
+// uses an edge-kind source ("feature.onset") with height "graded", so a hit's
 // own combined value is controllable the same way while still going through
 // fired()'s real edge machinery.
 describe("drives: the generic engine gate — every drive setting without its own scene-handled threshold", () => {
@@ -1531,22 +1586,22 @@ describe("drives: the generic engine gate — every drive setting without its ow
 
   it("on: fired() blocks an edge whose own combined value falls under the line", () => {
     const sceneId = "gate-on-fired";
-    const spec = patchSetting(sceneId, "k", { mix: "add", sources: [{ choice: "feature.onset", weight: 1, height: "loud" }] });
+    const spec = patchSetting(sceneId, "k", { mix: "add", sources: [{ choice: "feature.onset", weight: 1, height: "graded" }] });
     setDriveThresholdOn(sceneId, spec, true);
     setDriveThreshold(sceneId, spec, 0.5);
-    setDriveSmoothnessOn(sceneId, spec, false); // exact window: the loud hit reads the peak itself
+    setDriveSmoothnessOn(sceneId, spec, false); // exact window: the strong hit reads the peak itself
     const clock = createAnimClock();
     const engine = createDriveEngine();
 
     function tick(onset: boolean, e: number) {
-      const anim = clock.advance(DT, frame({ onset, engine: heard(0, onset) }));
+      const anim = clock.advance(DT, frame({ onset, engine: heard(0, onset, ratioForStandout(e)) }));
       engine.accumulate(DT, frame(), e, anim, sceneId, [spec]);
       return engine.forScene(sceneId, [spec], anim);
     }
 
-    // Train the trackers with alternating loud (1.0) and quiet (0.1) hits —
-    // Loud height reads driveEnergy straight off the hit, so each hit's own
-    // combined value is exactly the energy it was given. Read fired()/value()
+    // Train the trackers with alternating strong (1.0) and weak (0.1) hits —
+    // Graded height reads the hit's stand-out, so each hit's own combined
+    // value is exactly the `e` its ratio was built from. Read fired()/value()
     // the instant each hit lands: the SceneDrives view is live, not a
     // snapshot, and a source's own heightEnv keeps decaying underneath it on
     // every later tick, so a reading has to be taken there and then.
@@ -2048,12 +2103,12 @@ describe("drives: wire modifiers (wireMod.ts)", () => {
 
   it("a modified hit wire fires on the hit's own edge only while its output is up", () => {
     const sceneId = "wiremod-edge";
-    // Loud height: each hit is as tall as the room. A loud hit teaches the
-    // window its peak, so a later quiet hit lands under Min and reads 0.
-    const plain = patchSetting(sceneId, "plain", { mix: "add", sources: [{ choice: "feature.onset", weight: 1, height: "loud" }] });
+    // Graded height: each hit is as tall as it was hard. A strong hit teaches
+    // the window its peak, so a later weak hit lands under Min and reads 0.
+    const plain = patchSetting(sceneId, "plain", { mix: "add", sources: [{ choice: "feature.onset", weight: 1, height: "graded" }] });
     const shut = patchSetting(sceneId, "shut", {
       mix: "add",
-      sources: [{ choice: "feature.onset", weight: 1, height: "loud", mod: mod({ windowOn: true, min: 0.9, max: 1, smoothOn: false }) }],
+      sources: [{ choice: "feature.onset", weight: 1, height: "graded", mod: mod({ windowOn: true, min: 0.9, max: 1, smoothOn: false }) }],
     });
     const specs = [plain, shut];
     const engine = createDriveEngine();
@@ -2063,10 +2118,10 @@ describe("drives: wire modifiers (wireMod.ts)", () => {
       engine.accumulate(DT, f, energy, anim, sceneId, specs);
       return engine.forScene(sceneId, specs, anim);
     };
-    const loud = step(frame({ onset: true, engine: heard(0, true) }), 1);
+    const loud = step(frame({ onset: true, engine: heard(0, true, ratioForStandout(1)) }), 1);
     expect(loud.fired("shut", false)).toBe(true);
     for (let i = 0; i < 30; i++) step(frame(), 0);
-    const quiet = step(frame({ onset: true, engine: heard(0, true) }), 0.1);
+    const quiet = step(frame({ onset: true, engine: heard(0, true, ratioForStandout(0.1)) }), 0.1);
     expect(quiet.fired("plain", false)).toBe(true);
     expect(quiet.value("shut", -1)).toBe(0);
     expect(quiet.fired("shut", false)).toBe(false);
@@ -2115,5 +2170,47 @@ describe("drives: wire modifiers (wireMod.ts)", () => {
     expect(setSourceMod(on, "anim.low", null)).toEqual(setting);
     expect(setSourceMod("scene", "anim.low", mod())).toBe("scene");
     expect(setSourceMod(setting, { source: "line" }, mod({ windowOn: true }))).toBe(setting);
+  });
+});
+
+describe("drives: trigger drivers (SceneSetting.drive.trigger) — the line and the wait, read together", () => {
+  const WAIT = { shortestSec: 4, longestSec: 30, sink: 0.5, onBeat: true };
+  const cutSpec: SceneSetting = {
+    ...settingWithDrive("cut", "anim.energy"),
+    drive: { default: "anim.energy", threshold: { default: 0.7, label: "Line", hint: "h" }, trigger: WAIT },
+  };
+
+  function drivesFor(sceneId: string, specs: SceneSetting[]) {
+    const clock = createAnimClock();
+    const engine = createDriveEngine();
+    const anim = clock.advance(DT, frame());
+    engine.accumulate(DT, frame(), 0.5, anim, sceneId, specs);
+    return engine.forScene(sceneId, specs, anim);
+  }
+
+  it("reads its declared line and wait until moved, then its stored ones", () => {
+    const sceneId = "trigger-defaults";
+    expect(drivesFor(sceneId, [cutSpec]).lineTrigger("cut")).toEqual({ line: 0.7, sink: 0.5, shortestSec: 4, longestSec: 30, onBeat: true });
+    setDriveTrigger(sceneId, cutSpec, { shortestSec: 2, longestSec: 12, sink: 0.25, onBeat: false });
+    setDriveThreshold(sceneId, cutSpec, 0.4);
+    expect(drivesFor(sceneId, [cutSpec]).lineTrigger("cut")).toEqual({ line: 0.4, sink: 0.25, shortestSec: 2, longestSec: 12, onBeat: false });
+  });
+
+  it("has no line while the threshold is Off", () => {
+    const sceneId = "trigger-off";
+    setDriveThresholdOn(sceneId, cutSpec, false);
+    expect(drivesFor(sceneId, [cutSpec]).lineTrigger("cut")?.line).toBeNull();
+  });
+
+  it("reads Longest at the top of its range as never", () => {
+    const sceneId = "trigger-never";
+    setDriveTrigger(sceneId, cutSpec, { longestSec: LONGEST_NEVER_SEC });
+    expect(drivesFor(sceneId, [cutSpec]).lineTrigger("cut")?.longestSec).toBe(Infinity);
+  });
+
+  it("is undefined for a setting that isn't a trigger driver, and under PASSTHROUGH_DRIVES", () => {
+    const plain = settingWithDrive("plain", "anim.energy");
+    expect(drivesFor("trigger-plain", [plain]).lineTrigger("plain")).toBeUndefined();
+    expect(PASSTHROUGH_DRIVES.lineTrigger("cut")).toBeUndefined();
   });
 });
