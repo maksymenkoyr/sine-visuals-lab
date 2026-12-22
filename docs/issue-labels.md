@@ -7,7 +7,7 @@ and one token label; `human` is added when it applies.
 ## Difficulty: who builds it
 
 One of `high dif`, `mid dif`, `low dif`. The label says which model and effort
-should pick the issue up, using the table in `docs/agent-models.md` (the
+should pick the issue up, using the table in `~/projects/agent-models.md` (the
 label's own description in GitHub carries the short version):
 
 - `high dif`: plans, architecture, look and shader work judged by eye, DSP and
@@ -61,7 +61,7 @@ the correction loop below.
 ## After the work: the correction loop
 
 A label is a guess made before anyone has done the task. Once a PR closes an
-issue, `/ship` records the difficulty the task actually had and the tokens it
+issue, `/finish-changes` records the difficulty the task actually had and the tokens it
 took:
 
     npm run difficulty -- record <issue> --actual <low|mid|high> --human <yes|no> --tokens session --pr <pr> --why "<one line>"

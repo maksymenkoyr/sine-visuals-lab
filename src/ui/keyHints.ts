@@ -1,6 +1,7 @@
 import { isMacAgent } from "./outputKeys.ts";
 import { EFFECTS } from "../render/heldEffects.ts";
 import { effectShortcutId } from "./effectControls.ts";
+import { WALK_KEYS } from "./freeLook.ts";
 import { hideTooltip, showTooltip } from "./tooltip.ts";
 
 /**
@@ -101,6 +102,13 @@ export const SHORTCUTS: readonly Shortcut[] = [
     ? { key: "Return", id: "go", label: "Play", hint: "Send this look to the output window: tap = at once, hold = glide there over twice as long (the right ⌘ and ⌥ Option do the same, G sends at once)" }
     : { key: "Enter", id: "go", label: "Play", hint: "Send this look to the output window: tap = at once, hold = glide there over twice as long (Alt does the same, G sends at once)" },
   { key: "1–9", id: "pad", label: "Fire pad", hint: "Fire pad 1–9 of the Set, panel open or closed" },
+  // A scene's own arrow keys (ui/sceneArrows.ts); Alien's camera is the only one so far.
+  { key: "← → ↑ ↓", id: "arrows", label: "Camera", hint: "Move the camera, in a scene that has one (Alien): ← → around, ↑ ↓ over and under, ⇧ ↑ ↓ closer and further" },
+  // A scene's own walk (ui/freeLook.ts), a dev build's alone as app.ts wires it;
+  // Code Rain is the only one so far.
+  ...(import.meta.env.DEV
+    ? [{ key: "W A S D", id: "walk", label: "Walk", hint: `Walk through a scene that lets you (Code Rain): click the picture, then ${WALK_KEYS.join(", ")}` }]
+    : []),
   // The held effects (render/heldEffects.ts): one row per effect, tagged on its
   // on-screen button in #fxBar (ui/effectControls.ts).
   ...EFFECTS.map((e) => ({ key: e.key, id: effectShortcutId(e.id), label: e.label, hint: e.hint })),
@@ -131,6 +139,8 @@ function hintLine(el: HTMLElement): string | null {
   }
   // The Set card's pads: each one answers to its own digit (setCard.ts).
   if (id === "pad") return el.dataset.padKey ? `Fire pad · ${el.dataset.padKey}` : null;
+  // A row's "Only this" chip (deviceMenu.ts): not a shortcut, so no key to name.
+  if (id === "only") return el.getAttribute("aria-pressed") === "true" ? "All back" : "Only this";
   const s = shortcutFor(id);
   // The gear turns into a close cross while the panel is open (index.html's
   // #menuBtn rules) — the hint follows it.

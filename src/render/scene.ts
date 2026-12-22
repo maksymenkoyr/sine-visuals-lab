@@ -53,7 +53,10 @@ export interface PanelSection {
   options?: unknown;
 }
 
-export interface Scene {
+/** What every page needs of a scene before its code has loaded: the gallery,
+ *  the settings panel and the Auto tables read these without running the
+ *  scene. src/render/lazyScene.ts has the card/body split. */
+export interface SceneCard {
   id: string;
   name: string;
   /** Lowest quality preset this scene is willing to run on; omitted = runs everywhere. */
@@ -64,6 +67,34 @@ export interface Scene {
    *  plain per-setting rows — see PanelSection above. Omit for a scene with
    *  nothing custom to show (every setting renders as an ordinary row). */
   panel?: readonly PanelSection[];
+  /** Settings the arrow keys move while this scene is on screen — see
+   *  SceneArrows. Omit for a scene the arrows leave alone. */
+  arrows?: SceneArrows;
+  /** In a dev build (`npm run dev`), the viewer can walk through this scene
+   *  and look round it by hand, like in a game: src/ui/freeLook.ts has the
+   *  mouse and keys, the scene's body moves its camera with
+   *  src/render/freeLook.ts. A deployed build never wires the walk, so there
+   *  the camera stands where it starts. */
+  freeLook?: true;
+}
+
+/** One of a scene's settings and how far one arrow press moves it: → and ↑
+ *  add `by`, ← and ↓ take it away. */
+interface ArrowNudge {
+  setting: string;
+  by: number;
+}
+
+/** What each arrow pair moves, alone and with Shift held. src/ui/sceneArrows.ts
+ *  has when a press reaches the scene and how it is written. */
+export interface SceneArrows {
+  leftRight?: ArrowNudge;
+  upDown?: ArrowNudge;
+  shiftLeftRight?: ArrowNudge;
+  shiftUpDown?: ArrowNudge;
+}
+
+export interface Scene extends SceneCard {
   /** Optional read-only snapshot of live scene-internal state for the device
    *  menu's own widgets (Physarum 2's specimen-box POP/TERR readouts —
    *  src/ui/widgets/registry.ts's `WidgetCtx.probe`) — phone-local only, the

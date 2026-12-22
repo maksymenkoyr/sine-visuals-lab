@@ -205,6 +205,18 @@ The engine's kick, snare and hat become the Bass, Mid and Treble lanes
 (`src/render/bandEnergy.ts`). The engine already detects, names and spaces the
 hits, so the app decides only which of them a scene reacts to.
 
+The engine gives each attack one name, so a hat that lands with a kick or a
+snare never reaches Treble, and through laptop speakers few kicks are named
+kicks. Bass and Treble also fire on a jump in the engine's own band level,
+while the engine hears music with a clear pulse (`RISE_WINDOW_S` and the
+dials beside it, `RISE_CONFIDENCE`). Presence alone let loud talking and
+knocks near the mic through, in the few seconds it held on without music. Each
+lane has a refractory (`GROUP_TUNING`'s `riseRefractorySec`), so a jump and the
+engine's hit for the same sound count once. Mid takes only the engine's snares:
+a jump in the mids fires on kicks and hats as well. Every device runs this off
+its own frames' levels. The jump is measured over a window, not from one frame
+to the next, so a TV's interpolated levels find nearly the same hits.
+
 The silence gate (`src/audio/silenceGate.ts`) does that per device.
 `hitPasses(strength, dimmer)` lets a hit through while its strength times the
 gate's dimmer is over 1. A hit's strength is how far its peak cleared the
@@ -213,36 +225,62 @@ gate scales only that comparison. The engine's threshold, refractory, naming and
 tempo tracking never see it, so the hiss of a quiet room is not amplified into
 hits, and a clap in a silent room still opens its own gate. The tempo tracker
 hears the audio before any gate, because a gated tracker starved tempo in rooms
-the gate read as quiet.
+the gate read as quiet. Only a mic is gated: a tab share, a line in or a
+loopback has no room hiss, and its frames carry `FeatureFrame.gateOff`.
+
+The tracker also opens the gate. A quiet laptop mic's music sits under the
+gate's level marks, but the tracker still hears its beat, so while the reading
+says music with confidence over the gate's open mark, every hit counts, until
+confidence falls under its close mark (`musicHoldsGate`). An empty room's hiss
+never gets that periodic. Each device runs this off the `music` and
+`confidence` its frames carry, so the pop-out and a TV open with the laptop.
+
+Hats is a hit found beside the engine, not by it. It used to be a peak of the
+sound above `HATS_LO_HZ` over its own floor (`src/audio/stemSplit.ts`, then a
+peak finder in `animClock.ts`, now gone); the Hats signal now reads the song
+layer's hat edge (`src/audio/song/`, below), and the split's hats level no
+longer feeds a signal. The note that follows is the measurement that picked
+the first approach, kept dated. Because the engine names each
+attack once, its hats miss most hi-hats that land with a kick or a snare; Hats
+reads only the top of the spectrum, so it keeps them. It borrowed one verdict
+from the engine: a peak counts only while `music` is on. The jumps above also
+wait for it; their confidence floor only lost Hats real hits. Changing the engine's naming to find these hats would
+move every bench score above; this leaves them untouched. Measured 2026-10-26
+on the five mic-gap songs against Demucs's hats (±50 ms): the engine's own hat
+hits, without Treble's jumps, scored F 0.04 (tab share), 0.23 and 0.26 (laptop mic, quiet and noisy room);
+Hats 0.68, 0.65 and 0.70 with the gate, 0.68, 0.64 and 0.68 without. The
+silence gate already keeps an empty room's hiss out of Hats, but talking opens
+it, and "s" sounds peak like hats: the bench's `talk.wav` through the panel's
+mic counted 20 Hats in 10 s without the music gate and none with it.
 
 ### The rise, every hop
 
 Besides hits, the onset detector reports each hop's rise against the hit
 threshold, and which kind that rise is nearest. It is the naming rule without
 moving a cluster centre, since only a hit may move one. The largest rise since
-the last frame is the reading's `surge`, with `surgeKind`. The Hits card's lanes
+the last frame is the reading's `surge`, with `surgeKind`. The Hits drum roll
 and the Onset surge signal read it, so a scene can lean into a build-up before
 the hit lands. `blocked` marks a rise that peaked inside the refractory: a hit
 that was blocked rather than missed.
 
-### Crossovers follow the band split
+### Fixed crossovers
 
-`src/audio/bandSplit.ts` lets the user move where Bass ends and Treble begins.
-`engineBandsFor` in `src/audio/engineSource.ts` scales each edge in `DEFAULT_BANDS`
-by how far the split's edge sits from its default. The default split is exactly
-the crossovers the bench measured, and a moved split still moves the engine's
-Bass, Mid and Treble. When the split changes, `AudioEngine.retune` moves the
-filters without resetting the analysis.
+The engine's crossovers are always `DEFAULT_BANDS`, the ones the bench measured.
+`src/audio/bandSplit.ts`'s `BAND_SPLIT` names the band ladder's Bass, Mid and
+Treble ranges for everything that reads the ladder (the lanes' loudness, the
+strip's tints, Lead and Hats, the faders' lane weights), and it is fixed too:
+nothing in the app moves either.
 
-### Band faders reach the lanes
+### No input settings
 
-The per-scene band faders (`src/audio/bandGains.ts`) are a graphic-EQ bank over
-the band ladder. `applyBandGains` also scales the engine's lanes. Each lane takes
-the mean fader weight over the band split's range for it. The weight scales the
-lane's level, its hit strength and a surge nearest it. So a fader at Off stops its
-range driving anything, and a boost lets that range's hits through a half-closed
-silence gate. `level` is left alone: auto mode reads it, and shaping it would feed
-the gain stage its own output.
+Nothing between the mic and the engine is a setting. The engine taps the raw
+capture (`src/audio/capture.ts` turns off the browser's own echo cancelling,
+noise suppression and gain), and every stage the app adds after it adjusts
+itself: the silence gate tracks a mic's room floor (`src/audio/silenceGate.ts`),
+auto-gain follows the room's band span (`src/audio/autoGain.ts`), and
+Sensitivity, Expansion and Smoothing follow the music per scene
+(`src/render/autoTune.ts`'s `resolveSensitivity` and friends). None of them
+feeds back into the analysis.
 
 ### What is gone
 
@@ -291,8 +329,43 @@ same levels, hits and beat from the reading its frames carry.
    rooms. The pop-out's inbox (`src/net/outputSync.ts`) keeps the same level for
    the hits it latches.
 
-The silence gate's marks are not part of a room's look. A phone's Silence gate
-setting does not decide what a paired TV treats as silence; the TV's own copy does.
+The song layer's reading (audio v6, #798; `SongFrame` in `src/audio/types.ts`)
+rides the same road in a song tail after the engine tail (`SONG_FRAME_BYTES` in
+`src/net/protocol.ts`): four edges (kick, clap, hat, chord) and a handful of
+levels. The device that hears the music fills it; a frame from a device that
+does not hear it, or from a sender that predates the layer, has no tail and
+followers read `song` as null. Its edges are latched
+like the engine's hits: `WireDecimator` ORs them across skipped ticks,
+`JitterBuffer` queues each edge and hands it out once when it comes due, and the
+pop-out's inbox keeps it until a render takes it. `animClock` eases the levels
+and turns the edges into `AnimFrame.song`, and `renderLatch` keeps the edges for
+a render-capped scene. Both the levels and the edges answer to the silence gate
+there: the levels carry its dimmer, and an edge counts only while the gate is at
+least half open (`SONG_EDGE_MIN_DIMMER`), since the song's edges carry no
+strength for `hitPasses` to weigh. The panel's Kick, Clap, Hats and Chord
+signals (`src/render/signals.ts`) read these, and the host's firing marks
+(`EngineSource.marks`) reach only the Hits roll on the device that hears the
+music.
+
+`SongLayer` (`src/audio/song/songLayer.ts`) fills it. It runs on the main
+thread beside the engine, in `src/audio/engineSource.ts`: both get every capture
+quantum, then each is read once per frame with the same `dt`, the layer after the
+engine because its kick level and its `music` gate are the engine's low band and
+`music`. The code under `src/audio/song/` is audio v6's, copied (each file's
+header says from where and what was changed), and the bench holds it equal: the
+`app-song` probe in audio-subsystem's `bench-signals` drives the app's engine and
+layer over the rich song's 24 cases, and `v6-check --app-song` finds every field
+equal to v6's own trace (the four edges exactly, the levels to the last bit).
+Rerun it when `src/audio/song/` or the engine changes. The layer's copied v4 code
+keeps state at module level, so only one layer may run at a time; a new one
+resets that state. Cost, measured 2026-10-30 in Node on the first minute of the
+rich song, fed in 128-sample quanta with a read every 1/60 s: the engine alone
+takes 547 ms of CPU per minute of audio (about 0.9% of a core), the engine with
+the layer 2298 ms (about 3.8%), so the layer adds about 1750 ms (2.9%).
+
+The silence gate's marks are not part of a room's look. Only the device that
+hears the room moves them; a paired TV holds `SILENCE_GATE_SEED`, and gates
+nothing on a frame whose gate-off bit is set (`src/net/protocol.ts`).
 
 ## Known limits (2026-10-24)
 
@@ -305,9 +378,12 @@ dates and tracks. They are facts about this build, not promises.
   The tempo targets leave `dnb` out for this reason.
 - The first tempo takes about 4 s on a strong beat. Weaker pulses go through the
   slower presence path.
-- Soft hats under loud kicks and snares are rarely named as hats, so Treble hits
-  are sparse on such songs. Billie Jean gives about 6 a minute, against 217 for
-  the old lanes.
+- Soft hats under loud kicks and snares are rarely named as hats. Treble finds
+  them from its level's jumps instead ("Hits, per device"), which waits for a
+  clear pulse: for the first seconds of a song, and in music the tracker hears
+  only faintly, Treble fires on the engine's hats alone, which are few in a mix.
+  With the jumps, Caustics on Billie Jean gets 212 Treble hits a minute; the
+  engine's hats alone gave 14 and the old lanes 222.
 - Through the eval's crude mic chain (`tests/tempoEval/micChain.ts`), the engine
   keeps a tempo for the few seconds after a track ends (house: 123.6 at the last
   frame). The old trackers did the same there (124.3); on random hits the engine
@@ -318,7 +394,8 @@ dates and tracks. They are facts about this build, not promises.
 - Quiet music under louder talking or hum cannot be told apart from them. The
   bands show the louder sound.
 - Through a laptop speaker a synthetic sine kick is little more than its click,
-  so it is named a hat. Hits still fire; only the name is wrong.
+  so the engine names it a hat. Bass still fires on it from the low band's jump
+  while music is playing.
 - Through a phone-sized speaker there is nothing under the low band's crossover,
   and the low band stays near zero. Folding more of the range into it was tried: it
   moved with the chords and vocals, not the bass. Kick hits and beats still work.
@@ -385,7 +462,7 @@ The measurements behind individual choices, as the bench found them:
 The same bench scored the app as it runs the engine. It used a snapshot at
 `49753e24`, wired as `tests/tempoEval/run.ts` wires it, with lane smoothing,
 the silence gate, the metronome over the clock, Lock and the band faders all
-in. The extended bench is kept beside the original, at
+in (the faders have since been removed from the panel). The extended bench is kept beside the original, at
 `~/projects/audio-subsystem/bench-app`.
 
 | set | app | app on a TV | v5 | v4 (the app before) |
@@ -399,9 +476,24 @@ in. The extended bench is kept beside the original, at
 - The silence gate leaves every category within 0.02. It cuts false hits with no
   music from 58 a minute to 10, and costs some quiet hits: snare recall in music
   fell from 0.61 to 0.53, and isolated hats from 0.96 to 0.66.
-- Hits by kind compares each lane's hits with the true hits of its kind (F-measure
-  at 50 ms, simulated music). The app scores kick 0.69, snare 0.54 and hat 0.02;
-  the app before scored 0.62, 0.42 and 0.52. The engine names few hits in a mix
-  as hats, which is the Treble limit above. Through laptop speakers its kicks are
-  rarely named kicks (0.02, against 0.55 before), since those speakers play
-  almost no bass.
+- Hits by kind compares each lane's hits with the true hits of its kind
+  (F-measure at 50 ms). With the engine's hits alone, the app found almost no
+  hats in simulated music and almost no kicks through laptop speakers, which
+  play almost no bass. The jumps on Bass and Treble (#682) fixed both. Rerun on
+  2026-10-24 at `main` before and after:
+
+  | lane, set | engine hits only | with the jumps | the app before the engine (v4) |
+  |---|---:|---:|---:|
+  | kick, simulated music | 0.69 | 0.71 | 0.62 |
+  | snare, simulated music | 0.54 | 0.54 | 0.42 |
+  | hat, simulated music | 0.02 | 0.46 | 0.52 |
+  | kick, isolated hits | 0.68 | 0.67 | 0.28 |
+  | snare, isolated hits | 0.82 | 0.82 | 0.37 |
+  | hat, isolated hits | 0.70 | 0.71 | 0.25 |
+  | kick, laptop speakers | 0.02 | 0.80 | 0.55 |
+  | snare, laptop speakers | 0.37 | 0.37 | 0.38 |
+  | hat, laptop speakers | 0.20 | 0.56 | 0.57 |
+
+  On a TV the jumps find nearly as many: hat 0.46 in simulated music, kick
+  0.76 through laptop speakers. The app's composites stayed 0.80, 0.85 and
+  0.81, and its false hits with no music went from 9.88 to 9.95 a minute.

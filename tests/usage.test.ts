@@ -1,5 +1,15 @@
-import { describe, expect, it } from "vitest";
-import { deviceClass, isBotUserAgent, parseUsageEvent, usageDataPoint, visitFrom } from "../server/usage.ts";
+import { describe, expect, it, vi } from "vitest";
+import { createRateLimiter } from "../server/rateLimit.ts";
+import {
+  USAGE_MAX_BODY_BYTES,
+  deviceClass,
+  isBotUserAgent,
+  parseUsageEvent,
+  recordUsageBeacon,
+  usageDataPoint,
+  type UsageSink,
+  visitFrom,
+} from "../server/usage.ts";
 
 describe("parseUsageEvent", () => {
   it("accepts a well-formed event", () => {
@@ -70,5 +80,73 @@ describe("where a visit came from", () => {
     expect(visitFrom("", "perplexity")).toBe("ai");
     expect(visitFrom("", "instagram")).toBe("social");
     expect(visitFrom("", "newsletter")).toBe("other");
+  });
+});
+
+describe("recordUsageBeacon", () => {
+  const CHROME = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/140.0 Safari/537.36";
+  const EVENT = JSON.stringify({ e: "start", s: "mesh", src: "mic", me: 0 });
+
+  function beacon(body: string, ip = "203.0.113.7", ua = CHROME): Request {
+    return new Request("https://example.test/api/usage", {
+      method: "POST",
+      body,
+      headers: { "CF-Connecting-IP": ip, "User-Agent": ua, "Content-Type": "application/json" },
+    });
+  }
+
+  function sink(): UsageSink & { points: unknown[] } {
+    const points: unknown[] = [];
+    return { points, writeDataPoint: (p) => points.push(p) };
+  }
+
+  const roomy = () => createRateLimiter({ limit: 100, windowMs: 60_000 });
+
+  it("writes a normal event", async () => {
+    const out = sink();
+    await recordUsageBeacon(beacon(EVENT), out, roomy(), "DE");
+    expect(out.points).toEqual([usageDataPoint({ e: "start", s: "mesh", src: "mic", me: 0 }, "DE", CHROME)]);
+  });
+
+  it("stops writing for an address past the limit, but not for others", async () => {
+    const out = sink();
+    const limiter = createRateLimiter({ limit: 2, windowMs: 60_000 });
+    for (let i = 0; i < 5; i++) await recordUsageBeacon(beacon(EVENT), out, limiter, "DE");
+    expect(out.points).toHaveLength(2);
+    await recordUsageBeacon(beacon(EVENT, "198.51.100.9"), out, limiter, "DE");
+    expect(out.points).toHaveLength(3);
+  });
+
+  it("never parses a body over the cap, even a valid event padded past it", async () => {
+    const out = sink();
+    const padded = EVENT + " ".repeat(USAGE_MAX_BODY_BYTES);
+    expect(parseUsageEvent(JSON.parse(padded))).not.toBeNull();
+    const parse = vi.spyOn(JSON, "parse");
+    await recordUsageBeacon(beacon(padded), out, roomy(), "DE");
+    expect(parse).not.toHaveBeenCalled();
+    parse.mockRestore();
+    expect(out.points).toEqual([]);
+  });
+
+  it("drops an event whose upload breaks off, without throwing", async () => {
+    const out = sink();
+    const broken = new ReadableStream<Uint8Array>({
+      pull(c) {
+        c.error(new Error("connection reset"));
+      },
+    });
+    const init = { method: "POST", body: broken, duplex: "half", headers: { "User-Agent": CHROME } };
+    const req = new Request("https://example.test/api/usage", init as RequestInit);
+    await expect(recordUsageBeacon(req, out, roomy(), "DE")).resolves.toBeUndefined();
+    expect(out.points).toEqual([]);
+  });
+
+  it("drops bots, malformed bodies, and everything when there is no sink", async () => {
+    const out = sink();
+    await recordUsageBeacon(beacon(EVENT, undefined, "Googlebot/2.1"), out, roomy(), "DE");
+    await recordUsageBeacon(beacon("{not json"), out, roomy(), "DE");
+    await recordUsageBeacon(beacon(JSON.stringify({ e: "load" })), out, roomy(), "DE");
+    expect(out.points).toEqual([]);
+    await expect(recordUsageBeacon(beacon(EVENT), undefined, roomy(), "DE")).resolves.toBeUndefined();
   });
 });

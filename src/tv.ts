@@ -1,8 +1,9 @@
 // Must stay the first import: installs the TV's room-look storage overlay
 // before any store module seeds its cache from localStorage (net/roomStorage.ts).
 import "./net/tvStorageBoot.ts";
-import "./render/scenes/index.ts"; // side-effect: registers built-in scenes
+import { preloadScenes } from "./render/scenes/index.ts"; // also registers built-in scenes (side effect)
 import { createGL, resizeCanvasToDisplaySize, watchContextLoss } from "./render/gl.ts";
+import { autoReloadDelayMs } from "./render/reloadFuse.ts";
 import { deferProgramChecks } from "./render/programCache.ts";
 import { detectQuality, presetAllows, qualitySettings, type QualityPreset, type QualitySettings } from "./render/quality.ts";
 import type { QualityChoice } from "./render/qualityPref.ts";
@@ -13,6 +14,7 @@ import { createRenderLatch } from "./render/renderLatch.ts";
 import { advanceAutoTune, resolveExpansion, resolveSensitivity, resolveSmoothing } from "./render/autoTune.ts";
 import { createQualityGovernor, type QualityGovernor } from "./render/governor.ts";
 import { createCompositor, type Compositor } from "./render/compositor.ts";
+import { createSceneGuard } from "./render/sceneGuard.ts";
 import { crossfadeOptions, getSceneTransition } from "./render/sceneTransition.ts";
 import { createRenderGate, targetFrameIntervalMs } from "./render/framePace.ts";
 import { createRoomCode, RendererConnection } from "./net/room.ts";
@@ -21,10 +23,10 @@ import { createJoinScreen, type JoinScreen } from "./ui/joinScreen.ts";
 import { SOURCE_URL } from "./brand.ts";
 import { BUILD_INFO, versionHint, versionLabel } from "./version.ts";
 import { pinEverything, pinSceneMedia } from "./pinnedAssets.ts";
+import { loadScene, sceneReady } from "./render/lazyScene.ts";
 import { requestWakeLock } from "./ui/wakeLock.ts";
-import { getSilenceGate } from "./audio/silenceGate.ts";
+import { SILENCE_GATE_OFF, SILENCE_GATE_SEED } from "./audio/silenceGate.ts";
 import { getHitShape } from "./audio/hitStrength.ts";
-import { applyBandGains, getBandGains } from "./audio/bandGains.ts";
 import { applySensitivity } from "./audio/sensitivity.ts";
 import type { FeatureFrame } from "./audio/types.ts";
 import { createDriveEngine } from "./render/drives.ts";
@@ -85,8 +87,7 @@ import type { LookDoc, LookServerMsg } from "../server/lookDoc.ts";
  * resolved dials above are the TV's own, so they are not part of that walk.
  * What does not travel:
  * the laptop's audio input and its own analysis marks (syncedStores.ts's
- * PRIVATE_KEYS and VOLATILE_PREFIXES), and the reading only a local capture
- * has (`wavePeak`).
+ * PRIVATE_KEYS and VOLATILE_PREFIXES).
  */
 
 /** No new frame this long -> the laptop is not sending: the "waiting" phase. */
@@ -182,8 +183,9 @@ function showResetBtn(how: "big" | "corner" | "hidden"): void {
 // app.ts's own call warms) after load, at idle, so a TV left open across a
 // deploy doesn't 404 the first time something it's already holding onto
 // (the tempo worklet, a panel font) is needed. Scene media waits until the
-// TV joins a room (joinRoom).
-pinEverything();
+// TV joins a room (joinRoom). The sweep waits for the scene bodies, which get
+// the bandwidth first.
+void preloadScenes().then(pinEverything);
 
 let scene: Scene = getScene("spectrum")!;
 let palette: Palette = getPalette("neon");
@@ -307,6 +309,10 @@ function onQualityChoice(choice: QualityChoice | undefined): void {
   if (presetAllows(scene, quality.preset)) switchScene(scene);
 }
 
+/** The scene a switchScene is waiting on for its code, so a slow load that
+ *  lands after a newer request doesn't override it. Null once a switch runs. */
+let wantedScene: Scene | null = null;
+
 /** Swaps the running scene for `next`. If `next`'s init() throws (a shader
  *  this TV's GPU won't compile) the scene it replaced is brought back, rather
  *  than leaving a half-built one whose render() throws every frame. With
@@ -316,6 +322,18 @@ function onQualityChoice(choice: QualityChoice | undefined): void {
  *  change, so a TV takes the room's stored transition
  *  (render/sceneTransition.ts, a room key applied before the scene). */
 function switchScene(next: Scene, crossfade = false): void {
+  if (!sceneReady(next)) {
+    wantedScene = next;
+    // The scene it replaces keeps drawing until the new one's code is here.
+    loadScene(next).then(
+      () => {
+        if (wantedScene === next) switchScene(next, crossfade);
+      },
+      (err) => console.error(`TV: "${next.name}" failed to load:`, err),
+    );
+    return;
+  }
+  wantedScene = null;
   const prev = scene;
   // A crossfade still running ends here, its outgoing scene dropped at once.
   compositor?.cancel();
@@ -343,13 +361,28 @@ function switchScene(next: Scene, crossfade = false): void {
   announce();
 }
 
+/** Cuts to the scene before a failed one (or Spectrum) on this TV only; the
+ *  room's look is left as it is (render/sceneGuard.ts). */
+const sceneGuard = createSceneGuard({
+  switchTo: (next) => {
+    switchScene(next);
+    // A switch waiting for the scene's code counts: it lands when the code
+    // arrives, and a false here would mark the scene bad for the page's life.
+    return scene === next || wantedScene === next;
+  },
+  dropOutgoing: () => compositor?.cancel(),
+  builtIn: () => getScene("spectrum"),
+  canRun: (s) => presetAllows(s, quality.preset),
+});
+
 /** Boot mount: the current scene, else the first of availableScenes() whose
  *  init() succeeds (a shader this TV's GPU won't compile must not leave the
  *  screen blank before the room badge ever appears). False if none mounts. */
-function mountFirstScene(): boolean {
+async function mountFirstScene(): Promise<boolean> {
   const candidates = [scene, ...availableScenes().filter((s) => s !== scene)];
   for (const next of candidates) {
     try {
+      await loadScene(next);
       deferProgramChecks(() => next.init(sceneCtx));
       scene = next;
       return true;
@@ -719,6 +752,7 @@ function applyDoc(doc: LookDoc): void {
     const next = doc.scene === "" ? undefined : getScene(doc.scene);
     if (next && next !== scene && presetAllows(next, quality.preset)) {
       // Only a picture that is up crossfades; a TV still waiting for its frames just switches.
+      sceneGuard.forgive(next.id);
       switchScene(next, phase === "live"); // announces the new palette with it
       return;
     }
@@ -747,7 +781,9 @@ async function main(): Promise<void> {
     () => {
       glLost = true;
     },
-    () => location.reload(),
+    () => {
+      window.setTimeout(() => location.reload(), autoReloadDelayMs(performance.now()));
+    },
   );
 
   detectedPreset = await detectQuality();
@@ -767,7 +803,7 @@ async function main(): Promise<void> {
       }
     },
   });
-  if (!mountFirstScene()) {
+  if (!(await mountFirstScene())) {
     badge.textContent = "No scene can run on this TV's GPU";
     badge.style.display = "block";
     return;
@@ -877,26 +913,26 @@ async function main(): Promise<void> {
       hats: s.hats,
       lead: s.lead,
       engine: s.engine,
+      song: s.song,
+      gateOff: s.gateOff,
     };
 
     // The same per-tick chain as app.ts's loop() and drawScene(), minus what
-    // needs a local extractor or a panel. A feed sends ungained frames, so
-    // the Bands card's faders (part of the look) are applied here. Smoothing is
-    // resolved once per tick, as app.ts's tick() does.
+    // needs a local extractor or a panel. Smoothing is resolved once per
+    // tick, as app.ts's tick() does.
     // The silence gate's marks are this device's own (volatile, not in the
-    // look); hits and Onset surge come from the engine reading on each frame,
-    // and there is no `wavePeak`. Beat grid and a setting's own
+    // look); hits and Onset surge come from the engine reading on each frame.
+    // Beat grid and a setting's own
     // drawn line are drive choices (src/render/drives.ts), carried by the look.
-    const gained = applyBandGains(frame, getBandGains(scene.id));
     const smoothing = resolveSmoothing(scene.id);
     // Only the GPU draw is rate-capped — sampling and the anim clock's decay
     // stay on every rAF tick.
-    const anim = animClock.advance(dtSec, gained, smoothing, getSilenceGate(), { shape: getHitShape() });
+    const anim = animClock.advance(dtSec, frame, smoothing, s.gateOff ? SILENCE_GATE_OFF : SILENCE_GATE_SEED, { shape: getHitShape() });
     advanceAutoTune(dtSec, anim.profile);
     renderLatch.accumulate(anim);
     const sensitivity = resolveSensitivity(scene.id);
     const expansion = resolveExpansion(scene.id);
-    driveEngine.accumulate(dtSec, gained, applySensitivity(gained, sensitivity, expansion).energy, anim, scene.id, scene.settings ?? []);
+    driveEngine.accumulate(dtSec, frame, applySensitivity(frame, sensitivity, expansion).energy, anim, scene.id, scene.settings ?? []);
 
     const intervalMs = targetFrameIntervalMs(quality.preset);
     if (!renderGate.pass(nowRafMs, intervalMs)) return;
@@ -904,20 +940,23 @@ async function main(): Promise<void> {
     const resized = resizeCanvasToDisplaySize(canvas, quality.renderScale);
     if (resized) gl.viewport(0, 0, canvas.width, canvas.height);
 
-    const displayFrame = applySensitivity(gained, sensitivity, expansion);
+    const displayFrame = applySensitivity(frame, sensitivity, expansion);
     const latchedAnim = renderLatch.consume(anim, nowRafMs);
     const drives = driveEngine.forScene(scene.id, scene.settings ?? [], latchedAnim);
-    const outcome = compositor!.render({
-      ctx: sceneCtx,
-      scene,
-      frame: displayFrame,
-      viewport,
-      palette: paletteFade?.paletteAt(nowRafMs) ?? palette,
-      anim: latchedAnim,
-      drives,
-      drivesFor: (s) => driveEngine.forScene(s.id, s.settings ?? [], latchedAnim),
-      nowMs: nowRafMs,
-    });
+    const outcome = sceneGuard.draw(scene, () =>
+      compositor!.render({
+        ctx: sceneCtx,
+        scene,
+        frame: displayFrame,
+        viewport,
+        palette: paletteFade?.paletteAt(nowRafMs) ?? palette,
+        anim: latchedAnim,
+        drives,
+        drivesFor: (s) => driveEngine.forScene(s.id, s.settings ?? [], latchedAnim),
+        nowMs: nowRafMs,
+      }),
+    );
+    if (!outcome) return;
     overlay?.draw();
     // Two scenes at once (a crossfade) say nothing about what one costs.
     if (outcome.governable) governor?.recordFrame(nowRafMs);

@@ -69,8 +69,11 @@ export function createGL(
  * restore handler's job is to rebuild everything, not just the context. The
  * three entry points (app.ts, output.ts, tv.ts) do that by reloading the
  * page: the route lives in the hash and the stores in localStorage, so a
- * reload lands back on the same scene. `onLost` runs first, for a message or
- * for pausing the loop while the context is down. Not for the gallery's
+ * reload lands back on the same scene; app.ts and tv.ts ask reloadFuse.ts
+ * how long to wait first, so a GPU that keeps resetting can't reload them in
+ * a tight loop. `onLost`
+ * runs first, for a message or for pausing the loop while the context is
+ * down. Not for the gallery's
  * shared preview context (previewRenderer.ts remounts its own scenes in
  * place) or quality.ts's benchmark, which is meant to die.
  */
