@@ -166,9 +166,11 @@ body.desk .vc-cable-layer { clip-path: inset(var(--desk-top) 0 0 0); }
 .desk-count.some {
   color: #160c00; background: #f59e0b; padding: 0 6px; border-radius: 8px;
 }
+/* Ends above the corner buttons (index.html's #recRow, #fsBtn and #menuBtn),
+ * which would otherwise cover whatever is scrolled behind them. */
 #deskLower, #deskView {
-  position: fixed; left: 0; right: 0; top: var(--desk-top); bottom: 0;
-  overflow-y: auto; padding: 0 16px 72px;
+  position: fixed; left: 0; right: 0; top: var(--desk-top); bottom: 60px;
+  overflow-y: auto; padding: 0 16px 12px;
   display: flex; flex-direction: column; gap: 14px;
 }
 #deskView { display: none; }
