@@ -7,6 +7,7 @@
 //   npm run scene-check -- --all                 # every scene outside the drafts
 //   npm run scene-check -- caustics --only scene # just the scene measures (seconds)
 //   npm run scene-check -- caustics --controls grain,flare
+//   npm run scene-check -- caustics --set grain=0.4,flare=1   # as it looks with other values, into tried/
 //   npm run scene-check -- caustics --against origin/main   # this checkout beside another version
 //   npm run scene-check -- caustics --at scene-caustics --against origin/main   # another branch instead of this checkout
 //   npm run scene-check -- --plans <result file>   # keep what scene-deep-check returned
@@ -90,11 +91,15 @@ const opt = (n, d) => {
   const i = args.indexOf(n);
   return i >= 0 ? args[i + 1] : d;
 };
-const VALUED = new Set(["--only", "--controls", "--at", "--against", "--pages", "--out", "--plans"]);
+const VALUED = new Set(["--only", "--controls", "--set", "--at", "--against", "--pages", "--out", "--plans"]);
 const ids = args.filter((a, i) => !a.startsWith("--") && !VALUED.has(args[i - 1])).flatMap((a) => a.split(","));
-const only = opt("--only", null);
 const onlyControls = opt("--controls", null)?.split(",") ?? null;
 const pages = Number(opt("--pages", "2"));
+const set = Object.fromEntries((opt("--set", "") || "").split(",").filter(Boolean).map((pair) => [pair.split("=")[0], Number(pair.split("=")[1])]));
+const trying = Object.keys(set).length > 0;
+/** Where this run's pictures go: a trial never replaces the scene's own report. */
+const target = trying ? "tried" : "now";
+const only = trying ? "scene" : opt("--only", null);
 const at = opt("--at", null);
 const against = opt("--against", null);
 const outRoot = opt("--out", cacheRoot());
@@ -196,15 +201,15 @@ async function profileScene(pool, scene, feeds, warm) {
   return { settleSec, sweepRun, heavy: isSlow(seeds), songs: feeds.songs.map((f) => f.id), noise: lookNoise(seeds.map((s) => s.look)), base: seeds[0].metrics };
 }
 
-async function checkScene(pool, scene, feeds, profile, dir, warm, calm) {
-  const run = (o) => ({ scene: scene.id, settleSec: profile.settleSec, sec: SONG_SEC, hz: 20, size: SONG_SIZE, ...o });
+async function checkScene(pool, scene, feeds, profile, dir, warm, calm, set) {
+  const run = (o) => ({ scene: scene.id, settleSec: profile.settleSec, sec: SONG_SEC, hz: 20, size: SONG_SIZE, set, ...o });
   const jobs = [
     ...feeds.songs.map((f) => (p) => p.run(run({ feed: f.id, from: f.from }))),
     (p) => p.run(run({ feed: "quiet", from: 12 })),
     ...SHAPES.map((size) => (p) => p.run(run({ feed: feeds.sweep.id, from: feeds.sweep.sweepFrom, sec: 2, size }))),
     async (p) => {
       // One run on purpose: rows show whether the scene goes anywhere over a song.
-      const long = { scene: scene.id, feed: feeds.sweep.id, settleSec: profile.settleSec, hz: 2, size: SONG_SIZE, shotWidth: 480 };
+      const long = { scene: scene.id, feed: feeds.sweep.id, settleSec: profile.settleSec, hz: 2, size: SONG_SIZE, shotWidth: 480, set };
       const rows = [0, 10, 20, 30];
       const shots = rows.flatMap((s) => [0.1, 0.35, 0.7, 1.05].map((d) => s + d));
       await p.run({ ...long, from: 14, sec: 31.2, shots, keep: "song" });
@@ -446,6 +451,8 @@ async function checkAll(checkout, label, wanted) {
     if (all.error) throw new Error(all.error);
     const scenes = wanted ? wanted.map((id) => all.find((s) => s.id === id) ?? fail(`no scene "${id}"`)) : all.filter((s) => s.stage !== "draft");
     for (const scene of scenes) {
+      const unknown = label === "tried" && Object.keys(set).find((k) => !scene.settings.some((s) => s.key === k));
+      if (unknown) fail(`${scene.id} has no setting "${unknown}"`);
       const t0 = Date.now();
       const dir = join(outRoot, label, scene.id);
       mkdirSync(dir, { recursive: true });
@@ -462,7 +469,7 @@ async function checkAll(checkout, label, wanted) {
       const report = { id: scene.id, name: scene.name, stage: scene.stage, settleSec: profile.settleSec, scene: last.scene, controls: last.controls, at: last.at ?? {} };
       const now = new Date().toISOString().slice(0, 16);
       if (only !== "controls" && !onlyControls) {
-        report.scene = await checkScene(pool, scene, feeds, profile, dir, warm, calmOnPurpose(checkout, scene.id));
+        report.scene = await checkScene(pool, scene, feeds, profile, dir, warm, calmOnPurpose(checkout, scene.id), label === "tried" ? set : {});
         report.at.scene = now;
       }
       if (only !== "scene") {
@@ -511,7 +518,7 @@ function writePairs(ids) {
   mkdirSync(dir, { recursive: true });
   const pairs = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")).pairs.filter((p) => !ids.includes(p.id)) : [];
   for (const id of ids) {
-    const [now, old] = ["now", "against"].map((l) => join(outRoot, l, id, "moments.jpg"));
+    const [now, old] = [target, "against"].map((l) => join(outRoot, l, id, "moments.jpg"));
     if (!existsSync(now) || !existsSync(old)) continue;
     const newIs = randomInt(2) ? "a" : "b";
     const [a, b] = ["a", "b"].map((side) => join(dir, `${id}-${side}.jpg`));
@@ -543,7 +550,7 @@ if (stray) fail(`no option ${stray}`);
 if (!ids.length && !flag("--all")) fail("name scenes (caustics sky) or pass --all");
 const feedsInfo = loadFeeds();
 const wanted = ids.length ? ids : null;
-const reports = at ? await onCheckout(at, (dir) => checkAll(dir, "now", wanted)) : await checkAll(ROOT, "now", wanted);
+const reports = at ? await onCheckout(at, (dir) => checkAll(dir, target, wanted)) : await checkAll(ROOT, target, wanted);
 
 if (against) {
   const before = await onCheckout(against, (dir) => checkAll(dir, "against", wanted));
