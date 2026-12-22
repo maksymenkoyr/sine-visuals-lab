@@ -8,6 +8,7 @@
 //   npm run scene-check -- caustics --only scene # just the scene measures (seconds)
 //   npm run scene-check -- caustics --controls grain,flare
 //   npm run scene-check -- caustics --against origin/main   # this checkout beside another version
+//   npm run scene-check -- --plans <result file>   # keep what scene-deep-check returned
 //
 // The scene plays six real songs and silence on a virtual clock
 // (tools/scene-check/shell.mjs), so a result does not depend on how busy the
@@ -25,7 +26,9 @@
 // value. The table on stdout names songs by their tempo only, so it can go in
 // a pull request. --against writes the other version beside it in against/, and
 // pairs/ for .claude/workflows/scene-judge.js: both sheets under names that
-// don't say which is new, and pairs.json, the workflow's `args`.
+// don't say which is new, and pairs.json, the workflow's `args`. --plans takes
+// the result file of a scene-deep-check run apart into plans/<scene>.json,
+// which scene-build.js's builders read, so a plan can be edited in between.
 //
 // More pages at once (--pages, default 2) finish sooner; pictures don't change,
 // but each holds a browser and a GPU context.
@@ -42,6 +45,8 @@ import {
   controlVerdicts,
   doubles,
   effectOf,
+  isUnseen,
+  LATE_SEC,
   lookNoise,
   median,
   nudged,
@@ -76,7 +81,7 @@ const opt = (n, d) => {
   const i = args.indexOf(n);
   return i >= 0 ? args[i + 1] : d;
 };
-const VALUED = new Set(["--only", "--controls", "--against", "--pages", "--out"]);
+const VALUED = new Set(["--only", "--controls", "--against", "--pages", "--out", "--plans"]);
 const idArg = args.find((a, i) => !a.startsWith("--") && !VALUED.has(args[i - 1]));
 const only = opt("--only", null);
 const onlyControls = opt("--controls", null)?.split(",") ?? null;
@@ -213,9 +218,12 @@ async function checkScene(pool, scene, feeds, profile, dir, warm) {
   return { ...verdict, perSong: Object.fromEntries(feeds.songs.map((f, i) => [f.id, songs[i].metrics])), quiet: quiet.metrics };
 }
 
-/** One control over its range, on one page: the runs, the strip and the raw rows. */
-async function sweepControl(p, scene, spec, profile, extra = {}) {
-  const run = { ...profile.sweepRun, ...extra, mini: true };
+/** One control over its range, on one page: the runs, the strip and the raw rows.
+ *  `late` draws for longer first and brings its own baseline. */
+async function sweepControl(p, scene, spec, profile, late = false) {
+  const run = { ...profile.sweepRun, mini: true, ...(late && { settleSec: LATE_SEC }) };
+  const base = late ? "late" : "base";
+  if (late) await p.run({ ...run, keep: base });
   const rows = sweepValues(spec);
   const name = (r) => `${spec.key}:${r.v}`;
   const shots = [0.4, SWEEP_SEC / 2, SWEEP_SEC - 0.4];
@@ -227,14 +235,14 @@ async function sweepControl(p, scene, spec, profile, extra = {}) {
   let floor = null;
   if (!spec.type) {
     const n = await p.run({ ...run, set: { [spec.key]: nudged(spec) }, keep: "nudge" });
-    const c = n.metrics ? await p.compare("base", "nudge") : null;
+    const c = n.metrics ? await p.compare(base, "nudge") : null;
     chaos = c?.peak ?? 0;
     if (chaos > CHAOS_SHARE) floor = profile.noise.map((v, i) => Math.max(v, Math.abs(n.look[i][1] - rows.find((r) => r.kind === "default").look[i][1])));
   }
   const drawn = rows.map((r, i) => ({ r, i })).filter(({ r }) => r.metrics);
   const pairs = {};
   for (const { r, i } of drawn) {
-    r.fromDefault = await p.compare("base", name(r), floor ?? undefined);
+    r.fromDefault = await p.compare(base, name(r), floor ?? undefined);
     if (r.kind === "past") continue;
     for (const o of drawn) if (o.i > i && o.r.kind !== "past") pairs[`${i}-${o.i}`] = await p.compare(name(r), name(o.r), floor ?? undefined);
   }
@@ -243,7 +251,7 @@ async function sweepControl(p, scene, spec, profile, extra = {}) {
     const opts = { used: profile.base.used, chaotic: floor !== null };
     const top = drawn.filter(({ r }) => r.kind !== "past").at(-1).r;
     await p.run({ ...run, mute: [spec.key], keep: "muted" });
-    const atDefault = effectOf(await p.compare("base", "muted", floor ?? undefined), opts);
+    const atDefault = effectOf(await p.compare(base, "muted", floor ?? undefined), opts);
     await p.run({ ...run, set: { [spec.key]: top.v }, mute: [spec.key], keep: "muted" });
     wire = { atDefault, atMost: effectOf(await p.compare(name(top), "muted", floor ?? undefined), opts) };
   }
@@ -257,8 +265,8 @@ async function sweepControl(p, scene, spec, profile, extra = {}) {
         mark: r.kind === "default",
       })),
   );
-  await p.drop([...rows.map(name), "nudge", "muted"]);
-  return { spec, rows, pairs, chaos, chaotic: floor !== null, wire, strip };
+  await p.drop([...rows.map(name), "nudge", "muted", "late"]);
+  return { spec, rows, pairs, chaos, chaotic: floor !== null, wire, strip, late };
 }
 
 /** For a control that shows nothing: which other control has to be on first. */
@@ -294,10 +302,15 @@ async function checkControls(pool, scene, profile, dir, warm) {
     await warm(p);
     await p.run({ ...profile.sweepRun, mini: true, keep: "base" });
   };
+  const judge = (spec, r) => controlVerdicts(spec, r.rows, (a, b) => r.pairs[`${a}-${b}`], { base: profile.base, chaotic: r.chaotic });
   let done = 0;
   const swept = await pool.all(
     specs.map((spec) => async (p) => {
-      const r = await sweepControl(p, scene, spec, profile);
+      let r = await sweepControl(p, scene, spec, profile);
+      if (isUnseen(judge(spec, r).verdicts)) {
+        const later = await sweepControl(p, scene, spec, profile, true);
+        if (judge(spec, later).strength > judge(spec, r).strength * 1.5) r = later;
+      }
       process.stderr.write(`${scene.id} ${++done}/${specs.length} ${spec.key}\n`);
       return r;
     }),
@@ -309,9 +322,10 @@ async function checkControls(pool, scene, profile, dir, warm) {
     const spec = specs[i];
     if (!r.rows) return { key: spec.key, label: spec.label, verdicts: [{ fault: "breaks", text: `the sweep failed: ${r.error}` }], strength: 0 };
     save(join(dir, "controls", `${spec.key}.jpg`), r.strip);
-    const judged = controlVerdicts(spec, r.rows, (a, b) => r.pairs[`${a}-${b}`], { base: profile.base, chaotic: r.chaotic });
+    const judged = judge(spec, r);
+    if (r.late) judged.verdicts.push({ fault: "slow", text: `takes some ${LATE_SEC} s to show` });
     const opts = { used: profile.base.used, chaotic: r.chaotic };
-    if (r.wire && Math.max(r.wire.atDefault, r.wire.atMost) < 0.006) judged.verdicts.push({ fault: "dead wire", text: "its wire moves nothing, even with the slider all the way up" });
+    if (r.wire && Math.max(r.wire.atDefault, r.wire.atMost) < 0.006) judged.verdicts.push({ fault: "dead wire", text: "its wire moves nothing you can see, even with the slider all the way up" });
     return {
       key: spec.key,
       label: spec.label,
@@ -332,7 +346,7 @@ async function checkControls(pool, scene, profile, dir, warm) {
       })),
     };
   });
-  const quiet = controls.filter((c) => c.verdicts.some((v) => v.fault === "dead" || v.fault === "faint"));
+  const quiet = controls.filter((c) => isUnseen(c.verdicts));
   const wakers = await pool.all(quiet.map((c) => (p) => findWaker(p, scene, specs.find((s) => s.key === c.key), profile)), setup);
   quiet.forEach((c, i) => {
     if (Array.isArray(wakers[i]) && wakers[i].length) {
@@ -343,7 +357,7 @@ async function checkControls(pool, scene, profile, dir, warm) {
   const bytes = (b64) => Uint8Array.from(Buffer.from(b64, "base64"));
   const comparable = swept
     .map((r, i) => ({ r, spec: specs[i] }))
-    .filter(({ r, spec }) => r.rows && !r.chaotic && spec.type !== "enum")
+    .filter(({ r, spec }) => r.rows && !r.chaotic && !r.late && spec.type !== "enum")
     .map(({ r, spec }) => {
       const rows = r.rows.filter((x) => x.kind !== "past" && x.mini);
       const strongest = rows.reduce((b, x, j) => ((x.fromDefault?.step ?? 0) > (rows[b].fromDefault?.step ?? 0) ? j : b), 0);
@@ -453,6 +467,16 @@ function fail(text) {
   process.exit(2);
 }
 
+const plansFrom = opt("--plans", null);
+if (plansFrom) {
+  mkdirSync(join(outRoot, "plans"), { recursive: true });
+  for (const { id, plan, kept } of JSON.parse(readFileSync(plansFrom, "utf8")).result) {
+    if (!plan) continue;
+    writeFileSync(join(outRoot, "plans", `${id}.json`), JSON.stringify({ plan, keep: kept.keeps, known_faults: kept.known_faults }, null, 1));
+    console.log(join(outRoot, "plans", `${id}.json`));
+  }
+  process.exit(0);
+}
 if (!idArg && !flag("--all")) fail("name scenes (caustics,sky) or pass --all");
 const feedsInfo = loadFeeds();
 const wanted = idArg ? idArg.split(",") : null;

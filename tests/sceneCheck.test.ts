@@ -157,6 +157,10 @@ describe("a control's verdict", () => {
     expect(half.verdicts.find((v: { fault: string }) => v.fault === "dead stretch")?.text).toContain("to 1, 50% of the slider");
   });
 
+  it("doesn't call a clock dead because its two ends look the same", () => {
+    expect(faults(judge(spec, (v) => 0.5 * Math.sin(v * Math.PI)))).toEqual([]);
+  });
+
   it("finds a slider whose change is all in one place, and one that stops early", () => {
     expect(faults(judge(spec, (v) => 0.9 / (1 + Math.exp(-(v - 0.4) * 60))))).toContain("steep");
     expect(faults(judge(spec, (v) => v * 0.3))).toContain("stops early");

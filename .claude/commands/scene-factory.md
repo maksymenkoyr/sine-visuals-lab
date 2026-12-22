@@ -20,19 +20,21 @@ already under it: older directions still hold unless a newer one replaces them.
    `{ scenes, reports: "<cache>/scene-check/now", repo: "<this checkout>", steer }`.
    The script prints the folder; `steer` maps a scene id to its directions.
    At most three scenes a run: each takes three agents.
-3. Check the plan against the strips. Drop a change you can see is wrong and say
-   so in the record. Show the owner the list in a few lines and go on; they can
+3. `npm run scene-check -- --plans <the run's result file>` keeps each plan as
+   `plans/<id>.json`. Check it against the strips, and edit the file where you can
+   see it is wrong. Show the owner the list in a few lines and go on; they can
    stop you. Only what is under `ask` waits for them, and the rest doesn't wait
    for that.
-4. Build it: the controls first (`fast check` again after them), then the picture
-   changes one at a time, each measured with `--only scene` and looked at. A
-   change that doesn't do what its `check` says comes out again.
+4. Run the workflow `scene-build` with `{ scenes: [{ id, steer, notes }], base,
+   reports: "<cache>/scene-check" }`; `base` is a branch that has this check.
+   Each scene gets a builder in its own worktree, which measures and looks after
+   every change. Look at its sheet yourself, and merge its branch into yours.
 5. `npm run scene-check -- <ids> --against origin/main`. Nothing may get worse
    that the plan didn't mean to change. Then the real-song table of
    `tools/tune-real.mjs`, which CLAUDE.md asks for.
 6. Fill in `what` in the `pairs.json` that run wrote and pass it to the workflow
    `scene-judge`. A scene the judges refuse goes back to step 4 once, with their
-   reasons. Refused twice, the picture goes back to what it was and the control
+   reasons as `notes`. Refused twice, the picture goes back to what it was and the control
    fixes stay.
 7. The record: what changed, what was cut and why, the numbers before and after,
    what was refused. Then `/finish-changes`, one draft per scene, with the

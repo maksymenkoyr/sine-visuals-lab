@@ -6177,9 +6177,11 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
         sceneRows.appendChild(heading);
       }
       lastGroup = spec.group;
+      // A family's colour is the row's `accent` (not a --vc-accent override) so
+      // the A/T chips, styled from that parameter, tint too.
+      const accent = spec.family !== undefined ? accentForFamily(spec.family) : SCENE_VIOLET;
 
       if (spec.advanced) {
-        // Families don't reach into an advanced run (SceneSetting.family in sceneSettings.ts).
         if (!advancedBody) {
           if (!groupChanged && !first) sceneRows.appendChild(spacer());
           let count = 1;
@@ -6194,7 +6196,7 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
         } else {
           advancedBody.appendChild(spacer());
         }
-        appendSettingRow(advancedBody, sceneId, spec, specs);
+        appendSettingRow(advancedBody, sceneId, spec, specs, accent);
         first = false;
         continue;
       }
@@ -6202,9 +6204,6 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
 
       if (!groupChanged && !first) sceneRows.appendChild(spacer());
       first = false;
-      // A family's colour is the row's `accent` (not a --vc-accent override) so
-      // the A/T chips, styled from that parameter, tint too.
-      const accent = spec.family !== undefined ? accentForFamily(spec.family) : SCENE_VIOLET;
       appendSettingRow(sceneRows, sceneId, spec, specs, accent);
     }
 

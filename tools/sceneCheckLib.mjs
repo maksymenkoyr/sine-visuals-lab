@@ -590,6 +590,14 @@ export function healthFault(m, base) {
  *  worth stretching; a control that already repaints the frame has reach enough. */
 const REACH = 0.4;
 
+/** A control that shows nothing gets a second look with this much more drawing
+ *  before it: in a simulation (Sky's clouds) a slider changes what grows from
+ *  then on, not what is there. */
+export const LATE_SEC = 25;
+
+/** Whether a verdict list says the control doesn't show. */
+export const isUnseen = (verdicts) => verdicts.some((v) => v.fault === "dead" || v.fault === "faint");
+
 /** Names what is wrong with one control.
  *
  *  `rows` in value order: { v, kind, metrics, error, fromDefault }, the last a
@@ -625,9 +633,15 @@ export function controlVerdicts(spec, rows, between, ctx) {
 
   const span = spec.max - spec.min;
   const wide = (a, b) => (b.v - a.v) / span;
-  // The longest stretch whose two ends look the same.
+  // The longest stretch over which no value looks different from its start. Every
+  // step has to agree: a clock's two ends look alike with a whole day between.
   let flat = null;
-  for (const a of at) for (const b of at) if (a.i < b.i && unseen(between(a.i, b.i)) && wide(a, b) > (flat?.wide ?? 0.27)) flat = { a, b, wide: wide(a, b) };
+  for (const a of at) {
+    for (const b of at.slice(a.i - at[0].i + 1)) {
+      if (!unseen(between(a.i, b.i))) break;
+      if (wide(a, b) > (flat?.wide ?? 0.27)) flat = { a, b, wide: wide(a, b) };
+    }
+  }
   if (flat) add("dead stretch", `nothing changes from ${flat.a.v} to ${flat.b.v}, ${Math.round(flat.wide * 100)}% of the slider`);
 
   // Where most of the change sits. In looks when there is enough of it, since
