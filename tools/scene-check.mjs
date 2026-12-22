@@ -91,7 +91,7 @@ const opt = (n, d) => {
   return i >= 0 ? args[i + 1] : d;
 };
 const VALUED = new Set(["--only", "--controls", "--at", "--against", "--pages", "--out", "--plans"]);
-const idArg = args.find((a, i) => !a.startsWith("--") && !VALUED.has(args[i - 1]));
+const ids = args.filter((a, i) => !a.startsWith("--") && !VALUED.has(args[i - 1])).flatMap((a) => a.split(","));
 const only = opt("--only", null);
 const onlyControls = opt("--controls", null)?.split(",") ?? null;
 const pages = Number(opt("--pages", "2"));
@@ -538,9 +538,11 @@ if (plansFrom) {
   }
   process.exit(0);
 }
-if (!idArg && !flag("--all")) fail("name scenes (caustics,sky) or pass --all");
+const stray = args.find((a) => a.startsWith("--") && a !== "--all" && !VALUED.has(a));
+if (stray) fail(`no option ${stray}`);
+if (!ids.length && !flag("--all")) fail("name scenes (caustics sky) or pass --all");
 const feedsInfo = loadFeeds();
-const wanted = idArg ? idArg.split(",") : null;
+const wanted = ids.length ? ids : null;
 const reports = at ? await onCheckout(at, (dir) => checkAll(dir, "now", wanted)) : await checkAll(ROOT, "now", wanted);
 
 if (against) {
