@@ -107,10 +107,12 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: 
   return node;
 }
 
-/** A section of the scrolling page: a small heading, then whatever goes in it. */
-function pageSection(title: string): HTMLElement {
+/** A section of the scrolling page: a small heading with its tools, then whatever goes in it. */
+function pageSection(title: string, ...tools: HTMLElement[]): HTMLElement {
   const section = el("section", "desk-page-section");
-  section.appendChild(el("div", "desk-mid-head", title));
+  const head = el("div", "desk-mid-head", title);
+  head.append(...tools);
+  section.appendChild(head);
   return section;
 }
 
@@ -191,9 +193,9 @@ export function createDesk(deps: DeskDeps): Desk {
       setView("main");
     },
   };
-  const padsSlot = pageSection("PADS");
-  padsSlot.classList.add("desk-sec-pads");
   const padsRow = createPadsRow(padsDeps);
+  const padsSlot = pageSection("PADS", padsRow.tools);
+  padsSlot.classList.add("desk-sec-pads");
   padsSlot.appendChild(padsRow.el);
   const orchDeps: OrchestrateDeps = { ...padsDeps, ...deps.orchestrate };
   const orchSlot = pageSection("ORCHESTRATE");

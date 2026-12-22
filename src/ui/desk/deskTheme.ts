@@ -166,11 +166,9 @@ body.desk .vc-cable-layer { clip-path: inset(var(--desk-top) 0 0 0); }
 .desk-count.some {
   color: #160c00; background: #f59e0b; padding: 0 6px; border-radius: 8px;
 }
-/* Ends above the corner buttons (index.html's #recRow, #fsBtn and #menuBtn),
- * which would otherwise cover whatever is scrolled behind them. */
 #deskLower, #deskView {
-  position: fixed; left: 0; right: 0; top: var(--desk-top); bottom: 60px;
-  overflow-y: auto; padding: 0 16px 12px;
+  position: fixed; left: 0; right: 0; top: var(--desk-top); bottom: 0;
+  overflow-y: auto; padding: 0 16px 72px;
   display: flex; flex-direction: column; gap: 14px;
 }
 #deskView { display: none; }
@@ -276,18 +274,18 @@ body.desk #fxBar {
 body.desk .fxKey { height: 64px; -webkit-backdrop-filter: none; backdrop-filter: none; background: #0f1412; }
 body.desk .fxKey.on { background: #fff; }
 body.desk.chrome-idle #fxBar { opacity: 1; pointer-events: auto; }
-.desk-pads-row { display: flex; gap: 12px; align-items: flex-start; min-width: 0; }
 .desk-pads-tiles { display: grid; gap: 8px; flex: 1 1 auto; min-width: 0; align-items: start; }
 .desk-pads-tiles-row { grid-template-columns: repeat(8, minmax(0, 1fr)); }
 .desk-pads-tiles-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.desk-pads-tools { display: flex; flex-direction: column; gap: 6px; flex: none; width: 150px; }
+.desk-sec-pads .desk-mid-head { justify-content: flex-start; align-items: center; gap: 12px; }
+.desk-pads-tools { display: flex; align-items: center; gap: 6px; }
 .desk-pads-btn {
   border: 1px solid rgba(232, 238, 234, 0.14); border-radius: 3px;
   background: #0e1311; padding: 4px 9px;
   font: 11px ${FONT_MONO}; letter-spacing: 0.06em; color: #a7b0aa; cursor: pointer;
 }
 .desk-pads-btn:disabled { opacity: 0.35; cursor: default; }
-.desk-pads-note { min-height: 12px; font: 10.5px ${FONT_MONO}; color: #f59e0b; }
+.desk-pads-note { font: 10.5px ${FONT_MONO}; color: #f59e0b; }
 .desk-pad {
   position: relative; display: flex; flex-direction: column; min-width: 0;
   border: 1px solid rgba(232, 238, 234, 0.14); border-radius: 6px; background: #0b0f0d;
