@@ -1,3 +1,4 @@
+import { serverOffUntil } from "./allowance.ts";
 import { WORKER_ORIGIN } from "./config.ts";
 import { encodeFeatureFrame, decodeFeatureFrame, toWireEngine, type EncodableFrame, type WaveEnvelope, type WireEngine } from "./protocol.ts";
 import type { EngineReading, SongFrame } from "../audio/types.ts";
@@ -6,7 +7,8 @@ import { JitterBuffer, type TimedFrame } from "./jitterBuffer.ts";
 import { SlewLimiter } from "./slewLimiter.ts";
 import { BROADCAST_INTERVAL_MS, WireDecimator } from "./wireDecimator.ts";
 import { realStorage } from "./realStorage.ts";
-import { reconnectDelayMs, isTerminalClose, isSilent, PROBE_TIMEOUT_MS } from "./reconnect.ts";
+import { isTerminalClose, isSilent, PROBE_TIMEOUT_MS } from "./reconnect.ts";
+import { Redial } from "./redial.ts";
 import {
   parseControlMessage,
   recordsFromRoster,
@@ -110,8 +112,9 @@ export interface ConnOptions {
 
 /** `denied` is terminal: the room refused these credentials (reconnect.ts
  *  isTerminalClose). Every other close is `closed`, then `connecting` again if
- *  the connection reconnects. */
-export type ConnState = "connecting" | "open" | "closed" | "denied";
+ *  the connection reconnects. `off`: the server answers nobody until
+ *  `offUntil`, when the connection tries again by itself (redial.ts). */
+export type ConnState = "connecting" | "open" | "closed" | "off" | "denied";
 
 /** A random UUID v4. crypto.randomUUID needs a recent Chrome;
  *  getRandomValues is old enough for any TV browser. */
@@ -156,25 +159,6 @@ export function roomWsUrl(code: string, role: RoomRole, deviceId: string, extra?
     for (const name of Object.keys(extra)) url += `&${encodeURIComponent(name)}=${encodeURIComponent(extra[name])}`;
   }
   return url;
-}
-
-/** Asks the Worker for a fresh room. Gives up after `timeoutMs`, because the
- *  callers (boot, the TV page) wait on it before showing anything and a
- *  stalled request — a captive portal, a cold or black-holed Worker — neither
- *  resolves nor rejects; a timeout rejects, and boot's catch runs solo.
- *  AbortController + setTimeout rather than AbortSignal.timeout, which older
- *  Safari and TV browsers lack. */
-export async function createRoomCode(timeoutMs = 4000): Promise<string> {
-  const ctl = new AbortController();
-  const timer = window.setTimeout(() => ctl.abort(), timeoutMs);
-  try {
-    const res = await fetch(`${WORKER_ORIGIN}/api/room`, { method: "POST", signal: ctl.signal });
-    if (!res.ok) throw new Error(`room create failed: ${res.status}`);
-    const body = (await res.json()) as { code: string };
-    return body.code;
-  } finally {
-    window.clearTimeout(timer);
-  }
 }
 
 /** The query parameters a join carries beyond role and device id: the keys it
@@ -233,8 +217,15 @@ abstract class RoomConnectionBase {
   private readonly role: RoomRole;
   private readonly query: Record<string, string>;
   private readonly reconnect: boolean;
-  private attempt = 0;
-  private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly redial = new Redial({
+    dial: () => this.connect(),
+    offUntil: () => serverOffUntil(WORKER_ORIGIN, this.code),
+    onOff: (until) => {
+      this._offUntil = until;
+      this.setState("off");
+    },
+  });
+  private _offUntil: number | null = null;
   private closedByUser = false;
   // When the oldest ping with no reply since was sent, 0 when none is
   // outstanding; any message from the room clears it (reconnect.ts isSilent).
@@ -283,6 +274,11 @@ abstract class RoomConnectionBase {
   get self(): RosterEntry | null {
     for (const e of this.roster) if (e.deviceId === this.deviceId) return e;
     return null;
+  }
+
+  /** While the state is `off`: when the server answers again (epoch ms). */
+  get offUntil(): number | null {
+    return this._state === "off" ? this._offUntil : null;
   }
 
   /** Why the room ended this device's membership, once it has: `removed` when
@@ -367,7 +363,7 @@ abstract class RoomConnectionBase {
 
   close(): void {
     this.closedByUser = true;
-    this.cancelRetry();
+    this.redial.stop();
     this.stopLiveness();
     if (this.reconnect) {
       document.removeEventListener("visibilitychange", this.onVisibility);
@@ -585,7 +581,7 @@ abstract class RoomConnectionBase {
     } catch (e) {
       if (!this.reconnect) throw e;
       this.setState("closed");
-      this.scheduleRetry();
+      this.scheduleRetry(false);
       return;
     }
     ws.binaryType = "arraybuffer";
@@ -594,7 +590,7 @@ abstract class RoomConnectionBase {
     ws.addEventListener("open", () => {
       if (this.ws !== ws) return;
       this._connected = true;
-      this.attempt = 0;
+      this.redial.opened();
       this.unansweredSince = 0;
       // start() does not clear the previous burst's timers, so stop first.
       this.clock.stop();
@@ -616,6 +612,7 @@ abstract class RoomConnectionBase {
 
   /** The current socket is over, by its own close or because we gave up on it. */
   private socketGone(code: number): void {
+    const hadOpened = this._connected;
     this._connected = false;
     this.stopLiveness();
     this.clock.stop();
@@ -624,7 +621,7 @@ abstract class RoomConnectionBase {
       return;
     }
     this.setState("closed");
-    this.scheduleRetry();
+    this.scheduleRetry(hadOpened);
   }
 
   /** The room has ended (roomMessages.ts `ended`): a denial, taken now rather
@@ -691,23 +688,16 @@ abstract class RoomConnectionBase {
     }, PROBE_TIMEOUT_MS);
   }
 
-  private scheduleRetry(): void {
-    if (!this.reconnect || this.closedByUser || this._state === "denied" || this.retryTimer !== null) return;
-    this.retryTimer = setTimeout(() => {
-      this.retryTimer = null;
-      this.connect();
-    }, reconnectDelayMs(this.attempt++));
-  }
-
-  private cancelRetry(): void {
-    if (this.retryTimer !== null) clearTimeout(this.retryTimer);
-    this.retryTimer = null;
+  private scheduleRetry(hadOpened: boolean): void {
+    if (!this.reconnect || this.closedByUser || this._state === "denied") return;
+    this.redial.schedule(hadOpened);
   }
 
   /** The page came back (unlocked, tab shown, network restored): skip the
    *  rest of the backoff when waiting to retry, or test an open socket that
    *  may have died while the page was away. An attempt already in flight is
-   *  left alone. `attempt` is not reset, so a room that keeps refusing still
+   *  left alone, and so is a server that is `off`: being back changes nothing
+   *  about that. The backoff is not reset, so a room that keeps refusing still
    *  backs off. */
   private readonly onWake = (): void => {
     if (this.closedByUser) return;
@@ -716,7 +706,7 @@ abstract class RoomConnectionBase {
       return;
     }
     if (this._state !== "closed") return;
-    this.cancelRetry();
+    this.redial.stop();
     this.connect();
   };
 

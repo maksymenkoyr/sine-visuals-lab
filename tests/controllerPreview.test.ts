@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { clockTime } from "../src/net/allowance.ts";
 import { controllerBadgeText, controllerPreview, silentSample } from "../src/net/controllerPreview.ts";
 import type { VisualSample } from "../src/net/room.ts";
 
@@ -82,12 +83,17 @@ describe("controllerPreview", () => {
 
 describe("controllerBadgeText", () => {
   it("names the room when all is well", () => {
-    expect(controllerBadgeText("ABCD", "open", false)).toBe("remote · ABCD");
+    expect(controllerBadgeText("ABCD", "open", false, null)).toBe("remote · ABCD");
   });
 
   it("says what is wrong, the socket first", () => {
-    expect(controllerBadgeText("ABCD", "open", true)).toBe("remote · ABCD · waiting for laptop");
-    expect(controllerBadgeText("ABCD", "closed", false)).toBe("remote · ABCD · reconnecting");
-    expect(controllerBadgeText("ABCD", "connecting", true)).toBe("remote · ABCD · reconnecting");
+    expect(controllerBadgeText("ABCD", "open", true, null)).toBe("remote · ABCD · waiting for laptop");
+    expect(controllerBadgeText("ABCD", "closed", false, null)).toBe("remote · ABCD · reconnecting");
+    expect(controllerBadgeText("ABCD", "connecting", true, null)).toBe("remote · ABCD · reconnecting");
+  });
+
+  it("while the server answers nobody, says when it does again instead", () => {
+    const until = Date.parse("2026-12-23T00:00:00Z");
+    expect(controllerBadgeText("ABCD", "off", true, until)).toBe(`remote · ABCD · back at ${clockTime(until)}`);
   });
 });

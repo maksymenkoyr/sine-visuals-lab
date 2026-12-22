@@ -104,13 +104,24 @@ describe("pinAsset", () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce({ ok: false, status: 404, arrayBuffer: () => Promise.reject(new Error("unused")) })
+      .mockResolvedValueOnce({ ok: false, status: 404, arrayBuffer: () => Promise.reject(new Error("unused")) })
       .mockResolvedValueOnce({ ok: true, arrayBuffer: () => Promise.resolve(buf) });
     vi.stubGlobal("fetch", fetchMock);
 
     const asset = pinAsset("https://example.test/pinned-assets-404.bin");
     await expect(asset.bytes()).rejects.toThrow(/404/);
     await expect(asset.bytes()).resolves.toBe(buf);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("gets past a 404 the browser kept", async () => {
+    const buf = new ArrayBuffer(4);
+    const url = "https://example.test/pinned-assets-kept-404.bin";
+    const fetchMock = vi.fn((_: string, init?: RequestInit) =>
+      Promise.resolve(init?.cache === "reload" ? { ok: true, arrayBuffer: () => Promise.resolve(buf) } : { ok: false, status: 404 }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(pinAsset(url).bytes()).resolves.toBe(buf);
   });
 });
 

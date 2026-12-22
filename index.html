@@ -146,7 +146,8 @@
       }
       #roomCode {
         position: fixed;
-        top: 12px;
+        /* Under the folded Power strip (src/ui/controlsTheme.ts), which has the corner. */
+        top: 50px;
         right: 12px;
         color: #fffc;
         font: 600 13px/1.4 ui-monospace, monospace;
@@ -841,6 +842,15 @@
         top: auto;
         bottom: 16px;
         right: 16px;
+      }
+      /* The desk and the open panel fill that corner themselves, and the ROOM
+       * button beside them opens the same view. A phone's badge stays: only it
+       * says the laptop has gone quiet. */
+      body.desk #roomCode {
+        visibility: hidden;
+      }
+      body:not(.in-gallery, .controller):has(.vc-root.vc-open) #roomCode {
+        visibility: hidden;
       }
 
       /* The page's h1 and product blurb are for crawlers and screen readers

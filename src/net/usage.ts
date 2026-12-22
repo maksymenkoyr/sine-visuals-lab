@@ -24,6 +24,9 @@
  * stays well under the limit, and someone flipping scenes by hand only loses
  * the changes past it; a loop runs through the refusals at once.
  *
+ * A 429 is never this counter's own answer (it says 204 to everything), so it
+ * means the day's requests are used up (allowance.ts) and the page stops too.
+ *
  * Each event also carries where this page load came from, as one coarse
  * word (server/usage.ts's `visitFrom`); the referrer itself stays here.
  */
@@ -69,9 +72,13 @@ export function reportSceneRunning(sceneId: string, src: UsageSource): void {
     return;
   }
   refused = 0;
-  try {
-    navigator.sendBeacon("/api/usage", new Blob([JSON.stringify(event)], { type: "application/json" }));
-  } catch {
-    // A lost count is fine; never let it disturb the visuals.
-  }
+  // Not sendBeacon, which can't be told the answer.
+  fetch("/api/usage", { method: "POST", keepalive: true, headers: { "Content-Type": "application/json" }, body: JSON.stringify(event) }).then(
+    (res) => {
+      if (res.status === 429) fuseBlown = true;
+    },
+    () => {
+      // A lost count is fine; never let it disturb the visuals.
+    },
+  );
 }
