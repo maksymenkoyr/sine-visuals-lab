@@ -12,7 +12,19 @@
  * flag here, `?me=0` clears it, and events from a marked browser still go
  * out tagged `me`, so the owner can see the counter working and
  * tools/usage.mjs leaves them out of the visitor numbers.
+ *
+ * A fuse caps what one page can send: past BEACON_LIMIT beacons within
+ * BEACON_WINDOW_MS a scene change goes uncounted, and once as many again have
+ * been refused in a row the page stops sending until it is reloaded. A bug that
+ * switches scenes in a loop (two things fighting over the route, say) would
+ * otherwise send a beacon per switch from every visitor at once, and the
+ * server's per-address limits can't add those up: each one still spends a
+ * Worker request from the free plan's daily quota, shared with rooms and the
+ * homepage. Autopilot's quickest switch (the shortest of AUTOPILOT_EVERY_BARS)
+ * stays well under the limit, and someone flipping scenes by hand only loses
+ * the changes past it; a loop runs through the refusals at once.
  */
+import { createRateLimiter } from "../../server/rateLimit.ts";
 import type { UsageEvent, UsageSource } from "../../server/usage.ts";
 import { isLocalHost } from "./config.ts";
 
@@ -30,14 +42,29 @@ try {
   // Storage blocked (private mode, sandboxed frame): counts as a visitor.
 }
 
+const BEACON_LIMIT = 30;
+const BEACON_WINDOW_MS = 60_000;
+const beaconLimiter = createRateLimiter({ limit: BEACON_LIMIT, windowMs: BEACON_WINDOW_MS });
+let refused = 0;
+let fuseBlown = false;
+
 let lastSceneId: string | null = null;
 
 /** A scene is on screen and live audio (or the phone's stream) is feeding it.
  *  Safe to call repeatedly — only a change of scene sends anything. */
 export function reportSceneRunning(sceneId: string, src: UsageSource): void {
-  if (!enabled || sceneId === lastSceneId) return;
+  if (!enabled || fuseBlown || sceneId === lastSceneId) return;
   const event: UsageEvent = { e: lastSceneId === null ? "start" : "scene", s: sceneId, src, me: isMe ? 1 : 0 };
   lastSceneId = sceneId;
+  if (!beaconLimiter.allow("page")) {
+    refused++;
+    if (refused >= BEACON_LIMIT) {
+      fuseBlown = true;
+      console.warn("usage counts: scene changes in a loop, stopped sending until reload");
+    }
+    return;
+  }
+  refused = 0;
   try {
     navigator.sendBeacon("/api/usage", new Blob([JSON.stringify(event)], { type: "application/json" }));
   } catch {

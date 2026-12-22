@@ -44,8 +44,12 @@ the level and by the drop. In development, on main.
   Rounded corners are a tangent circle; the white core is two fades
   (`CORE_PX0`/`CORE_PX1` by pixel size, `CORE_FADE_IN`/`CORE_FADE_OUT` by a
   cell's seed radius).
-- `src/render/scenes/chaikin/index.ts` — the `Scene` (`chaikinScene`),
-  `CHAIKIN_SETTINGS`, `step` (settings and drives into `stepLaunch`),
+- `src/render/scenes/chaikin/card.ts` — the scene's card, loaded with the page: id,
+  name, `CHAIKIN_SETTINGS` (exported for the body), the `gallery` record and
+  `loadBody`. The body passes the card's id, name and settings to
+  `createFullscreenScene`, so the registered settings are the body's own objects.
+- `src/render/scenes/chaikin/index.ts` — the body, loaded after first paint: the
+  `Scene` (`chaikinScene`), `step` (settings and drives into `stepLaunch`),
   `kidSpan` (where the shader should look for children), and the seed
   texture (`ensureTexture`, `beforeDraw` uploads it once a frame). `step`
   also reads the motion settings and drives; `beforeDraw` steps the
@@ -148,7 +152,7 @@ and `ours-chaikin/cells-ours.json`):
   (ln r, θ) so cell size grows with r for free, a per-row phase against
   spokes, a birth front that closes on the centre, rounded corners, lines
   only between real neighbours, a white core where cells get too small; the
-  four reactions as real wires (Speed ← All level, Births ← Bass hit,
+  four reactions as real wires (Speed ← Level, Births ← Bass hit,
   Relaunch ← Drop, Lines ← Treble level).
 - 2026-10-06: rounded corners first as a smooth minimum over all bisectors;
   on the many-sided central cell it eroded the whole outline into a thick
@@ -185,7 +189,7 @@ and `ours-chaikin/cells-ours.json`):
   Ocean swell ("great") and Fireflies ("amazing"), as layers that can run
   together, each with its own amount, both on by default.
 - 2026-10-06, from the prototype's measurements: the swell's height first
-  ignored the music (flat through the song), so it now rides All level; the
+  ignored the music (flat through the song), so it now rides Level; the
   fireflies first locked fully in every section, so the pull went from
   linear in the level to its square and the Beat lock default came down —
   scattered in a quiet intro, in step after the drop. Pull reads its drive
@@ -195,6 +199,32 @@ and `ours-chaikin/cells-ours.json`):
   waves would tear at the angle's seam and stop repeating on the bar.
 - 2026-10-08 — Births, Relaunch and Drop sync became hit drivers (the Reaction row, Flat or Sized; drives.ts's header, "Hit drivers"). Sized scales the birth kick, the relaunch amount and the snap amount by how far the hit stood out; Flat, the default, is unchanged.
 - 2026-10-11 — Sampler uniforms that were looked up with a raw `getUniformLocation` on every call now go through `GLProgram.setI`. Nothing visible changed: headless before/after shots look the same. (#349)
+- 2026-10-24 — Id, name, settings and gallery record moved to `src/render/scenes/chaikin/card.ts`, so the scene's code loads after the page's first paint. Nothing visible changed. (#536)
+- 2026-10-30, #802: Births' wire moved from the bass hit to the Kick.
+  - tune-real on a real song (around-the-world) then silence, main → this
+    change: song change median 18.54 → 18.26, p95 20.10 → 19.94; silence
+    median 16.01 → 16.02, p95 17.36 → 17.36; hits a minute on the song 420
+    → 424, in silence 0 → 0; main's bass / mid / treble lanes 152 / 128 /
+    242 a minute against kick / clap / hats / chord 116 / 40 / 272 / 124.
+- 2026-10-30, #803: the scene's drop reaction now fires when audio v6's
+  drop level crosses its mark (`DROP_MARK`, `src/render/animClock.ts`), not
+  on the Section trend's old drop detector.
+  - tune-real on a real song (around-the-world, 60 s) then silence, the
+    commit before → this change, one run each: song change median
+    18.64 → 18.30, p95 20.03 → 19.92; silence median
+    16.34 → 16.38, p95 17.43 → 17.53; hits a minute on the song
+    368 → 371, in silence 0 → 0; drops a minute on the song
+    0 → 2, in silence 0 → 0.
+- 2026-10-30, #804: The drives on Speed, Swell and Pull moves with Level,
+  which now reads audio v6's Loudness (the song's loudness on a fixed
+  decibel scale), not the band mean.
+  - tune-real on a real song (around-the-world) then silence, before →
+    after: at full level change median 17.79 → 17.82, p95 19.78 → 20.25 on
+    the song, median 16.12 → 16.12, p95 17.37 → 17.38 in silence; hits a
+    minute 412 → 404 on the song, 0 → 0 in silence; with the song 20 dB down
+    change median 17.77 → 17.51, p95 19.88 → 19.57 on the song, median 16.08
+    → 15.97, p95 17.43 → 17.39 in silence; hits a minute 400 → 408 on the
+    song, 0 → 0 in silence.
 
 ## Tuning notes
 
@@ -205,7 +235,7 @@ and `ours-chaikin/cells-ours.json`):
   with Births 0 to see it.
 - Relaunch: synthetic audio rarely makes a drop; to see it, wire Relaunch to
   a two-bar beat grid (`scripts/shot.mjs --drives`, its header has the JSON).
-- Speed rides All level over a floor, so a quiet passage still drifts.
+- Speed rides Level over a floor, so a quiet passage still drifts.
 - Cells changes the lattice itself, so moving it reshuffles the pattern
   rather than resizing it.
 - Swell and Fireflies: compare against both at 0 to see what they add, and

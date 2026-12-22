@@ -3,10 +3,11 @@ import { PALETTE_GLSL } from "../palette.ts";
 import type { SceneSetting } from "../sceneSettings.ts";
 import { resolveSceneSetting } from "../autoTune.ts";
 import type { Scene, SceneContext } from "../scene.ts";
+import { card, SETTINGS } from "./powder.card.ts";
 import { COMMON_UNIFORMS_GLSL, DRIVE_GLSL, ROOM_UV_GLSL, settingUniformName, uploadCommonUniforms } from "../sceneCommon.ts";
 import { PASSTHROUGH_DRIVES } from "../drives.ts";
 import { NUM_BANDS } from "../../audio/types.ts";
-import { grainTextureSide, REFERENCE_GRAINS } from "./chladni.ts";
+import { grainTextureSide, REFERENCE_GRAINS } from "./grainTexture.ts";
 import { FLOAT_HASH_GLSL } from "../noiseHash.ts";
 
 // Coloured powder thrown into a dark room: a GPU particle sim with real
@@ -72,7 +73,7 @@ import { FLOAT_HASH_GLSL } from "../noiseHash.ts";
 // changes size — the quality governor moves renderScale at runtime, so the
 // stored size is compared every frame rather than trusted from init.
 //
-// Triggers are rises, not one-shots. anim.lowOnset/dropOnset are true for
+// Triggers are rises, not one-shots. anim.song.kickOnset/dropOnset are true for
 // exactly one rAF tick, and render() is frame-pace-capped, so on a 120Hz
 // display roughly half of them never reach a scene at all — see
 // src/render/renderLatch.ts for the full story. Everything discrete here (the
@@ -87,7 +88,7 @@ import { FLOAT_HASH_GLSL } from "../noiseHash.ts";
 // potential built from vnoise, by central differences. Nothing here is
 // ported from Ashima/Gustavson simplex or from any Shadertoy curl-noise
 // implementation — see CLAUDE.md's standing rule.
-const ID = "powder";
+const ID = card.id;
 
 /** Half-width of the packed world range: every position axis is 16-bit fixed
  *  point over [-POS_RANGE, POS_RANGE]. Comfortably contains the containment
@@ -231,7 +232,7 @@ export const CHUNK_DEAD_T0 = -1e9;
 // the kicks themselves, so on a steady bass-heavy track `low` never gets far
 // enough above its own average to fire (bandEnergy.ts's header warns about
 // this). The onset pulse and the phrase-level loudness trend don't have that
-// problem — a kick's lowPulse spikes regardless of how loud the last bar
+// problem — a kick's kickPulse spikes regardless of how loud the last bar
 // was, and sectionIntensity says whether we're in a chorus — so a loud
 // section plus a strong pulse is the primary route and the level-vs-baseline
 // test stays as a second one, for a track whose sections never resolve.
@@ -535,7 +536,7 @@ export interface BigHitDetector {
   advance(
     dt: number,
     low: number,
-    lowPulse: number,
+    kickPulse: number,
     sectionIntensity: number,
     lowRose: boolean,
     dropRose: boolean,
@@ -552,10 +553,10 @@ export function createBigHitDetector(): BigHitDetector {
     get baseline() {
       return base;
     },
-    advance(dt, low, lowPulse, sectionIntensity, lowRose, dropRose): number {
+    advance(dt, low, kickPulse, sectionIntensity, lowRose, dropRose): number {
       const d = Number.isFinite(dt) && dt > 0 ? dt : 0;
       const level = Number.isFinite(low) ? low : 0;
-      const pulse = Number.isFinite(lowPulse) ? lowPulse : 0;
+      const pulse = Number.isFinite(kickPulse) ? kickPulse : 0;
       const section = Number.isFinite(sectionIntensity) ? sectionIntensity : 0;
       base += (level - base) * (1 - Math.exp(-d / BIG_HIT_BASE_TAU));
       sinceFire += d;
@@ -745,240 +746,6 @@ export function createHueDrift(): HueDrift {
     },
   };
 }
-
-const SETTINGS: SceneSetting[] = [
-  {
-    key: "size",
-    label: "Cloud size",
-    description: "How far each burst throws the powder — how much of the room it fills",
-    group: "Form",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.5,
-    // A loud, busy room fills the frame.
-    auto: { loudness: 0.3, density: 0.15 },
-  },
-  {
-    key: "breathe",
-    label: "Quiet gather",
-    description: "How strongly a quiet passage gathers the powder back into one turning blob",
-    group: "Form",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.6,
-    // Quiet-verse / loud-chorus tracks are the ones worth breathing on.
-    auto: { dynamics: 0.35 },
-    // Scales this scene's own quiet-time `calm` signal (render()) — a slow
-    // slewed composite of section intensity and bass level, not a catalogue
-    // signal — so the default is Scene.
-    drive: {
-      default: "scene",
-      sceneLabel: "Scene: this scene's own quiet-time calm signal",
-      sceneSources: ["anim.sectionIntensity", "anim.low"],
-    },
-  },
-  {
-    key: "turbulence",
-    label: "Turbulence",
-    description: "How hard the air churns the powder — swirls, tendrils and wisps peeling off the mass",
-    group: "Motion",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.5,
-    // Busy, fast mixes churn more.
-    auto: { density: 0.25, tempo: 0.2 },
-    // uEnergy directly (turbAmp, the wind-force term) — a plain All level default.
-    drive: { default: "anim.energy" },
-  },
-  {
-    key: "swirl",
-    label: "Swirl",
-    description: "How fast the whole mass turns on its axis",
-    group: "Motion",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.3,
-    // The turn follows the tempo.
-    auto: { tempo: 0.3 },
-  },
-  {
-    key: "kick",
-    label: "Bass kick",
-    description: "Every bass hit throws a directed plume of powder out of the mass; it coasts, then falls",
-    group: "Motion",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.6,
-    // Dark, bass-heavy mixes carry more kick presence to throw on.
-    auto: { attack: 0.3, brightness: -0.2 },
-    // Gates the ordinary plume (render()) and scales the point-size grow
-    // term (POINT_VERT) — both anim.lowPulse/lowOnset directly, a plain
-    // Bass hit default. A drop's own opposed-pair plume is unconditional,
-    // independent of this choice, the same as caustics' drop ring.
-    drive: { default: "anim.lowOnset", hit: { reactionLabel: "plume" } },
-  },
-  {
-    key: "chunks",
-    label: "Chunk burst",
-    description: "The hardest hits throw a spray of chunky red cubes along the plume",
-    group: "Motion",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.5,
-    // Cubes read best on punchy, dynamic music.
-    auto: { attack: 0.25, dynamics: 0.2 },
-    // Gated and scaled by this scene's own hit-strength detector (bigHit,
-    // render()) — a bespoke composite of level, pulse, section intensity
-    // and both rise flags — so the default is Scene.
-    drive: {
-      default: "scene",
-      sceneLabel: "Scene: this scene's own hit-strength detector",
-      sceneSources: ["anim.low", "anim.lowOnset", "anim.sectionIntensity", "anim.dropOnset"],
-      hit: { reactionLabel: "burst" },
-    },
-  },
-  {
-    key: "heat",
-    label: "Red heat",
-    description: "How readily fast-moving powder glows hot red instead of ice blue",
-    group: "Look",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.4,
-    // The red fraction grows with loud, dark mixes.
-    auto: { loudness: 0.2, brightness: -0.2 },
-  },
-  {
-    key: "glow",
-    label: "Glow",
-    description: "How bright each speck of powder is; overlapping specks add up",
-    group: "Look",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.5,
-    // As chladni's grain brightness.
-    auto: { loudness: 0.2 },
-  },
-  {
-    key: "grain",
-    label: "Grain size",
-    description: "Size of each speck on screen — fine dust or coarse chalk",
-    group: "Look",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.5,
-  },
-  {
-    key: "room",
-    label: "Room",
-    description: "How visible the dark box room behind the powder is",
-    group: "Look",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.5,
-  },
-  {
-    key: "sparkle",
-    label: "Sparkle",
-    description: "A scattering of grains twinkling white on the hats and the highs",
-    group: "Look",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.45,
-    // Bright, snappy material is what has hats worth twinkling on.
-    auto: { brightness: 0.4, attack: 0.15 },
-    // Two signals across two layers (a treble hit, or the sustained treble
-    // level too), not one — same reasoning as caustics' Treble sparkle —
-    // so the default is Scene.
-    drive: { default: "scene", sceneLabel: "Scene: treble level + hits", sceneSources: ["anim.high", "anim.highOnset"] },
-  },
-  {
-    key: "hueDrift",
-    label: "Hue drift",
-    description: "How far the blue/red pair walks around the colour wheel as the track goes on",
-    group: "Look",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.5,
-    // A track that goes somewhere gets a palette that goes somewhere.
-    auto: { dynamics: 0.2 },
-  },
-  {
-    key: "paletteMix",
-    label: "Palette tint",
-    description: "0 keeps the powder's own ice-blue and coral; 1 recolours it with the app palette",
-    group: "Look",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0,
-    advanced: true,
-  },
-  {
-    key: "camera",
-    label: "Camera move",
-    description: "Push-in on the kick, how fast the view orbits, and the shake on a drop",
-    group: "Camera",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.5,
-    // Move the camera on music that has hits and a tempo to move to.
-    auto: { pulse: 0.25, tempo: 0.15 },
-    // Two different signals at two different sites — the push-in reads a
-    // bass hit, the drop shake reads the drop pulse — so the default is Scene.
-    drive: {
-      default: "scene",
-      sceneLabel: "Scene: bass hit (push-in) and drop (shake)",
-      sceneSources: ["anim.lowOnset", "anim.dropOnset"],
-    },
-  },
-  {
-    key: "flash",
-    label: "Beat flash",
-    description: "Brightness punch on each beat, and the white flash on a drop",
-    group: "Post",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.3,
-    // Same reasoning as chladni's and caustics' flash: punches read on
-    // punchy, uncluttered material.
-    auto: { attack: 0.3, pulse: 0.2, density: -0.15 },
-    // Every site mixes a different weighted blend of bass hit/beat hit/
-    // drop (or, at two sites, just one of them alone) — no single catalogue
-    // pick reproduces all five, so the default is Scene.
-    drive: {
-      default: "scene",
-      sceneLabel: "Scene: bass, beat and drop hits, weighted per site",
-      sceneSources: ["anim.lowOnset", "feature.onset", "anim.dropOnset"],
-    },
-  },
-  {
-    key: "bloom",
-    label: "Bloom",
-    description: "Soft halo around the powder — how much the cloud lights the room up",
-    group: "Post",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.6,
-    // A loud room wants more haze in the air.
-    auto: { loudness: 0.2 },
-  },
-];
 
 function settingFor(key: string): SceneSetting {
   const s = SETTINGS.find((x) => x.key === key);
@@ -1411,9 +1178,9 @@ void main() {
   vec3 toEdge = min(hit - ROOM_MIN, ROOM_MAX - hit) + face * 1e3;
   float edge = min(min(toEdge.x, toEdge.y), toEdge.z);
   float rim = 1.0 - smoothstep(0.0, 0.08, edge);
-  col += vec3(0.030, 0.038, 0.055) * rim * (1.0 + uFlash * flashDrive(2.0 * uLowPulse + 4.0 * uDropPulse));
+  col += vec3(0.030, 0.038, 0.055) * rim * (1.0 + uFlash * flashDrive(2.0 * uKickPulse + 4.0 * uDropPulse));
   // The floor picks up the same punch, so a kick lights the room's ground.
-  col += vec3(0.020, 0.026, 0.045) * onFloor * uFlash * flashDrive(1.2 * uLowPulse + 3.0 * uDropPulse);
+  col += vec3(0.020, 0.026, 0.045) * onFloor * uFlash * flashDrive(1.2 * uKickPulse + 3.0 * uDropPulse);
 
   // Distance fog toward black, and a vignette on the shared room canvas
   // (not on vUv, so a Panorama slice doesn't get its own dark corners).
@@ -1482,7 +1249,7 @@ void main() {
   // Size comes from JS (see pointSizing) so the brightness correction that
   // pairs with it can be computed from the same numbers; the kick swells it
   // for one decay so the punch reads from the back of the room.
-  float grow = (1.0 + 0.25 * kickDrive(uLowPulse) * uKick) * mix(1.0, 1.2, vFloor);
+  float grow = (1.0 + 0.25 * kickDrive(uKickPulse) * uKick) * mix(1.0, 1.2, vFloor);
   gl_PointSize = clamp(uGrainPx * grow * SIZE_DEPTH_REF / max(v.z, 0.5), 1.0, uMaxPointPx * 2.0);
 }
 `;
@@ -1538,7 +1305,7 @@ void main() {
   // One grain in twelve twinkles white on the hats, its own spin phase
   // deciding where in the flash it currently is.
   float pick = step(0.9167, vSeed);
-  float twinkle = pick * uSparkle * sparkleDrive(0.5 * uHigh + 1.5 * uHighPulse)
+  float twinkle = pick * uSparkle * sparkleDrive(0.5 * uHigh + 1.5 * uHatPulse)
                 * (0.5 + 0.5 * sin(vPhase * 6.2831853));
   rgb += vec3(1.0, 0.97, 0.92) * (twinkle * soft * uGrainGain * 3.5 * vDepthFade * uDim);
 
@@ -1836,9 +1603,7 @@ function createPowderScene(): Scene {
   }
 
   return {
-    id: ID,
-    name: "Powder",
-    settings: SETTINGS,
+    ...card,
 
     init(ctx: SceneContext) {
       const { gl } = ctx;
@@ -1913,7 +1678,7 @@ function createPowderScene(): Scene {
       lastFrameTime = frame.time;
 
       // Rises, not one-shots — see the file header.
-      const lowRose = anim.lowPulse > prevLowPulse + 1e-3 || anim.lowOnset;
+      const lowRose = anim.song.kickPulse > prevLowPulse + 1e-3 || anim.song.kickOnset;
       // anim.dropOnset is not the one-shot its name suggests — it is a level
       // test on how fast the section is rising (see sectionIntensity.ts), so
       // it stays true for tens of consecutive frames through one drop. Every
@@ -1924,7 +1689,7 @@ function createPowderScene(): Scene {
       const dropRaw = anim.dropPulse > prevDropPulse + 0.05 || anim.dropOnset;
       const dropRose = dropRaw && sinceDrop >= DROP_REFRACTORY_SEC;
       if (dropRose) sinceDrop = 0;
-      prevLowPulse = anim.lowPulse;
+      prevLowPulse = anim.song.kickPulse;
       prevDropPulse = anim.dropPulse;
 
       const breatheS = resolveSceneSetting(ID, settingFor("breathe"));
@@ -1959,12 +1724,12 @@ function createPowderScene(): Scene {
         bursts.trigger(anim.timeSec, s, seed, true);
         shakeLeft = SHAKE_SEC;
       } else if (kickFired && kickS >= 0.05) {
-        bursts.trigger(anim.timeSec, kickS * (0.5 + 0.7 * anim.lowPulse) * drives.hitSize("kick"), Math.random() * 100);
+        bursts.trigger(anim.timeSec, kickS * (0.5 + 0.7 * anim.song.kickPulse) * drives.hitSize("kick"), Math.random() * 100);
       }
 
       // The detector's baseline is stepped every frame regardless, so turning
       // the cubes back on doesn't fire a stale burst from a cold baseline.
-      const hitStrength = bigHit.advance(dt, anim.low, anim.lowPulse, anim.sectionIntensity, lowRose, dropRose);
+      const hitStrength = bigHit.advance(dt, anim.low, anim.song.kickPulse, anim.sectionIntensity, lowRose, dropRose);
       // A burst per edge, like the kick above: value() alone stays above 0 for
       // many frames on a level or a decaying hit pulse, which would relaunch
       // the whole pool every frame. Called whether or not the cubes are on,
@@ -1990,7 +1755,7 @@ function createPowderScene(): Scene {
       // Camera: pushes in on the kick, shakes for SHAKE_SEC after a drop —
       // two different signals at two different sites, see the "camera"
       // setting's own comment.
-      const push = 1 - 0.06 * drives.value("camera", anim.lowPulse) * cameraS;
+      const push = 1 - 0.06 * drives.value("camera", anim.song.kickPulse) * cameraS;
       eyeBuf[0] = 0;
       eyeBuf[1] = EYE_Y * push;
       eyeBuf[2] = EYE_Z * push;

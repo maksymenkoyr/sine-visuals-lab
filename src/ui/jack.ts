@@ -1,10 +1,10 @@
 /**
  * The patch bay's jack (src/ui/deviceMenu.ts's own plan doc): a small round
- * button mounted beside a meter row or a hits lane that a live signal can
+ * button mounted beside a meter row that a live signal can
  * feed into a pinned setting. One module because the identical button
- * mounts wherever a reactive row/lane lives — the Bands card's own level
- * rows and its Frequencies corner (deviceMenu.ts), and every meter row
- * audioMeters.ts owns (Hits/Tempo/Signal/Character) — and every one of them
+ * mounts wherever a reactive row lives — the Bands card's Frequencies
+ * corner (deviceMenu.ts), and every meter row audioMeters.ts owns
+ * (Sound/Stems/Beat/Song) — and every one of them
  * needs to look and behave the same way.
  *
  * This file only ever draws visual state; it never touches a DriveSetting.
@@ -71,9 +71,10 @@ export function createJack(color: string, onClick: () => void, onHover: (on: boo
   uses.className = "vc-jack-uses";
   el.appendChild(uses);
   // A mouse press must not move focus onto the jack. Focus opens its row's
-  // hint (controlsTheme.ts's `.vc-row:focus-within .vc-hint`) and closes the
-  // one it left, so pressing a jack below the last-focused row slid this
-  // jack up out from under the held button (the 0.18s hint collapse) — the
+  // signal strip (controlsTheme.ts's `.vc-row:focus-within .vc-reads`; the
+  // hint did the same until rowHints.ts moved it beside the panel) and closes
+  // the one it left, so pressing a jack below the last-focused row slid this
+  // jack up out from under the held button (the 0.18s collapse) — the
   // release landed on the row, no click fired, and every other plug/unplug
   // went dead. Tab still reaches the jack; only the mouse's focus is dropped.
   el.addEventListener("mousedown", (e) => e.preventDefault());
@@ -119,7 +120,7 @@ export function createJack(color: string, onClick: () => void, onHover: (on: boo
   };
 }
 
-/** Toggles a meter row's (or a hit lane's shared row's) fed glow — `kind`/
+/** Toggles a meter row's fed glow — `kind`/
  *  `color` are already resolved by the caller (deviceMenu.ts's
  *  refreshBandsJacks, audioMeters.ts's refreshPatchView), this only writes
  *  the DOM:

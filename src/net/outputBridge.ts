@@ -7,6 +7,7 @@ import {
   type CueController,
   type OutputParams,
   type OutputPower,
+  type OutputState,
   type OutputRenderStatus,
   type ToMain,
   type ToOutput,
@@ -20,18 +21,42 @@ import { captureSyncedStorage } from "./syncedStores.ts";
  * (createBroadcastTransport), so the output needs no server or room; a later
  * relay over the room connection is another `Transport`, same messages.
  *
+ * The page is opened `noopener` (OUTPUT_WINDOW_FEATURES says why), so this
+ * window never holds the output's Window: whether one is open is presence
+ * alone — its hello heartbeat, its bye on unload, or the heartbeat lapsing
+ * after a crash. Nor can a second window.open find it by name, so open()
+ * keeps it to one itself: while an output is alive, or one was asked for less
+ * than OUTPUT_OPEN_GRACE_MS ago and has not said hello yet, a press of POP
+ * OUT sends `raise` instead of opening another.
+ *
  * Driven by app.ts's render loop: `update()` once per tick (presence, the
  * look-change poll), `pushFrame()` whenever a feature frame exists.
  */
 
 export const OUTPUT_CHANNEL = "svl-output-v1";
-/** The output page, and the name of its window: `window.open` with a fixed
- *  name focuses the existing window instead of stacking a second one. */
+/** The output page, and the name its window is given. The name no longer finds
+ *  an open output (a `noopener` window is out of this window's reach), which
+ *  is why open() counts outputs itself. */
 export const OUTPUT_URL = "/output.html";
 export const OUTPUT_WINDOW_NAME = "svl-output";
+/** `noopener` puts the output in a browsing context group of its own, so the
+ *  browser can run it in its own renderer process: this window's main-thread
+ *  work (the panel, a scene's shader compile) no longer drops the output's
+ *  frames, and a crash in one window no longer takes the other down. In
+ *  exchange window.open returns null: the output is reached only through the
+ *  transport. */
+const OUTPUT_WINDOW_FEATURES = "popup=yes,width=1280,height=720,noopener";
+/** How long after open() asked for a window a further press still counts it as
+ *  on its way while it has not said hello: loading the page and setting up its
+ *  GL take a moment, longest on a cold dev server. A press after that with
+ *  still no hello opens again (that window never came). */
+export const OUTPUT_OPEN_GRACE_MS = 5000;
 
 /** How often the look (scene, palette, synced stores) is re-read to spot a change. */
 const LOOK_POLL_MS = 120;
+/** How often a wanted `thumbs` request is repeated: well inside
+ *  THUMBS_TIMEOUT_MS, so one lost message does not stop the thumbnails. */
+const THUMBS_RESEND_MS = 1000;
 
 /** The dev `?quality=`/`?tier=` pin, if this window has one, to hand on to the
  *  output (render/quality.ts's parseQualityPreset) so both render alike. */
@@ -77,7 +102,8 @@ export interface OutputStatus {
 }
 
 export interface OutputBridge {
-  /** Open the output window, or focus it if it's already there. */
+  /** Open the output window. The pop-out's bridge asks one already open, or
+   *  still loading, to come to the front instead (outputBridge.ts's header). */
   open(): void;
   status(): OutputStatus;
   onStatus(cb: (s: OutputStatus) => void): void;
@@ -90,7 +116,7 @@ export interface OutputBridge {
   update(nowMs: number): void;
   pushFrame(
     frame: FeatureFrame,
-    extras: { beatRatio: number | null; wavePeak: number | null; gate: SilenceGateMarks },
+    extras: { gate: SilenceGateMarks },
     params: OutputParams,
   ): void;
   /** Send the output its Quality / Energy saving now (it also gets them on
@@ -102,9 +128,18 @@ export interface OutputBridge {
   sendEffects(effects: HeldEffects): void;
   /** The output's last reported render readouts, null while it is closed. */
   outputStatus(): OutputRenderStatus | null;
+  /** NEXT (re-read now) and LIVE (what the output was last sent). Either is null while no output is open. */
+  looks?(): { next: OutputState | null; live: OutputState | null };
+  /** Sends `state` as the new program (CueController.goState). False while no output is open. */
+  sendState?(state: OutputState, glideMs?: number): boolean;
   /** Drop this device's unplayed edits and show what Main shows now (the room
    *  bridge's answer to `changedBy`). The pop-out has nothing to take. */
   take?(): void;
+  /** Asks the output for its thumbnails (ToOutput `thumbs`) while `on`; the
+   *  request is repeated while wanted and lapses without one. No-op while closed. */
+  setThumbs?(on: boolean): void;
+  /** Each thumbnail the output sends (ToMain `thumb`). The listener owns the bitmap. */
+  onThumb?(cb: (bmp: ImageBitmap) => void): void;
 }
 
 /** The parts of an OutputStatus a listener cares about, as one comparable
@@ -119,21 +154,19 @@ export interface OutputBridgeOptions {
   look: () => { scene: string; palette: string };
   /** Defaults to the real localStorage. */
   storage?: Pick<Storage, "getItem" | "key" | "length">;
-  openWindow?: () => Window | null;
+  /** Opens the output page; window.open with OUTPUT_WINDOW_FEATURES when
+   *  absent. Tests pass a counter. */
+  openWindow?: () => void;
+  /** The clock presence and open()'s grace run on; performance.now() when
+   *  absent. Tests pass their own. */
+  now?: () => number;
   /** The output's Quality and Energy saving choice (render/outputPower.ts). */
   power: () => OutputPower;
 }
 
-/** The pop-out's own bridge: an `OutputBridge` that also hands out the output's
- *  Window, so the clip recorder (ui/clipRecorder.ts) can reach its canvas. The
- *  room's bridge has no such window. */
-export interface PopOutBridge extends OutputBridge {
-  /** The output window while it is open and reachable, else null. */
-  popupWindow(): Window | null;
-}
-
-export function createOutputBridge(opts: OutputBridgeOptions): PopOutBridge {
+export function createOutputBridge(opts: OutputBridgeOptions): OutputBridge {
   const { transport } = opts;
+  const now = opts.now ?? (() => performance.now());
   const storage = opts.storage ?? localStorage;
   const presence = createOutputPresence();
   let outputOpen = false;
@@ -145,17 +178,22 @@ export function createOutputBridge(opts: OutputBridgeOptions): PopOutBridge {
     return true;
   });
   const listeners: Array<(s: OutputStatus) => void> = [];
-  let win: Window | null = null;
+  /** Until when a press of POP OUT still counts the window open() last asked
+   *  for as on its way (OUTPUT_OPEN_GRACE_MS); a bye clears it. */
+  let openingUntilMs = -Infinity;
   let latestParams: OutputParams = { sens: 1, exp: 1, smoothing: 1 };
   let latestEffects: HeldEffects = NO_EFFECTS;
   let lastPollMs = -Infinity;
   let lastStatusKey = "";
   let lastStatus: OutputRenderStatus | null = null;
+  let thumbsWanted = false;
+  let lastThumbsPostMs = -Infinity;
+  const thumbListeners: Array<(bmp: ImageBitmap) => void> = [];
 
   function closed(): void {
     presence.bye();
     outputOpen = false;
-    win = null;
+    openingUntilMs = -Infinity;
     lastStatus = null;
     cue.outputClosed();
   }
@@ -166,6 +204,10 @@ export function createOutputBridge(opts: OutputBridgeOptions): PopOutBridge {
   }
 
   transport.onMessage((m) => {
+    if (m.t === "thumb") {
+      for (const cb of thumbListeners) cb(m.bmp);
+      return;
+    }
     if (m.t === "bye") {
       closed();
       return;
@@ -173,11 +215,14 @@ export function createOutputBridge(opts: OutputBridgeOptions): PopOutBridge {
     if (m.t === "status") {
       // A sign of life, nothing more: the hello path below re-sends state.
       lastStatus = m.s;
-      presence.seen(performance.now());
+      presence.seen(now());
       outputOpen = true;
       return;
     }
-    presence.seen(performance.now());
+    // Only the output's own messages count: another main window (a second
+    // tab) on this channel posts frames, states and raises meant for it.
+    if (m.t !== "hello") return;
+    presence.seen(now());
     outputOpen = true;
     // A window that lost its state (fresh, or reloaded) is sent the current
     // one; one that still has it keeps its program — plus any Play or Cue
@@ -206,15 +251,15 @@ export function createOutputBridge(opts: OutputBridgeOptions): PopOutBridge {
 
   return {
     open() {
-      if (win && !win.closed) {
-        win.focus();
+      const nowMs = now();
+      if (presence.isOpen(nowMs) || nowMs < openingUntilMs) {
+        transport.post({ t: "raise" });
         return;
       }
-      win = opts.openWindow
-        ? opts.openWindow()
-        : window.open(OUTPUT_URL + qualityPinQuery(), OUTPUT_WINDOW_NAME, "popup=yes,width=1280,height=720");
+      openingUntilMs = nowMs + OUTPUT_OPEN_GRACE_MS;
+      if (opts.openWindow) opts.openWindow();
+      else window.open(OUTPUT_URL + qualityPinQuery(), OUTPUT_WINDOW_NAME, OUTPUT_WINDOW_FEATURES);
     },
-    popupWindow: () => (win && !win.closed ? win : null),
     status,
     onStatus: (cb) => listeners.push(cb),
     setCue(on) {
@@ -232,14 +277,25 @@ export function createOutputBridge(opts: OutputBridgeOptions): PopOutBridge {
       return glide;
     },
     update(nowMs) {
-      if (win && win.closed) closed();
       outputOpen = presence.isOpen(nowMs) && outputOpen;
       if (outputOpen && nowMs - lastPollMs >= LOOK_POLL_MS) {
         lastPollMs = nowMs;
         preview();
       }
+      if (outputOpen && thumbsWanted && nowMs - lastThumbsPostMs >= THUMBS_RESEND_MS) {
+        lastThumbsPostMs = nowMs;
+        transport.post({ t: "thumbs", on: true });
+      }
       emitIfChanged();
     },
+    setThumbs(on) {
+      if (on === thumbsWanted) return;
+      thumbsWanted = on;
+      if (!outputOpen) return;
+      lastThumbsPostMs = now();
+      transport.post({ t: "thumbs", on });
+    },
+    onThumb: (cb) => void thumbListeners.push(cb),
     sendPower() {
       if (outputOpen) transport.post({ t: "power", power: opts.power() });
     },
@@ -248,6 +304,17 @@ export function createOutputBridge(opts: OutputBridgeOptions): PopOutBridge {
       if (outputOpen) transport.post({ t: "effects", effects });
     },
     outputStatus: () => (outputOpen ? lastStatus : null),
+    looks() {
+      if (!outputOpen) return { next: null, live: null };
+      preview();
+      return { next: cue.current(), live: cue.held() };
+    },
+    sendState(state, glideMs) {
+      if (!outputOpen) return false;
+      cue.goState(state, glideMs && glideMs > 0 ? glideMs : undefined);
+      emitIfChanged();
+      return true;
+    },
     pushFrame(frame, extras, params) {
       latestParams = params;
       if (!outputOpen) return;
@@ -258,12 +325,14 @@ export function createOutputBridge(opts: OutputBridgeOptions): PopOutBridge {
           bands: frame.bands,
           energy: frame.energy,
           level: frame.level,
+          hats: frame.hats,
+          lead: frame.lead,
           onset: frame.onset,
           pulseOnset: frame.pulseOnset,
           bpm: frame.bpm,
           onsetPhase: frame.onsetPhase,
-          beatRatio: extras.beatRatio,
-          wavePeak: extras.wavePeak,
+          engine: frame.engine,
+          song: frame.song,
           gate: extras.gate,
           ...(cue.following() ? { p: params } : {}),
         },

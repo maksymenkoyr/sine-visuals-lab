@@ -28,7 +28,7 @@
  *    tempo never locked when measured, so nothing here assumes a phase
  *    relationship the audio pipeline can't actually promise. A bar wrap is
  *    used only as an occasional gate, not a clock the geometry rides.
- *  - `kickDip` is a small, optional brightness dip against `anim.lowPulse` —
+ *  - `kickDip` is a small, optional brightness dip against `anim.song.kickPulse` —
  *    the one hypothesis in the plan that came from a single correlated run,
  *    kept modest for exactly that reason.
  *
@@ -76,7 +76,8 @@ import { uploadCommonUniforms } from "../../sceneCommon.ts";
 import { PASSTHROUGH_DRIVES } from "../../drives.ts";
 import { resolveSceneSetting } from "../../autoTune.ts";
 import type { SceneSetting } from "../../sceneSettings.ts";
-import { SETTINGS, SLAT_VERT, SLAT_FRAG, BLUR_FRAG, COMPOSITE_FRAG, BLUR_STRIDE } from "./glsl.ts";
+import { card, SETTINGS } from "./card.ts";
+import { SLAT_VERT, SLAT_FRAG, BLUR_FRAG, COMPOSITE_FRAG, BLUR_STRIDE } from "./glsl.ts";
 import {
   createRng,
   buildWall,
@@ -91,7 +92,7 @@ import {
   type PartitionOptions,
 } from "./layout.ts";
 
-const ID = "slats";
+const ID = card.id;
 
 const SETTINGS_BY_KEY = new Map<string, SceneSetting>(SETTINGS.map((s) => [s.key, s]));
 function settingFor(key: string): SceneSetting {
@@ -247,9 +248,7 @@ export const slatsScene: Scene = (() => {
   }
 
   return {
-    id: ID,
-    name: "Slats",
-    settings: SETTINGS,
+    ...card,
 
     init(ctx: SceneContext) {
       const { gl } = ctx;

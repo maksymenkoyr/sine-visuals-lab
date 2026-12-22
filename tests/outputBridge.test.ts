@@ -1,7 +1,8 @@
-import { describe, it, expect } from "vitest";
-import { createOutputBridge, type Transport } from "../src/net/outputBridge.ts";
+import { describe, it, expect, vi } from "vitest";
+import { createOutputBridge, OUTPUT_OPEN_GRACE_MS, type Transport } from "../src/net/outputBridge.ts";
 import { NO_EFFECTS } from "../src/render/heldEffects.ts";
-import type { OutputPower, OutputRenderStatus, ToMain, ToOutput } from "../src/net/outputSync.ts";
+import { OUTPUT_PRESENCE_TIMEOUT_MS, type OutputPower, type OutputRenderStatus, type ToMain, type ToOutput } from "../src/net/outputSync.ts";
+import { songFrame } from "./songFrame.ts";
 
 function fakeTransport() {
   const posted: ToOutput[] = [];
@@ -26,8 +27,8 @@ const status: OutputRenderStatus = {
   bufferHeight: 1080,
 };
 
-// A non-default resolution, so the expectations below also show it travels.
-const POWER: OutputPower = { quality: "mid", mode: "auto", resolution: 0.5 };
+// A non-default resolution and cast mode, so the expectations below also show they travel.
+const POWER: OutputPower = { quality: "mid", mode: "auto", resolution: 0.5, cast: "soft" };
 
 function setup() {
   const t = fakeTransport();
@@ -116,6 +117,34 @@ describe("outputBridge status and power", () => {
     expect(states[0].t === "state" && states[0].state.scene).toBe("mesh");
   });
 
+  it("sendState posts a state message carrying the given state, only while an output is open", () => {
+    const { bridge, posted, receive } = setup();
+    const next = { scene: "mesh", palette: "mono", storage: {}, params: { sens: 1, exp: 1, smoothing: 1 } };
+    expect(bridge.sendState?.(next)).toBe(false);
+    expect(posted).toEqual([]);
+    receive({ t: "hello", haveState: false });
+    posted.length = 0;
+    expect(bridge.sendState?.(next, 2000)).toBe(true);
+    expect(posted).toEqual([{ t: "state", state: next, glideMs: 2000 }]);
+  });
+
+  it("looks reports NEXT as the main window's look now and LIVE as what the output holds", () => {
+    let scene = "spectrum";
+    const t = fakeTransport();
+    const bridge = createOutputBridge({
+      transport: t.transport,
+      look: () => ({ scene, palette: "neon" }),
+      storage,
+      power: () => POWER,
+    });
+    expect(bridge.looks?.()).toEqual({ next: null, live: null });
+    t.receive({ t: "hello", haveState: false });
+    scene = "mesh";
+    const looks = bridge.looks?.();
+    expect(looks?.next?.scene).toBe("mesh");
+    expect(looks?.live?.scene).toBe("spectrum");
+  });
+
   it("sendPower posts only while an output is open", () => {
     const { bridge, posted, receive } = setup();
     bridge.sendPower();
@@ -153,7 +182,7 @@ describe("outputBridge status and power", () => {
 });
 
 describe("outputBridge frames carry the controller's gate marks", () => {
-  const FRAME = { time: 1, bands: new Float32Array(4), energy: 0.5, level: 0.4, onset: false, pulseOnset: false, bpm: 120, onsetPhase: 0 };
+  const FRAME = { time: 1, bands: new Float32Array(4), energy: 0.5, level: 0.4, hats: 0, lead: 0, onset: false, pulseOnset: false, bpm: 120, onsetPhase: 0, engine: null, song: null };
   const PARAMS = { sens: 1, exp: 1, smoothing: 1 };
   const GATE = { closed: 0.2, open: 0.3 };
   const frames = (posted: ToOutput[]) => posted.filter((m): m is Extract<ToOutput, { t: "frame" }> => m.t === "frame");
@@ -162,10 +191,19 @@ describe("outputBridge frames carry the controller's gate marks", () => {
     const { bridge, posted, receive } = setup();
     receive({ t: "hello", haveState: false });
     posted.length = 0;
-    bridge.pushFrame(FRAME, { beatRatio: null, wavePeak: null, gate: GATE }, PARAMS);
+    bridge.pushFrame(FRAME, { gate: GATE }, PARAMS);
     const [m] = frames(posted);
     expect(m.f.gate).toEqual(GATE);
     expect(m.f.p).toEqual(PARAMS);
+  });
+
+  it("carries the song reading with the frame", () => {
+    const { bridge, posted, receive } = setup();
+    receive({ t: "hello", haveState: false });
+    posted.length = 0;
+    const song = songFrame({ kick: true, keys: 0.5 });
+    bridge.pushFrame({ ...FRAME, song }, { gate: GATE }, PARAMS);
+    expect(frames(posted)[0].f.song).toEqual(song);
   });
 
   it("still sends gate while the output holds its own look and p is left off", () => {
@@ -182,9 +220,128 @@ describe("outputBridge frames carry the controller's gate marks", () => {
     bridge.update(1000);
     expect(bridge.status().differs).toBe(true);
     t.posted.length = 0;
-    bridge.pushFrame(FRAME, { beatRatio: null, wavePeak: null, gate: GATE }, PARAMS);
+    bridge.pushFrame(FRAME, { gate: GATE }, PARAMS);
     const [m] = frames(t.posted);
     expect(m.f.p).toBeUndefined();
     expect(m.f.gate).toEqual(GATE);
+  });
+});
+
+describe("outputBridge keeps to one output window", () => {
+  /** A bridge on a clock the test moves, whose window.open is a counter. */
+  function setupOpen() {
+    const t = fakeTransport();
+    let nowMs = 10_000;
+    let opened = 0;
+    const bridge = createOutputBridge({
+      transport: t.transport,
+      look: () => ({ scene: "spectrum", palette: "neon" }),
+      storage,
+      power: () => POWER,
+      openWindow: () => {
+        opened++;
+      },
+      now: () => nowMs,
+    });
+    const advance = (ms: number) => {
+      nowMs += ms;
+    };
+    return { ...t, bridge, opened: () => opened, advance };
+  }
+  const raises = (posted: ToOutput[]) => posted.filter((m) => m.t === "raise").length;
+
+  it("asks a window still loading to come forward instead of opening a second", () => {
+    const { bridge, posted, opened, advance } = setupOpen();
+    bridge.open();
+    expect(opened()).toBe(1);
+    advance(OUTPUT_OPEN_GRACE_MS - 1);
+    bridge.open();
+    expect(opened()).toBe(1);
+    expect(raises(posted)).toBe(1);
+  });
+
+  it("asks an output whose heartbeat is current to come forward, one it did not open too", () => {
+    const { bridge, posted, receive, opened, advance } = setupOpen();
+    receive({ t: "hello", haveState: true }); // e.g. this window reloaded, the output stayed
+    advance(OUTPUT_PRESENCE_TIMEOUT_MS - 1);
+    bridge.open();
+    expect(opened()).toBe(0);
+    expect(raises(posted)).toBe(1);
+  });
+
+  it("opens again once the output said goodbye", () => {
+    const { bridge, receive, opened } = setupOpen();
+    bridge.open();
+    receive({ t: "hello", haveState: false });
+    receive({ t: "bye" });
+    bridge.open();
+    expect(opened()).toBe(2);
+  });
+
+  it("opens again once the heartbeat lapsed (a crashed output says no goodbye)", () => {
+    const { bridge, receive, opened, advance } = setupOpen();
+    bridge.open();
+    receive({ t: "hello", haveState: false });
+    advance(Math.max(OUTPUT_OPEN_GRACE_MS, OUTPUT_PRESENCE_TIMEOUT_MS));
+    bridge.open();
+    expect(opened()).toBe(2);
+  });
+
+  it("opens again once the grace is over when the window never said hello", () => {
+    const { bridge, opened, advance } = setupOpen();
+    bridge.open();
+    advance(OUTPUT_OPEN_GRACE_MS);
+    bridge.open();
+    expect(opened()).toBe(2);
+  });
+
+  it("does not take another main window's messages for an output", () => {
+    const { bridge, receive } = setupOpen();
+    receive({ t: "raise" } as unknown as ToMain);
+    expect(bridge.status().open).toBe(false);
+  });
+
+  it("opens the output page noopener, so it gets a renderer process of its own", () => {
+    const open = vi.fn((_url: string, _name: string, _features: string) => null);
+    vi.stubGlobal("window", { open });
+    vi.stubGlobal("location", { search: "" });
+    try {
+      setup().bridge.open();
+      expect(open).toHaveBeenCalledTimes(1);
+      const [url, , features] = open.mock.calls[0];
+      expect(url).toBe("/output.html");
+      expect(features.split(",")).toContain("noopener");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe("outputBridge thumbnails", () => {
+  it("asks for thumbnails once, repeats the request while wanted, and passes each thumb to its listener", () => {
+    const t = fakeTransport();
+    const bridge = createOutputBridge({
+      transport: t.transport,
+      look: () => ({ scene: "spectrum", palette: "neon" }),
+      storage,
+      power: () => POWER,
+      now: () => 10_000,
+    });
+    t.receive({ t: "status", s: status });
+    const thumbs = () => t.posted.filter((m) => m.t === "thumbs");
+    const seen: unknown[] = [];
+    bridge.onThumb?.((bmp) => seen.push(bmp));
+    bridge.setThumbs?.(true);
+    expect(thumbs()).toEqual([{ t: "thumbs", on: true }]);
+    bridge.setThumbs?.(true);
+    bridge.update(10_000);
+    expect(thumbs()).toHaveLength(1);
+    bridge.update(11_000);
+    expect(thumbs()).toEqual([{ t: "thumbs", on: true }, { t: "thumbs", on: true }]);
+    const bmp = { close() {} } as unknown as ImageBitmap;
+    t.receive({ t: "thumb", bmp });
+    expect(seen).toEqual([bmp]);
+    bridge.setThumbs?.(false);
+    expect(thumbs().at(-1)).toEqual({ t: "thumbs", on: false });
   });
 });

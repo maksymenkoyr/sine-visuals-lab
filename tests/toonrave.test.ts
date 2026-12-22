@@ -550,9 +550,9 @@ describeScene("toonrave settings", () => {
   });
 
   itScene("the reactive settings have drives, and the trigger reads the drop edge", () => {
-    expectScene(byKey("dance").drive?.default).toBe("anim.lowOnset");
+    expectScene(byKey("dance").drive?.default).toBe("anim.kickOnset");
     expectScene(byKey("energyBoost").drive?.default).toBe("feature.level");
-    expectScene(byKey("energyPump").drive?.default).toBe("anim.lowOnset");
+    expectScene(byKey("energyPump").drive?.default).toBe("anim.kickOnset");
     expectScene(byKey("energy").drive).toBeUndefined();
     expectScene(byKey("energyDrop").drive).toBeUndefined();
     expectScene(byKey("lights").drive).toBeDefined();
@@ -847,7 +847,7 @@ describeMoves("toonrave dance (dance.ts)", () => {
 import { describe as describePause, it as itPause, expect as expectPause } from "vitest";
 import { createConductor as createConductorP, type ConductorInput as ConductorInputP } from "../src/render/scenes/toonrave/conductor.ts";
 
-describePause("toonrave conductor pause (Clock on signal)", () => {
+describePause("toonrave conductor pause (Clock on input node)", () => {
   const FPS = 60;
   const mk = (t: number, lock: number, beats: number, paused: boolean, drop = false): ConductorInputP => ({
     timeSec: t,

@@ -1,7 +1,24 @@
 import { BEAT_GRIDS, type BeatGridIndex } from "../audio/beatGrid.ts";
-import { sourceSlot, type DriveSourceChoice } from "../render/drives.ts";
-import { DIAL_SIGNALS, type DialSignalId, type SignalId } from "../render/signals.ts";
-import { AUTO_SKY, BANDS_AMBER, HOT_RED, HOT_YELLOW, INPUT_GREEN, POWER_TEAL, STRIP_HIGH, STRIP_LOW, STRIP_MID } from "./controlsTheme.ts";
+import { sourceSlot, type DriveSourceChoice, type HitHeight } from "../render/drives.ts";
+import { bandCenterHz, formatHz, nominalBandEdgesHz } from "../audio/bandScale.ts";
+import { BAND_SIGNALS, DIAL_SIGNALS, SIGNALS, type BandSignalId, type DialSignalId, type SignalId } from "../render/signals.ts";
+import {
+  AUTO_SKY,
+  BAND_COLORS,
+  BANDS_AMBER,
+  CHORD_LILAC,
+  CLAP_CREAM,
+  HOT_RED,
+  HOT_YELLOW,
+  INPUT_GREEN,
+  KICK_GREEN,
+  POWER_TEAL,
+  STEM_HATS,
+  STEM_LEAD,
+  STRIP_HIGH,
+  STRIP_LOW,
+  STRIP_MID,
+} from "./controlsTheme.ts";
 
 /**
  * One place naming every drive source's colour and panel label (the patch
@@ -10,45 +27,55 @@ import { AUTO_SKY, BANDS_AMBER, HOT_RED, HOT_YELLOW, INPUT_GREEN, POWER_TEAL, ST
  * an expanded patch. Phase 2b's jacks (src/ui/deviceMenu.ts's own plan)
  * reuse this same map rather than re-deriving colours per meter row.
  *
- * Labels deliberately diverge from src/render/signals.ts's own SIGNALS
- * labels where the panel's meter-row wording ("Bass hit", singular — this
- * *is* the signal) reads wrong as a patch source ("Bass hits", "this
- * setting is fed by bass hits", plural) — see each entry below. A grid
+ * Labels match src/render/signals.ts's own SIGNALS labels (one input, one
+ * name, on its meter row, its wire and a setting's pill), except the dial
+ * wires, which take a "Song" or "Room" prefix (DIAL_SOURCE_LABEL). A grid
  * source's label always carries its division ("Beat grid · Bar") since,
  * unlike a catalogue id, its identity isn't fixed; the patch panel's own
  * division chips show just the division on its own.
  */
 
-/** The Character card's dials (signals.ts's DIAL_SIGNALS) as wires: "Song"
- *  in front, the way Song intensity already reads, so a slow dial can't be
- *  mistaken for the live signal its row name would otherwise collide with
- *  (Tempo, Loudness). Loudness is "Room" instead — it follows the input
- *  level, not anything about the track (musicProfile.ts's header). */
+/** The dials (signals.ts's DIAL_SIGNALS) as wires: "Song" in front, so a slow
+ *  dial reads apart from a live input. Loudness is "Room" instead — it follows
+ *  the input level, not anything about the track (musicProfile.ts's header). */
 const DIAL_SOURCE_LABEL: Record<DialSignalId, string> = {
   "dial.pulse": "Song pulse",
-  "dial.tempo": "Song tempo",
-  "dial.brightness": "Song brightness",
+  "dial.tempo": "Song pace",
+  "dial.brightness": "Song tone",
   "dial.density": "Song density",
   "dial.dynamics": "Song dynamics",
   "dial.attack": "Song attack",
   "dial.loudness": "Room loudness",
 };
 
+/** Written out per id: SignalId's `band.${number}` member lets the records
+ *  below miss a band entry without a type error (tests/driveSources.test.ts
+ *  checks every one is there). */
+const BAND_SOURCE_LABEL = Object.fromEntries(BAND_SIGNALS.map((id) => [id, SIGNALS[id].label])) as Record<BandSignalId, string>;
+
 const SIGNAL_SOURCE_LABEL: Record<SignalId, string> = {
   "feature.onset": "Any hit",
   "feature.flux": "Onset surge",
-  "feature.level": "Level",
-  "anim.lowOnset": "Bass hits",
-  "anim.midOnset": "Mid hits",
-  "anim.highOnset": "Treble hits",
+  "feature.level": "Input level",
+  "anim.kickOnset": "Kick",
+  "anim.clapOnset": "Clap",
+  "anim.chordOnset": "Chord",
   "anim.dropOnset": "Drop",
   "anim.low": "Bass level",
   "anim.mid": "Mid level",
   "anim.high": "Treble level",
-  "anim.energy": "Loudness",
-  "anim.sectionIntensity": "Song intensity",
+  "anim.hats": "Hats",
+  "anim.kickLevel": "Kick level",
+  "anim.clapLevel": "Clap level",
+  "anim.hatsLevel": "Hats level",
+  "anim.chordLevel": "Chord level",
+  "anim.lead": "Lead",
+  "anim.keys": "Keys",
+  "anim.playing": "Playing",
+  "anim.dropLevel": "Drop level",
+  "anim.energy": "Level",
+  "anim.sectionIntensity": "Section",
   "anim.centroid": "Centroid",
-  "anim.wavePeak": "Waveform",
   "anim.beatWave": "Beat wave",
   "anim.barWave": "Bar wave",
   "anim.tempo": "Tempo",
@@ -56,6 +83,7 @@ const SIGNAL_SOURCE_LABEL: Record<SignalId, string> = {
   "anim.metronome": "Metronome",
   "anim.metronomeBar": "Metronome bar",
   ...DIAL_SOURCE_LABEL,
+  ...BAND_SOURCE_LABEL,
 };
 
 /** Plain-language descriptions for every source a jack can plug in — the
@@ -70,23 +98,31 @@ const SIGNAL_SOURCE_LABEL: Record<SignalId, string> = {
 const SIGNAL_SOURCE_DESCRIPTION: Record<SignalId, string> = {
   "feature.onset": "any sudden jump across the whole spectrum.",
   "feature.flux": "how sharply the sound is changing right now, compared with the hit threshold.",
-  "feature.level": "how loud the room is on a fixed scale, before auto-gain: silence reads 0 — the Dynamics card's Level.",
-  "anim.lowOnset": "kicks and bass notes landing.",
-  "anim.midOnset": "snares, claps and vocal attacks.",
-  "anim.highOnset": "hi-hats, cymbals and sharp highs.",
-  "anim.dropOnset": "fires once when a drop lands.",
+  "feature.level": "how loud the room is on a fixed scale, before auto-gain: silence reads 0.",
+  "anim.kickOnset": "each kick drum, found while music plays.",
+  "anim.clapOnset": "each clap and snare, found while music plays.",
+  "anim.chordOnset": "each new chord or stab, found while music plays.",
+  "anim.dropOnset": "fires once when a drop lands: the drop level climbing past its mark.",
   "anim.low": "how loud the bass is right now, moving smoothly.",
   "anim.mid": "how loud the mids are right now, moving smoothly.",
   "anim.high": "how loud the treble is right now, moving smoothly.",
-  "anim.energy": "overall loudness across every band.",
+  "anim.hats": "each hi-hat and cymbal, found while music plays.",
+  "anim.kickLevel": "how much kick there is right now, the level Kick is picked from: the same reading as Bass level.",
+  "anim.clapLevel": "how clap-like the sound is right now, the level Clap is picked from.",
+  "anim.hatsLevel": "how much hi-hat and cymbal there is right now, the level Hats is picked from.",
+  "anim.chordLevel": "how strongly a chord or stab sounds right now, the level Chord is picked from.",
+  "anim.lead": "how loud the melody is — vocals, synths, guitar — with the drums left out. Measured on the device with the mic.",
+  "anim.keys": "how loud the keys are, found while music plays.",
+  "anim.playing": "whether music is playing: up while it is, down when it stops.",
+  "anim.dropLevel": "what rises at a drop's start, the level Drop is picked from.",
+  "anim.energy": "how loud the song is overall, on a fixed scale so a quiet room reads low.",
   "anim.sectionIntensity": "how intense this part of the song is, over the last few seconds.",
   "anim.centroid": "where the sound's energy sits, from dark and low to bright and high.",
-  "anim.wavePeak": "the peak of the raw sound wave — the same % the Dynamics card's Waveform shows.",
   "anim.beatWave": "a smooth swing that peaks once every beat (or every few, with its own divider), fading out once the metronome stops.",
   "anim.barWave": "the same smooth swing as Beat wave, once every bar instead.",
-  "anim.tempo": "how fast the Tempo card's own BPM is, from slow to fast.",
+  "anim.tempo": "how fast the BPM is, from slow to fast.",
   "anim.tempoLock": "how confidently the tempo tracker has locked onto a beat.",
-  "anim.metronome": "a tick on every beat at the Tempo card's own BPM — the same pulse every beat, silent while it reads '--'.",
+  "anim.metronome": "a tick on every beat at the BPM — the same pulse every beat, silent while it reads '--'.",
   "anim.metronomeBar": "the same steady tick as Metronome, once per bar.",
   "dial.pulse": "how steadily the beat keeps hitting, judged over several seconds.",
   "dial.tempo": "slow to fast on a dance-music scale, settling over many seconds; it rests in the middle (house tempo) until a tempo locks.",
@@ -95,7 +131,18 @@ const SIGNAL_SOURCE_DESCRIPTION: Record<SignalId, string> = {
   "dial.dynamics": "flat and even to big swings between quiet and loud, judged over a long stretch of the track.",
   "dial.attack": "soft swells to sharp hits, settling over several seconds.",
   "dial.loudness": "how loud the room is, following the input level over a few seconds and keeping its last reading through silence.",
+  ...bandDescriptions(),
 };
+
+function bandDescriptions(): Record<BandSignalId, string> {
+  const edges = nominalBandEdgesHz();
+  return Object.fromEntries(
+    BAND_SIGNALS.map((id, n) => [
+      id,
+      `how loud one band around ${formatHz(bandCenterHz(edges, n))} is on its own — a bar you picked on the Sound card's spectrum.`,
+    ]),
+  ) as Record<BandSignalId, string>;
+}
 
 const GRID_SOURCE_DESCRIPTION = "the tracker's beat when it's sure of the tempo; the raw hits while it isn't.";
 const LINE_SOURCE_DESCRIPTION = "your own curve on the spectrum — bars that rise above it drive the setting.";
@@ -108,17 +155,25 @@ const SIGNAL_SOURCE_COLOR: Record<SignalId, string> = {
   "feature.onset": HOT_RED,
   "feature.flux": DRIVE_WHITE,
   "feature.level": INPUT_GREEN,
-  "anim.lowOnset": STRIP_LOW,
-  "anim.midOnset": STRIP_MID,
-  "anim.highOnset": STRIP_HIGH,
+  "anim.kickOnset": KICK_GREEN,
+  "anim.clapOnset": CLAP_CREAM,
+  "anim.chordOnset": CHORD_LILAC,
   "anim.dropOnset": HOT_YELLOW,
   "anim.low": STRIP_LOW,
   "anim.mid": STRIP_MID,
   "anim.high": STRIP_HIGH,
+  "anim.hats": STEM_HATS,
+  "anim.kickLevel": KICK_GREEN,
+  "anim.clapLevel": CLAP_CREAM,
+  "anim.hatsLevel": STEM_HATS,
+  "anim.chordLevel": CHORD_LILAC,
+  "anim.lead": STEM_LEAD,
+  "anim.keys": BAND_COLORS[2],
+  "anim.playing": DRIVE_WHITE,
+  "anim.dropLevel": HOT_YELLOW,
   "anim.energy": INPUT_GREEN,
   "anim.sectionIntensity": POWER_TEAL,
   "anim.centroid": AUTO_SKY,
-  "anim.wavePeak": DRIVE_WHITE,
   "anim.beatWave": DRIVE_WHITE,
   "anim.barWave": DRIVE_WHITE,
   "anim.tempo": DRIVE_WHITE,
@@ -126,6 +181,7 @@ const SIGNAL_SOURCE_COLOR: Record<SignalId, string> = {
   "anim.metronome": DRIVE_WHITE,
   "anim.metronomeBar": DRIVE_WHITE,
   ...(Object.fromEntries(DIAL_SIGNALS.map((id) => [id, AUTO_SKY])) as Record<DialSignalId, string>),
+  ...(Object.fromEntries(BAND_SIGNALS.map((id, n) => [id, BAND_COLORS[n % BAND_COLORS.length]])) as Record<BandSignalId, string>),
 };
 
 function isGridChoice(choice: DriveSourceChoice): choice is { source: "beat"; grid: number } {
@@ -169,10 +225,9 @@ export function isLineSourceChoice(choice: DriveSourceChoice): boolean {
 /** The identity a patch-bay jack (src/ui/jack.ts) keys itself by — every
  *  grid division collapses to one shared key ("grid"), since a patch
  *  carries at most one grid source regardless of division (drives.ts's own
- *  header) and the Timing strip's Grid jack/the Tempo add-chip both mean
- *  "toggle whichever one's already there", never one specific division (this is
- *  the same collapse buildAddChips' own Tempo-chip click handler in
- *  deviceMenu.ts applies by hand). It's drives.ts's sourceSlot — the same
+ *  header) and the Beat grid add chip means "toggle whichever one's already
+ *  there", never one specific division (the same collapse buildAddChips'
+ *  own Beat grid chip click handler in deviceMenu.ts applies by hand). It's drives.ts's sourceSlot — the same
  *  identity the store toggles and dedupes by, so a jack that reads
  *  "plugged" always unplugs on click. */
 export function jackKey(choice: DriveSourceChoice): string {
@@ -212,15 +267,34 @@ export interface DriveAddGroup {
   choices: DriveSourceChoice[];
 }
 
+/** Every "+ Add by name" group, in the order the patch panel lists them. */
 export const DRIVE_ADD_GROUPS: readonly DriveAddGroup[] = [
-  { label: "Hits", choices: ["feature.onset", "anim.lowOnset", "anim.midOnset", "anim.highOnset", "anim.dropOnset"] },
+  { label: "Hits", choices: ["feature.onset", "anim.kickOnset", "anim.clapOnset", "anim.hats", "anim.chordOnset", "anim.dropOnset"] },
   {
     label: "Levels",
-    choices: ["anim.energy", "feature.level", "dial.loudness", "anim.wavePeak", "anim.low", "anim.mid", "anim.high", "feature.flux", "anim.centroid"],
+    choices: [
+      "anim.energy",
+      "feature.level",
+      "dial.loudness",
+      "anim.low",
+      "anim.mid",
+      "anim.high",
+      "anim.kickLevel",
+      "anim.clapLevel",
+      "anim.hatsLevel",
+      "anim.chordLevel",
+      "anim.lead",
+      "anim.keys",
+      "feature.flux",
+      "anim.centroid",
+    ],
   },
-  // Room loudness sits by Loudness under Levels, not here: it follows the
+  // Room loudness sits by Level under Levels, not here: it follows the
   // input level, not the track.
-  { label: "Song", choices: ["anim.sectionIntensity", ...DIAL_SIGNALS.filter((id) => id !== "dial.loudness")] },
+  {
+    label: "Song",
+    choices: ["anim.playing", "anim.sectionIntensity", "anim.dropOnset", "anim.dropLevel", ...DIAL_SIGNALS.filter((id) => id !== "dial.loudness")],
+  },
   {
     label: "Tempo",
     choices: [
@@ -234,4 +308,10 @@ export const DRIVE_ADD_GROUPS: readonly DriveAddGroup[] = [
     ],
   },
   { label: "Line", choices: [{ source: "line" }] },
+];
+
+/** The Fixed/Graded height choices a hit wire takes. */
+export const HEIGHT_OPTIONS: readonly { h: HitHeight; label: string; hint: string }[] = [
+  { h: "fixed", label: "Fixed", hint: "Every hit is a full-height pulse, however quiet." },
+  { h: "graded", label: "Graded", hint: "Each hit is as tall as how hard it hit: a whisper lands short, a slam lands tall." },
 ];

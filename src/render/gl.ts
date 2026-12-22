@@ -19,7 +19,9 @@
 
 // The WebGL2 plumbing every scene stands on: creating the context and keeping
 // it alive through a loss (createGL, watchContextLoss), compiling shaders and
-// linking programs (createProgram and the GLProgram setters), the one
+// linking programs (createProgram and the GLProgram setters; createProgram
+// takes its programs from programCache.ts, which compiles a mount's programs
+// together and keeps them for the next mount), the one
 // fullscreen triangle every pass draws (createFullscreenQuad,
 // drawFullscreenQuad), and sizing a canvas's backing store to its CSS box
 // (resizeCanvasToDisplaySize, refreshCssSize).
@@ -30,6 +32,8 @@
 // integer uniform; the rest take floats and vectors. The cache belongs to the
 // program object, so it lives and dies with that program: a scene never keeps
 // location maps of its own and never clears them when it rebuilds a program.
+
+import { acquireProgram } from "./programCache.ts";
 
 export function createGL(
   canvas: HTMLCanvasElement | OffscreenCanvas,
@@ -65,8 +69,11 @@ export function createGL(
  * restore handler's job is to rebuild everything, not just the context. The
  * three entry points (app.ts, output.ts, tv.ts) do that by reloading the
  * page: the route lives in the hash and the stores in localStorage, so a
- * reload lands back on the same scene. `onLost` runs first, for a message or
- * for pausing the loop while the context is down. Not for the gallery's
+ * reload lands back on the same scene; app.ts and tv.ts ask reloadFuse.ts
+ * how long to wait first, so a GPU that keeps resetting can't reload them in
+ * a tight loop. `onLost`
+ * runs first, for a message or for pausing the loop while the context is
+ * down. Not for the gallery's
  * shared preview context (previewRenderer.ts remounts its own scenes in
  * place) or quality.ts's benchmark, which is meant to die.
  */
@@ -80,19 +87,6 @@ export function watchContextLoss(
     onLost();
   });
   canvas.addEventListener("webglcontextrestored", () => onRestored());
-}
-
-function compileShader(gl: WebGL2RenderingContext, type: number, source: string): WebGLShader {
-  const shader = gl.createShader(type);
-  if (!shader) throw new Error("createShader failed");
-  gl.shaderSource(shader, source);
-  gl.compileShader(shader);
-  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-    const log = gl.getShaderInfoLog(shader);
-    gl.deleteShader(shader);
-    throw new Error(`Shader compile error: ${log}\n${source}`);
-  }
-  return shader;
 }
 
 export const FULLSCREEN_VERT = `#version 300 es
@@ -116,6 +110,8 @@ export interface GLProgram {
   setFv(name: string, arr: Float32Array | number[]): void;
   setV3v(name: string, arr: Float32Array | number[]): void;
   setV4v(name: string, arr: Float32Array | number[]): void;
+  /** Gives the program back to programCache.ts, which keeps it for the next
+   *  mount instead of deleting it: don't use this GLProgram afterwards. */
   dispose(): void;
 }
 
@@ -124,20 +120,7 @@ export function createProgram(
   fragSrc: string,
   vertSrc: string = FULLSCREEN_VERT,
 ): GLProgram {
-  const vs = compileShader(gl, gl.VERTEX_SHADER, vertSrc);
-  const fs = compileShader(gl, gl.FRAGMENT_SHADER, fragSrc);
-  const program = gl.createProgram();
-  if (!program) throw new Error("createProgram failed");
-  gl.attachShader(program, vs);
-  gl.attachShader(program, fs);
-  gl.linkProgram(program);
-  gl.deleteShader(vs);
-  gl.deleteShader(fs);
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-    const log = gl.getProgramInfoLog(program);
-    gl.deleteProgram(program);
-    throw new Error(`Program link error: ${log}`);
-  }
+  const { program, release } = acquireProgram(gl, vertSrc, fragSrc);
 
   const locations = new Map<string, WebGLUniformLocation | null>();
   const loc = (name: string) => {
@@ -159,7 +142,7 @@ export function createProgram(
     setFv: (name, arr) => gl.uniform1fv(loc(name), arr as Float32Array),
     setV3v: (name, arr) => gl.uniform3fv(loc(name), arr as Float32Array),
     setV4v: (name, arr) => gl.uniform4fv(loc(name), arr as Float32Array),
-    dispose: () => gl.deleteProgram(program),
+    dispose: release,
   };
 }
 
@@ -229,6 +212,33 @@ function getCssSize(canvas: HTMLCanvasElement): CssSize {
   return size;
 }
 
+/** Overrides for a window drawn at a fixed, device-independent size (the
+ *  output under Cast, render/outputPower.ts): `dpr` replaces the device's
+ *  pixel density, `maxHeight` caps the buffer's height, width following. */
+export interface BufferLimits {
+  dpr?: number;
+  maxHeight?: number;
+}
+
+/** The drawing buffer for a CSS box: size * density * renderScale, within
+ *  `limits`. Pure, so the Cast sizing is testable. */
+export function displayBufferSize(
+  cssWidth: number,
+  cssHeight: number,
+  deviceDpr: number,
+  renderScale: number,
+  limits: BufferLimits = {},
+): { width: number; height: number } {
+  const dpr = limits.dpr ?? Math.min(deviceDpr || 1, 2);
+  let width = cssWidth * dpr * renderScale;
+  let height = cssHeight * dpr * renderScale;
+  if (limits.maxHeight !== undefined && height > limits.maxHeight) {
+    width *= limits.maxHeight / height;
+    height = limits.maxHeight;
+  }
+  return { width: Math.max(1, Math.round(width)), height: Math.max(1, Math.round(height)) };
+}
+
 /**
  * Re-reads a canvas's CSS size once, synchronously. Call it right after
  * un-hiding a canvas (`display: none` -> `block`): while hidden the observer
@@ -247,17 +257,23 @@ export function refreshCssSize(canvas: HTMLCanvasElement): void {
 }
 
 /**
- * Resizes the canvas backing store to CSS size * devicePixelRatio * renderScale.
+ * Resizes the canvas backing store to CSS size * devicePixelRatio * renderScale
+ * (within `limits`, if given).
  * Returns true if the size actually changed (caller should gl.viewport() then).
  */
 export function resizeCanvasToDisplaySize(
   canvas: HTMLCanvasElement,
   renderScale: number,
+  limits?: BufferLimits,
 ): boolean {
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
   const cssSize = getCssSize(canvas);
-  const width = Math.max(1, Math.round(cssSize.width * dpr * renderScale));
-  const height = Math.max(1, Math.round(cssSize.height * dpr * renderScale));
+  const { width, height } = displayBufferSize(
+    cssSize.width,
+    cssSize.height,
+    window.devicePixelRatio,
+    renderScale,
+    limits,
+  );
   if (canvas.width !== width || canvas.height !== height) {
     canvas.width = width;
     canvas.height = height;

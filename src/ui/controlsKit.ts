@@ -1,4 +1,5 @@
 import { FONT_DIGITS, FONT_LABEL, FONT_MONO, glassCardStyle, scanlineStyle } from "./controlsTheme.ts";
+import { GLASS_PANE_CLASS } from "./glassPanes.ts";
 import { isFolded, setFolded } from "./panelFolds.ts";
 import { setHintText } from "./hintSwatches.ts";
 
@@ -82,7 +83,7 @@ export const groupHeadingStyle = `
   color: rgba(255,255,255,0.45); margin: 14px 0 8px; padding-top: 10px;
   border-top: 1px solid rgba(255,255,255,0.1);
 `;
-export const groupHeadingFirstStyle = `
+const groupHeadingFirstStyle = `
   font: 400 9.5px/1 ${FONT_MONO}; letter-spacing: 0.12em; text-transform: uppercase;
   color: rgba(255,255,255,0.45); margin: 2px 0 8px;
 `;
@@ -103,7 +104,7 @@ export interface CardSpec {
   right?: HTMLElement;
   /** Opts this card into a persisted collapse toggle (panelFolds.ts): a
    *  chevron in the header, and a click anywhere on the header outside
-   *  `right`. Unique per mounted card ("bands", "signal", "hits", …). */
+   *  `right`. Unique per mounted card ("bands", "sound", "hits", …). */
   foldId?: string;
   /** Starts folded until the user first opens it (panelFolds.ts's
    *  defaultFolded) — the Power card, whose readouts most people never need. */
@@ -135,7 +136,7 @@ export function createCard(
   spec: CardSpec,
 ): { el: HTMLDivElement; body: HTMLDivElement; title: HTMLDivElement; fold?: CardFold } {
   const el = document.createElement("div");
-  el.className = "vc-card";
+  el.className = `vc-card ${GLASS_PANE_CLASS}`;
   el.style.cssText = glassCardStyle;
   const scanlines = document.createElement("div");
   scanlines.style.cssText = scanlineStyle;
@@ -221,72 +222,6 @@ export function groupHeading(text: string, first = false): HTMLElement {
   return el;
 }
 
-// A trace's colour key: a short line swatch (these are lines on the canvas,
-// not points) beside a caption in the same small-mono voice as tickLabelStyle
-// and tempoCaptionStyle. Always visible — unlike .vc-hint, a legend that
-// hides on hover isn't doing a legend's job.
-const traceLegendStyle = `display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 6px;`;
-const traceLegendEntryStyle = `display: flex; align-items: center; gap: 5px; transition: opacity 0.2s ease;`;
-const traceLegendSwatchStyle = (color: string) =>
-  `width: 10px; height: 2px; border-radius: 1px; background: ${color};`;
-const traceLegendLabelStyle = `font: 400 8.5px/1 ${FONT_MONO}; letter-spacing: 0.1em; text-transform: uppercase; color: rgba(255,255,255,0.55);`;
-const traceLegendNoteStyle = `font: 400 8.5px/1 ${FONT_MONO}; color: rgba(255,255,255,0.4);`;
-
-export interface TraceLegendSpec {
-  color: string;
-  label: string;
-  /** Short non-uppercase aside after the label, e.g. what the line means —
-   *  for a legend standing in for a hover hint a lone trace has no room for. */
-  note?: string;
-}
-
-/** Builds a legend from traceLegendStyle; entries stay in the order given.
- *  setEntryEnabled dims an entry (e.g. a reference line the source can't
- *  supply right now) without removing it, keyed so a per-frame call is free.
- *  setNote rewrites entry i's aside (e.g. a lane's live ratio and fire
- *  count — audioMeters.ts's hit history) — the note element always exists
- *  (empty/hidden without an initial `note`), so this works even for an
- *  entry that started with none. Also keyed, so a per-frame call is free. */
-export function createTraceLegend(entries: TraceLegendSpec[]) {
-  const el = document.createElement("div");
-  el.style.cssText = traceLegendStyle;
-  const notes: HTMLElement[] = [];
-  const rows = entries.map((spec) => {
-    const row = document.createElement("div");
-    row.style.cssText = traceLegendEntryStyle;
-    const swatch = document.createElement("div");
-    swatch.style.cssText = traceLegendSwatchStyle(spec.color);
-    const label = document.createElement("div");
-    label.textContent = spec.label;
-    label.style.cssText = traceLegendLabelStyle;
-    row.append(swatch, label);
-    const note = document.createElement("div");
-    note.style.cssText = traceLegendNoteStyle;
-    note.textContent = spec.note ?? "";
-    if (!spec.note) note.style.display = "none";
-    row.appendChild(note);
-    notes.push(note);
-    el.appendChild(row);
-    return row;
-  });
-  const lastEnabled: boolean[] = entries.map(() => true);
-  const lastNote: string[] = entries.map((s) => s.note ?? "");
-  return {
-    el,
-    setEntryEnabled(i: number, enabled: boolean): void {
-      if (lastEnabled[i] === enabled) return;
-      lastEnabled[i] = enabled;
-      rows[i].style.opacity = enabled ? "1" : "0.35";
-    },
-    setNote(i: number, text: string): void {
-      if (lastNote[i] === text) return;
-      lastNote[i] = text;
-      notes[i].textContent = text;
-      notes[i].style.display = text ? "" : "none";
-    },
-  };
-}
-
 const advancedToggleStyle = `
   display: block; width: 100%; text-align: left; margin: 4px 0 2px; padding: 4px 0;
   font: 400 10px/1.3 ${FONT_MONO}; letter-spacing: 0.04em; color: rgba(255,255,255,0.45);
@@ -298,9 +233,8 @@ export interface AdvancedSection {
   /** Append rows here — hidden via `display: none` while collapsed. */
   body: HTMLElement;
   /** True while `body` is showing — a caller that draws something extra
-   *  only while a disclosure is open (audioMeters.ts's Hits card, its own
-   *  Shape section) reads this each frame rather than tracking the state
-   *  itself a second time. */
+   *  only while a disclosure is open reads this each frame rather than
+   *  tracking the state itself a second time. */
   isOpen(): boolean;
 }
 
@@ -396,7 +330,7 @@ export function createSignalStrip(specs: SignalPillSpec[], accent: string): Sign
   chip.type = "button";
   chip.style.cssText = signalChipStyle(accent);
   chip.textContent = `∿${specs.length}`;
-  chip.title = `Reacts to ${specs.length} live signal${specs.length === 1 ? "" : "s"} — hover for detail`;
+  chip.title = `Reacts to ${specs.length} live input node${specs.length === 1 ? "" : "s"} — click for detail`;
 
   const strip = document.createElement("div");
   strip.className = "vc-reads";
@@ -453,7 +387,7 @@ export const rowResetStyle = `
 
 // Palette chips.
 export const paletteListStyle = `display: flex; flex-wrap: wrap; gap: 4px;`;
-export const paletteChipStyle = `
+const paletteChipStyle = `
   font: 400 10.5px/1.2 ${FONT_MONO}; letter-spacing: 0.06em; color: rgba(255,255,255,0.7);
   background: transparent; border: 1px solid rgba(255,255,255,0.18); border-radius: 4px;
   padding: 4px 8px; cursor: pointer;
@@ -479,6 +413,9 @@ export interface PickerRow {
   sync: () => void;
   /** The dim note beside the readout; empty string clears it. */
   setStatus: (text: string) => void;
+  /** Outlines the chip the host shows right now, whichever is chosen
+   *  (SceneSetting.onScreen); null clears it. */
+  setOnScreen: (index: number | null) => void;
 }
 
 export interface PickerRowSpec {
@@ -525,6 +462,8 @@ export interface PickerRowSpec {
 // An icon chip (PickerRowSpec.icons): the palette chip's frame, sized to
 // its drawing rather than to a word, with the SVG inheriting the chip's ink.
 const pickerIconChipStyle = " display: inline-flex; align-items: center; justify-content: center; padding: 4px 10px; line-height: 0;";
+// Outline only: a mark that moved text or padding would reflow a wrapped strip on every change.
+const pickerOnScreenStyle = " color: #fff; border-color: var(--vc-accent); box-shadow: inset 0 0 0 1px var(--vc-accent);";
 
 export function createPickerRow(spec: PickerRowSpec): PickerRow {
   const el = document.createElement("div");
@@ -541,7 +480,7 @@ export function createPickerRow(spec: PickerRowSpec): PickerRow {
   const readout = document.createElement("span");
   readout.style.cssText = `${digitsTextStyle} color: #fff;`;
   // A dim note after the readout for state the host wants to show beside
-  // the choice (the Tempo card's "waiting for tempo"); empty by default.
+  // the choice (the Beat card's "waiting for tempo"); empty by default.
   const status = document.createElement("span");
   status.style.cssText = pickerStatusStyle;
   const resetBtn = document.createElement("button");
@@ -622,15 +561,22 @@ export function createPickerRow(spec: PickerRowSpec): PickerRow {
     Math.min(spec.options.length - 1, Math.max(0, Math.round(value)));
 
   let current = clampIndex(spec.get());
-  function apply(value: number): void {
-    current = clampIndex(value);
+  let onScreen: number | null = null;
+  function paint(): void {
     chips.forEach((chip, i) => {
       chip.style.cssText =
         (i === current ? paletteChipLitStyle : paletteChipStyle) +
+        (i === onScreen ? pickerOnScreenStyle : "") +
         (spec.icons?.[i] ? pickerIconChipStyle : "") +
         (isLocked(i) ? " opacity: 0.4; cursor: not-allowed;" : "");
       chip.setAttribute("aria-checked", String(i === current));
+      if (i === onScreen) chip.setAttribute("aria-current", "true");
+      else chip.removeAttribute("aria-current");
     });
+  }
+  function apply(value: number): void {
+    current = clampIndex(value);
+    paint();
     readout.textContent = spec.options[current];
     showHint();
     resetBtn.style.visibility = current !== clampIndex(spec.defaultValue) ? "visible" : "hidden";
@@ -669,6 +615,12 @@ export function createPickerRow(spec: PickerRowSpec): PickerRow {
     },
     setStatus: (text) => {
       if (status.textContent !== text) status.textContent = text;
+    },
+    setOnScreen: (index) => {
+      const next = index === null || index < 0 || index >= chips.length ? null : index;
+      if (next === onScreen) return;
+      onScreen = next;
+      paint();
     },
   };
 }

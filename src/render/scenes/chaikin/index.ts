@@ -19,7 +19,7 @@
 // are design choices on top of its measured motion:
 // - Speed: the zoom rate rides the overall level (All level), over a floor
 //   so a quiet passage still drifts (launch.ts's SPEED_FLOOR).
-// - Births: a bass hit stamps a band of extra seeds near the centre that
+// - Births: a kick stamps a band of extra seeds near the centre that
 //   grow in, ride outward with the zoom and merge back within about a
 //   second (launch.ts's KICK_LIFE_SEC).
 // - Relaunch: a drop pulls the birth front back out, swallowing the inner
@@ -37,7 +37,6 @@
 // near the tempo, both off the beat clock (anim.barPhase, anim.beatPhase,
 // anim.tempoBpm).
 import { createFullscreenScene } from "../../fullscreenScene.ts";
-import type { SceneSetting } from "../../sceneSettings.ts";
 import type { Scene, SceneContext, Viewport } from "../../scene.ts";
 import type { GLProgram } from "../../gl.ts";
 import { CHAIKIN_FRAG, CHAIKIN_UNIFORMS_GLSL } from "./glsl.ts";
@@ -66,252 +65,12 @@ import {
   SWELL_REST,
   type Swell,
 } from "./motion.ts";
-
-const ID = "chaikin";
-const NAME = "Chaikin Curves";
+import { card, CHAIKIN_SETTINGS } from "./card.ts";
+import { levelOf } from "../../signals.ts";
 
 /** The longest frame step that still counts as motion; a hidden-tab gap is
  *  clamped so it can't fling the zoom. */
 const MAX_STEP_SEC = 0.5;
-
-export const CHAIKIN_SETTINGS: SceneSetting[] = [
-  // Form
-  {
-    key: "cells",
-    label: "Cells",
-    description: "How many cells fit around one ring — right makes every cell smaller",
-    group: "Form",
-    min: 16,
-    max: 96,
-    step: 1,
-    default: 44,
-  },
-  {
-    key: "jitter",
-    label: "Jitter",
-    description: "How irregular the cells are — 0 lines them up in rings, right scatters them",
-    group: "Form",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.9,
-  },
-  {
-    key: "round",
-    label: "Round",
-    description: "How much each cell's corners are rounded off",
-    group: "Form",
-    min: 0,
-    max: 3,
-    step: 0.05,
-    default: 1,
-  },
-  // Motion
-  {
-    key: "speed",
-    label: "Speed",
-    description: "How fast the cells fly outward from the centre",
-    group: "Motion",
-    min: 0,
-    max: 2,
-    step: 0.05,
-    default: 1,
-    auto: { tempo: 0.3, loudness: 0.2 },
-    drive: { default: "anim.energy" },
-  },
-  {
-    key: "births",
-    label: "Births",
-    description: "How many new cells a hit seeds near the centre — they grow in, fly out and merge back — 0 seeds none",
-    group: "Motion",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.6,
-    auto: { pulse: 0.3, attack: 0.2 },
-    drive: { default: "anim.lowOnset", hit: { reactionLabel: "birth" } },
-  },
-  {
-    key: "relaunch",
-    label: "Relaunch",
-    description: "How far a drop pulls the field back into one big cell before it fills in again — 0 never does",
-    group: "Motion",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.7,
-    drive: { default: "anim.dropOnset", hit: { reactionLabel: "relaunch" } },
-  },
-  {
-    key: "swell",
-    label: "Swell",
-    description: "How tall the waves rolling across the field are — 0 stills them",
-    group: "Motion",
-    family: "Swell",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.6,
-    drive: { default: "anim.energy" },
-  },
-  {
-    key: "swellLength",
-    label: "Wavelength",
-    description: "How many cells lie between one crest and the next",
-    group: "Motion",
-    family: "Swell",
-    min: 3,
-    max: 16,
-    step: 0.5,
-    default: 7,
-  },
-  {
-    key: "swellArms",
-    label: "Arms",
-    description: "How the waves wind round the centre — 0 rolls them out in rings, right winds more spiral arms",
-    group: "Motion",
-    family: "Swell",
-    min: 0,
-    max: 8,
-    step: 1,
-    default: 3,
-    masterScale: false,
-  },
-  {
-    key: "swellTravel",
-    label: "Travel",
-    description: "Which way the waves roll, in crests per bar — left rolls them inward, right outward, 0 holds them in place",
-    group: "Motion",
-    family: "Swell",
-    min: -3,
-    max: 3,
-    step: 1,
-    default: 1,
-    masterScale: false,
-  },
-  {
-    key: "swellOrder",
-    label: "Order",
-    description: "How much the cells move as one wave — left gives every cell its own timing",
-    group: "Motion",
-    family: "Swell",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.85,
-  },
-  {
-    key: "swellPunch",
-    label: "Punch",
-    description: "How the waves move through each beat — left glides, right surges on the beat and settles",
-    group: "Motion",
-    family: "Swell",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.5,
-  },
-  {
-    key: "fireflies",
-    label: "Fireflies",
-    description: "How big each cell's pop is when its own clock comes round — 0 stops them",
-    group: "Motion",
-    family: "Fireflies",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.7,
-  },
-  {
-    key: "fliesPull",
-    label: "Pull",
-    description: "How strongly each cell's clock pulls its neighbours' into step — left lets each pop on its own",
-    group: "Motion",
-    family: "Fireflies",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.5,
-    drive: { default: "anim.energy" },
-  },
-  {
-    key: "fliesLock",
-    label: "Beat lock",
-    description: "How strongly the beat pulls every cell's clock — left lets them run free",
-    group: "Motion",
-    family: "Fireflies",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.1,
-  },
-  {
-    key: "fliesSpread",
-    label: "Spread",
-    description: "How far the cells' own tempos differ — left gives them all the beat's",
-    group: "Motion",
-    family: "Fireflies",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.6,
-  },
-  {
-    key: "fliesSnap",
-    label: "Drop sync",
-    description: "How far a drop pulls every cell's clock into step with the beat — 0 never does",
-    group: "Motion",
-    family: "Fireflies",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 1,
-    drive: { default: "anim.dropOnset", hit: { reactionLabel: "sync" } },
-  },
-  // Look
-  {
-    key: "edges",
-    label: "Edges",
-    description: "How wide the white gaps between cells are",
-    group: "Look",
-    min: 0,
-    max: 3,
-    step: 0.05,
-    default: 1,
-  },
-  {
-    key: "dots",
-    label: "Dots",
-    description: "How big the dot on each cell's seed is — 0 hides them",
-    group: "Look",
-    min: 0,
-    max: 3,
-    step: 0.05,
-    default: 1,
-  },
-  {
-    key: "lines",
-    label: "Lines",
-    description: "How bright the lines between neighbouring seeds are — 0 hides them",
-    group: "Look",
-    min: 0,
-    max: 2,
-    step: 0.05,
-    default: 1,
-    auto: { brightness: 0.35 },
-    drive: { default: "anim.high" },
-  },
-  {
-    key: "colours",
-    label: "Colours",
-    description: "How far the black and white pull toward the app's colour palette",
-    group: "Look",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0,
-  },
-];
 
 let state: LaunchState = createLaunchState();
 let front = FRONT_START;
@@ -366,10 +125,10 @@ function deltaFor(cells: number): number {
 
 function step(frame: Frame, anim: Anim, get: (key: string) => number, drives: Drives): void {
   const births = get("births");
-  const birthsFired = drives.fired("births", anim.lowOnset);
+  const birthsFired = drives.fired("births", anim.song.kickOnset);
   const kick =
     births > 0 && birthsFired
-      ? births * (0.5 + 0.5 * Math.min(1, drives.value("births", anim.lowPulse))) * drives.hitSize("births")
+      ? births * (0.5 + 0.5 * Math.min(1, drives.value("births", anim.song.kickPulse))) * drives.hitSize("births")
       : null;
   const relaunch = get("relaunch");
   const relaunchFired = drives.fired("relaunch", anim.dropOnset);
@@ -378,7 +137,7 @@ function step(frame: Frame, anim: Anim, get: (key: string) => number, drives: Dr
     timeSec: anim.timeSec,
     dtSec: Math.min(anim.dtSec, MAX_STEP_SEC),
     speed: get("speed"),
-    speedDrive: drives.value("speed", frame.energy),
+    speedDrive: drives.value("speed", levelOf(frame)),
     relaunch: drop,
     kick,
   });
@@ -386,7 +145,7 @@ function step(frame: Frame, anim: Anim, get: (key: string) => number, drives: Dr
   frontU = out.frontU;
   rate = out.k;
 
-  const height = get("swell") * (SWELL_FLOOR + SWELL_GAIN * drives.value("swell", frame.energy, SWELL_REST));
+  const height = get("swell") * (SWELL_FLOOR + SWELL_GAIN * drives.value("swell", levelOf(frame), SWELL_REST));
   swell =
     height > 0
       ? swellFrame({
@@ -401,7 +160,7 @@ function step(frame: Frame, anim: Anim, get: (key: string) => number, drives: Dr
       : null;
   // Pull's drive rests at 1, so with nothing plugged in the slider alone
   // sets the pull.
-  const pullDrive = drives.value("fliesPull", frame.energy, 1);
+  const pullDrive = drives.value("fliesPull", levelOf(frame), 1);
   fly.dt = Math.min(anim.dtSec, MAX_STEP_SEC);
   fly.pull = get("fliesPull") * pullDrive * pullDrive;
   fly.lock = get("fliesLock");
@@ -485,8 +244,8 @@ function beforeDraw(ctx: SceneContext, prog: GLProgram, viewport: Viewport): voi
   gl.uniform1f(gl.getUniformLocation(prog.program, "uKidHi"), kidHi);
 }
 
-const inner = createFullscreenScene(ID, NAME, CHAIKIN_FRAG, {
-  settings: CHAIKIN_SETTINGS,
+const inner = createFullscreenScene(card.id, card.name, CHAIKIN_FRAG, {
+  settings: card.settings,
   extraUniformDecls: CHAIKIN_UNIFORMS_GLSL,
   onInit: reset,
   extraUniforms: (frame, anim, get, drives) => {

@@ -4,7 +4,7 @@
  * logic over data app.ts already has each tick; app.ts supplies it via
  * ProbeInput rather than this module reaching into app.ts's internals.
  */
-import type { FeatureFrame } from "../audio/types.ts";
+import type { FeatureFrame, SongFrame } from "../audio/types.ts";
 import type { AnimFrame } from "../render/animClock.ts";
 import type { SceneSetting } from "../render/sceneSettings.ts";
 import { getSceneExpansion, getSceneMaster, getSceneSetting } from "../render/sceneSettings.ts";
@@ -72,6 +72,10 @@ export interface ProbeSnapshot {
    *  header) — but a run with it ≠ 1 reacts differently, so it's reported. */
   masterExpansion: number;
   bands: { low: number; mid: number; high: number; energy: number };
+  /** AnimFrame.hats/lead (src/audio/stemSplit.ts), eased and gated. */
+  stems: { hats: number; lead: number };
+  /** This tick's FeatureFrame.song, copied; null where no song layer measured it. */
+  song: SongFrame | null;
   /** barPhase and metronomeBpm are src/render/beatTrim.ts's own corrected
    *  readings (AnimFrame.barPhase/metronomeBpm) — surfaced here so a
    *  headless check can confirm a bar resync / ×2 / ÷2 landed without
@@ -86,6 +90,12 @@ export interface ProbeSnapshot {
     metronomeBpm: number;
     metronomePhase: number;
     tapGuided: boolean;
+    /** This tick's Bass, Mid and Treble hits, the band lanes (AnimFrame.lowOnset/midOnset/highOnset). */
+    lanes: { low: boolean; mid: boolean; high: boolean };
+    /** This tick's Kick, Clap, Hats and Chord hits as a scene sees them (AnimFrame.song's edges, after the silence gate). */
+    hits: { kick: boolean; clap: boolean; hat: boolean; chord: boolean };
+    /** Each lane's last hit's stand-out (AnimFrame.hitStrength, hitStrength.ts): how far it cleared its firing line, 0..1. */
+    standout: { low: number; mid: number; high: number };
   };
   section: number;
   drop: number;
@@ -130,6 +140,8 @@ export function buildProbeSnapshot(input: ProbeInput): ProbeSnapshot {
     master: getSceneMaster(),
     masterExpansion: getSceneExpansion(),
     bands: { low: anim?.low ?? 0, mid: anim?.mid ?? 0, high: anim?.high ?? 0, energy: vis?.energy ?? 0 },
+    stems: { hats: anim?.hats ?? 0, lead: anim?.lead ?? 0 },
+    song: vis?.song ? { ...vis.song } : null,
     beat: {
       fired: anim?.onset ?? false,
       bpm: vis?.bpm ?? 0,
@@ -138,6 +150,18 @@ export function buildProbeSnapshot(input: ProbeInput): ProbeSnapshot {
       metronomeBpm: anim?.metronomeBpm ?? 0,
       metronomePhase: anim?.metronomePhase ?? 0,
       tapGuided: anim?.tapGuided ?? false,
+      lanes: { low: anim?.lowOnset ?? false, mid: anim?.midOnset ?? false, high: anim?.highOnset ?? false },
+      hits: {
+        kick: anim?.song.kickOnset ?? false,
+        clap: anim?.song.clapOnset ?? false,
+        hat: anim?.song.hatOnset ?? false,
+        chord: anim?.song.chordOnset ?? false,
+      },
+      standout: {
+        low: anim?.hitStrength.low.standout ?? 0,
+        mid: anim?.hitStrength.mid.standout ?? 0,
+        high: anim?.hitStrength.high.standout ?? 0,
+      },
     },
     section: anim?.sectionIntensity ?? 0,
     drop: anim?.dropPulse ?? 0,
@@ -154,7 +178,7 @@ export function formatProbe(snap: ProbeSnapshot): string {
     `t=${snap.t.toFixed(2)} fps=${snap.fps.toFixed(0)} quality=${snap.quality} scene=${snap.scene} scale=${snap.renderScale.toFixed(2)} gov=${snap.govLevel} master=${snap.master.toFixed(2)}`,
   );
   lines.push(
-    `low=${snap.bands.low.toFixed(2)} mid=${snap.bands.mid.toFixed(2)} high=${snap.bands.high.toFixed(2)} energy=${snap.bands.energy.toFixed(2)}`,
+    `low=${snap.bands.low.toFixed(2)} mid=${snap.bands.mid.toFixed(2)} high=${snap.bands.high.toFixed(2)} energy=${snap.bands.energy.toFixed(2)} | hats=${snap.stems.hats.toFixed(2)} lead=${snap.stems.lead.toFixed(2)}`,
   );
   lines.push(
     `beat=${snap.beat.fired ? 1 : 0} bpm=${snap.beat.bpm.toFixed(1)} phase=${snap.beat.phase.toFixed(2)} barPhase=${snap.beat.barPhase.toFixed(2)} metroBpm=${snap.beat.metronomeBpm.toFixed(1)} | section=${snap.section.toFixed(2)} drop=${snap.drop.toFixed(2)} centroid=${snap.centroid.toFixed(2)}`,

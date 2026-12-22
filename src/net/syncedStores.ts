@@ -35,14 +35,14 @@
 /** Keys that belong to one window or one person's chrome, never mirrored:
  *  the room identity, panel/tip/toast state, which audio source this
  *  machine picked (the output gets frames, not audio), and each window's
- *  own quality, power and resolution settings (render/outputPower.ts: the
+ *  own quality, power, resolution and grade settings (render/outputPower.ts: the
  *  output's travel as a `power` message, outside Cue). */
 export const PRIVATE_KEYS: ReadonlySet<string> = new Set([
   "vibe.deviceId",
   "vibe.keyTips",
   "vibe.panelFolds",
   "vibe.historySpans",
-  "vibe.hitTailLinked",
+  "vibe.bandPicks",
   "vibe.hiddenInputs",
   "vibe.bakeToast",
   "vibe.audioSource",
@@ -50,15 +50,21 @@ export const PRIVATE_KEYS: ReadonlySet<string> = new Set([
   // Which controller knob or pad does what: a controller is plugged into one
   // machine (ui/midiInput.ts).
   "vibe.midiMap",
+  // When a pad launches is this machine's own choice; the output never needs it.
+  "vibe.launchOn",
+  // Desk or classic layout (ui/deskPref.ts): only the main window has a desk.
+  "vibe.deskOn",
   "vibe.recordAspect",
   "vibe.quality",
   "vibe.powerMode",
   "vibe.output.quality",
   "vibe.output.powerMode",
+  "vibe.output.cast",
   "vibe.preview.quality",
   "vibe.preview.size",
   "vibe.output.resolution",
   "vibe.preview.resolution",
+  "vibe.output.grade",
   // The pairing sessions (src/net/sessions.ts) hold room secrets: never
   // mirrored to the pop-out, and not `vibe.*`, so never in a room look either.
   "svl.hostRoom",
@@ -67,9 +73,10 @@ export const PRIVATE_KEYS: ReadonlySet<string> = new Set([
   "svl.pendingAdopt",
 ]);
 
-/** Key prefixes the main window rewrites continuously on its own (auto-
- *  tracked marks): mirrored, but ignored by outputSync.ts's stateKey so they
- *  never read as a difference between preview and output. */
+/** Key prefixes an older version stored for the silence gate and auto-gain,
+ *  which nothing reads now: mirrored, but kept out of a look and ignored by
+ *  outputSync.ts's stateKey, so the stale copies an old profile still holds
+ *  never ride to a TV or read as a difference between preview and output. */
 export const VOLATILE_PREFIXES: readonly string[] = ["vibe.silenceGate", "vibe.autoGain"];
 
 /** Shelves: stores that list things to pick from (the saved Looks, the Set's
@@ -94,6 +101,9 @@ export const ROOM_EXCLUDED_PREFIXES: readonly string[] = [
   // A logo too detailed for a room's look (render/overlayStore.ts): shown on
   // this device and its pop-out only. The room-sized logo key is a look key.
   "vibe.overlayLogoLocal",
+  // A dev build's Smoothness formula pick (render/gateFormulas.ts): a
+  // temporary test on this machine, never part of a room's look.
+  "vibe.gateFormula",
 ];
 
 /** Whether `key` belongs to the room look. Only `vibe.` keys ever do, which
@@ -175,6 +185,11 @@ export function applySyncedStorage(
   for (const k of Object.keys(values)) {
     if (!scope || scope(k)) storage.setItem(k, values[k]);
   }
+  reloadSyncedStores();
+}
+
+/** Re-seeds every registered store from storage, each on its own (a store that throws keeps what it had). */
+export function reloadSyncedStores(): void {
   for (const reload of hooks) {
     try {
       reload();

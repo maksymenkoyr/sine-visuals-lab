@@ -5,8 +5,9 @@ import type { Scene, SceneContext } from "../../scene.ts";
 import { COMMON_UNIFORMS_GLSL, DRIVE_GLSL, ROOM_UV_GLSL, settingUniformName, uploadCommonUniforms } from "../../sceneCommon.ts";
 import { NUM_BANDS } from "../../../audio/types.ts";
 import { PASSTHROUGH_DRIVES } from "../../drives.ts";
-import { NOISE_HASH_GLSL, NOISE_MASK, wrapFlow } from "../../noiseHash.ts";
+import { FLOAT_HASH_GLSL, NOISE_HASH_GLSL, NOISE_MASK, wrapFlow } from "../../noiseHash.ts";
 import { createBeatListener, type HoldBeats } from "../../beatListener.ts";
+import { card, SETTINGS } from "./card.ts";
 import {
   createFluidSim,
   detectSimFormat,
@@ -18,6 +19,7 @@ import {
   type SimFormat,
   type Splat,
 } from "../fluidSim.ts";
+import { levelOf } from "../../signals.ts";
 
 // Sky: a real 2D fluid sim driving cloud cover, with three vision illusions
 // layered on top — floaters (in waves), Haidinger's brush and blue-field
@@ -187,7 +189,7 @@ import {
 // case) for a difference that's unlikely to read as anything but "slightly
 // different speed" at this speed (implementer's call, not eye-verified
 // against the tempo-locked alternative).
-const ID = "sky";
+const ID = card.id;
 
 // --- Floater-wave budget (a compile-time loop bound in the display shader). ---
 export const MAX_WAVE_BURSTS = 8; // concurrent floater stamps — one per beat by default, and with a long Floater sustain several stay up at once
@@ -552,13 +554,12 @@ export interface WavePool {
 }
 
 /** Period of the seeds the shader hashes (a stamp's uBurstSeed, a sweep's
- *  uSweepSeed). The shader's fract-based hash21 multiplies the seed by about
- *  123 before taking fract(), and fp32 keeps only 23 bits of that product, so
- *  an ever-growing seed leaves it fewer and fewer fractional bits (one stamp
- *  per beat runs it dry within hours of a gig) and every streak or sweep
- *  ends up with nearly the same hash. Wrapping what reaches the GPU keeps
- *  256 * 123 ~ 3.2e4, which still leaves about 8 fractional bits; the JS
- *  counters themselves (stepBrush, pickSwarmCenter) never wrap. */
+ *  uSweepSeed). Besides hash21, the shader scales the seed into sin() phases
+ *  and noise coordinates, and fp32 keeps only 23 bits of each product, so
+ *  an ever-growing seed (one stamp per beat for a whole gig) leaves those
+ *  fewer and fewer fractional bits until every streak or sweep wobbles and
+ *  frays alike. Wrapping what reaches the GPU keeps every product small;
+ *  the JS counters themselves (stepBrush, pickSwarmCenter) never wrap. */
 export const SHADER_SEED_PERIOD = 256;
 
 /** x reduced into [0, SHADER_SEED_PERIOD), in float64 — safe for fractions
@@ -669,242 +670,6 @@ export function createWavePool(): WavePool {
     },
   };
 }
-
-// Every auto table below reproduces its plain `default` when all dials sit
-// at NEUTRAL (musicProfile.ts) — nothing hand-biased; see
-// tests/sky.test.ts. Weights follow autoTune.ts's convention (|weight| in
-// ~0.15..0.5, per-setting sum under ~0.8).
-const SETTINGS: SceneSetting[] = [
-  // Form
-  {
-    key: "cloudCover",
-    label: "Cloud cover",
-    description: "How much dye the ambient drift injects into the sky — thin wisps at the low end, a fuller cover at the high end",
-    group: "Form",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.5,
-    auto: { density: 0.3 },
-    // A plain Section default — a chorus gathers a little more cloud than a
-    // verse does; lifted on top of the slider (liftByDrive in render()), so
-    // an unplugged jack leaves Cloud cover exactly where its slider sits.
-    drive: { default: "anim.sectionIntensity" },
-  },
-  // Motion
-  {
-    key: "flowSpeed",
-    label: "Flow speed",
-    description: "How fast the whole fluid evolves — a slow drift at the low end, a brisker roll at the high end",
-    group: "Motion",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.5,
-    auto: { tempo: 0.25 },
-    // A plain All level default — the room's own energy nudges the fluid to
-    // roll a little faster (liftByDrive in render(), which is where the
-    // drive actually moves the fluid, through the sim's own dt/force — the
-    // streak-wind formula in FRAG deliberately reads the slider alone; see
-    // that formula's own comment).
-    drive: { default: "anim.energy" },
-  },
-  {
-    key: "turbulence",
-    label: "Turbulence",
-    description: "How readily the drift curls into swirls and tendrils instead of a smooth roll",
-    group: "Motion",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.45,
-    auto: { density: 0.2, tempo: 0.2 },
-    // A plain Bass level default — a bass-heavy passage curls the drift into
-    // a few more swirls (liftByDrive in render()).
-    drive: { default: "anim.low" },
-  },
-  {
-    key: "floaterDensity",
-    label: "Floaters",
-    description:
-      "How many floaters each stamp lays down — a light touch at the low end, a dense cloud of them at the high end. The signal scales it beat by beat, and 0 stops the brush stamping entirely",
-    group: "Motion",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.5,
-    auto: { density: 0.2, dynamics: 0.15 },
-    // The one floater param: its jack owns the stamp trigger AND how many
-    // floaters a stamp lays down (render(): spawnFloaters gates the spawn on
-    // this amount's product, drives.value() grades the count). Scene
-    // composite is the shared beat listener (one stamp per beat) with the
-    // count riding loudness — see floaterCountFromEnergy — so sceneSources
-    // names both halves a re-patch replaces.
-    drive: {
-      default: "scene",
-      sceneLabel: "Scene: every beat, count rides loudness",
-      sceneSources: ["feature.onset", "anim.energy"],
-      hit: { reactionLabel: "stamp" },
-    },
-  },
-  {
-    key: "brushMove",
-    label: "Brush move",
-    description: "How far the brush steps across the sky each time it stamps — held in place at 0 (stamps pile up), long hops toward the edges at 1",
-    group: "Motion",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.3,
-  },
-  {
-    key: "floaterSustain",
-    label: "Floater sustain",
-    description: "How long each wave of floaters stays before it dissolves — a quick flicker at the low end, several seconds of hanging in the sky at the high end",
-    group: "Motion",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.35,
-  },
-  {
-    key: "floaterGlide",
-    label: "Floater glide",
-    description:
-      "How the floaters travel with their streak — snapping from cell to cell on a fixed screen grid at 0, gliding smoothly with the wind at 1",
-    group: "Motion",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 1,
-  },
-  {
-    key: "dayDrift",
-    label: "Day drift",
-    description:
-      "How fast the sky moves through its day — held still at 0, a slow daylight drift just above it, a quick one at 1. It hurries through the hours after sunset, since the scene has no night",
-    group: "Motion",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.3,
-  },
-  // Look
-  {
-    key: "timeOfDay",
-    label: "Time of day",
-    description:
-      "Where in a 24-hour day the sky sits — 0.25 sunrise, 0.5 noon, 0.75 sunset; between sunset and sunrise it holds a soft twilight glow rather than going dark. With Day drift above zero the sky keeps moving on from here",
-    group: "Look",
-    min: 0,
-    max: 1,
-    step: 0.01,
-    default: 0.71,
-    // A position on a 24-hour clock, not an amount: the Master and Expansion
-    // dials must not move the sun (see SceneSetting.masterScale).
-    masterScale: false,
-  },
-  {
-    key: "cloudBrightness",
-    label: "Cloud brightness",
-    description: "How brightly lit the cloud tops read against the sky",
-    group: "Look",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.6,
-    auto: { loudness: 0.2 },
-    // A plain Mid level default — the cloud tops lift a little brighter with
-    // the mids (skyLift in FRAG, the GLSL twin of liftByDrive).
-    drive: { default: "anim.mid" },
-  },
-  {
-    key: "brushOpacity",
-    label: "Brush opacity",
-    description: "Faintness of Haidinger's brush, the bowtie afterimage that turns slowly over the centre of view — dims a little further as the music gets louder",
-    group: "Look",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.35,
-    auto: { density: -0.2 },
-    // A plain All level default: the shader dims the brush by
-    // (1 - 0.4 * brushOpacityDrive(uEnergy)) (buildDisplayFrag's brush
-    // term) — identity at drive 0, so an unplugged jack leaves the brush at
-    // the slider's own opacity rather than making it vanish.
-    drive: { default: "anim.energy" },
-  },
-  {
-    key: "floaterVisibility",
-    label: "Floater visibility",
-    description: "How strongly the floaters stand out from the sky behind them — gone at 0, faint and glassy low, crisp and bold high",
-    group: "Look",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.5,
-    // A plain Treble level default — floaters stand out a little more with
-    // the hats/cymbals (liftByDrive in render()).
-    drive: { default: "anim.high" },
-  },
-  {
-    key: "lightWaves",
-    label: "Light waves",
-    description: "How brightly the floaters glint in pale sky tints as a ring of light passes through them on each beat",
-    group: "Look",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.6,
-    // The beat sweep's spawn trigger (the brightness itself is this
-    // slider's amount). Scene composite is the beat beatListener — its
-    // one-per-beat hold still owns the cadence under Scene (see render());
-    // its edge is the broadband onset, which is what sceneSources names.
-    drive: {
-      default: "scene",
-      sceneLabel: "Scene: every beat",
-      sceneSources: ["feature.onset"],
-      hit: { reactionLabel: "light wave" },
-    },
-  },
-  {
-    key: "rainbow",
-    label: "Rainbow",
-    description:
-      "How much the light waves split into rainbow bands, and the floaters' rims into faint prism colours — the pale sky tints alone at 0, a clear spectrum at 1",
-    group: "Look",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.5,
-  },
-  {
-    key: "sprites",
-    label: "Blue-field sprites",
-    description:
-      "Tiny bright specks darting along short curved paths all over the sky, the way they do when you stare at a bright blue sky — none at 0, a busy field at 1. They thin out right at the centre of view, and the signal makes them surge forward",
-    group: "Look",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.4,
-    // A plain Beat default: each beat pulse surges the sprites forward
-    // (spriteSpeed in render(), 1 at drive 0), like the real ones pulsing
-    // with the heartbeat; an unplugged jack leaves them at their own pace.
-    drive: { default: "feature.onset" },
-  },
-  {
-    key: "dither",
-    label: "Gradient dither",
-    description:
-      "Fine noise, about one brightness step, that hides the stripes a smooth sky gradient shows on an 8-bit screen — off at 0, two steps at 1",
-    group: "Look",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.5,
-  },
-];
 
 function settingFor(key: string): SceneSetting {
   const s = SETTINGS.find((x) => x.key === key);
@@ -1193,18 +958,9 @@ float skyLift(float amount, float drive) {
 
 ${NOISE_HASH_GLSL}
 
-// This scene's own small hash/noise family — independently written (the
-// same fract/dot idiom every other scene's hash21 uses, CLAUDE.md's
-// standing rule against porting), not shared with any other scene's.
-float hash21(vec2 p) {
-  p = fract(p * vec2(123.34, 456.21));
-  p += dot(p, p + 45.32);
-  return fract(p.x * p.y);
-}
-
-vec2 hash22(vec2 p) {
-  return vec2(hash21(p), hash21(p + 19.19));
-}
+// hash21/hash22 for the one-shot draws (seeds, sprite ids, dither) — the
+// repo's shared bit hash, see noiseHash.ts.
+${FLOAT_HASH_GLSL}
 
 // Value-noise fbm for the cloud's bump texture and the streaks' row fray —
 // this scene's own, independently written (not shared with ink.ts/moire.ts/
@@ -1771,9 +1527,7 @@ function createSkyScene(): Scene {
   let lastFrameTime: number | null = null;
 
   return {
-    id: ID,
-    name: "Sky",
-    settings: SETTINGS,
+    ...card,
 
     init(ctx: SceneContext) {
       const { gl } = ctx;
@@ -1832,7 +1586,7 @@ function createSkyScene(): Scene {
       // equals, so a stale stored "scene" preference behaves like that
       // default too (drives.ts's header's "Nothing plugged in" paragraph).
       const cloudCoverAmount = liftByDrive(resolveSceneSetting(ID, settingFor("cloudCover")), drives.value("cloudCover", anim.sectionIntensity));
-      const flowSpeedAmount = liftByDrive(resolveSceneSetting(ID, settingFor("flowSpeed")), drives.value("flowSpeed", frame.energy));
+      const flowSpeedAmount = liftByDrive(resolveSceneSetting(ID, settingFor("flowSpeed")), drives.value("flowSpeed", levelOf(frame)));
       const turbulenceAmount = liftByDrive(resolveSceneSetting(ID, settingFor("turbulence")), drives.value("turbulence", anim.low));
 
       // Ambient cloud drift — a real-time clock, deliberately not
@@ -1887,7 +1641,7 @@ function createSkyScene(): Scene {
       }
       const floaterAmount = resolveSceneSetting(ID, settingFor("floaterDensity")) * drives.value("floaterDensity", 1);
       if (drives.fired("floaterDensity", beatFired, undefined, anim.beatPulse)) {
-        const count = spawnFloaters(floaterAmount, drives.value("floaterDensity", floaterCountFromEnergy(frame.energy))) * drives.hitSize("floaterDensity");
+        const count = spawnFloaters(floaterAmount, drives.value("floaterDensity", floaterCountFromEnergy(levelOf(frame)))) * drives.hitSize("floaterDensity");
         if (count > 0) {
           const seed = waveSeedCounter++;
           const stride = BRUSH_STRIDE_MAX * resolveSceneSetting(ID, settingFor("brushMove"));

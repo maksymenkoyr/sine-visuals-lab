@@ -9,11 +9,8 @@ import { NUM_BANDS } from "../../audio/types.ts";
 import {
   createFluidSim,
   detectSimFormat,
-  FOLD_WEDGES_MAX,
-  FOLD_WEDGES_MIN,
   MIRROR_KALEIDO,
   MIRROR_LR,
-  MIRROR_OPTIONS,
   MIRROR_RADIAL,
   MIRROR_TB,
   sameSimSize,
@@ -26,6 +23,7 @@ import {
   type Splat,
 } from "./fluidSim.ts";
 import { createFluidBolts, type FluidBolts } from "./fluidBolts.ts";
+import { card, SETTINGS } from "./fluid.card.ts";
 
 // Neon Fluid: a 2D incompressible dye sim (Stam 1999 stable-fluids scheme;
 // vorticity confinement per Fedkiw et al. — textbook GPU Gems ch.38 math,
@@ -103,7 +101,7 @@ import { createFluidBolts, type FluidBolts } from "./fluidBolts.ts";
 // anim.dtSec — the anim clock advances every rAF tick while render() is
 // itself frame-pace-capped, so dtSec under-counts the wall time a rendered
 // frame actually covers, and a stable fluid sim needs the real one.
-const ID = "fluid";
+const ID = card.id;
 
 // ---------------------------------------------------------------------------
 // Emitter / splat schedule
@@ -112,7 +110,7 @@ const ID = "fluid";
 export interface EmitterInputs {
   flowPhase: number;
   energy: number;
-  lowPulse: number;
+  kickPulse: number;
   beatPulse: number;
   emitStrength: number;
   beatKick: number;
@@ -194,7 +192,7 @@ export function createPuffState(): PuffState {
 }
 
 /** Advances the puff clock in place by one frame and returns whether a puff
- *  fired this frame. `fired` is the caller's onset edge (anim.lowOnset ||
+ *  fired this frame. `fired` is the caller's onset edge (anim.song.kickOnset ||
  *  anim.onset). Firing order: PUFF_TRIGGER === "beatPhase" and tempo-locked
  *  fires on the beatPhase wrap; otherwise (or as a fallback when tempo isn't
  *  locked) an onset edge fires; failing both, a silence fallback fires once
@@ -435,7 +433,7 @@ export function emitterState(inp: EmitterInputs, out: Splat[]): Splat[] {
   const force =
     emitterPushScale(inp.mirror) *
     (inp.emitStrength * (EMIT_FORCE_BASE + EMIT_FORCE_ENERGY * inp.energy) +
-      inp.beatKick * (EMIT_KICK_LOW * inp.lowPulse + EMIT_KICK_BEAT * inp.beatPulse) +
+      inp.beatKick * (EMIT_KICK_LOW * inp.kickPulse + EMIT_KICK_BEAT * inp.beatPulse) +
       inp.beatKick * (PUFF_FORCE * inp.puff + DROP_FORCE * inp.dropPulse));
   const dye = inp.dyeFlow * (DYE_BASE_CONT + DYE_ENERGY_CONT * inp.energy + PUFF_DYE * inp.puff * (0.5 + inp.beatKick));
 
@@ -492,11 +490,6 @@ export function emitterState(inp: EmitterInputs, out: Splat[]): Splat[] {
 // ---------------------------------------------------------------------------
 // Symmetry / fold drift
 // ---------------------------------------------------------------------------
-
-/** `symmetry` setting's options: "Auto" (fold drift, see FoldState below)
- *  plus every manual fold name from MIRROR_OPTIONS, index-shifted by one —
- *  see symmetryToMirror. */
-export const SYMMETRY_OPTIONS: readonly string[] = ["Auto", ...MIRROR_OPTIONS];
 
 /** Maps a `symmetry` setting value to the MirrorMode it pins, or null for
  *  "Auto" (value 0, drifting — see FoldState/advanceFold). */
@@ -621,366 +614,6 @@ export function foldMixEased(m: number): number {
   return m * m * (3 - 2 * m);
 }
 
-// ---------------------------------------------------------------------------
-// Settings
-// ---------------------------------------------------------------------------
-
-export const SETTINGS: SceneSetting[] = [
-  {
-    key: "symmetry",
-    label: "Symmetry",
-    description: "Auto drifts between the folded looks with the music; the rest fix one fold",
-    group: "Form",
-    min: 0,
-    max: SYMMETRY_OPTIONS.length - 1,
-    step: 1,
-    default: 0,
-    type: "enum",
-    options: [...SYMMETRY_OPTIONS],
-  },
-  {
-    key: "foldCount",
-    label: "Mirror count",
-    description: "Wedges of a Radial fold — applies in Auto too",
-    group: "Form",
-    min: FOLD_WEDGES_MIN,
-    max: FOLD_WEDGES_MAX,
-    step: 1,
-    default: 6,
-  },
-  {
-    key: "foldSpread",
-    label: "Wedge spread",
-    description: "The Radial fold: how much of the fluid each wedge squeezes in (0 = mirror a true slice)",
-    group: "Form",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.25,
-  },
-  {
-    key: "foldSpin",
-    label: "Spin",
-    description: "Slow rotation of the fold, in every mode",
-    group: "Form",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.3,
-    auto: { tempo: 0.2, loudness: 0.15 },
-  },
-  {
-    key: "foldBreathe",
-    label: "Zoom breathing",
-    description: "Slow in-and-out of the fold",
-    group: "Form",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.3,
-  },
-  {
-    key: "foldDrift",
-    label: "Auto drift",
-    description: "How often Auto symmetry moves to its next fold (0 = never)",
-    group: "Form",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.5,
-    reads: ["anim.dropOnset"],
-  },
-  {
-    key: "emitStrength",
-    label: "Emitter push",
-    description: "Continuous push from the centre emitter (the beat puffs add to it)",
-    group: "Motion",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.5,
-    auto: { loudness: 0.3, attack: 0.2 },
-  },
-  {
-    key: "beatKick",
-    label: "Beat puffs",
-    description: "Force and dye of the puff fired on each beat",
-    group: "Motion",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.6,
-    auto: { attack: 0.3, pulse: 0.2, density: -0.15 },
-    reads: ["anim.lowOnset", "feature.onset", "anim.dropOnset"],
-  },
-  {
-    key: "curl",
-    label: "Swirl",
-    description: "Vorticity confinement — how curly the flow gets",
-    group: "Motion",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.45,
-    auto: { density: 0.25, tempo: 0.2 },
-  },
-  {
-    key: "viscosity",
-    label: "Viscosity",
-    description: "How syrupy the flow is — high values give big smooth rolls",
-    group: "Motion",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.5,
-    auto: { tempo: -0.2, density: 0.15 },
-  },
-  {
-    key: "dissipation",
-    label: "Dye fade",
-    description: "How quickly dye fades as it drifts",
-    group: "Motion",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.3,
-    auto: { tempo: 0.3, density: 0.2 },
-  },
-  {
-    key: "dyeFlow",
-    label: "Dye flow",
-    description: "How much dye the emitter and splats inject",
-    group: "Motion",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.5,
-    auto: { loudness: 0.2, dynamics: 0.15 },
-  },
-  {
-    key: "warp",
-    label: "Tempo warp",
-    description: "How much loud passages speed the whole flow up",
-    group: "Motion",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.5,
-    auto: { dynamics: 0.25, loudness: 0.15 },
-  },
-  {
-    key: "edgeGlow",
-    label: "Neon glow",
-    description: "Brightness of the soft halo around each edge line",
-    group: "Look",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.5,
-    auto: { loudness: 0.25, brightness: 0.15 },
-  },
-  {
-    key: "hueShift",
-    label: "Hue shift",
-    description: "Rotates the screen-position colour ramp",
-    group: "Look",
-    min: 0,
-    max: 1,
-    step: 0.01,
-    default: 0,
-    reads: ["anim.centroid"],
-  },
-  {
-    key: "lineSoft",
-    label: "Line softness",
-    description: "Blurs the edge line's border a touch",
-    group: "Look",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.2,
-  },
-  {
-    key: "neon",
-    label: "Neon saturation",
-    description: "Pushes colour saturation for a punchier neon look",
-    group: "Look",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.5,
-  },
-  {
-    key: "hotWhite",
-    label: "White-hot cores",
-    description: "How much the densest dye shifts toward white",
-    group: "Look",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.5,
-    auto: { loudness: 0.25, dynamics: 0.15 },
-  },
-  {
-    key: "sparkle",
-    label: "Treble sparkle",
-    description: "How much treble fires the sparks",
-    group: "Look",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.5,
-    auto: { brightness: 0.35, attack: 0.15 },
-  },
-  {
-    key: "sparkleStyle",
-    label: "Style",
-    description: "Glow: brighter line only. Currents: electric dashes riding the flow through dense dye. Grain: dense speckle. Currents + Glow: both. Lightning: branched bolts fired on treble hits",
-    group: "Look",
-    min: 0,
-    max: 4,
-    step: 1,
-    default: 4,
-    type: "enum",
-    options: ["Glow", "Currents", "Grain", "Currents + Glow", "Lightning"],
-  },
-  {
-    key: "sparkleTint",
-    label: "Spark colour",
-    description: "Negative: inverse of the local line colour. Complement: opposite hue. White. Palette: cycles the scene palette",
-    group: "Look",
-    advanced: true,
-    min: 0,
-    max: 3,
-    step: 1,
-    default: 0,
-    type: "enum",
-    options: ["Negative", "Complement", "White", "Palette"],
-  },
-  {
-    key: "sparkleNegative",
-    label: "Colour contrast",
-    description: "0 = same colour as the line, 1 = fully the spark colour",
-    group: "Look",
-    advanced: true,
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.8,
-  },
-  {
-    key: "sparkleSize",
-    label: "Fineness",
-    description: "Thinner, denser threads at high values",
-    group: "Look",
-    advanced: true,
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.4,
-  },
-  {
-    key: "sparkleSoft",
-    label: "Softness",
-    description: "Edge softness of each spark",
-    group: "Look",
-    advanced: true,
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.3,
-  },
-  {
-    key: "sparkleSpeed",
-    label: "Flicker",
-    description: "How fast the sparks shimmer and drift",
-    group: "Look",
-    advanced: true,
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.5,
-  },
-  {
-    key: "sparkleSpread",
-    label: "Spill",
-    description: "How far sparks leave the line into the halo",
-    group: "Look",
-    advanced: true,
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.2,
-  },
-  {
-    key: "currentDensity",
-    label: "Current threshold",
-    description: "How dense the dye must be before the Currents style lights it up",
-    group: "Look",
-    advanced: true,
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.3,
-  },
-  {
-    key: "dropFlash",
-    label: "Drop flash",
-    description: "Whole-screen brightness lift and line-to-white flash on a detected drop",
-    group: "Post",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.6,
-    auto: { dynamics: 0.25, pulse: 0.15 },
-    reads: ["anim.dropOnset"],
-  },
-  {
-    key: "shockwave",
-    label: "Bass shockwave",
-    description: "A ring that expands from the emitter on a bass hit or drop",
-    group: "Post",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.5,
-    auto: { attack: 0.3, pulse: 0.2 },
-    reads: ["anim.lowOnset", "anim.dropOnset"],
-  },
-  {
-    key: "buildGlow",
-    label: "Build-up glow",
-    description: "Extra halo brightness as a phrase builds toward its peak",
-    group: "Post",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.4,
-    auto: { dynamics: 0.2, loudness: 0.15 },
-  },
-  {
-    key: "beatFlash",
-    label: "Beat flash",
-    description: "Line-gain flash on every beat",
-    group: "Post",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.15,
-    auto: { pulse: 0.3, attack: 0.15 },
-  },
-  {
-    key: "strobe",
-    label: "Strobe",
-    description: "Hard white / red / black frames cut in with each lightning strike (Lightning sparkle style only; photosensitivity: keep low on shared screens)",
-    group: "Post",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.6,
-  },
-];
-
 function settingFor(key: string): SceneSetting {
   const s = SETTINGS.find((x) => x.key === key);
   if (!s) throw new Error(`fluid: unknown setting ${key}`);
@@ -1060,8 +693,9 @@ export const STROBE_WHITE = 0;
 export const STROBE_RED = 1;
 export const STROBE_BLACK = 2;
 /** One frame colour per render frame after a trigger, mostly white with a
- *  red and a black frame cut in twice each — the "epilepsy" read the user
- *  asked for. Starts white so the strike itself is the first thing seen. */
+ *  red and a black frame cut in twice each, for a hard strobe-cut read
+ *  (the app warns about flashing: ui/flashWarning.ts). Starts white so the
+ *  strike itself is the first thing seen. */
 export const STROBE_PATTERN: readonly number[] = [
   STROBE_WHITE,
   STROBE_WHITE,
@@ -1355,7 +989,7 @@ void main() {
   // Treble drive: how hard hats/cymbals are hitting right now, feeding both
   // the plain line-gain boost (Glow) and the spark mask's threshold
   // (Currents / Grain).
-  float treble = clamp(0.2 + 0.5 * uHigh + 0.7 * uHighPulse, 0.0, 1.5);
+  float treble = clamp(0.2 + 0.5 * uHigh + 0.7 * uHatPulse, 0.0, 1.5);
   int sparkleStyleI = int(uSparkleStyle + 0.5);
 
   float sparkle = 1.0;
@@ -1487,7 +1121,7 @@ void main() {
   // Top-bottom's two emitter copies share the folded uvEmit (see the
   // shockwave above).
   vec2 d = (uvEmit - uEmitScreen) * vec2(uDomainAspect, 1.0);
-  col += NEON_PURPLE * exp(-dot(d, d) / (${EMIT_BLOB_RADIUS.toFixed(3)} * ${EMIT_BLOB_RADIUS.toFixed(3)})) * (${EMIT_BLOB_BASE.toFixed(2)} + ${EMIT_BLOB_PULSE.toFixed(2)} * uLowPulse);
+  col += NEON_PURPLE * exp(-dot(d, d) / (${EMIT_BLOB_RADIUS.toFixed(3)} * ${EMIT_BLOB_RADIUS.toFixed(3)})) * (${EMIT_BLOB_BASE.toFixed(2)} + ${EMIT_BLOB_PULSE.toFixed(2)} * uKickPulse);
 
   // Hue-preserving tone map (Look group): the old per-channel
   // 1.0 - exp(-col) desaturates a bright pixel toward white on its own;
@@ -1546,18 +1180,13 @@ function createFluidScene(): Scene {
   let strobe = createStrobeState();
 
   return {
-    id: ID,
-    name: "Neon Fluid",
-    settings: SETTINGS,
+    ...card,
 
     init(ctx: SceneContext) {
       const { gl } = ctx;
       quadVao = createFullscreenQuad(gl);
       format = detectSimFormat(gl);
       displayProg = createProgram(gl, displayFragSrc(format));
-      dyeLoc = gl.getUniformLocation(displayProg.program, "uDye");
-      edgeLoc = gl.getUniformLocation(displayProg.program, "uEdge");
-      velSimLoc = gl.getUniformLocation(displayProg.program, "uVelSim");
 
       // Default symmetry is Auto (value 0 -> symmetryToMirror null); Auto's
       // sim domain is always MIRROR_KALEIDO (see FoldState/render below).
@@ -1567,6 +1196,11 @@ function createFluidScene(): Scene {
       sim = createFluidSim(gl, quadVao, size, format);
       const [boltW, boltH] = boltLayerSize(gl.drawingBufferWidth, gl.drawingBufferHeight);
       bolts = createFluidBolts(gl, boltW, boltH, format);
+      // Looked up last: a lookup waits for its program's link, and by now the
+      // sim's and the bolts' programs compile alongside it (src/render/programCache.ts).
+      dyeLoc = gl.getUniformLocation(displayProg.program, "uDye");
+      edgeLoc = gl.getUniformLocation(displayProg.program, "uEdge");
+      velSimLoc = gl.getUniformLocation(displayProg.program, "uVelSim");
       boltsLoc = gl.getUniformLocation(displayProg.program, "uBolts");
       lastFrameTime = null;
       puff = createPuffState();
@@ -1595,6 +1229,8 @@ function createFluidScene(): Scene {
       // look; only Auto drift itself (and the drop-triggered reconfigure it
       // gates) is switched off outside Auto (drift: 0 below never advances
       // holdLeft to zero — see advanceFold).
+      // Every frame.energy read below is the solver's own push and clock, not a
+      // setting on Level, so it stays the band mean.
       advanceFold(fold, dt, {
         energy: frame.energy,
         dropOnset: anim.dropOnset,
@@ -1630,14 +1266,14 @@ function createFluidScene(): Scene {
       // unused here.
       // Bass onsets only: the broadband onset stream fires on every hi-hat
       // with real music and turned the plume into a strobe.
-      advancePuff(puff, dt, anim.lowOnset, anim.beatPhase, anim.tempoLock, anim.flowPhase);
+      advancePuff(puff, dt, anim.song.kickOnset, anim.beatPhase, anim.tempoLock, anim.flowPhase);
       const puffVal = puffEnv(puff.age);
 
       emitterState(
         {
           flowPhase: anim.flowPhase,
           energy: frame.energy,
-          lowPulse: anim.lowPulse,
+          kickPulse: anim.song.kickPulse,
           beatPulse: anim.beatPulse,
           emitStrength,
           beatKick,
@@ -1678,13 +1314,13 @@ function createFluidScene(): Scene {
           count = BOLT_DROP_COUNT;
           amp = BOLT_DROP_AMP;
           strobeAmp = 1;
-        } else if (lightning && anim.highOnset && anim.highPulse > 0.35) {
+        } else if (lightning && anim.song.hatOnset && anim.song.hatPulse > 0.35) {
           // One bolt per hit at the default Sparkle, a second one at the top
           // of the range — each is multiplied by the fold's copies, and a
           // screen of a dozen bolts stops reading as a strike.
           count = 1 + Math.round(Math.max(0, sparkle - 0.5) * 2);
-          amp = (0.6 + 0.6 * anim.highPulse) * (0.5 + sparkle);
-          strobeAmp = 0.5 + 0.5 * anim.highPulse;
+          amp = (0.6 + 0.6 * anim.song.hatPulse) * (0.5 + sparkle);
+          strobeAmp = 0.5 + 0.5 * anim.song.hatPulse;
         }
         if (count > 0) {
           const len = BOLT_LEN_MIN + (BOLT_LEN_MAX - BOLT_LEN_MIN) * sparkleSize;
@@ -1744,7 +1380,7 @@ function createFluidScene(): Scene {
       // rather than through uploadCommonUniforms.
       advanceShocks(shock, dt);
       if (anim.dropOnset) triggerShock(shock, 1.6);
-      else if (anim.lowOnset) triggerShock(shock, 0.4 + 0.6 * anim.low);
+      else if (anim.song.kickOnset) triggerShock(shock, 0.4 + 0.6 * anim.low);
       displayProg.setFv("uShockAge", shock.age);
       displayProg.setFv("uShockAmp", shock.amp);
 

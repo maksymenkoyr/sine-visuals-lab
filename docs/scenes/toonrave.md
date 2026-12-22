@@ -5,7 +5,7 @@ giant red button, a crowd bounces on twos, lasers and lamps sweep, and the
 camera cuts between close shots on bar lines. Every cycle ends in the drop:
 a two-colour impact frame, then a held wide "hero" frame, then gags, a groove
 and a build back up. The beat clock drives the whole cycle, so the drops land
-on the app's bar lines. In development, on main.
+on the app's bar lines. A draft, on main.
 
 ## Where the code is
 
@@ -23,7 +23,7 @@ on the app's bar lines. In development, on main.
   AnimFrame's beats/`tempoLock`/bpm into `c`. Locked, `c` follows the beats and
   re-anchors only at a drop; unlocked, it free-runs and slews back to a bar line
   when the lock returns. `dropFired` can start a cycle early, gated by
-  `MIN_DROP_GAP_BEATS`. `paused` (Clock on signal) holds `c` as a lost lock
+  `MIN_DROP_GAP_BEATS`. `paused` (Clock on input node) holds `c` as a lost lock
   that doesn't advance; a returning lock re-anchors on the next bar line.
 - `src/render/scenes/toonrave/dance.ts` — Dance and Energy, pure: `createDance`
   finds a beat in the Dance signal's fires (tempoComb.ts's `estimateTempo` +
@@ -41,8 +41,13 @@ on the app's bar lines. In development, on main.
   Canvas2D every frame (vector, so crisp at any zoom).
 - `src/render/scenes/toonrave/glsl.ts` — `buildPostFrag`, the one GL pass: shows
   the canvas as a texture and applies the impact frame.
-- `src/render/scenes/toonrave/index.ts` — the `Scene` (id `"toonrave"`),
-  `SETTINGS`, `PANEL` (the Dance card), `probe()`, `shapeState` (applies Lights and Shake after `frameAt`,
+- `src/render/scenes/toonrave/card.ts` — the scene's card, loaded with the page: id,
+  name, `SETTINGS`, `PANEL` (the Dance card's rows), `MAX_ENERGY` (the top of Energy,
+  read by `dance.ts`), `CLOCK_RUN_MARK` (Clock on input node's default line), the
+  `gallery` record and `loadBody`. The body spreads the card, so the registered
+  settings are the body's own objects.
+- `src/render/scenes/toonrave/index.ts` — the body, loaded after first paint: the
+  `Scene` (id `"toonrave"`, with its settings and panel from `card.ts`), `probe()`, `shapeState` (applies Lights and Shake after `frameAt`,
   so the prototype's numbers stay untouched at the defaults), `HERO_C`,
   `CAST_RIGS`, `DROP_CYCLE_BEATS` and the DEV `freeze` command.
 - Tests: `tests/toonrave.test.ts` (motion, conductor, drawing, settings) with
@@ -155,18 +160,35 @@ and are not recorded here yet.
   lag). No visible change.
 - 2026-10-05 — "toon rave. no music but they moves". Measured on a fake mic
   playing only hiss: All level read 0.06–0.17 (auto-gain lifts hiss to
-  mid-range; about 0.4 through the drive), over Clock on signal's 0.05 mark,
+  mid-range; about 0.4 through the drive), over Clock on input node's 0.05 mark,
   so the clock ran the whole cycle (gags, build, drops) with no music. Energy
   boost on All level held energy at the ¼x step, and the learned move kept
   learning the silence, so a stopped cast's pose drifted and then snapped
-  flat. Now Clock on signal and Energy boost default to a new signal, Level
-  (the Dynamics card's Level row, the input's absolute loudness, never
+  flat. Now Clock on input node and Energy boost default to a new signal, Level
+  (the Input check card's Input level row, the input's absolute loudness, never
   auto-gained: 0 on hiss, 0.32–0.67 on a real song through the fake mic); the
   run mark is 0.1 in Level units; and the move learns nothing while its beat
   holds. With a song that stops mid-groove, the clock holds on the same frame,
   and the cast slows through 1x, ½x and ¼x and holds one pose about 13 s
   later (Energy drop's drain at its default).
 - 2026-10-08 — Drop hits, Dance and Energy pump became hit drivers (the Reaction row, Flat or Sized; drives.ts's header, "Hit drivers"). Sized scales the energy pump's kick (EnergyInputs.pumpSize) by how far the hit stood out; Flat, the default, is unchanged. Drop hits is flat-only: a drop either starts or it doesn't. Dance is flat-only: the dance only uses when each hit lands, not how big it was.
+- 2026-10-24 — Id, name, settings, panel and gallery record moved to `src/render/scenes/toonrave/card.ts`, so the scene's code loads after the page's first paint. Nothing visible changed. (#536)
+- 2026-10-30, #802: Dance and the energy pump moved from the bass hit to the
+  Kick.
+  - tune-real on a real song (around-the-world) then silence, main → this
+    change: song change median 8.67 → 8.20, p95 26.49 → 23.76; silence
+    median 0.00 → 0.00, p95 0.00 → 0.00; hits a minute on the song 420 →
+    418, in silence 0 → 0; main's bass / mid / treble lanes 146 / 138 /
+    242 a minute against kick / clap / hats / chord 114 / 44 / 278 / 132.
+- 2026-10-30, #803: the scene's drop reaction now fires when audio v6's
+  drop level crosses its mark (`DROP_MARK`, `src/render/animClock.ts`), not
+  on the Section trend's old drop detector.
+  - tune-real on a real song (around-the-world, 60 s) then silence, the
+    commit before → this change, one run each: song change median
+    8.41 → 8.90, p95 26.32 → 23.36; silence median
+    0.00 → 0.00, p95 0.00 → 0.00; hits a minute on the song
+    369 → 356, in silence 0 → 0; drops a minute on the song
+    0 → 2, in silence 0 → 0.
 
 ## Tuning notes
 
@@ -187,7 +209,7 @@ and are not recorded here yet.
   default pump sits near 0.6, so the 1x line is below that. A silent fake mic
   (`--use-file-for-fake-audio-capture` on a silent wav) is the honest "no
   signal" check; synthetic audio always has hits.
-- Clock on signal: the threshold under its graph is the run mark; once running
+- Clock on input node: the threshold under its graph is the run mark; once running
   it stops only below `CLOCK_STOP_SHARE` of it, so a level at the line doesn't
   stutter. Nothing wired = held.
 

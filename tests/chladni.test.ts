@@ -5,22 +5,17 @@ import {
   modeFrequencyHz,
   bandPosition,
   ringSeconds,
-  grainTextureSide,
   grainGain,
   drawnGrainCount,
   grainWeightAt,
   grainSizeFactor,
   grainSizeMoment,
-  WEIGHT_REF,
-  SIZE_MIX_DEFAULT,
   MAX_BED_COVERAGE,
-  SAND_AMOUNT_MAX,
   MODE_TABLE,
   ACTIVE_MODES,
   FUNDAMENTAL_HZ_SMALL,
   FUNDAMENTAL_HZ_LARGE,
   holdMargin,
-  SURPRISE_SHARE,
   nextToss,
   advanceToss,
   glslFloat,
@@ -34,7 +29,6 @@ import {
   POWDER_SPLIT,
   POWDER_EDGE,
   advanceWave,
-  THROWN_TO,
   WAVE_REACH,
   WAVE_SPEED,
   SPEC_RATE,
@@ -44,10 +38,13 @@ import {
   type TossEvent,
   type WaveState,
 } from "../src/render/scenes/chladni.ts";
+import { SAND_AMOUNT_MAX, SIZE_MIX_DEFAULT, SURPRISE_SHARE, THROWN_TO, WEIGHT_REF } from "../src/render/scenes/chladni.card.ts";
+import { grainTextureSide } from "../src/render/scenes/grainTexture.ts";
 import {
   distanceFromGrit,
   litGrit,
   litPowder,
+  OVER_WHITE,
   powderInk,
   POWDER_L_MIN,
   POWDER_MIN_DISTANCE,
@@ -306,6 +303,36 @@ describe("plate response", () => {
     const modes = run(r, tone(NUM_BANDS - 1), 1, inputs({ complexity: 1 }));
     expect(Math.max(...r.amplitudes)).toBeLessThan(1e-3);
     expect(modes[0]).toMatchObject({ n: 1, m: 2, weight: 1 });
+  });
+
+  it("each active mode names its own table row", () => {
+    const modes = run(createPlateResponse(), tone(10), 1);
+    for (const m of modes) expect(MODE_TABLE[m.index]).toMatchObject({ n: m.n, m: m.m });
+  });
+
+  it("a locked figure takes the whole plate, through music and silence, while every mode keeps ringing", () => {
+    const lock = 7;
+    const r = createPlateResponse();
+    const loud = run(r, tone(3), 1, inputs({ lock }));
+    expect(loud[0]).toMatchObject({ ...MODE_TABLE[lock], index: lock, weight: 1 });
+    for (let k = 1; k < ACTIVE_MODES; k++) expect(loud[k].weight).toBe(0);
+    expect(Math.max(...r.amplitudes)).toBeGreaterThan(0);
+    const quiet = run(r, SILENCE, 1, inputs({ lock }));
+    expect(quiet[0]).toMatchObject({ index: lock, weight: 1 });
+  });
+
+  it("an out-of-table lock is ignored", () => {
+    const plain = run(createPlateResponse(), tone(10), 1);
+    const top = { n: plain[0].n, m: plain[0].m };
+    for (const lock of [-1, MODE_TABLE.length, 2.5]) expect(run(createPlateResponse(), tone(10), 1, inputs({ lock }))[0]).toMatchObject(top);
+  });
+
+  it("letting go of a lock hands the plate back to the music", () => {
+    const r = createPlateResponse();
+    const free = run(createPlateResponse(), tone(10), 2);
+    const lock = (free[0].index + 5) % MODE_TABLE.length;
+    run(r, tone(10), 1, inputs({ lock }));
+    expect(run(r, tone(10), 1)[0].index).toBe(free[0].index);
   });
 
   it("a sharper resonance hands the dominant mode a bigger share", () => {
@@ -609,12 +636,23 @@ describe("powder colour", () => {
     }
   });
 
-  it("lit powder keeps its hue where lit grit clips", () => {
+  it("lit powder keeps its hue", () => {
     const blue = hexToRgb("#1870f3");
     const lit = litPowder(blue);
     expect(Math.max(...lit)).toBeCloseTo(1, 9);
     expect(lit[0] / lit[2]).toBeCloseTo(blue[0] / blue[2], 9);
-    expect(litGrit(blue)[2]).toBe(1);
+  });
+
+  it("lit grit past full scale keeps its hue, lifted only OVER_WHITE toward white", () => {
+    // Cobalt's orange sand: a per-channel clip at this gain read cream.
+    const orange = hexToRgb("#ff8a2a");
+    const lit = litGrit(orange, 2);
+    expect(Math.max(...lit)).toBeCloseTo(1, 9);
+    expect(lit[1]).toBeLessThan(0.7);
+    expect(lit[2]).toBeLessThan(0.4);
+    const w = OVER_WHITE * (1 - 1 / 2);
+    expect(lit[2]).toBeCloseTo(orange[2] + (1 - orange[2]) * w, 9);
+    expect(litGrit([0.2, 0.3, 0.4], 2)).toEqual([0.4, 0.6, 0.8]);
   });
 
   it("splits the bed at POWDER_SPLIT with a short edge", () => {

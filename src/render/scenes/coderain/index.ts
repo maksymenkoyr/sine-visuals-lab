@@ -1,5 +1,5 @@
-// Code Rain -- a 3D field of falling glyph columns that the camera glides
-// through, with a dancer drawn in glyphs among them. Built from a measured
+// Code Rain -- a 3D field of falling glyph columns, with a dancer drawn in
+// glyphs among them, that a viewer can walk through. Built from a measured
 // reference (docs/scenes/coderain.md has the record: the bundle, the numbers,
 // and why each choice was made). glyphs.ts draws the glyph set and its
 // atlas, figure.ts poses the dancer (the Dancers scene's rig, reused),
@@ -18,12 +18,11 @@
 // these are this scene's own choices:
 // - Rush: how far the overall level speeds the fall up or slows it, centred
 //   on a mid reading (All level is auto-gained, so it sits mid-range).
-// - Downpour: on a bass hit, a share of the columns starts a fresh, brighter
+// - Downpour: on a kick, a share of the columns starts a fresh, brighter
 //   head at the top of the view (the burst ring, BURST_SLOTS deep).
-// - Hit glow: the heads flare on a bass hit.
-// - Turn: on a drop, the camera swings to a new heading, smoothly (the
-//   reference has no hard cuts; neither does this).
-// The glide forward and a slow wander of the heading run on time.
+// - Hit glow: the heads flare on a kick.
+// The camera moves only by hand (the card's `freeLook`, src/render/freeLook.ts)
+// and otherwise stands still: the owner's call, in docs/scenes/coderain.md.
 //
 // Time: this scene's own delta of anim.timeSec -- the gallery preview hands
 // render() an un-latched anim, so anim.dtSec is not used (as swarm, coil).
@@ -34,18 +33,20 @@ import type { Scene, SceneContext } from "../../scene.ts";
 import { PASSTHROUGH_DRIVES } from "../../drives.ts";
 import { paletteVecs, PALETTE_RAMP_STOPS } from "../../palette.ts";
 import type { QualityPreset } from "../../quality.ts";
-import { pinAsset } from "../../../pinnedAssets.ts";
-import clipsUrl from "../dancers/clips.bin?url";
-import { decodeClipLibrary } from "../dancers/clipFormat.ts";
+import { sceneMedia } from "../../../pinnedAssets.ts";
+import { CLIP_LIBRARY_URL, decodeClipLibrary, type ClipLibrary } from "../dancers/clipFormat.ts";
 import { ATLAS_PX, buildGlyphAtlas } from "./glyphs.ts";
 import { createFigure, FIGURE_HEIGHT, type Figure } from "./figure.ts";
+import { createWalker, takeFreeLook, type Walker } from "../../freeLook.ts";
 import { BURST_SLOTS, FIGURE_FRAG, FIGURE_VERT, RAIN_FRAG, RAIN_VERT } from "./glsl.ts";
+import { card, SETTINGS } from "./card.ts";
+import { levelOf } from "../../signals.ts";
 
-const ID = "coderain";
+const ID = card.id;
 
-// Shared with the Dancers scene: pinAsset keys by URL, so this is the same
-// pinned copy (src/pinnedAssets.ts).
-const clips = pinAsset(clipsUrl);
+// The Dancers scene's clip library (src/pinnedAssets.ts's header, "Scene
+// media"): sceneMedia keys by path, so this is the same copy Dancers holds.
+const clips = sceneMedia(CLIP_LIBRARY_URL);
 
 /** Vertical field of view. */
 const FOV_Y = (60 * Math.PI) / 180;
@@ -81,17 +82,11 @@ const DOWNPOUR_SHARE = 0.3;
 const BURST_MIN_GAP_SEC = 0.15;
 /** Head brightness lift at Hit glow 1 on a full hit: x (1 + this). */
 const HEAD_LIFT = 1.6;
-/** Glide speed at Glide 1, world units/s (~3 glyph widths a second). */
-const GLIDE_BASE = 0.9;
-/** A drop turns the heading by this much at Turn 1, plus up to TURN_SPREAD. */
-const TURN_MIN = (60 * Math.PI) / 180;
-const TURN_SPREAD = (60 * Math.PI) / 180;
-const TURN_TAU = 1.4;
-/** The slow wander of the heading and the pitch, radians, and its periods. */
-const WANDER_YAW = (10 * Math.PI) / 180;
-const WANDER_PITCH = (4 * Math.PI) / 180;
-/** Tilt 1 looks this far up. */
-const TILT_MAX = (35 * Math.PI) / 180;
+/** Walking by hand, world units a second: about ten glyph widths, a brisk
+ *  walk; climbing and sinking a little slower. */
+const WALK_SPEED = 2.6;
+const CLIMB_SPEED = 2;
+const PITCH_MAX = (80 * Math.PI) / 180;
 /** The depth fade, world units: columns fade in from NEAR_FADE[0] to [1]
  *  (so none passes through the camera), are full from there out to
  *  FAR_FADE[0], and gone by FAR_FADE[1] (inside FIELD / 2, so the wrap never
@@ -100,11 +95,14 @@ const TILT_MAX = (35 * Math.PI) / 180;
  *  of thin far strips falls well short of an even field's past ~20 units. */
 const NEAR_FADE = [1.4, 2.6] as const;
 const FAR_FADE = [20, 36] as const;
-/** The figure: how far ahead of the camera, how many world units per rig
- *  metre, how slowly it follows the camera's turns, and its glyph cell. */
+/** The figure: how far ahead of where the camera starts it dances (at eye
+ *  height, so a still camera has it in the middle of the view), how many
+ *  world units per rig metre, and its glyph cell. It stands in the world,
+ *  so a walk goes past it and round it; like the columns it repeats every
+ *  FIELD, so a walk away meets it again, and it fades with distance as
+ *  they do (NEAR_FADE, FAR_FADE), so no repeat is seen to jump. */
 const FIG_DIST = 7;
 const FIG_SCALE = 2.5;
-const FIG_FOLLOW_TAU = 2.6;
 const FIG_CELL = FIGURE_HEIGHT / 72;
 const FIG_WIDTH = 2.4;
 /** The classic look (sRGB): the head and the trail from the head's side to
@@ -119,159 +117,6 @@ const GREEN = {
 } as const;
 const SEED = 20261005;
 
-const SETTINGS: SceneSetting[] = [
-  // Form
-  {
-    key: "density",
-    label: "Density",
-    description: "How many columns fill the space — right is a thicker downpour",
-    group: "Form",
-    min: 0.1,
-    max: 1,
-    step: 0.05,
-    default: 0.32,
-  },
-  {
-    key: "glyphSize",
-    label: "Glyph size",
-    description: "How big the glyphs are",
-    group: "Form",
-    min: 0.5,
-    max: 2,
-    step: 0.05,
-    default: 1,
-  },
-  {
-    key: "trail",
-    label: "Trail length",
-    description: "How many glyphs stay lit behind each falling head",
-    group: "Form",
-    min: 0.3,
-    max: 2.5,
-    step: 0.05,
-    default: 1,
-  },
-  {
-    key: "figure",
-    label: "Figure",
-    description: "How bright the dancer made of glyphs is — 0 hides it",
-    group: "Form",
-    min: 0,
-    max: 1.5,
-    step: 0.05,
-    default: 0.8,
-  },
-  // Motion
-  {
-    key: "fall",
-    label: "Fall speed",
-    description: "How fast the heads fall down the columns",
-    group: "Motion",
-    min: 0.1,
-    max: 2.5,
-    step: 0.05,
-    default: 1,
-  },
-  {
-    key: "rush",
-    label: "Rush",
-    description: "How much the music speeds the rain up when it's loud and slows it when it's quiet",
-    group: "Motion",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.5,
-    drive: { default: "anim.energy" },
-  },
-  {
-    key: "downpour",
-    label: "Downpour",
-    description: "How many columns a hit starts a fresh, bright head in, from the top of the view",
-    group: "Motion",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.5,
-    drive: { default: "anim.lowOnset", hit: { reactionLabel: "downpour" } },
-  },
-  {
-    key: "flicker",
-    label: "Flicker",
-    description: "How often the glyphs change into other glyphs",
-    group: "Motion",
-    min: 0,
-    max: 3,
-    step: 0.05,
-    default: 1,
-  },
-  // Look
-  {
-    key: "brightness",
-    label: "Brightness",
-    description: "How bright the rain is",
-    group: "Look",
-    min: 0.3,
-    max: 2,
-    step: 0.05,
-    default: 1,
-  },
-  {
-    key: "hitGlow",
-    label: "Hit glow",
-    description: "How much the falling heads flare on a hit",
-    group: "Look",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.5,
-    drive: { default: "anim.lowOnset" },
-  },
-  {
-    key: "colour",
-    label: "Colour",
-    description: "Green like the film, or the room's palette",
-    group: "Look",
-    type: "enum",
-    options: ["Green", "Palette"],
-    min: 0,
-    max: 1,
-    step: 1,
-    default: 0,
-  },
-  // Camera
-  {
-    key: "glide",
-    label: "Glide",
-    description: "How fast the camera drifts forward through the columns",
-    group: "Camera",
-    min: 0,
-    max: 3,
-    step: 0.05,
-    default: 1,
-  },
-  {
-    key: "turn",
-    label: "Turn",
-    description: "How far the camera swings round to a new heading on a drop",
-    group: "Camera",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.6,
-    drive: { default: "anim.dropOnset", hit: { reactionLabel: "turn" } },
-  },
-  {
-    key: "tilt",
-    label: "Tilt",
-    description: "Where the camera looks — left looks down, right looks up into the rain",
-    group: "Camera",
-    min: -0.5,
-    max: 1,
-    step: 0.05,
-    default: 0.25,
-  },
-];
-
 function settingFor(key: string): SceneSetting {
   const s = SETTINGS.find((x) => x.key === key);
   if (!s) throw new Error(`coderain: unknown setting ${key}`);
@@ -281,6 +126,18 @@ function settingFor(key: string): SceneSetting {
 function clamp01(x: number): number {
   return x < 0 ? 0 : x > 1 ? 1 : x;
 }
+
+function smoothstep(e0: number, e1: number, x: number): number {
+  const t = clamp01((x - e0) / (e1 - e0));
+  return t * t * (3 - 2 * t);
+}
+
+/** v moved by whole FIELDs to its nearest copy of 0, in [-FIELD / 2, FIELD / 2]. */
+function nearestCopy(v: number): number {
+  return v - FIELD * Math.round(v / FIELD);
+}
+
+const newWalker = (): Walker => createWalker({ walkSpeed: WALK_SPEED, climbSpeed: CLIMB_SPEED, pitchMax: PITCH_MAX, period: FIELD });
 
 /** A small deterministic generator for the grid's jitter and seeds. */
 function mulberry32(seed: number): () => number {
@@ -329,17 +186,16 @@ function createCodeRainScene(): Scene {
   let grid = 0;
   let figure: Figure | null = null;
   let libraryRequested = false;
+  /** The decoded library, kept so a later mount's new figure gets it at once. */
+  let library: ClipLibrary | null = null;
 
   // Camera and clocks.
   let lastTime: number | null = null;
-  let camX = 0;
-  let camZ = 0;
-  let yaw = 0;
-  let yawTarget = 0;
-  let figYaw = 0;
   let fallClock = 0;
-  let wanderTime = 0;
-  const rng = mulberry32(SEED ^ 0x9e3779b9);
+  const right = new Float32Array(3);
+  const up = new Float32Array(3);
+  const fwd = new Float32Array(3);
+  let walker = newWalker();
 
   // The burst ring: per slot (fall clock at start, share, id, start time).
   const bursts = new Float32Array(BURST_SLOTS * 4);
@@ -388,9 +244,7 @@ function createCodeRainScene(): Scene {
   }
 
   return {
-    id: ID,
-    name: "Code Rain",
-    settings: SETTINGS,
+    ...card,
 
     init(ctx: SceneContext) {
       const { gl } = ctx;
@@ -400,15 +254,21 @@ function createCodeRainScene(): Scene {
       buildAtlas(gl);
       freeGeometry(gl);
       figure = createFigure();
-      // The clip library arrives asynchronously; until it does (or if it
-      // can't) the dancer sways. libraryRequested keeps a re-init (context
-      // loss, a gallery tile) from fetching twice.
-      if (!libraryRequested && typeof window !== "undefined" && typeof fetch === "function") {
+      walker = newWalker();
+      // The clip library arrives asynchronously after the first mount; until
+      // it does (or if it can't) the dancer sways. A later mount (context
+      // loss, the gallery tile and then the full view) makes a new figure,
+      // which gets the library already decoded; libraryRequested keeps a
+      // mount during the fetch from asking twice.
+      if (library) figure.setLibrary(library);
+      else if (!libraryRequested && typeof window !== "undefined" && typeof fetch === "function") {
         libraryRequested = true;
-        const fig = figure;
         clips
           .bytes()
-          .then((buf) => fig.setLibrary(decodeClipLibrary(buf)))
+          .then((buf) => {
+            library = decodeClipLibrary(buf);
+            figure?.setLibrary(library);
+          })
           .catch((err: unknown) => {
             libraryRequested = false;
             console.warn("coderain: clip library unavailable", err);
@@ -443,19 +303,15 @@ function createCodeRainScene(): Scene {
       const brightness = resolveSceneSetting(ID, settingFor("brightness"));
       const hitGlow = resolveSceneSetting(ID, settingFor("hitGlow"));
       const colour = Math.round(resolveSceneSetting(ID, settingFor("colour")));
-      const glide = resolveSceneSetting(ID, settingFor("glide"));
-      const turn = resolveSceneSetting(ID, settingFor("turn"));
-      const tilt = resolveSceneSetting(ID, settingFor("tilt"));
 
       // The fall clock, in rows at speed factor 1.
-      const level = rush > 0.001 ? drives.value("rush", frame.energy, 0.5) : 0.5;
-      const speed = FALL_BASE * fall * Math.max(0.25, 1 + RUSH_GAIN * rush * (level - 0.5));
-      fallClock += speed * dt;
+      const level = rush > 0.001 ? drives.value("rush", levelOf(frame), 0.5) : 0.5;
+      fallClock += FALL_BASE * fall * Math.max(0.25, 1 + RUSH_GAIN * rush * (level - 0.5)) * dt;
 
       // Bursts: a hit starts fresh heads at the top of the view.
-      const downpourFired = drives.fired("downpour", anim.lowOnset);
+      const downpourFired = drives.fired("downpour", anim.song.kickOnset);
       if (downpour > 0.001 && downpourFired && anim.timeSec - lastBurstTime > BURST_MIN_GAP_SEC) {
-        const height = clamp01(drives.value("downpour", anim.lowPulse));
+        const height = clamp01(drives.value("downpour", anim.song.kickPulse));
         const slot = burstCount % BURST_SLOTS;
         bursts[slot * 4] = fallClock;
         bursts[slot * 4 + 1] = DOWNPOUR_SHARE * downpour * Math.max(0.35, height) * drives.hitSize("downpour");
@@ -474,34 +330,24 @@ function createCodeRainScene(): Scene {
         burstUniform[s * 4 + 2] = bursts[s * 4 + 2];
         burstUniform[s * 4 + 3] = 0;
       }
-      const headLift = 1 + HEAD_LIFT * hitGlow * clamp01(drives.value("hitGlow", anim.lowPulse));
+      const headLift = 1 + HEAD_LIFT * hitGlow * clamp01(drives.value("hitGlow", anim.song.kickPulse));
 
-      // The camera: glide forward along the heading; a drop swings it.
-      const turnFired = drives.fired("turn", anim.dropOnset);
-      if (turn > 0.001 && turnFired) {
-        const amount = turn * Math.max(0.4, clamp01(drives.value("turn", anim.dropPulse))) * drives.hitSize("turn");
-        yawTarget += (rng() < 0.5 ? -1 : 1) * (TURN_MIN + TURN_SPREAD * rng()) * amount;
-      }
-      yaw += (yawTarget - yaw) * (1 - Math.exp(-dt / TURN_TAU));
-      wanderTime += dt;
-      const heading = yaw + WANDER_YAW * (0.6 * Math.sin((wanderTime * 2 * Math.PI) / 23) + 0.4 * Math.sin((wanderTime * 2 * Math.PI) / 37));
-      const pitch = tilt * TILT_MAX + WANDER_PITCH * Math.sin((wanderTime * 2 * Math.PI) / 29);
-      figYaw += (heading - figYaw) * (1 - Math.exp(-dt / FIG_FOLLOW_TAU));
-
+      // The camera: where the walker stands and looks.
+      const pose = walker.step(dt, takeFreeLook());
+      const { pitch } = pose;
+      const camX = pose.x;
+      const camY = pose.y;
+      const camZ = pose.z;
       const cp = Math.cos(pitch);
-      const fwd = [Math.sin(heading) * cp, Math.sin(pitch), -Math.cos(heading) * cp];
-      const right = [Math.cos(heading), 0, Math.sin(heading)];
-      const up = [
-        right[1] * fwd[2] - right[2] * fwd[1],
-        right[2] * fwd[0] - right[0] * fwd[2],
-        right[0] * fwd[1] - right[1] * fwd[0],
-      ];
-      camX += Math.sin(heading) * GLIDE_BASE * glide * dt;
-      camZ += -Math.cos(heading) * GLIDE_BASE * glide * dt;
-      // The grid is periodic in FIELD, so the camera can be too: keeps the
-      // fp32 uploads small however long the glide runs.
-      camX -= Math.floor(camX / FIELD) * FIELD;
-      camZ -= Math.floor(camZ / FIELD) * FIELD;
+      fwd[0] = Math.sin(pose.yaw) * cp;
+      fwd[1] = Math.sin(pitch);
+      fwd[2] = -Math.cos(pose.yaw) * cp;
+      right[0] = Math.cos(pose.yaw);
+      right[1] = 0;
+      right[2] = Math.sin(pose.yaw);
+      up[0] = right[1] * fwd[2] - right[2] * fwd[1];
+      up[1] = right[2] * fwd[0] - right[0] * fwd[2];
+      up[2] = right[0] * fwd[1] - right[1] * fwd[0];
 
       const tanHalf = Math.tan(FOV_Y / 2);
       const aspect = roomW / roomH;
@@ -535,7 +381,7 @@ function createCodeRainScene(): Scene {
       gl.bindTexture(gl.TEXTURE_2D, atlas);
 
       const camera = (prog: GLProgram): void => {
-        prog.setV3v("uCamPos", [camX, 0, camZ]);
+        prog.setV3v("uCamPos", [camX, camY, camZ]);
         prog.setV3v("uRight", right);
         prog.setV3v("uUp", up);
         prog.setV3v("uFwd", fwd);
@@ -549,20 +395,23 @@ function createCodeRainScene(): Scene {
 
       // The figure first: the rain lands over it, as the reference's
       // columns pass in front of its ghosts.
-      if (figureGain > 0.001) {
+      const figX = nearestCopy(0 - camX);
+      const figZ = nearestCopy(-FIG_DIST - camZ);
+      const figD = Math.hypot(figX, camY, figZ);
+      const figFade = smoothstep(NEAR_FADE[0], NEAR_FADE[1], figD) * smoothstep(FAR_FADE[1], FAR_FADE[0], figD);
+      if (figureGain * figFade > 0.001) {
         const f = figure.advance(anim, frame.bpm, dt, 1);
         const figH = FIGURE_HEIGHT * FIG_SCALE;
-        const centreY = FIG_DIST * Math.tan(pitch);
         figProg.use();
         camera(figProg);
-        figProg.setV3v("uFigOrigin", [camX + Math.sin(figYaw) * FIG_DIST, centreY - figH * 0.5, camZ - Math.cos(figYaw) * FIG_DIST]);
+        figProg.setV3v("uFigOrigin", [camX + figX, -figH * 0.5, camZ + figZ]);
         figProg.setF("uFigScale", FIG_SCALE);
         gl.uniform2f(gl.getUniformLocation(figProg.program, "uFigSize"), FIG_WIDTH, FIGURE_HEIGHT);
         figProg.setV4v("uCaps", f.caps);
         figProg.setFv("uCapR", f.radii);
         figProg.setV3v("uSkull", f.skull);
         figProg.setF("uFigCell", FIG_CELL);
-        figProg.setF("uFigGain", figureGain * brightness);
+        figProg.setF("uFigGain", figureGain * figFade * brightness);
         figProg.setV3v("uFigCol", figCol);
         figProg.setV3v("uTrailCol", trailCol);
         gl.bindVertexArray(emptyVao);

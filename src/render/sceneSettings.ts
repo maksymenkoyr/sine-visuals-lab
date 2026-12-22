@@ -1,4 +1,5 @@
 import type { SignalId, SignalLink } from "./signals.ts";
+import type { LineTriggerWait } from "./lineTrigger.ts";
 import { EXPANSION_DEFAULT, EXPANSION_MAX, EXPANSION_MIN } from "../audio/sensitivity.ts";
 import { parseSyncedNumber, parseSyncedObject, registerSyncedStore } from "../net/syncedStores.ts";
 import { proUnlocked } from "./pro.ts";
@@ -6,7 +7,7 @@ import { clearCustomValue, resetCustomValue } from "./customValues.ts";
 
 /**
  * Per-scene user-tunable parameters, uploaded to the shader as `uniform float
- * u<Key>` (see fullscreenScene.ts). Mirrors src/audio/sensitivity.ts: an
+ * u<Key>` (see fullscreenScene.ts). Mirrors src/audio/bandGains.ts's stores: an
  * in-memory cache seeded once from localStorage, so get/set stay correct
  * even where localStorage is unavailable (node test env, Safari private
  * mode) — only cross-reload persistence depends on it.
@@ -92,6 +93,11 @@ export interface SceneSetting {
    *  it into `default`, which must itself be a free option — and the
    *  device menu shows it as a locked chip. */
   proOptions?: readonly string[];
+  /** An "enum" whose first option leaves the pick to the scene (Alien's
+   *  Dance and View on Any): the scene's `probe()` (scene.ts) returns, under
+   *  this setting's key, the option index on screen now, and the device menu
+   *  outlines that chip and names it beside the readout. */
+  onScreen?: true;
   /** How this parameter responds to music character. Signed weights per dial;
    *  omit for a parameter that should stay manual. See autoTune.ts. Inline
    *  type-only import avoids a runtime cycle with autoTune.ts, which imports
@@ -114,6 +120,13 @@ export interface SceneSetting {
    *  where doubling every group's slider count would drown out the settings
    *  people actually reach for. */
   advanced?: boolean;
+  /** Only on the dev server (`import.meta.env.DEV`): there it renders in
+   *  the advanced disclosure, so set `advanced` too (tests/settingGroups.test.ts
+   *  checks). A production build shows no row and resolves the setting as if
+   *  it was never touched (autoTune.ts's resolveUnscaled), so a value stored
+   *  on the dev server, or before the row went dev-only, can't stick where
+   *  there is no control to change it. */
+  dev?: boolean;
   /** The live signals this setting's effect is driven by — see
    *  src/render/signals.ts (SignalLink's own doc comment there covers the
    *  `activeWhen` shape). Purely descriptive: the device menu uses it to
@@ -199,7 +212,7 @@ export interface SceneSetting {
        *  hint saying why. */
       flatOnly?: string;
       /** The scene runs standout.ts itself on `drives.value` and only reads
-       *  the choice back with `drives.readout` (Beat ripple, Dose, Cut). Its
+       *  the choice back with `drives.readout` (Beat ripple, Dose). Its
        *  threshold row is then whatever `threshold` above or the generic gate
        *  makes it, as before. */
       ownDetector?: boolean;
@@ -207,6 +220,21 @@ export interface SceneSetting {
        *  engine-run hit driver. "reaction" when left out. */
       reactionLabel?: string;
     };
+    /** Instead of `hit`: a setting the scene reads with `drives.fired` that
+     *  deliberately isn't a hit driver. Its edges pass straight through the
+     *  generic gate, with no standout detector, reaction dots or Reaction
+     *  row. The text says why (tests/hitDrivers.test.ts requires one or the
+     *  other). */
+    noStandout?: string;
+    /** Declares a trigger driver: a setting that does one thing each time its
+     *  reading climbs through a line (Alien's Dance cut). The line is the
+     *  `threshold` row above, which this requires. The four values are the
+     *  wait's defaults (lineTrigger.ts has the rule); the panel shows them
+     *  under the line, saved with the setting (driveStore.ts's
+     *  getDriveTrigger). The scene reads `drives.lineTrigger(key)` and steps
+     *  lineTrigger.ts itself. `reactionLabel` is the word the panel's hints
+     *  use for one reaction ("cut"), "reaction" when left out. */
+    trigger?: LineTriggerWait & { reactionLabel?: string };
   };
   /** This enum is the scene's *variant*: the one setting that decides what
    *  the rest of the settings are even acting on (Kaleidoscope's Style).
@@ -407,8 +435,8 @@ export function variantFirst(specs: readonly SceneSetting[]): SceneSetting[] {
 // resolveSceneSetting). 1 is identity; 0 collapses every numeric param to
 // its floor, which is what an honest raw multiply means. No setting carries
 // a sense of "more intense" for this to lean on, so to see what the master
-// actually does to the picture, look at the picture — the Master card's own
-// Picture block (src/ui/deviceMenu.ts), measured by src/render/pictureMeter.ts.
+// actually does to the picture, look at the picture — tools/master-sweep.mjs,
+// measured by src/render/pictureMeter.ts.
 export const SCENE_MASTER_MIN = 0;
 export const SCENE_MASTER_MAX = 2;
 export const SCENE_MASTER_DEFAULT = 1;

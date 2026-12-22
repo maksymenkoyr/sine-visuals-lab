@@ -14,10 +14,14 @@ const FRAME: FeatureFrame = {
   bands: new Float32Array(NUM_BANDS),
   energy: 0,
   level: 1,
+  hats: 0,
+  lead: 0,
   onset: false,
   pulseOnset: false,
   bpm: 120,
   onsetPhase: 0,
+  engine: null,
+  song: null,
 };
 const ANIM = createAnimClock().advance(DT, FRAME);
 const SPEC: SceneSetting = { key: "amt", label: "Amount", min: 0, max: 1, step: 0.05, default: 0, drive: { default: "anim.energy" } };

@@ -6,13 +6,18 @@ of floaters a wandering brush stamps on each beat, a ring of light (pale,
 or split into a spectrum by Rainbow) that glints through them on each beat,
 Haidinger's brush turning over the centre of view and swelling on the beat,
 and blue-field sprites darting all over the sky, surging on each beat. The
-sky runs a 24-hour day with no night. Featured,
-registered right after Physarum 2 and absent from `draftIds` in
-`src/render/scenes/index.ts`.
+sky runs a 24-hour day with no night. Featured: `stage: "released"` in
+its `gallery` record (`sky/card.ts`).
 
 ## Where the code is
 
-- `src/render/scenes/sky/sky.ts` — the whole scene: `SETTINGS`, the display
+- `src/render/scenes/sky/card.ts` — the card, loaded with the page: id, name,
+  `SETTINGS` and the `gallery` record (`scenes/sceneModules.ts`); `loadBody`
+  imports `index.ts`.
+- `src/render/scenes/sky/index.ts` — the scene module, loaded after first paint:
+  re-exports the scene.
+- `src/render/scenes/sky/sky.ts` — the whole scene (the body): `SETTINGS` comes
+  from the card, the display
   shader (`buildDisplayFrag`), and the pure, tested helpers the render loop
   drives it with. The file header walks through every part.
   - Clouds: `DRIFTER_SEEDS` sources placed by `driftCenter`, gated on and
@@ -411,6 +416,29 @@ measurement scripts in the local bundle `tools/.cache/refs/sky-stills/`
   GPU at 1600×1000 with Floaters and Light waves wired to the Metronome:
   defaults, Rainbow 1 with pinned floaters, sprites at 1.
 - 2026-10-08 — Light waves and Floaters became hit drivers (the Reaction row, Flat or Sized; drives.ts's header, "Hit drivers"). Sized scales each wave's brightness (a per-slot uSweepAmp next to the start times) and the floater count of a stamp by how far the hit stood out; Flat, the default, is unchanged. Their built-in Scene reaction feeds the detector the beat pulse.
+- 2026-10-08 — Legal audit: Sky's own `hash21` was the fract/dot hash
+  from a Shadertoy author (Art of Code) whose terms are unclear; the repo
+  had retired it everywhere with `FLOAT_HASH_GLSL` (#135) and Sky brought
+  it back under an "independently written" comment. Sky now pastes
+  `FLOAT_HASH_GLSL` for its one-shot draws (seeds, sprite ids, dither),
+  the bench page hashes its lattice with lowbias32, and
+  `tests/noiseHash.test.ts` fails if the old constants appear in `src/` or
+  `docs/` again. Seeds still wrap to `SHADER_SEED_PERIOD`: the shader
+  scales them into sin() phases and noise coordinates too. Headless on the
+  real GPU at 1280×800, before and after side by side: the clouds are
+  identical (they hash with `NOISE_HASH_GLSL`); only which spots the
+  floaters and sprites land on moved.
+- 2026-10-24 — Id, name, settings and gallery record moved to `src/render/scenes/sky/card.ts`, so the scene's code loads after the page's first paint. Nothing visible changed. (#536)
+- 2026-10-30, #804: Flow speed's drive and the number of Floaters a beat
+  releases moves with Level, which now reads audio v6's Loudness (the song's
+  loudness on a fixed decibel scale), not the band mean.
+  - tune-real on a real song (around-the-world) then silence, before →
+    after: at full level change median 0.59 → 0.65, p95 0.8 → 0.93 on the
+    song, median 0.2 → 0.2, p95 0.31 → 0.31 in silence; hits a minute 404 →
+    400 on the song, 0 → 0 in silence; with the song 20 dB down change
+    median 0.58 → 0.62, p95 0.84 → 0.84 on the song, median 0.19 → 0.19, p95
+    0.31 → 0.31 in silence; hits a minute 404 → 402 on the song, 0 → 0 in
+    silence.
 
 ## Tuning notes
 
@@ -572,3 +600,4 @@ measurement scripts in the local bundle `tools/.cache/refs/sky-stills/`
   cumulus round from a photo, reverted; bench cut to six controls.
 - Rainbow, Blue-field sprites, Floater glide, Gradient dither; light-wave
   halo and Haidinger's brush beat swell (2026-10-04).
+- #533 (2026-10-15): fluidSim.ts's passes look their uniforms up on first draw, so a mount compiles all of the sim's programs at once. No change on screen. Measured headless (Metal, M1 Pro): a first mount 60 → 40 ms, a revisit 63 → 5 ms, a move from its gallery tile to the scene 50–275 → 38–52 ms, and the longest frame gap after switching back to Sky 25–43 → 10 ms.

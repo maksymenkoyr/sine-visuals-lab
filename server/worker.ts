@@ -1,6 +1,6 @@
 import { Room, type Env } from "./room.ts";
-import { createRateLimiter } from "./rateLimit.ts";
-import { isBotUserAgent, parseUsageEvent, usageDataPoint } from "./usage.ts";
+import { createRateLimiter, rateLimitKey } from "./rateLimit.ts";
+import { recordUsageBeacon } from "./usage.ts";
 
 export { Room };
 
@@ -33,12 +33,21 @@ const CORS_HEADERS = {
   "Access-Control-Allow-Headers": "Content-Type",
 };
 
-// Best-effort per-IP throttles (server/rateLimit.ts says why they are only
-// best-effort: the real backstop for a public URL is a Cloudflare WAF
-// rate-limiting rule). Room creation and TV adopt each get their own, so a
-// phone retrying an adopt can't use up the laptop's room creation.
+// Best-effort per-address throttles, keyed by `rateLimitKey`
+// (server/rateLimit.ts says why they are only best-effort, and describes the
+// Cloudflare WAF rule in front of /api/ that stops a flood before it reaches
+// the Worker). Room creation, TV adopt, room connections and the usage
+// beacon each get their own, so a phone retrying an adopt can't use up the
+// laptop's room creation. Connections are the most generous:
+// everyone at a party shares the venue's one IP (or IPv6 /64), and after a
+// Wi-Fi drop each device redials on its backoff (src/net/reconnect.ts) until
+// the room answers. The beacon's is the most generous: every app device in a
+// room reports each scene change, Autopilot's included (src/net/usage.ts), so
+// a big party's counts may still be clipped, which only undercounts.
 const roomCreateLimiter = createRateLimiter({ limit: 20, windowMs: 60_000 });
 const adoptLimiter = createRateLimiter({ limit: 30, windowMs: 60_000 });
+const roomConnectLimiter = createRateLimiter({ limit: 60, windowMs: 60_000 });
+const usageLimiter = createRateLimiter({ limit: 120, windowMs: 60_000 });
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
@@ -68,7 +77,7 @@ export default {
     }
 
     if (url.pathname === "/api/room" && request.method === "POST") {
-      const ip = request.headers.get("CF-Connecting-IP") ?? "unknown";
+      const ip = rateLimitKey(request.headers.get("CF-Connecting-IP"));
       if (!roomCreateLimiter.allow(ip)) {
         return new Response("too many rooms, slow down", {
           status: 429,
@@ -83,7 +92,7 @@ export default {
     // the Worker only throttles it and adds CORS to whatever comes back.
     const adopt = url.pathname.match(ADOPT_PATH_RE);
     if (adopt && request.method === "POST") {
-      const ip = request.headers.get("CF-Connecting-IP") ?? "unknown";
+      const ip = rateLimitKey(request.headers.get("CF-Connecting-IP"));
       if (!adoptLimiter.allow(ip)) {
         return new Response("too many requests, slow down", {
           status: 429,
@@ -99,12 +108,8 @@ export default {
     // Fire-and-forget beacon from src/net/usage.ts; always 204 so a bad or
     // unrecorded event is indistinguishable from a counted one to the client.
     if (url.pathname === "/api/usage" && request.method === "POST") {
-      const ua = request.headers.get("User-Agent") ?? "";
-      const ev = parseUsageEvent(await request.json().catch(() => null));
-      if (ev && env.USAGE && !isBotUserAgent(ua)) {
-        const country = typeof request.cf?.country === "string" ? request.cf.country : "XX";
-        env.USAGE.writeDataPoint(usageDataPoint(ev, country, ua));
-      }
+      const country = typeof request.cf?.country === "string" ? request.cf.country : "XX";
+      await recordUsageBeacon(request, env.USAGE, usageLimiter, country);
       return new Response(null, { status: 204 });
     }
 
@@ -114,6 +119,13 @@ export default {
       // after a Durable Object was instantiated or woken for it.
       if (request.headers.get("Upgrade") !== "websocket") {
         return new Response("expected websocket", { status: 426 });
+      }
+      // Refused before the room's Durable Object is woken, whose requests are
+      // the scarcer allowance. A browser sees only a failed connect, which its
+      // backoff retries like any other.
+      const ip = rateLimitKey(request.headers.get("CF-Connecting-IP"));
+      if (!roomConnectLimiter.allow(ip)) {
+        return new Response("too many connections, slow down", { status: 429, headers: { "Retry-After": "60" } });
       }
       const stub = env.ROOM.get(env.ROOM.idFromName(match[1]));
       return stub.fetch(request);

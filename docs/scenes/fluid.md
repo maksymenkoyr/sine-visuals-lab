@@ -21,18 +21,19 @@ blob scene with no connection to this sim):
   codec fallback (`detectSimFormat`). Exports `createFluidSim`,
   `simResolutionFor`, `sameSimSize`, `simIoGlsl`, the `SPLAT_SLOTS`/`Splat`
   type, `FluidSimOptions` (Sky's slot count, edge pass off), and the
-  `MIRROR_*`/`FOLD_WEDGES_*` constants the display shader folds against. Knows nothing about scenes or settings.
+  `MIRROR_*` constants the display shader folds against (the option list and the wedge range are in `fluid.card.ts`). Knows nothing about scenes or settings.
 - `src/render/scenes/fluidBolts.ts` — the lightning bolt layer
   (`createFluidBolts`), drawn in screen space (not sim space — see
   Decisions) with mirror copies fired explicitly via `boltMirrors`.
-- `src/render/scenes/fluid.ts` — the `Scene`: the emitter/splat schedule
+- `src/render/scenes/fluid.card.ts` — the scene's card, loaded with the page: id, name, `SETTINGS`, the option lists they use (`SYMMETRY_OPTIONS`, `MIRROR_OPTIONS`, `FOLD_WEDGES_MIN`/`MAX`), the `gallery` record and `loadBody`. The body spreads the card, so the registered settings are the body's own objects.
+- `src/render/scenes/fluid.ts` — the body, loaded after first paint: the `Scene`, the emitter/splat schedule
   (`EmitterInputs`, `splatEnvelope`, `emitterState`), the beat puff clock
   (`createPuffState`/`advancePuff`, envelope shaped like `caustics.ts`'s own
   ring emitter, `src/render/scenes/rippleEmitter.ts`), the fold-drift state for Auto symmetry
   (`createFoldState`/`advanceFold`, drifting across `FOLD_FAMILY` quadrant
   folds), the strobe state machine (`createStrobeState`/`triggerStrobe`/
-  `advanceStrobe`/`strobeFrame`, `STROBE_PATTERN`), all `SETTINGS`
-  (`symmetry`, `foldCount`, `foldSpread`, `foldSpin`, `foldBreathe`,
+  `advanceStrobe`/`strobeFrame`, `STROBE_PATTERN`), the settings in
+  `SETTINGS` (in the card: `symmetry`, `foldCount`, `foldSpread`, `foldSpin`, `foldBreathe`,
   `foldDrift`, `emitStrength`, `beatKick`, `curl`, `viscosity`,
   `dissipation`, `dyeFlow`, `warp`, `edgeGlow`, `hueShift`, `lineSoft`,
   `neon`, `hotWhite`, `sparkle`, `sparkleStyle`, `sparkleTint`,
@@ -151,6 +152,42 @@ All rounds below landed in the single PR #76 (opened as a draft, merged
   layer is already empty (every non-Lightning style, the gaps between
   strikes), still doing the one clear and mip rebuild on the frame the last
   bolt dies.
+- 2026-10-08 — Legal audit: the app now carries a photosensitivity warning
+  (`src/ui/flashWarning.ts`, in the gallery footer and on a TV's pairing
+  screen), and `STROBE_PATTERN`'s comment describes the strobe cut plainly.
+  No change to the picture.
+- 2026-10-24 — Id, name, settings and gallery record moved to `src/render/scenes/fluid.card.ts`, so the scene's code loads after the page's first paint. Nothing visible changed. (#536)
+- 2026-10-24 (#682) — The Bass and Treble lanes also fire on jumps in the
+  audio engine's band levels (`src/render/bandEnergy.ts`). No code in this
+  scene changed. Since #677 they had fired only on the hits the engine named
+  kicks and hats: on Billie Jean about half the old lanes' Bass hits and a
+  fifteenth of their Treble hits. `tools/tune-real.mjs fluid` on Billie Jean,
+  30 s from 4 s, change in % of full scale per 100 ms:
+
+  | build | song med | song p95 | silence med | silence p95 |
+  |---|---:|---:|---:|---:|
+  | before #677 | 46.07 | 58.98 | 1.07 | 2.43 |
+  | #683 | 3.16 | 15.90 | 1.10 | 1.66 |
+  | #682 | 50.17 | 58.33 | 1.16 | 1.87 |
+
+  On #683 the fluid barely moved between peaks. With the change it moves as it did on the old lanes, which it was tuned on. No hit fired on silence.
+- 2026-10-30, #802: Beat puffs and Kick shockwave moved from the bass hit to
+  the Kick, and Style's Lightning (with the treble sparks) from the treble
+  hit to the Hats.
+  - tune-real on a real song (around-the-world) then silence, main → this
+    change: song change median 50.94 → 46.49, p95 58.72 → 59.68; silence
+    median 1.15 → 1.05, p95 2.43 → 2.43; hits a minute on the song 402 →
+    408, in silence 0 → 0; main's bass / mid / treble lanes 154 / 128 /
+    242 a minute against kick / clap / hats / chord 112 / 44 / 272 / 128.
+- 2026-10-30, #803: the scene's drop reaction now fires when audio v6's
+  drop level crosses its mark (`DROP_MARK`, `src/render/animClock.ts`), not
+  on the Section trend's old drop detector.
+  - tune-real on a real song (around-the-world, 60 s) then silence, the
+    commit before → this change, one run each: song change median
+    50.41 → 50.49, p95 59.24 → 58.87; silence median
+    1.24 → 1.25, p95 2.46 → 2.40; hits a minute on the song
+    354 → 371, in silence 0 → 0; drops a minute on the song
+    0 → 2, in silence 0 → 0.
 
 ## Tuning notes
 
@@ -194,3 +231,5 @@ pivot above.
   outlines, through the MacCormack/beat-puff, mirror-mode, Auto-symmetry,
   Currents/neon-tone-map, and screen-space-lightning pivots described above.
 - #462 (draft, 2026-10-09): Rendering: the lightning bolt layer's render target (`fluidBolts.ts`) now comes from gl.ts's `createColorTarget`; no change to the look.
+- #533 (2026-10-15): the sim's passes (fluidSim.ts) look their uniforms up on first draw, and init() looks the display program's samplers up after every program is created, so a mount compiles all of the scene's programs at once. No change on screen. Measured headless (Metal, M1 Pro): a first mount 78 → 32 ms, a revisit 50 → 3 ms, and the longest frame gap after switching back to Fluid 25–43 → 10 ms.
+- 2026-10-24 (#682) — Bass and Treble hits also fire on the engine's band-level jumps; no code in this scene changed (see Decisions)

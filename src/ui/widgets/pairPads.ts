@@ -170,6 +170,10 @@ import { watchSize, type WatchedSize } from "../onScreen.ts";
  * `vc-pad-sel`/`vc-pad-dim`/`vc-own-sel`/`vc-own-dim` rules it drove are
  * gone; itemBoxes.ts's own box selection (the strain rows below the boxes)
  * is unaffected.
+ *
+ * **Slider values are voiced.** Each own-trail fader is a `role="slider"`
+ * whose `aria-valuetext` is the text its visible readout shows, so a screen
+ * reader says the same value the person sees.
  */
 
 export interface PairPadsSpec {
@@ -355,8 +359,8 @@ function rowSpec(stateKey: string, part: string, label: string): SceneSetting {
 }
 
 /** One of this card's four `.vc-row`s: a `.vc-label` head, a body the caller
- *  fills, and a `.vc-hint` that unfolds on hover/focus like any other row
- *  (controlsTheme.ts) — pinnable through `ctx.registerCard` with `row`
+ *  fills, and a `.vc-hint` shown on hover/focus like any other row's
+ *  (rowHints.ts) — pinnable through `ctx.registerCard` with `row`
  *  itself as its own "value control" (registry.ts's own doc comment), so a
  *  press anywhere in it — a pad, a fader, a button — pins it. */
 function buildRow(ctx: WidgetCtx, spec: SceneSetting, title: string, hint: string): { row: HTMLElement; body: HTMLElement; hintEl: HTMLElement } {
@@ -498,6 +502,7 @@ export function buildPairPads(spec: PairPadsSpec): PairPadsHandle {
     thumb: HTMLElement;
     fill: HTMLElement;
     valueEl: HTMLElement;
+    fader: HTMLElement;
     k: number;
   }
   const ownFaders: OwnFader[] = [];
@@ -574,7 +579,7 @@ export function buildPairPads(spec: PairPadsSpec): PairPadsHandle {
 
     box.append(code, fader, valueEl);
     ownStripEl.appendChild(box);
-    ownFaders.push({ thumb, fill, valueEl, k });
+    ownFaders.push({ thumb, fill, valueEl, fader, k });
   }
 
   // --- Row 3: pairs status + pads grid ------------------------------------
@@ -1181,7 +1186,14 @@ export function buildPairPads(spec: PairPadsSpec): PairPadsHandle {
         // Numbers only (2026-09-27 feedback: the band words read as
         // "very confusing") — PAIR_WORDS' bands stay as data (like
         // showRelations, unused by default) rather than deleted.
-        setLiveText(f.valueEl, fmtSigned(v));
+        const readout = fmtSigned(v);
+        setLiveText(f.valueEl, readout);
+        // The fader's value text is that readout, written only when it
+        // changes: this loop runs every tick.
+        if (f.fader.getAttribute("aria-valuetext") !== readout) {
+          f.fader.setAttribute("aria-valuenow", v.toFixed(2));
+          f.fader.setAttribute("aria-valuetext", readout);
+        }
       }
     }
 

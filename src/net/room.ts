@@ -1,9 +1,10 @@
 import { WORKER_ORIGIN } from "./config.ts";
-import { encodeFeatureFrame, decodeFeatureFrame, type EncodableFrame, type WaveEnvelope } from "./protocol.ts";
+import { encodeFeatureFrame, decodeFeatureFrame, toWireEngine, type EncodableFrame, type WaveEnvelope, type WireEngine } from "./protocol.ts";
+import type { EngineReading, SongFrame } from "../audio/types.ts";
 import { ClockSync } from "./clock.ts";
 import { JitterBuffer, type TimedFrame } from "./jitterBuffer.ts";
 import { SlewLimiter } from "./slewLimiter.ts";
-import { WireDecimator } from "./wireDecimator.ts";
+import { BROADCAST_INTERVAL_MS, WireDecimator } from "./wireDecimator.ts";
 import { realStorage } from "./realStorage.ts";
 import { reconnectDelayMs, isTerminalClose, isSilent, PROBE_TIMEOUT_MS } from "./reconnect.ts";
 import {
@@ -32,9 +33,6 @@ export type { RosterEntry, DeviceReject } from "./roomMessages.ts";
 export type { RoomRole };
 export { RENDER_DELAY_MS };
 
-/** Broadcast rate over the wire; local (own-screen) rendering stays at full framerate. */
-const BROADCAST_INTERVAL_MS = 1000 / 30;
-
 /** Max fraction of elapsed real time the effective render delay is allowed to
  *  move per sample() call. Keeps a change in target (e.g. a TV joining a
  *  solo host, stepping 0 -> RENDER_DELAY_MS) from visibly rewinding uTime —
@@ -60,19 +58,29 @@ export interface VisualSample {
   beatPhase: number;
   /** One-shot: true only on the render tick where an onset first becomes due. */
   onsetFired: boolean;
-  /** Same one-shot shape as onsetFired, off the ungated pulse onset instead
-   *  — tempo tracking (the beat clock's phase comb, render/animClock.ts)
-   *  must read this, never onsetFired, so a host/renderer/TV's own
-   *  Metronome isn't starved by whatever silenced onsetFired for visuals.
-   *  See src/audio/types.ts's FeatureFrame.pulseOnset for the full story. */
+  /** Same one-shot shape as onsetFired, off the ungated pulse onset instead,
+   *  so whatever silenced onsetFired for visuals doesn't silence this.
+   *  See src/audio/types.ts's FeatureFrame.pulseOnset. */
   pulseFired: boolean;
   /** Room-clock time, wrapped to stay small — safe to feed straight into a `uTime` uniform. */
   timeSec: number;
   /** Absolute input loudness [0,1] — see FeatureFrame.level. */
   level: number;
+  /** Hats/Lead [0,1] — see FeatureFrame.hats/lead; 0 when the feed sends none. */
+  hats: number;
+  lead: number;
   /** The feed's waveform envelope at this instant (JitterBuffer.sampleAt);
    *  null when the feed sends none. */
   wave: WaveEnvelope | null;
+  /** The feed's engine reading at this instant (JitterBuffer.sampleAt), its
+   *  beat times on `timeSec`'s timeline; null when the feed sends none.
+   *  Reused between calls, like the rest of the sample. */
+  engine: EngineReading | null;
+  /** The feed's song reading at this instant (JitterBuffer.sampleAt); null
+   *  when the feed sends none. Reused between calls, like the rest of the sample. */
+  song: SongFrame | null;
+  /** FeatureFrame.gateOff (JitterBuffer.sampleAt). */
+  gateOff: boolean;
 }
 
 /** The room's keys, as the laptop minted them. A host presents both; a phone
@@ -412,9 +420,10 @@ abstract class RoomConnectionBase {
    *  own panel reads the mic directly. */
   sendFrame(frame: EncodableFrame, wave: WaveEnvelope | null = null): void {
     const roomTimeMs = this.clock.roomNow();
-    this.pushFrame({ ...frame, roomTimeMs, wave: null });
+    const engine = frame.engine ?? null;
+    this.pushFrame({ ...frame, roomTimeMs, wave: null, engine: engine ? toWireEngine(engine, frame.time ?? 0) : null });
 
-    const d = this.decimator.offer(roomTimeMs, frame.onset, frame.pulseOnset, wave);
+    const d = this.decimator.offer(roomTimeMs, frame.onset, frame.pulseOnset, wave, engine, frame.level, frame.song ?? null);
     if (!d.send) return;
     // The latches are cleared even when nothing goes out (socket not open, no
     // follower), so a stale hit isn't replayed on reconnect or when a follower
@@ -422,7 +431,7 @@ abstract class RoomConnectionBase {
     const view = this.rosterView;
     if (this.keyed && view && view.records.has(this.deviceId) && followersOf(view.records, this.deviceId).length === 0) return;
     if (!this.keyed && this.rosterHasRenderer === false) return;
-    this.sendRaw(encodeFeatureFrame({ ...frame, onset: d.onset, pulseOnset: d.pulseOnset }, roomTimeMs, d.wave));
+    this.sendRaw(encodeFeatureFrame({ ...frame, level: Math.max(frame.level, d.hitLevel), onset: d.onset, pulseOnset: d.pulseOnset, engine: d.engine, song: d.song }, roomTimeMs, d.wave));
   }
 
   /** Forget every frame this device has buffered or is about to send, as if
@@ -497,6 +506,7 @@ abstract class RoomConnectionBase {
     const targetMs = this.clock.roomNow() - delayMs;
     const s = this.buffer.sampleAt(targetMs);
     if (!s) return null;
+    const timeSec = roomTimeToSeconds(targetMs);
     return {
       bands: s.bands,
       energy: s.energy,
@@ -504,10 +514,56 @@ abstract class RoomConnectionBase {
       beatPhase: this.buffer.beatPhaseAt(targetMs),
       onsetFired: this.buffer.consumeOnsetIfDue(targetMs),
       pulseFired: this.buffer.consumePulseIfDue(targetMs),
-      timeSec: roomTimeToSeconds(targetMs),
+      timeSec,
       level: s.level,
+      hats: s.hats,
+      lead: s.lead,
       wave: s.wave,
+      engine: s.engine ? this.sampleEngine(s.engine, timeSec) : null,
+      song: s.song,
+      gateOff: s.gateOff,
     };
+  }
+
+  private readonly engineScratch: EngineReading = {
+    low: 0,
+    mid: 0,
+    high: 0,
+    kick: 0,
+    snare: 0,
+    hat: 0,
+    surge: 0,
+    surgeKind: "kick",
+    blocked: false,
+    music: false,
+    confidence: 0,
+    beatTime: 0,
+    downbeatTime: 0,
+    downbeatConfidence: 0,
+    updates: 0,
+  };
+
+  /** The buffer's reading with its beat ages turned into times on the sample's
+   *  own timeline, so they never straddle roomTimeToSeconds's wrap. */
+  private sampleEngine(w: WireEngine, timeSec: number): EngineReading {
+    const e = this.engineScratch;
+    e.low = w.low;
+    e.mid = w.mid;
+    e.high = w.high;
+    e.kick = w.kick;
+    e.snare = w.snare;
+    e.hat = w.hat;
+    e.hitLevel = w.hitLevel;
+    e.surge = w.surge;
+    e.surgeKind = w.surgeKind;
+    e.blocked = w.blocked;
+    e.music = w.music;
+    e.confidence = w.confidence;
+    e.downbeatConfidence = w.downbeatConfidence;
+    e.updates = w.updates;
+    e.beatTime = timeSec - w.beatAgoMs / 1000;
+    e.downbeatTime = timeSec - w.downbeatAgoMs / 1000;
+    return e;
   }
 
   private setState(s: ConnState): void {

@@ -5,6 +5,7 @@ import { isAutoEnabled, seedAuto, setAutoEnabled } from "./autoTune.ts";
 import { fitCustom, getCustomValue, resetCustomValue, setCustomValue, stretchSlider } from "./customValues.ts";
 import { defaultDriveSetting, sameDriveSetting, type DriveSetting } from "./drives.ts";
 import { encodeDriveSetting, getDriveSetting, resetDriveSetting, sanitizeDriveSetting, setDriveSetting, type StoredDriveSetting } from "./driveStore.ts";
+import { LEGACY_NODE_ID_RE, legacyNodeFrom, type LegacyNode } from "./wireMod.ts";
 
 /**
  * Named, shareable snapshots of one scene's own settings — the sliders in the
@@ -43,6 +44,17 @@ import { encodeDriveSetting, getDriveSetting, resetDriveSetting, sanitizeDriveSe
  * never throws — a malformed or future-versioned code (a link outlives this
  * schema) comes back null, and the caller decides what "didn't parse" means.
  *
+ * `p` is the palette that was showing when the look was saved (palette.ts —
+ * one room-wide choice, so it isn't a scene setting), added the same way as
+ * `d`: optional, no `v` bump, an unknown id is ignored on apply. A look
+ * saved before it existed leaves the palette alone.
+ *
+ * A non-integer slider value is written to `CODE_DIGITS` significant digits:
+ * the sliders are continuous, so a dragged one holds a long float that
+ * deflate can't shrink, and those digits were most of a code's length. The
+ * difference is far below what a slider can show. Integers (enum indexes,
+ * counts) are written exactly.
+ *
  * Each `d` entry is one setting's captured `DriveSetting` (drives.ts), wire-
  * encoded as whichever of two shapes is smaller: a one-source, weight-1,
  * Graded, unconditioned, unmuted `add` patch — the identity shape a plain
@@ -52,9 +64,11 @@ import { encodeDriveSetting, getDriveSetting, resetDriveSetting, sanitizeDriveSe
  * link built by this app for a setting nobody has multi-sourced still
  * decodes on that older app. Anything else (more than one source, a non-
  * `add` mix, a non-1 weight, a non-Graded height, a marked condition, or a
- * muted source) encodes as the compact patch `{m: DriveMix, s: [{c:
- * DriveChoice, w?: number, h?: HitHeight, g?: 1, o?: 1}, …]}` — a source's
- * own `g`/`o` are `DriveSource.when`/`.off` (drives.ts's own header covers
+ * muted source, a wire modifier) encodes as the compact patch `{m: DriveMix,
+ * s: [{c: DriveChoice, w?: number, h?: HitHeight, g?: 1, o?: 1, x?: …}, …]}`
+ * — a source's own `g`/`o` are `DriveSource.when`/`.off`, `x` its modifier
+ * (wireMod.ts), and an old app ignores an `x` it does not know, reading
+ * that wire plain (drives.ts's own header covers
  * what each does) — an old app ignores a `d` entry it can't parse as a plain
  * choice the same way it ignores `d` itself (ignore the unknown shape, fall
  * back to the setting's own default). This is the exact same
@@ -63,6 +77,18 @@ import { encodeDriveSetting, getDriveSetting, resetDriveSetting, sanitizeDriveSe
  * same way a bare `DriveChoice` already served both before patches
  * existed — so `encodeDriveSetting`/`sanitizeDriveSetting` (driveStore.ts)
  * are reused here rather than re-derived.
+ *
+ * The `h` field is read, never written: while modifiers were cards of their
+ * own, a code's wires named them (`{source:"shaped", id}` in `d`) and `h`
+ * carried each one's definition by that id. Decoding turns each such wire
+ * into the plain wire carrying that modifier (driveStore.ts's
+ * sanitizeDriveSetting), and a saved Look of that age is converted the same
+ * way when the store loads (migrateLegacyLook).
+ *
+ * A saved Look's `drives` go through sanitizeDriveSetting too, when the store
+ * loads and when a Look is applied, so a signal retired from the catalogue
+ * (signals.ts's RETIRED_SIGNALS) lands on its successor in a Look saved before
+ * it. An entry that fails is dropped from that Look alone.
  */
 export interface SceneLook {
   name: string;
@@ -76,16 +102,21 @@ export interface SceneLook {
   /** Each drive setting's captured `DriveSetting` (src/render/drives.ts),
    *  only for a setting whose setting isn't already its own `drive.default`
    *  — same "only what a plain apply wouldn't already reproduce" rule as
-   *  `manual`, compared with `sameDriveSetting`. Omitted entirely when every
+   *  `manual`. Omitted entirely when every
    *  drive setting was already at its default, and always on a Look
    *  captured before this field existed; applyLook treats a key absent here
    *  the same way it treats one absent from `manual` — back to default,
    *  authoritative. */
   drives?: Record<string, DriveSetting>;
+  /** The palette (palette.ts id) showing when the look was saved; absent on
+   *  a look saved before looks carried one. */
+  paletteId?: string;
 }
 
 const STORAGE_KEY = "vibe.looks";
 const CODE_VERSION = 1;
+/** Significant digits a non-integer value keeps in a share code. */
+const CODE_DIGITS = 4;
 /** Longest name decodeLook keeps from a share code. Only the name is clipped
  *  (links in the wild must keep decoding): it becomes the upsert key and is
  *  saved on page load, so an untrusted code shouldn't set its size. */
@@ -104,7 +135,90 @@ function loadInitial(): Store {
   }
 }
 
+/** `h`'s entries (this file's header) by id, or null when any is malformed. */
+function legacyNodesOf(raw: unknown): Map<string, LegacyNode> | null {
+  const out = new Map<string, LegacyNode>();
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  for (const [id, value] of Object.entries(raw)) {
+    if (!LEGACY_NODE_ID_RE.test(id)) return null;
+    const node = legacyNodeFrom(value);
+    if (node === null) return null;
+    out.set(id, node);
+  }
+  return out;
+}
+
+/** A Look saved while modifiers were cards of their own: its `shapingNodes`
+ *  folded into its wires (this file's header). Returns whether it changed. */
+function migrateLegacyLook(look: SceneLook & { shapingNodes?: unknown }): boolean {
+  if (look.shapingNodes === undefined) return false;
+  const nodes = legacyNodesOf(look.shapingNodes) ?? new Map<string, LegacyNode>();
+  delete look.shapingNodes;
+  if (!look.drives) return true;
+  for (const [key, setting] of Object.entries(look.drives)) {
+    const raw = setting === "scene" ? "scene" : { m: setting.mix, s: setting.sources.map((src) => ({ ...encodeSource(src), c: src.choice })) };
+    const next = sanitizeDriveSetting(raw, nodes);
+    if (next === null) delete look.drives[key];
+    else look.drives[key] = next;
+  }
+  return true;
+}
+
+/** One stored source's fields besides its choice (driveStore.ts's compact form). */
+function encodeSource(src: { weight: number; height?: string; when?: true; off?: true; every?: number }): Record<string, unknown> {
+  return {
+    w: src.weight,
+    ...(src.height !== undefined ? { h: src.height } : {}),
+    ...(src.when ? { g: 1 } : {}),
+    ...(src.off ? { o: 1 } : {}),
+    ...(src.every !== undefined ? { e: src.every } : {}),
+  };
+}
+
+const NO_NODES: ReadonlyMap<string, LegacyNode> = new Map();
+
+/** One saved drive setting as the current catalogue reads it (a retired
+ *  signal id moves to its successor), or null when it is not a setting at all. */
+function currentDriveSetting(setting: unknown): DriveSetting | null {
+  try {
+    return sanitizeDriveSetting(encodeDriveSetting(setting as DriveSetting), NO_NODES);
+  } catch {
+    return null;
+  }
+}
+
+/** A saved Look's `drives` entries, each through sanitizeDriveSetting; one
+ *  that fails is dropped from this Look and the rest stay. Returns whether
+ *  anything changed. */
+function cleanLookDrives(look: SceneLook): boolean {
+  if (!look.drives || typeof look.drives !== "object") return false;
+  let changed = false;
+  for (const [key, setting] of Object.entries(look.drives)) {
+    const next = currentDriveSetting(setting);
+    if (next === null) {
+      delete look.drives[key];
+      changed = true;
+    } else if (!sameDriveSetting(next, setting)) {
+      look.drives[key] = next;
+      changed = true;
+    }
+  }
+  return changed;
+}
+
 const cache: Store = loadInitial();
+{
+  let changed = false;
+  for (const list of Object.values(cache)) {
+    if (!Array.isArray(list)) continue;
+    for (const look of list) {
+      if (!look || typeof look !== "object") continue;
+      if (migrateLegacyLook(look)) changed = true;
+      if (cleanLookDrives(look)) changed = true;
+    }
+  }
+  if (changed) persist();
+}
 
 function persist(): void {
   try {
@@ -180,7 +294,8 @@ export function captureLook(name: string, sceneId: string, specs: readonly Scene
     }
     if (spec.drive) {
       const setting = getDriveSetting(sceneId, spec);
-      if (!sameDriveSetting(setting, defaultDriveSetting(spec))) (drives ??= {})[spec.key] = setting;
+      if (sameDriveSetting(setting, defaultDriveSetting(spec))) continue;
+      (drives ??= {})[spec.key] = setting;
     }
   }
   return { name, sceneId, manual, drives };
@@ -217,8 +332,9 @@ export function applyLook(look: SceneLook, specs: readonly SceneSetting[]): void
       setAutoEnabled(look.sceneId, spec.key, true);
     }
     if (spec.drive) {
-      const setting = look.drives?.[spec.key];
-      if (setting !== undefined) setDriveSetting(look.sceneId, spec, setting);
+      const raw = look.drives?.[spec.key];
+      const setting = raw === undefined ? null : currentDriveSetting(raw);
+      if (setting !== null) setDriveSetting(look.sceneId, spec, setting);
       else resetDriveSetting(look.sceneId, spec);
     }
   }
@@ -252,16 +368,27 @@ function fromBase64Url(code: string): string {
 }
 
 export function encodeLook(look: SceneLook): string {
-  const payload: { v: number; n: string; s: string; m: Record<string, number>; d?: Record<string, StoredDriveSetting> } = {
+  const payload: {
+    v: number;
+    n: string;
+    s: string;
+    m: Record<string, number>;
+    d?: Record<string, StoredDriveSetting>;
+    p?: string;
+  } = {
     v: CODE_VERSION,
     n: look.name,
     s: look.sceneId,
-    m: look.manual,
+    m: {},
   };
+  for (const [key, value] of Object.entries(look.manual)) {
+    payload.m[key] = Number.isInteger(value) ? value : Number(value.toPrecision(CODE_DIGITS));
+  }
   if (look.drives && Object.keys(look.drives).length > 0) {
     payload.d = {};
     for (const [key, setting] of Object.entries(look.drives)) payload.d[key] = encodeDriveSetting(setting);
   }
+  if (look.paletteId) payload.p = look.paletteId;
   const bytes = strToU8(JSON.stringify(payload));
   const plain = bytesToBase64Url(bytes);
   const packed = COMPRESSED_PREFIX + bytesToBase64Url(deflateSync(bytes, { level: 9 }));
@@ -279,17 +406,21 @@ export function decodeLook(code: string): SceneLook | null {
       if (typeof value !== "number" || !Number.isFinite(value)) return null;
       manual[key] = value;
     }
+    // `h`: the modifiers a code from before wire modifiers named (header).
+    const nodes = parsed.h === undefined ? new Map<string, LegacyNode>() : legacyNodesOf(parsed.h);
+    if (nodes === null) return null;
     let drives: Record<string, DriveSetting> | undefined;
     if (parsed.d !== undefined) {
       if (!parsed.d || typeof parsed.d !== "object") return null;
       drives = {};
       for (const [key, value] of Object.entries(parsed.d)) {
-        const setting = sanitizeDriveSetting(value);
+        const setting = sanitizeDriveSetting(value, nodes);
         if (setting === null) return null;
         drives[key] = setting;
       }
     }
-    return { name: parsed.n.trim().slice(0, MAX_SHARED_NAME) || "Shared look", sceneId: parsed.s, manual, drives };
+    const paletteId = typeof parsed.p === "string" && parsed.p ? parsed.p : undefined;
+    return { name: parsed.n.trim().slice(0, MAX_SHARED_NAME) || "Shared look", sceneId: parsed.s, manual, drives, paletteId };
   } catch {
     return null;
   }
@@ -300,8 +431,9 @@ export function decodeLook(code: string): SceneLook | null {
 // a persisted undo stack.
 const undo: Record<string, SceneLook> = {};
 
-export function primeUndo(sceneId: string, specs: readonly SceneSetting[]): void {
-  undo[sceneId] = captureLook("", sceneId, specs);
+/** `paletteId` is the palette showing now, so Undo can put it back too. */
+export function primeUndo(sceneId: string, specs: readonly SceneSetting[], paletteId?: string): void {
+  undo[sceneId] = { ...captureLook("", sceneId, specs), paletteId };
 }
 
 export function takeUndo(sceneId: string): SceneLook | null {

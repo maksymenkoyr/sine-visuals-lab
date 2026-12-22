@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
 import { deflateSync, inflateSync, strFromU8 } from "fflate";
 import type { SceneSetting } from "../src/render/sceneSettings.ts";
 import { getSceneSetting, setSceneSetting } from "../src/render/sceneSettings.ts";
@@ -12,12 +12,15 @@ import {
   deleteLook,
   encodeLook,
   listLooks,
+  primeUndo,
   renameLook,
   saveLook,
   saveSharedLook,
+  takeUndo,
   type SceneLook,
 } from "../src/render/sceneLooks.ts";
 import { clearCustomValue, getCustomValue, getSliderStretch, setCustomValue, stretchSlider } from "../src/render/customValues.ts";
+import { freshWireMod } from "../src/render/wireMod.ts";
 
 // Vitest runs under environment: "node" (vitest.config.ts) — no localStorage
 // global at all, mirroring panelFolds.test.ts. Proves the module tolerates
@@ -48,6 +51,21 @@ describe("encodeLook / decodeLook", () => {
     const look: SceneLook = { name: "Café Drift ✨", sceneId: "mesh", manual: { focus: 0.72, breathe: 0.1 } };
     const decoded = decodeLook(encodeLook(look));
     expect(decoded).toEqual(look);
+  });
+
+  it("round-trips the palette (`p`); a look without one has none, and a non-string `p` is dropped", () => {
+    const look: SceneLook = { name: "Tinted", sceneId: "mesh", manual: { focus: 0.5 }, paletteId: "ember" };
+    expect(wireOf(encodeLook(look)).p).toBe("ember");
+    expect(decodeLook(encodeLook(look))?.paletteId).toBe("ember");
+    expect("p" in wireOf(encodeLook({ ...look, paletteId: undefined }))).toBe(false);
+    const odd = btoa(JSON.stringify({ v: 1, n: "x", s: "mesh", m: {}, p: 7 })).replace(/=+$/, "");
+    expect(decodeLook(odd)).not.toBeNull();
+    expect(decodeLook(odd)?.paletteId).toBeUndefined();
+  });
+
+  it("writes a dragged slider's long float short, and an integer exactly", () => {
+    const look: SceneLook = { name: "Long", sceneId: "mesh", manual: { focus: 0.623456789, breathe: 0.000123456, count: 1234567 } };
+    expect(wireOf(encodeLook(look)).m).toEqual({ focus: 0.6235, breathe: 0.0001235, count: 1234567 });
   });
 
   it("round-trips an empty manual set", () => {
@@ -119,23 +137,23 @@ describe("encodeLook / decodeLook", () => {
       name: "Driven",
       sceneId: "caustics",
       manual: { focus: 0.4 },
-      drives: { flash: driveSettingFromChoice("anim.lowOnset"), ripple: driveSettingFromChoice({ source: "beat", grid: 3 }) },
+      drives: { flash: driveSettingFromChoice("anim.kickOnset"), ripple: driveSettingFromChoice({ source: "beat", grid: 3 }) },
     };
     expect(decodeLook(encodeLook(look))).toEqual(look);
   });
 
   it("a one-source, weight-1, Graded patch encodes on the wire as the bare DriveChoice (old-app compatible)", () => {
-    const look: SceneLook = { name: "D", sceneId: "caustics", manual: {}, drives: { flash: driveSettingFromChoice("anim.lowOnset") } };
+    const look: SceneLook = { name: "D", sceneId: "caustics", manual: {}, drives: { flash: driveSettingFromChoice("anim.kickOnset") } };
     const code = encodeLook(look);
     const wire = wireOf(code);
-    expect(wire.d).toEqual({ flash: "anim.lowOnset" });
+    expect(wire.d).toEqual({ flash: "anim.kickOnset" });
   });
 
   it("a real multi-source patch round-trips as the compact {m,s} form", () => {
     const patch: DriveSetting = {
       mix: "gate",
       sources: [
-        { choice: "anim.lowOnset", weight: 1.5, height: "fixed" },
+        { choice: "anim.kickOnset", weight: 1.5, height: "graded" },
         { choice: "anim.mid", weight: 0.7 },
       ],
     };
@@ -145,7 +163,7 @@ describe("encodeLook / decodeLook", () => {
     expect(wire.d.flash).toEqual({
       m: "gate",
       s: [
-        { c: "anim.lowOnset", w: 1.5, h: "fixed" },
+        { c: "anim.kickOnset", w: 1.5, h: "graded" },
         { c: "anim.mid", w: 0.7 },
       ],
     });
@@ -156,7 +174,7 @@ describe("encodeLook / decodeLook", () => {
     const patch: DriveSetting = {
       mix: "gate",
       sources: [
-        { choice: "anim.lowOnset", weight: 1 },
+        { choice: "anim.kickOnset", weight: 1 },
         { choice: "anim.mid", weight: 1, when: true },
         { choice: "anim.high", weight: 1, when: true, off: true },
       ],
@@ -215,9 +233,9 @@ describe("captureLook", () => {
     const look = captureLook("Test", sceneId, SPECS_WITH_DRIVE);
     expect(look.drives).toBeUndefined(); // flash is still at its default (feature.onset)
 
-    setDriveSetting(sceneId, FLASH, driveSettingFromChoice("anim.lowOnset"));
+    setDriveSetting(sceneId, FLASH, driveSettingFromChoice("anim.kickOnset"));
     const look2 = captureLook("Test", sceneId, SPECS_WITH_DRIVE);
-    expect(look2.drives).toEqual({ flash: driveSettingFromChoice("anim.lowOnset") });
+    expect(look2.drives).toEqual({ flash: driveSettingFromChoice("anim.kickOnset") });
   });
 });
 
@@ -240,10 +258,10 @@ describe("applyLook", () => {
 
   it("sets a listed drive choice and resets an unlisted one back to its default", () => {
     const sceneId = "look-apply-2";
-    setDriveSetting(sceneId, FLASH, driveSettingFromChoice("anim.highOnset"));
+    setDriveSetting(sceneId, FLASH, driveSettingFromChoice("anim.hats"));
 
-    applyLook({ name: "L", sceneId, manual: {}, drives: { flash: driveSettingFromChoice("anim.lowOnset") } }, SPECS_WITH_DRIVE);
-    expect(getDriveSetting(sceneId, FLASH)).toEqual(driveSettingFromChoice("anim.lowOnset"));
+    applyLook({ name: "L", sceneId, manual: {}, drives: { flash: driveSettingFromChoice("anim.kickOnset") } }, SPECS_WITH_DRIVE);
+    expect(getDriveSetting(sceneId, FLASH)).toEqual(driveSettingFromChoice("anim.kickOnset"));
 
     applyLook({ name: "L2", sceneId, manual: {} }, SPECS_WITH_DRIVE);
     expect(getDriveSetting(sceneId, FLASH)).toEqual(driveSettingFromChoice("feature.onset"));
@@ -350,5 +368,122 @@ describe("custom values in a Look", () => {
     expect(getCustomValue(sceneId, BREATHE.key)).toBeUndefined();
     expect(getSliderStretch(sceneId, FOCUS.key)).toBeUndefined();
     expect(getSliderStretch(sceneId, BREATHE.key)).toBeUndefined();
+  });
+});
+
+describe("primeUndo / takeUndo", () => {
+  it("keeps the palette that was showing, so Undo can put it back", () => {
+    primeUndo("undoScene", SPECS, "neon");
+    expect(takeUndo("undoScene")?.paletteId).toBe("neon");
+    expect(takeUndo("undoScene")).toBeNull();
+  });
+});
+
+describe("wire modifiers in a Look", () => {
+  // A modifier that differs from the fresh one: its window off, a Min/Max pair, a Length.
+  const MOD = { ...freshWireMod(), min: 0.4, max: 0.9, smoothOn: false, length: 0.5 };
+  const wireJson = (payload: unknown): string => btoa(JSON.stringify(payload)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+
+  it("captureLook keeps a wire's modifier, and encode then decode keeps it", () => {
+    const sceneId = "look-wiremod-capture";
+    setDriveSetting(sceneId, FLASH, { mix: "add", sources: [{ choice: "anim.low", weight: 1, mod: MOD }, { choice: "anim.high", weight: 1 }] });
+    const look = captureLook("L", sceneId, [FLASH]);
+    expect(look.drives?.flash).toEqual({ mix: "add", sources: [{ choice: "anim.low", weight: 1, mod: MOD }, { choice: "anim.high", weight: 1 }] });
+    expect(decodeLook(encodeLook(look))).toEqual(look);
+  });
+
+  it("a code from when modifiers were cards decodes to wires carrying them (h)", () => {
+    const node = { src: "anim.low", windowOn: false, min: 0.4, max: 0.9, smoothOn: false, smoothness: 0.02, height: "loud", length: 0.5 };
+    const look = decodeLook(wireJson({ v: 1, n: "x", s: "caustics", m: {}, d: { flash: { m: "add", s: [{ c: { source: "shaped", id: "n4" } }, { c: "anim.high" }] } }, h: { n4: node } }));
+    expect(look?.drives?.flash).toEqual({ mix: "add", sources: [{ choice: "anim.low", weight: 1, height: "graded", mod: MOD }, { choice: "anim.high", weight: 1 }] });
+  });
+
+  it("decode rejects a bad h key or value", () => {
+    const node = { src: "anim.low", windowOn: false, min: 0.4, max: 0.9, smoothOn: false, smoothness: 0.02, height: "graded", length: 0.5 };
+    const base = { v: 1, n: "x", s: "caustics", m: {}, d: { flash: "anim.high" } };
+    expect(decodeLook(wireJson({ ...base, h: { x1: node } }))).toBeNull();
+    expect(decodeLook(wireJson({ ...base, h: { n1: { ...node, src: "__proto__" } } }))).toBeNull();
+    expect(decodeLook(wireJson({ ...base, h: { n1: "x" } }))).toBeNull();
+    expect(decodeLook(wireJson({ ...base, h: [] }))).toBeNull();
+  });
+});
+
+describe("a retired signal id in a Look", () => {
+  const wireJson = (payload: unknown): string => btoa(JSON.stringify(payload)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+
+  afterEach(() => {
+    delete (globalThis as { localStorage?: unknown }).localStorage;
+    vi.resetModules();
+  });
+
+  it("a share code made on main with Bass hit decodes onto Kick", () => {
+    // main's ids: the code carries what the app wrote before the retirement.
+    const look = decodeLook(
+      wireJson({
+        v: 1,
+        n: "old",
+        s: "caustics",
+        m: {},
+        d: { flash: "anim.lowOnset", ripple: { m: "add", s: [{ c: "anim.midOnset" }, { c: "anim.highOnset", w: 0.5 }, { c: "anim.kickBand" }] } },
+      }),
+    );
+    expect(look?.drives?.flash).toEqual(driveSettingFromChoice("anim.kickOnset"));
+    expect(look?.drives?.ripple).toEqual({
+      mix: "add",
+      sources: [
+        { choice: "anim.chordOnset", weight: 1 },
+        { choice: "anim.hats", weight: 0.5 },
+        { choice: "anim.kickLevel", weight: 1 },
+      ],
+    });
+  });
+
+  it("a saved Look with a Bass hit wire applies as Kick", () => {
+    const sceneId = "look-retired-apply";
+    const old = { mix: "add", sources: [{ choice: "anim.lowOnset", weight: 1 }] } as unknown as DriveSetting;
+    applyLook({ name: "old", sceneId, manual: {}, drives: { flash: old } }, SPECS_WITH_DRIVE);
+    expect(getDriveSetting(sceneId, FLASH)).toEqual(driveSettingFromChoice("anim.kickOnset"));
+  });
+
+  it("an entry that fails is dropped from the Look, not the Look: applied, the setting returns to its default", () => {
+    const sceneId = "look-retired-bad";
+    setDriveSetting(sceneId, FLASH, driveSettingFromChoice("anim.hats"));
+    const bad = { mix: "add", sources: [{ choice: "anim.nope", weight: 1 }] } as unknown as DriveSetting;
+    applyLook({ name: "bad", sceneId, manual: { focus: 0.3 }, drives: { flash: bad } }, SPECS_WITH_DRIVE);
+    expect(getDriveSetting(sceneId, FLASH)).toEqual(driveSettingFromChoice("feature.onset"));
+    expect(getSceneSetting(sceneId, FOCUS)).toBeCloseTo(0.3);
+  });
+
+  it("when the store loads, each saved Look's drives are read through the current catalogue and a bad entry goes alone", async () => {
+    const raw = new Map<string, string>();
+    raw.set(
+      "vibe.looks",
+      JSON.stringify({
+        caustics: [
+          {
+            name: "old",
+            sceneId: "caustics",
+            manual: { focus: 0.2 },
+            drives: {
+              flash: { mix: "add", sources: [{ choice: "anim.highOnset", weight: 1 }] },
+              ripple: { mix: "add", sources: [{ choice: "anim.nope", weight: 1 }] },
+              sparkle: 12,
+              glow: "scene",
+            },
+          },
+        ],
+      }),
+    );
+    (globalThis as { localStorage?: unknown }).localStorage = {
+      getItem: (k: string) => raw.get(k) ?? null,
+      setItem: (k: string, v: string) => void raw.set(k, v),
+      removeItem: (k: string) => void raw.delete(k),
+    };
+    vi.resetModules();
+    const fresh = await import("../src/render/sceneLooks.ts");
+    const [look] = fresh.listLooks("caustics");
+    expect(look?.manual).toEqual({ focus: 0.2 });
+    expect(look?.drives).toEqual({ flash: driveSettingFromChoice("anim.hats"), glow: "scene" });
+    expect(JSON.parse(raw.get("vibe.looks")!).caustics[0].drives.flash.sources[0].choice).toBe("anim.hats");
   });
 });

@@ -12,7 +12,7 @@ export const BPM = Number(process.env.BPM || 124);   // the song's tempo; captur
 export const P = 60000 / BPM; // beat period, ms
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export const OVERLAY_CSS = `
+const OVERLAY_CSS = `
 .pv-cur{position:fixed;left:0;top:0;width:26px;height:26px;margin:-13px 0 0 -13px;border-radius:50%;z-index:2147483500;
   pointer-events:none;background:rgba(255,255,255,.92);border:3px solid rgba(20,24,40,.85);
   box-shadow:0 0 0 2px rgba(255,255,255,.55),0 4px 14px rgba(0,0,0,.5);transition:transform .08s ease;transform:translate(-100px,-100px)}
@@ -47,7 +47,7 @@ export async function open(page, scene, { query = "", music = false } = {}) {
 export const openPanel = (page) => page.evaluate(() => document.querySelector("#menuBtn")?.click());
 export const hideChrome = async (page) => {
   await page.keyboard.press("h");
-  await page.addStyleTag({ content: "#roomCode,#sceneNav,#fsBtn,#menuBtn,#panelBtn,#hud{visibility:hidden!important}" });
+  await page.addStyleTag({ content: "#roomCode,#sceneNav,#fsBtn,#menuBtn,#panelBtn,#hud,#fxBar,#recRow{visibility:hidden!important}" });
   await sleep(400);
 };
 
@@ -69,7 +69,7 @@ export async function beatClock(page, leadMs = 1500, { at = null, late = false }
 }
 
 // ---- mouse helpers (paced so the drag is visible in the screencast) ----
-export const ease = (t) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
+const ease = (t) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
 let mx = 960, my = 540;
 export async function moveTo(page, x, y, ms = 300) {
   const x0 = mx, y0 = my, t0 = Date.now();
@@ -149,6 +149,10 @@ export const installTracker = (page, kind) => page.evaluate((kind) => {
     wire: () => { const e = document.querySelector(".vc-row.vc-drive-pinned"); const r = e && R(e); return r && vis(r) ? union([r]) : null; },
     hits: () => union(["Envelope", "Beat", "Low", "Mid", "High"].map(row)),
     master: () => union([card("Scale")]),
+    sparkle: () => union(["Sparkle effect", "Sparkle shape"].map(row)),
+    set: () => union([card("Set")]),
+    fx: () => { const e = document.getElementById("fxBar"); const r = e && R(e); return r && vis(r) ? union([r]) : null; },
+    steady: () => null,
     cuep: () => union(["cueBtn", "goBtn"].map((id) => { const e = document.getElementById(id); const r = e && R(e); return r && vis(r) ? r : null; })),
     room: () => { const g = (t) => { const e = byText(t)[0]; if (!e) return null; let n = e; for (let i = 0; i < 3 && n.parentElement; i++) n = n.parentElement; return R(n); }; const m = byText("the room's look")[0]; return union([m && R(m.parentElement), g("Mac"), g("TV")]); },
   }[kind];
@@ -156,7 +160,7 @@ export const installTracker = (page, kind) => page.evaluate((kind) => {
   setInterval(() => {
     let r = null; try { r = resolve(); } catch (e) {}
     const root = document.querySelector(".vc-root.vc-open"); const rb = root ? R(root) : { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
-    const clip = kind === "cuep" || kind === "room" ? { left: 0, top: 0, right: innerWidth, bottom: innerHeight } : { left: Math.max(0, rb.left), top: Math.max(0, rb.top), right: Math.min(innerWidth, rb.right), bottom: Math.min(innerHeight, rb.bottom) };
+    const clip = kind === "cuep" || kind === "room" || kind === "fx" ?{ left: 0, top: 0, right: innerWidth, bottom: innerHeight } : { left: Math.max(0, rb.left), top: Math.max(0, rb.top), right: Math.min(innerWidth, rb.right), bottom: Math.min(innerHeight, rb.bottom) };
     if (r) { const l = Math.max(r.x, clip.left), t = Math.max(r.y, clip.top), rr = Math.min(r.x + r.w, clip.right), b = Math.min(r.y + r.h, clip.bottom); r = rr - l > 8 && b - t > 8 ? [l, t, rr - l, b - t] : null; } else r = null;
     window.__trk.push([(performance.timeOrigin + performance.now()) / 1000, ...(r || [])]);
   }, 70);

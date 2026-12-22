@@ -1,5 +1,5 @@
 // The pure half of the handoff log, the record of plans a Claude Code session
-// hands to the haiku-coder subagent through the Agent tool. tools/workflow-stats.mjs
+// hands to the builder subagent through the Agent tool. tools/workflow-stats.mjs
 // writes one row per handoff from the Claude Code hooks and reads the rows back
 // for its `handoffs`, `handoff` and `handoff-ship` commands. This file turns
 // already-parsed values into those rows and sums them per setup, so tests can
@@ -13,7 +13,7 @@
 // it finds: the handoff's review stage, the same stage the reviewer agent runs
 // in the plan-code-review workflow, done here by the planner itself. Its cost
 // is the session's requests from the coder's finish to the next coder's start
-// or to `handoff-ship`, so it includes /ship's own steps before that call and
+// or to `handoff-ship`, so it includes /finish-changes's own steps before that call and
 // any other work the session did meanwhile. Its fixes are the lines the
 // session changed in that span.
 //
@@ -26,7 +26,7 @@
 import { costOf, transcriptStats } from "./workflowStatsLib.mjs";
 
 /** "claude-opus-5-5" → "opus-5-5"; a missing model reads "?". */
-export function shortModel(model) {
+function shortModel(model) {
   return (model ?? "?").replace(/^claude-/, "");
 }
 

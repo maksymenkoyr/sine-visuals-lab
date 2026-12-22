@@ -1,10 +1,12 @@
 import type { PowerMode } from "../render/powerMode.ts";
 import { PRESET_LABEL, QUALITY_OPTIONS, type QualityChoice } from "../render/qualityPref.ts";
-import { RESOLUTION_MAX, RESOLUTION_MIN, type PreviewSize } from "../render/outputPower.ts";
+import { RESOLUTION_MAX, RESOLUTION_MIN, type CastMode, type PreviewSize } from "../render/outputPower.ts";
+import { GRADE_COLOUR_MAX, GRADE_FLOOR_MAX, GRADE_MIDS_MAX, NEUTRAL_GRADE, type PictureGrade } from "../render/pictureGrade.ts";
 import type { QualityPreset } from "../render/quality.ts";
-import { AUTO_SKY, FONT_MONO, POWER_SQUARE_PX, POWER_TEAL, STACK_BELOW_PX, withAlpha } from "./controlsTheme.ts";
+import { AUTO_SKY, FONT_MONO, POWER_FOLDED_W_PX, POWER_SQUARE_PX, POWER_TEAL, STACK_BELOW_PX, withAlpha } from "./controlsTheme.ts";
 import { setHintText } from "./hintSwatches.ts";
-import { applyGlassBlur, getGlassBlur, setGlassBlur } from "./glassPref.ts";
+import { applyGlassBlur, getGlassMode, type GlassMode, setGlassMode } from "./glassPref.ts";
+import { MISS_WINDOW_MS } from "../render/frameMisses.ts";
 import {
   chipBtnLitStyle,
   chipBtnStyle,
@@ -34,6 +36,8 @@ import {
  * governor.ts's "Authority probe"). The Readouts list also shows what the
  * page is costing the device (main-thread load, GPU time, JS memory) — where
  * those come from and what they leave out is src/render/resourceMeter.ts's
+ * header. Missed frames and Longest gap say how evenly frames arrive; what
+ * counts as missed, and when nothing is counted, is src/render/frameMisses.ts's
  * header.
  *
  * Shape, top to bottom: the status line right under the title (the Bands
@@ -41,8 +45,9 @@ import {
  * a coloured dot, hover/tap for the long explanation), then the controls —
  * Quality (src/render/qualityPref.ts), Resolution and Energy saving; the
  * chip rows are in the panel's grammar with a chip group where a slider
- * would sit, and Resolution is the one real slider — then a "Readouts"
- * group of diagnostics. Those are deliberately not rows: a row's
+ * would sit, and Resolution is the one real slider — then, on the Output
+ * card only, a "Projector" group of three more sliders (the grade,
+ * render/pictureGrade.ts), then a "Readouts" group of diagnostics. Those are deliberately not rows: a row's
  * 14.5px label is for something you act on, and four of them made this card
  * read as a settings form. They're a small mono caption beside a
  * seven-segment value, the same register as the band captions under the
@@ -66,12 +71,12 @@ import {
  *
  * It starts folded (CardSpec.defaultFolded) until someone first opens it —
  * the quality governor runs on its own, and these readouts are diagnostics.
- * Folded, in the wide layout, this card is a small square (POWER_SQUARE_PX)
- * showing a power glyph in place of a title bar — it sits directly against
+ * Folded, in the wide layout, this card is a small strip (POWER_FOLDED_W_PX by
+ * POWER_SQUARE_PX) showing the status dot, FPS and a power glyph in place of a title bar — it sits directly against
  * the settings column (deviceMenu.ts), so a plain full-width folded bar
  * would leave a wide empty strip between the two; a square instead hugs the
  * column it's next to. Unfolding animates the width open first (growing
- * leftward, away from the settings column, square -> 200px) and only then
+ * leftward, away from the settings column, strip -> 200px) and only then
  * the height open (growing downward) — the reverse on folding — so the
  * motion always reads as a clip opening/closing rather than the card
  * resizing in place. The card's content stays laid out at full width
@@ -91,7 +96,7 @@ export interface PowerStatus {
    *  or the dev `?quality=`/`?tier=` pin. Marked as recommended in the
    *  Quality row regardless of whether the user has overridden it. */
   recommended: QualityPreset;
-  /** Rendered-frame rate (app.ts's lastFps). */
+  /** Rendered-frame rate, averaged (render/fpsMeter.ts). */
   fps: number;
   /** Governor step index, 0 = full quality; null while a dev
    *  `?quality=`/`?tier=` pin has skipped the governor entirely (see
@@ -114,6 +119,11 @@ export interface PowerStatus {
   cpuLoad: number | null;
   gpuMs: number | null;
   heapMb: number | null;
+  /** Frames that came late within render/frameMisses.ts's window, and the
+   *  longest gap between drawn frames in it; null while nothing was
+   *  measured, or from an output window too old to report them. */
+  missedFrames: number | null;
+  longestGapMs: number | null;
 }
 
 export interface PowerCardDeps {
@@ -136,6 +146,13 @@ export interface PowerCardDeps {
    *  is — only while previewing. */
   getResolution?: () => number;
   onResolutionChange?: (value: number) => void;
+  /** The Cast row (render/outputPower.ts's CastMode), given only to the
+   *  Output card: how that window is drawn while it is being cast. */
+  getCastMode?: () => CastMode;
+  onCastModeChange?: (mode: CastMode) => void;
+  /** The Projector group, given only to the Output card: that window's grade. */
+  getGrade?: () => PictureGrade;
+  onGradeChange?: (grade: PictureGrade) => void;
 }
 
 /** What tells one Power card from another: the main window's (defaults) and
@@ -220,9 +237,13 @@ function createModeRow(deps: PowerCardDeps, accent: string) {
   };
 }
 
-const BLUR_OPTIONS: { on: boolean; text: string; title: string }[] = [
-  { on: false, text: "Off", title: "Flat dark panels — lightest on the GPU" },
-  { on: true, text: "On", title: "Frosted glass: the scene blurs behind the panels. Costs frame rate, most on heavy scenes" },
+const BLUR_OPTIONS: { mode: GlassMode; text: string; title: string }[] = [
+  { mode: "off", text: "Off", title: "Flat dark panels — lightest on the GPU" },
+  {
+    mode: "fast",
+    text: "Fast",
+    title: "Frosted glass drawn with the scene from a small copy of it: the scene blurs behind the panels, light on the GPU",
+  },
 ];
 
 /** Panel blur (glassPref.ts): the one row here that changes how the panel
@@ -249,10 +270,10 @@ function createBlurRow(accent: string) {
     btn.title = opt.title;
     btn.style.cssText = modeChipStyle;
     btn.addEventListener("click", () => {
-      setGlassBlur(opt.on);
+      setGlassMode(opt.mode);
       refresh();
     });
-    return { on: opt.on, btn };
+    return { mode: opt.mode, btn };
   });
   list.append(...buttons.map((b) => b.btn));
 
@@ -262,12 +283,69 @@ function createBlurRow(accent: string) {
   el.append(head, list, hint);
 
   function refresh(): void {
-    const on = getGlassBlur();
-    for (const b of buttons) b.btn.style.cssText = b.on === on ? modeChipLitStyle : modeChipStyle;
-    setHintText(hint, BLUR_OPTIONS.find((o) => o.on === on)?.title ?? "");
+    const mode = getGlassMode();
+    for (const b of buttons) b.btn.style.cssText = b.mode === mode ? modeChipLitStyle : modeChipStyle;
+    setHintText(hint, BLUR_OPTIONS.find((o) => o.mode === mode)?.title ?? "");
   }
   refresh();
   return { el, refresh };
+}
+
+const CAST_OPTIONS: { mode: CastMode; text: string; title: string }[] = [
+  { mode: "off", text: "Off", title: "Draw the output as usual: window size, full frame rate" },
+  {
+    mode: "on",
+    text: "On",
+    title:
+      "For Chrome's Cast: a fixed 720-line picture at 30 fps. Chrome sends the window as video, so extra pixels and frames only cost GPU the encoder needs",
+  },
+  {
+    mode: "soft",
+    text: "Soft",
+    title: "Cast, and a slight blur: fine detail is what a video encoder turns into blocks, so softer looks cleaner",
+  },
+];
+
+/** The Cast row, shown only on the Output card: createModeRow's shape. */
+function createCastRow(deps: PowerCardDeps, accent: string) {
+  const el = document.createElement("div");
+  el.className = "vc-row";
+  el.style.setProperty("--vc-accent", accent);
+
+  const head = document.createElement("div");
+  head.style.cssText = rowHeadStyle;
+  const label = document.createElement("div");
+  label.textContent = "Cast";
+  label.className = "vc-label";
+  label.style.cssText = rowLabelStyle;
+  head.appendChild(label);
+
+  const list = document.createElement("div");
+  list.style.cssText = modeListStyle;
+  const buttons = CAST_OPTIONS.map((opt) => {
+    const btn = document.createElement("button");
+    btn.textContent = opt.text;
+    btn.title = opt.title;
+    btn.style.cssText = modeChipStyle;
+    btn.addEventListener("click", () => deps.onCastModeChange?.(opt.mode));
+    return { mode: opt.mode, btn };
+  });
+  list.append(...buttons.map((b) => b.btn));
+
+  const hint = document.createElement("div");
+  hint.className = "vc-hint";
+
+  el.append(head, list, hint);
+
+  return {
+    el,
+    refresh(mode: CastMode): void {
+      for (const { mode: m, btn } of buttons) {
+        btn.style.cssText = m === mode ? modeChipLitStyle : modeChipStyle;
+      }
+      setHintText(hint, CAST_OPTIONS.find((o) => o.mode === mode)?.title ?? "");
+    },
+  };
 }
 
 const SIZE_OPTIONS: { size: PreviewSize; text: string }[] = [
@@ -325,14 +403,24 @@ function createSizeRow(deps: PowerCardDeps, accent: string) {
 
 const RESOLUTION_HINT =
   "Pixels drawn, as a share of the full count: 50% draws a quarter of them. Applies on top of Quality, and the Resolution readout below shows the result";
-const resolutionOutStyle = `${readoutStyle} min-width: 38px; justify-content: flex-end;`;
+const sliderOutStyle = `${readoutStyle} min-width: 38px; justify-content: flex-end;`;
 
-/** The Resolution row: label and a seven-segment percentage over a plain
- *  slider, where the other rows have chips — it is a continuous scale, not a
- *  pick. Right = more pixels, up to the full count at the right end. The row
- *  commits on every drag frame (no rebuild, so the slider being dragged is
- *  never torn out). */
-function createResolutionRow(deps: PowerCardDeps, accent: string) {
+interface SliderSpec {
+  label: string;
+  unit: string;
+  /** The ends, step and double-click value, in the unit the readout shows. */
+  min: number;
+  max: number;
+  step: number;
+  reset?: number;
+  hint: string;
+}
+
+/** A row with a label and a seven-segment readout over a plain slider, where
+ *  the other rows have chips — a continuous scale, not a pick. The row commits
+ *  on every drag frame (no rebuild, so the slider being dragged is never torn
+ *  out). */
+function createSliderRow(spec: SliderSpec, accent: string, onInput: (value: number) => void) {
   const el = document.createElement("div");
   el.className = "vc-row";
   el.style.setProperty("--vc-accent", accent);
@@ -340,15 +428,15 @@ function createResolutionRow(deps: PowerCardDeps, accent: string) {
   const head = document.createElement("div");
   head.style.cssText = rowHeadStyle;
   const label = document.createElement("div");
-  label.textContent = "Resolution";
+  label.textContent = spec.label;
   label.className = "vc-label";
   label.style.cssText = rowLabelStyle;
   const out = document.createElement("div");
-  out.style.cssText = resolutionOutStyle;
+  out.style.cssText = sliderOutStyle;
   const outDigits = document.createElement("span");
   outDigits.style.cssText = digitsStyle;
   const outUnit = document.createElement("span");
-  outUnit.textContent = "%";
+  outUnit.textContent = spec.unit;
   outUnit.style.cssText = unitStyle;
   out.append(outDigits, outUnit);
   head.append(label, out);
@@ -356,32 +444,95 @@ function createResolutionRow(deps: PowerCardDeps, accent: string) {
   const slider = document.createElement("input");
   slider.type = "range";
   slider.className = "vc-slider";
-  slider.min = String(Math.round(RESOLUTION_MIN * 100));
-  slider.max = String(Math.round(RESOLUTION_MAX * 100));
-  slider.step = "5";
-  slider.setAttribute("aria-label", "Resolution");
-  slider.setAttribute("aria-description", RESOLUTION_HINT);
+  slider.min = String(spec.min);
+  slider.max = String(spec.max);
+  slider.step = String(spec.step);
+  slider.setAttribute("aria-label", spec.label);
+  slider.setAttribute("aria-description", spec.hint);
 
   const hint = document.createElement("div");
   hint.className = "vc-hint";
-  setHintText(hint, RESOLUTION_HINT);
+  setHintText(hint, spec.hint);
 
   el.append(head, slider, hint);
 
-  const show = (fraction: number): void => {
-    const pct = Math.round(fraction * 100);
-    slider.value = String(pct);
-    const lo = Number(slider.min);
-    slider.style.setProperty("--vc-fill", `${((pct - lo) / (Number(slider.max) - lo)) * 100}%`);
-    outDigits.textContent = String(pct);
+  const show = (value: number): void => {
+    const v = Math.round(value);
+    slider.value = String(v);
+    slider.style.setProperty("--vc-fill", `${((v - spec.min) / (spec.max - spec.min)) * 100}%`);
+    outDigits.textContent = String(v);
+    // The same text the readout shows, so a screen reader says "85%", not "85".
+    slider.setAttribute("aria-valuetext", `${v}${spec.unit}`);
   };
-  slider.addEventListener("input", () => {
-    const fraction = Number(slider.value) / 100;
-    show(fraction);
-    deps.onResolutionChange?.(fraction);
-  });
+  const commit = (value: number): void => {
+    show(value);
+    onInput(value);
+  };
+  slider.addEventListener("input", () => commit(Number(slider.value)));
+  const reset = spec.reset;
+  if (reset !== undefined) slider.addEventListener("dblclick", () => commit(reset));
 
   return { el, refresh: show };
+}
+
+/** Right = more pixels, up to the full count at the right end. */
+function createResolutionRow(deps: PowerCardDeps, accent: string) {
+  const row = createSliderRow(
+    {
+      label: "Resolution",
+      unit: "%",
+      min: Math.round(RESOLUTION_MIN * 100),
+      max: Math.round(RESOLUTION_MAX * 100),
+      step: 5,
+      hint: RESOLUTION_HINT,
+    },
+    accent,
+    (pct) => deps.onResolutionChange?.(pct / 100),
+  );
+  return { el: row.el, refresh: (fraction: number) => row.refresh(fraction * 100) };
+}
+
+const FLOOR_HINT =
+  "Turns the darkest greys black and stretches the rest back up to white. A cheap projector spreads a scene's dim haze over the whole wall as a grey sheet. Double-click for off";
+const MIDS_HINT =
+  "Left darkens the greys between black and white, right brightens them; black and white stay. A dim projector sinks them into the room's light. Double-click for 0";
+const COLOUR_HINT = "Below 100% greyer, above it richer. Room light and a weak lamp wash colour out. Double-click for 100%";
+
+/** The Projector group: each field of the window's grade as a slider in
+ *  percent, committed whole through onGradeChange. */
+function createGradeGroup(deps: PowerCardDeps, accent: string) {
+  const heading = document.createElement("div");
+  heading.textContent = "Projector";
+  heading.style.cssText = groupHeadingStyle;
+  const change = (patch: Partial<PictureGrade>): void => {
+    if (deps.getGrade && deps.onGradeChange) deps.onGradeChange({ ...deps.getGrade(), ...patch });
+  };
+  const pct = (v: number): number => Math.round(v * 100);
+  const floor = createSliderRow(
+    { label: "Black floor", unit: "%", min: 0, max: pct(GRADE_FLOOR_MAX), step: 1, reset: pct(NEUTRAL_GRADE.floor), hint: FLOOR_HINT },
+    accent,
+    (v) => change({ floor: v / 100 }),
+  );
+  const mids = createSliderRow(
+    { label: "Midtones", unit: "", min: -pct(GRADE_MIDS_MAX), max: pct(GRADE_MIDS_MAX), step: 5, reset: pct(NEUTRAL_GRADE.mids), hint: MIDS_HINT },
+    accent,
+    (v) => change({ mids: v / 100 }),
+  );
+  const colour = createSliderRow(
+    { label: "Colour", unit: "%", min: 0, max: pct(GRADE_COLOUR_MAX), step: 5, reset: pct(NEUTRAL_GRADE.colour), hint: COLOUR_HINT },
+    accent,
+    (v) => change({ colour: v / 100 }),
+  );
+  const el = document.createElement("div");
+  el.append(heading, floor.el, mids.el, colour.el);
+  return {
+    el,
+    refresh(g: PictureGrade): void {
+      floor.refresh(g.floor * 100);
+      mids.refresh(g.mids * 100);
+      colour.refresh(g.colour * 100);
+    },
+  };
 }
 
 // Quality row's chip group wraps rather than squeezing five chips onto one
@@ -510,8 +661,8 @@ function describeStatus(status: PowerStatus, accent: string): { text: string; do
 // The status line: the same small-caps mono register as the Bands card's
 // "● SYNTHETIC" source line (deviceMenu.ts's statusTextStyle), a shade
 // brighter since here it's the headline, not a footnote. It's a .vc-row so
-// hovering or tapping it unfolds the explanation the way every row's hint
-// does; the hairline beneath closes the header block the way the Bands
+// hovering or tapping it shows the explanation beside the panel the way
+// every row's hint does (rowHints.ts); the hairline beneath closes the header block the way the Bands
 // card's does.
 const statusLineStyle = `display: flex; align-items: center; gap: 7px; min-height: 16px;`;
 const statusTextStyle = `
@@ -556,7 +707,7 @@ function createStatusRow(accent: string) {
   let lastDot: string | null = null;
   return {
     el,
-    refresh(status: PowerStatus): void {
+    refresh(status: PowerStatus): string {
       const described = describeStatus(status, accent);
       if (described.text !== lastText) {
         lastText = described.text;
@@ -571,6 +722,7 @@ function createStatusRow(accent: string) {
         lastDot = described.dot;
         dot.style.backgroundColor = described.dot;
       }
+      return described.dot;
     },
   };
 }
@@ -646,6 +798,8 @@ export function createPowerCard(deps: PowerCardDeps, opts: PowerCardOptions = {}
   let cardEl!: HTMLDivElement;
   let pad!: HTMLElement;
   let square!: HTMLButtonElement;
+  let squareDot!: HTMLElement;
+  let squareFps!: HTMLElement;
 
   // Width and height are two eased moves, not one keyframe list with a
   // corner in it: that version came to a dead stop between the two phases
@@ -700,10 +854,10 @@ export function createPowerCard(deps: PowerCardDeps, opts: PowerCardOptions = {}
       // moves finish; until then `fill` holds each end state.
       const upMs = phase(from.height, POWER_SQUARE_PX);
       const rightAt = secondDelay(upMs);
-      const rightMs = phase(from.width, POWER_SQUARE_PX);
+      const rightMs = phase(from.width, POWER_FOLDED_W_PX);
       const fadeAt = Math.max(0, rightAt + rightMs - FADE_MS);
       const up = move("height", from.height, POWER_SQUARE_PX, 0, upMs, "forwards");
-      const right = move("width", from.width, POWER_SQUARE_PX, rightAt, rightMs, "both");
+      const right = move("width", from.width, POWER_FOLDED_W_PX, rightAt, rightMs, "both");
       running = [up, right, fade(pad, padFrom, 0, fadeAt, "both"), fade(square, glyphFrom, 1, fadeAt, "both")];
       Promise.all([up.finished, right.finished]).then(
         () => {
@@ -742,11 +896,18 @@ export function createPowerCard(deps: PowerCardDeps, opts: PowerCardOptions = {}
   square.setAttribute("aria-label", `Expand ${glyphLabel}`);
   square.title = `Expand ${glyphLabel}`;
   square.setAttribute("aria-controls", card.body.id);
-  square.innerHTML =
+  squareDot = document.createElement("span");
+  squareDot.style.cssText = statusDotStyle(IDLE_DOT);
+  squareFps = document.createElement("span");
+  squareFps.style.cssText = `${digitsStyle} font-size: 11px;`;
+  const glyph = document.createElement("span");
+  glyph.style.display = "grid";
+  glyph.innerHTML =
     '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">' +
     '<path d="M5.2 3.9a5.2 5.2 0 1 0 5.6 0"/>' +
     '<path d="M8 2v5.5"/>' +
     "</svg>";
+  square.append(squareDot, squareFps, glyph);
   // stopPropagation: the header's own click-to-toggle listener (createCard)
   // doesn't cover this button (it isn't inside the header), but it costs
   // nothing to be explicit and it matches every other in-card control's
@@ -770,6 +931,9 @@ export function createPowerCard(deps: PowerCardDeps, opts: PowerCardOptions = {}
   sizeRow.el.style.display = "none";
   const resolutionRow = createResolutionRow(deps, POWER_TEAL);
   resolutionRow.el.style.display = "none";
+  const castRow = createCastRow(deps, POWER_TEAL);
+  castRow.el.style.display = deps.getCastMode ? "" : "none";
+  const gradeGroup = deps.getGrade ? createGradeGroup(deps, POWER_TEAL) : null;
 
   const readoutsHeading = document.createElement("div");
   readoutsHeading.textContent = "Readouts";
@@ -782,10 +946,15 @@ export function createPowerCard(deps: PowerCardDeps, opts: PowerCardOptions = {}
   const cpu = createReadoutLine("Main thread");
   const gpu = createReadoutLine("GPU time");
   const heap = createReadoutLine("JS memory");
+  const missed = createReadoutLine("Missed frames");
+  const longest = createReadoutLine("Longest gap");
   cpu.el.title = "How busy this page kept the browser's main thread, as a share of one core. Not the whole computer's CPU";
   gpu.el.title = "How long the scene's drawing took on the GPU, per frame. Chrome only; leaves out the browser compositing and the Panel blur";
   heap.el.title = "JavaScript memory in use by this page. Chrome only; graphics memory can't be read from a web page";
-  readouts.append(fps.el, res.el, detail.el, cpu.el, gpu.el, heap.el);
+  const missWindowS = MISS_WINDOW_MS / 1000;
+  missed.el.title = `Frames that came too late to be shown in the last ${missWindowS} s, against the frame-rate cap. Not counted while the window is hidden or a scene is starting`;
+  longest.el.title = `The longest wait between two drawn frames in the last ${missWindowS} s. With nothing missed it is about one frame at the frame-rate cap`;
+  readouts.append(fps.el, missed.el, longest.el, res.el, detail.el, cpu.el, gpu.el, heap.el);
 
   // Seed <html>'s glass class from the saved choice before the panel first shows.
   applyGlassBlur();
@@ -799,15 +968,20 @@ export function createPowerCard(deps: PowerCardDeps, opts: PowerCardOptions = {}
     spacer(),
     sizeRow.el,
     modeRow.el,
+    castRow.el,
     spacer(),
     blurRow.el,
+    ...(gradeGroup ? [gradeGroup.el] : []),
     readoutsHeading,
     readouts,
   );
 
   function refresh(): void {
     const status = deps.getPowerStatus();
-    statusRow.refresh(status);
+    const dotColor = statusRow.refresh(status);
+    if (squareDot.style.backgroundColor !== dotColor) squareDot.style.backgroundColor = dotColor;
+    const fpsText = status.fps > 0 ? String(Math.round(status.fps)) : "--";
+    if (squareFps.textContent !== fpsText) squareFps.textContent = fpsText;
     qualityRow.refresh(status.choice, status.recommended);
     const preview = deps.isPreview?.() ?? false;
     const sizeShown = preview && (deps.canResizePreview?.() ?? true);
@@ -819,12 +993,16 @@ export function createPowerCard(deps: PowerCardDeps, opts: PowerCardOptions = {}
     resolutionRow.el.style.display = resolutionShown ? "" : "none";
     if (resolutionShown) resolutionRow.refresh(deps.getResolution!());
     modeRow.refresh(status.mode);
+    if (deps.getCastMode) castRow.refresh(deps.getCastMode());
+    if (gradeGroup && deps.getGrade) gradeGroup.refresh(deps.getGrade());
     fps.set(status.fps > 0 ? [digits(String(Math.round(status.fps)))] : [text("--")]);
     res.set([digits(String(status.bufferWidth)), join("×"), digits(String(status.bufferHeight))]);
     detail.set(status.level === null ? [text("--")] : [digits(String(Math.round(status.fraction * 100))), join("%")]);
     cpu.set(status.cpuLoad === null ? [text("--")] : [digits(String(Math.round(status.cpuLoad * 100))), join("%")]);
     gpu.set(status.gpuMs === null ? [text("--")] : [digits(status.gpuMs.toFixed(1)), join("ms")]);
     heap.set(status.heapMb === null ? [text("--")] : [digits(String(Math.round(status.heapMb))), join("MB")]);
+    missed.set(status.missedFrames === null ? [text("--")] : [digits(String(status.missedFrames))]);
+    longest.set(status.longestGapMs === null ? [text("--")] : [digits(String(Math.round(status.longestGapMs))), join("ms")]);
   }
   refresh();
 

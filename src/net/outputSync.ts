@@ -1,5 +1,7 @@
-import type { FeatureFrame } from "../audio/types.ts";
+import type { EngineReading, FeatureFrame } from "../audio/types.ts";
 import type { HeldEffects } from "../render/heldEffects.ts";
+import type { CastMode } from "../render/outputPower.ts";
+import type { PictureGrade } from "../render/pictureGrade.ts";
 import type { PowerMode } from "../render/powerMode.ts";
 import type { QualityPreset } from "../render/quality.ts";
 import type { QualityChoice } from "../render/qualityPref.ts";
@@ -11,7 +13,10 @@ import { SHELF_KEYS, VOLATILE_PREFIXES } from "./syncedStores.ts";
  * (src/app.ts) says to the output page (output.html -> src/output.ts) on the
  * same machine, and the pure state machines on each end. No DOM, no
  * transport: src/net/outputBridge.ts rides these messages on a
- * BroadcastChannel, and the pop-out still does. The room connection
+ * BroadcastChannel, and the pop-out still does. They are all there is between
+ * the two windows: the output is opened `noopener` (outputBridge.ts), in a
+ * renderer process of its own, and neither window holds the other's Window.
+ * The room connection
  * (net/room.ts) carries a different, narrower thing — the room's look
  * document, kept in step by net/lookSync.ts — not these messages. A TV in the
  * laptop's room is cued and played by the same `createCueController`, with the
@@ -45,7 +50,7 @@ import { SHELF_KEYS, VOLATILE_PREFIXES } from "./syncedStores.ts";
  *  - `frame`: one per main render tick — the band-gained feature frame (the
  *    same one the main scene sees before Sensitivity/Expansion), plus the
  *    live-only extras the output's anim clock can't recompute (the local
- *    extractor's broadband ratio, the waveform peak). `p` carries the
+ *    extractor's broadband ratio). `p` carries the
  *    main window's resolved Sensitivity/Expansion/Smoothing for its scene;
  *    it is left off unless the output shows the preview live (Cue held, or
  *    the two match), so a held look keeps the numbers it was sent with.
@@ -53,8 +58,9 @@ import { SHELF_KEYS, VOLATILE_PREFIXES } from "./syncedStores.ts";
  *    they describe the room and the mic, not the look, so a held look never
  *    keeps stale ones (and under Auto the stored marks stay at their defaults
  *    while the controller's room-floor tracker moves the real ones).
- *  - `power`: the output's own Quality, Energy saving and Resolution choice
- *    (render/outputPower.ts). Not part of the look, so Cue never holds it and
+ *  - `power`: the output's own Quality, Energy saving, Resolution, Cast
+ *    and projector grade (render/outputPower.ts; Cast is how it is drawn for
+ *    Chrome's Cast, the grade render/pictureGrade.ts). Not part of the look, so Cue never holds it and
  *    the synced snapshot never carries it: it is how this window renders.
  *    Re-sent with every heartbeat reply, so a missed one heals.
  *  - `effects`: the held effects (render/heldEffects.ts's EFFECTS) the main
@@ -63,12 +69,24 @@ import { SHELF_KEYS, VOLATILE_PREFIXES } from "./syncedStores.ts";
  *    output the moment it is held whatever the output's program is. Sent on
  *    every change and re-sent with every heartbeat reply, so a lost one heals
  *    and a reloaded main window releases whatever it can no longer release.
+ *  - `raise`: POP OUT pressed while an output is open or still loading
+ *    (outputBridge.ts's open(), which knows an output only by its hello and
+ *    bye). Holding no handle on that window, the main window can only ask it
+ *    to come to the front; a browser may ignore a window.focus() that no
+ *    click in that window led to.
  *  - `hello`/`bye` from the output: a once-a-second heartbeat (so the main
  *    window's button reflects a closed window) and a goodbye on unload.
  *  - `status` from the output: its live render readouts (preset, fps,
- *    governor), twice a second, for the Output Power card in the main
- *    window's panel. Also counts as a sign of life, but unlike `hello` it
+ *    missed frames, governor), twice a second, for the Output Power card in
+ *    the main window's panel. Also counts as a sign of life, but unlike `hello` it
  *    never makes the main window re-send state.
+ *  - `thumbs` (main to output): send small frames while the desk's LIVE
+ *    monitor shows the output's own picture (liveMonitor.ts). Re-sent while
+ *    wanted (outputBridge.ts); the output stops on its own after
+ *    THUMBS_TIMEOUT_MS without one, so a reloaded main window never leaves it
+ *    sending.
+ *  - `thumb` (output to main): one small ImageBitmap of the frame it just
+ *    drew, at most THUMB_FPS a second (output.ts's loop).
  */
 
 /** Sensitivity, Expansion and Smoothing as the main window resolved them
@@ -91,11 +109,6 @@ export interface OutputState {
 }
 
 export interface WireFrame extends FeatureFrame {
-  /** features.ts's broadband ratio (animClock.advance's `beatRatio`), null off a local mic. */
-  beatRatio: number | null;
-  /** Waveform peak for AnimFrame.wavePeak: the local mic's, or a followed
-   *  feed's (app.ts's waveSamples); null with neither. */
-  wavePeak: number | null;
   /** See the header; absent while the output shows its own look, not the preview. */
   p?: OutputParams;
   /** The main window's resolved silence-gate marks (audio/silenceGate.ts's
@@ -104,12 +117,16 @@ export interface WireFrame extends FeatureFrame {
   gate?: SilenceGateMarks;
 }
 
-/** How the output window renders: its Quality choice, Energy saving mode and
- *  Resolution scale (outputPower.ts's RESOLUTION_MIN..RESOLUTION_MAX). */
+/** How the output window renders: its Quality choice, Energy saving mode,
+ *  Resolution scale (outputPower.ts's RESOLUTION_MIN..RESOLUTION_MAX), Cast
+ *  mode (render/outputPower.ts) and projector grade. */
 export interface OutputPower {
   quality: QualityChoice;
   mode: PowerMode;
   resolution: number;
+  cast: CastMode;
+  /** Absent from an older main window: the output reads that as neutral. */
+  grade?: PictureGrade;
 }
 
 /** The output window's live render readouts — the fields of the Power card's
@@ -126,6 +143,11 @@ export interface OutputRenderStatus {
   standingDown: boolean;
   bufferWidth: number;
   bufferHeight: number;
+  /** The output's own missed frames and longest frame gap
+   *  (render/frameMisses.ts), null while it has measured nothing. Optional:
+   *  an output window older than these doesn't send them, and reads "--". */
+  missedFrames?: number | null;
+  longestGapMs?: number | null;
 }
 
 /** `glideMs` (state only): the output arrives at this look over that long
@@ -133,12 +155,28 @@ export interface OutputRenderStatus {
  *  smoothly and what waits, and a different scene crossfades over it
  *  (render/crossfade.ts). Absent is the plain send: instant within a scene, a
  *  one-bar crossfade across a scene change. */
+/** The LIVE monitor's thumbnails (see the header's `thumb`): how often, and
+ *  their size. The output draws at its own size and the bitmap is resized on
+ *  the way out, so the main window never holds a full-size frame. */
+export const THUMB_FPS = 12;
+export const THUMB_WIDTH = 384;
+export const THUMB_HEIGHT = 216;
+/** Thumbnails stop this long after the last `thumbs` request. Set above the
+ *  interval the main window re-sends it at (outputBridge.ts). */
+export const THUMBS_TIMEOUT_MS = 3000;
+
 export type ToOutput =
   | { t: "state"; state: OutputState; glideMs?: number }
   | { t: "frame"; f: WireFrame }
   | { t: "power"; power: OutputPower }
-  | { t: "effects"; effects: HeldEffects };
-export type ToMain = { t: "hello"; haveState: boolean } | { t: "bye" } | { t: "status"; s: OutputRenderStatus };
+  | { t: "effects"; effects: HeldEffects }
+  | { t: "thumbs"; on: boolean }
+  | { t: "raise" };
+export type ToMain =
+  | { t: "hello"; haveState: boolean }
+  | { t: "bye" }
+  | { t: "status"; s: OutputRenderStatus }
+  | { t: "thumb"; bmp: ImageBitmap };
 
 /** Identity of what the output is showing, for "does the output match the
  *  preview" — scene, palette and the stored settings. `params` and the keys
@@ -172,6 +210,10 @@ export interface CueController {
    *  (see ToOutput); ignored while Cue is held, when the output already
    *  shows the preview. */
   go(glideMs?: number): void;
+  /** Play with a given state instead of the preview — one change sent on its own (net/lookDiff.ts's takeRow). It becomes the program, as go() makes the preview the program. */
+  goState(state: OutputState, glideMs?: number): void;
+  /** The main window's current look as last passed to preview(), null before any. */
+  current(): OutputState | null;
   /** Re-sends whatever the output should be showing right now (the preview
    *  while Cue is held, else the program) if it differs from what it was last
    *  *delivered*. For an output that reappears with its state intact after a
@@ -247,6 +289,12 @@ export function createCueController(
       programKey = previewKey;
       push(previewState, cue ? undefined : glideMs);
     },
+    goState(state, glideMs) {
+      program = state;
+      programKey = stateKey(state);
+      push(state, cue ? undefined : glideMs);
+    },
+    current: () => previewState,
     resync() {
       const target = cue ? previewState : program;
       const key = cue ? previewKey : programKey;
@@ -272,9 +320,11 @@ export function createCueController(
 
 /** The output's frame mailbox: frames arrive at the main window's tick rate,
  *  the output renders at its own, so the latest frame is kept and the
- *  one-shot edges (onset, pulseOnset) are OR-ed until a render consumes
+ *  one-shot edges (onset, pulseOnset, the engine reading's hits, surge
+ *  and blocked flag, as their strongest, and the song reading's four edges) are latched until a render consumes
  *  them — a hit between two output ticks isn't lost, and one isn't fired
- *  twice when the output ticks faster than the main window. */
+ *  twice when the output ticks faster than the main window. A latched hit
+ *  keeps the level of the frame it came in (EngineReading.hitLevel). */
 export interface FrameInbox {
   push(f: WireFrame, nowMs: number): void;
   /** Latest frame with pending one-shots delivered (and cleared), or null if none yet. */
@@ -291,6 +341,16 @@ export function createFrameInbox(): FrameInbox {
   let lastMs = -Infinity;
   let onset = false;
   let pulse = false;
+  const songEdges = { kick: false, clap: false, hat: false, chord: false };
+  const hits: Pick<EngineReading, "kick" | "snare" | "hat" | "hitLevel" | "surge" | "surgeKind" | "blocked"> = {
+    kick: 0,
+    snare: 0,
+    hat: 0,
+    hitLevel: undefined,
+    surge: 0,
+    surgeKind: "kick",
+    blocked: false,
+  };
   let params: OutputParams = DEFAULT_OUTPUT_PARAMS;
   return {
     push(f, nowMs) {
@@ -298,13 +358,38 @@ export function createFrameInbox(): FrameInbox {
       lastMs = nowMs;
       onset = onset || f.onset;
       pulse = pulse || f.pulseOnset;
+      const s = f.song;
+      if (s) {
+        songEdges.kick = songEdges.kick || s.kick;
+        songEdges.clap = songEdges.clap || s.clap;
+        songEdges.hat = songEdges.hat || s.hat;
+        songEdges.chord = songEdges.chord || s.chord;
+      }
+      const e = f.engine;
+      if (e) {
+        hits.kick = Math.max(hits.kick, e.kick);
+        hits.snare = Math.max(hits.snare, e.snare);
+        hits.hat = Math.max(hits.hat, e.hat);
+        if (e.kick > 0 || e.snare > 0 || e.hat > 0) hits.hitLevel = Math.max(hits.hitLevel ?? 0, f.level);
+        if (e.surge > hits.surge) {
+          hits.surge = e.surge;
+          hits.surgeKind = e.surgeKind;
+        }
+        hits.blocked = hits.blocked || e.blocked;
+      }
       if (f.p) params = f.p;
     },
     take() {
       if (!latest) return null;
-      const out: WireFrame = { ...latest, onset, pulseOnset: pulse };
+      const e = latest.engine;
+      const engine = e ? { ...e, ...hits } : null;
+      const out: WireFrame = { ...latest, onset, pulseOnset: pulse, engine, song: latest.song ? { ...latest.song, ...songEdges } : null };
       onset = false;
       pulse = false;
+      songEdges.kick = songEdges.clap = songEdges.hat = songEdges.chord = false;
+      hits.kick = hits.snare = hits.hat = hits.surge = 0;
+      hits.hitLevel = undefined;
+      hits.blocked = false;
       return out;
     },
     ageMs: (nowMs) => (lastMs === -Infinity ? Infinity : nowMs - lastMs),

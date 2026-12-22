@@ -6,24 +6,13 @@ import {
   createCrawlPumpState,
   crawlStepRate,
   physarum2Scene,
-  STRAINS,
-  SPECIES_COUNT,
   ATTRACT_ROWS,
   TRAIL_SIDE_CAP,
   TRAIL_SIDE_MIN,
   AGENTS_PER_TEXEL,
   AGENT_MULTIPLIER,
   MAX_STEPS_PER_FRAME,
-  hueRotateRGB,
-  sensorSliderToDist,
-  distToSensorSlider,
-  turnSliderToDeg,
-  degToTurnSlider,
-  strideSliderToDist,
-  distToStrideSlider,
   seedSpreadSliderToRadius,
-  radiusToSeedSpreadSlider,
-  resolveStrainEffective,
   equalPopulation,
   applyInjection,
   classifyTerritory,
@@ -33,13 +22,6 @@ import {
   coverUvJs,
   uncoverUvJs,
   screenToFieldUv,
-  STRAIN_BAND_SIGNALS,
-  NUTRIENT_REST,
-  LIFE_DEFAULT,
-  lifeToDecayMul,
-  ANGLE_MIN_DEG,
-  ANGLE_MAX_DEG,
-  SWITCHING_DEFAULT,
   populationFromBlocks,
   levelPeaks,
   levelGainsFull,
@@ -47,16 +29,38 @@ import {
   LEVEL_GAIN_MIN,
   LEVEL_GAIN_MAX,
   LEVEL_PEAK_FLOOR,
-  LEVEL_DEFAULT,
   fillStartInk,
+  easeSpot,
+  SPOT_EASE_MS,
+} from "../src/render/scenes/physarum2.ts";
+import {
+  SPECIES_COUNT,
+  distToSensorSlider,
+  degToTurnSlider,
+  distToStrideSlider,
+  radiusToSeedSpreadSlider,
+  STRAIN_BAND_SIGNALS,
+  SWITCHING_DEFAULT,
+  LEVEL_DEFAULT,
   START_INK_DEFAULT,
   MOTION_PARAMS,
   MOTION_PRESETS,
-  easeSpot,
-  SPOT_EASE_MS,
+} from "../src/render/scenes/physarum2.card.ts";
+import {
+  STRAINS,
+  hueRotateRGB,
+  sensorSliderToDist,
+  turnSliderToDeg,
+  strideSliderToDist,
+  resolveStrainEffective,
+  NUTRIENT_REST,
+  LIFE_DEFAULT,
+  lifeToDecayMul,
+  ANGLE_MIN_DEG,
+  ANGLE_MAX_DEG,
   type StrainRawValues,
   type StrainDriveValues,
-} from "../src/render/scenes/physarum2.ts";
+} from "../src/render/scenes/physarum2Strains.ts";
 import { FULL_VIEWPORT, type Viewport } from "../src/render/scene.ts";
 import { computeAutoTarget, setAutoEnabled } from "../src/render/autoTune.ts";
 import { NEUTRAL } from "../src/render/musicProfile.ts";
@@ -752,19 +756,29 @@ describe("Auto level (levelPeaks / levelGainsFull / levelGain)", () => {
 describe("Start ink (fillStartInk)", () => {
   it("is all zero at 0 — the old black start", () => {
     const buf = new Uint8Array(64 * 4).fill(7);
-    fillStartInk(buf, 4, 0, () => 0.99);
+    fillStartInk(buf, 4, 0, 99);
     expect(buf.every((v) => v === 0)).toBe(true);
   });
   it("fills only the live channels, more at a higher setting", () => {
-    let x = 1;
-    const rnd = () => (x = (x * 16807) % 2147483647) / 2147483647;
     const lo = new Uint8Array(1024 * 4);
     const hi = new Uint8Array(1024 * 4);
-    fillStartInk(lo, 3, 0.2, rnd);
-    fillStartInk(hi, 3, 1, rnd);
+    fillStartInk(lo, 3, 0.2, 1);
+    fillStartInk(hi, 3, 1, 2);
     const mean = (b: Uint8Array) => b.reduce((a, v) => a + v, 0) / b.length;
     expect(mean(hi)).toBeGreaterThan(mean(lo) * 2);
     for (let i = 3; i < hi.length; i += 4) expect(hi[i]).toBe(0);
+  });
+  it("is the same ink for the same seed, another for another, and a seed of 0 still rolls", () => {
+    const a = new Uint8Array(256 * 4);
+    const b = new Uint8Array(256 * 4);
+    const c = new Uint8Array(256 * 4);
+    fillStartInk(a, 4, 1, 12345);
+    fillStartInk(b, 4, 1, 12345);
+    fillStartInk(c, 4, 1, 54321);
+    expect(b).toEqual(a);
+    expect(c).not.toEqual(a);
+    fillStartInk(c, 4, 1, 0);
+    expect(c.some((v) => v > 0)).toBe(true);
   });
 });
 

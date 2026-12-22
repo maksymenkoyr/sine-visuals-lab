@@ -2,20 +2,21 @@ import { NUM_BANDS } from "../audio/types.ts";
 import { parseSyncedObject, registerSyncedStore } from "../net/syncedStores.ts";
 import { LINE_HEIGHT_DEFAULT, LINE_STRENGTH_DEFAULT, LINE_STRENGTH_MAX, LINE_STRENGTH_MIN, sanitizeLine } from "../audio/bandLine.ts";
 import { BEAT_GRIDS, BEAT_GRID_DEFAULT, LEGACY_BEAT_GRID_STORAGE_KEY, type BeatGridIndex } from "../audio/beatGrid.ts";
-import { SIGNALS } from "./signals.ts";
+import { RETIRED_SIGNALS, SIGNALS } from "./signals.ts";
+import { decodeWireMod, encodeWireMod, LEGACY_NODE_ID_RE, readLegacyNodes, type LegacyNode, type StoredWireMod, type WireMod } from "./wireMod.ts";
 import { settingScope, type SceneSetting } from "./sceneSettings.ts";
 import type { HitReadout } from "./standout.ts";
+import { LONGEST_MIN_SEC, LONGEST_NEVER_SEC, SHORTEST_MAX_SEC, type LineTriggerWait } from "./lineTrigger.ts";
 import {
   defaultDriveSetting,
   driveSettingFromChoice,
   DRIVE_EVERY_VALUES,
-  GENERIC_SMOOTHNESS_DEFAULT,
-  GENERIC_THRESHOLD_DEFAULT,
   normalizeDriveSetting,
   setPatchMix as pureSetPatchMix,
   setSourceEvery as pureSetSourceEvery,
   setSourceGrid as pureSetSourceGrid,
   setSourceHeight as pureSetSourceHeight,
+  setSourceMod as pureSetSourceMod,
   setSourceMuted as pureSetSourceMuted,
   setSourceRole as pureSetSourceRole,
   setSourceWeight as pureSetSourceWeight,
@@ -27,6 +28,7 @@ import {
   type DriveSourceChoice,
   type HitHeight,
 } from "./drives.ts";
+import { GENERIC_SMOOTHNESS_DEFAULT, GENERIC_THRESHOLD_DEFAULT, GENERIC_WINDOW_MAX_DEFAULT, parseHitHeight } from "./gateWindow.ts";
 
 /**
  * Storage for `SceneSetting.drive` — the patch (src/render/drives.ts's
@@ -69,6 +71,13 @@ import {
  * other than plain Beat never had a global grid apply to it in the first
  * place, so it's left alone. Read once at module load — the legacy store is
  * retired, not kept live alongside this one.
+ *
+ * Migration: a wire saved while modifiers were cards of their own names one
+ * (`{source:"shaped", id}`) in the retired `vibe.shapingNodes` store. On the
+ * first getDriveSetting(), and again whenever the synced store reseeds, every
+ * such wire becomes the plain wire on that node's input, carrying the node's
+ * Height and modifier (wireMod.ts), and the store is written back when anything changed. A wire
+ * naming a node that no longer exists read 0, so it is dropped.
  */
 
 interface DriveEntry {
@@ -81,21 +90,31 @@ interface DriveEntry {
   line?: number[];
   lineStrength?: number;
   /** The setting's own threshold value, 0..1 — scene-handled
-   *  (SceneSetting.drive.threshold) or the generic engine gate every other
-   *  drive setting gets (drives.ts's header's threshold paragraph); see
-   *  getDriveThresholdState. */
+   *  (SceneSetting.drive.threshold) or, for the generic engine gate every
+   *  other drive setting gets, its window's Min (drives.ts's header's
+   *  threshold paragraph); see getDriveThresholdState. */
   threshold?: number;
   /** Whether that threshold is switched on. Absent means "use this setting's
    *  own default" (on for scene-handled, off for generic) — see
    *  getDriveThresholdState. */
   thresholdOn?: boolean;
-  /** The generic engine gate's knee width, 0..1 — see getDriveSmoothness. */
+  /** The generic gate window's Max, 0..1 on the same 0→peak scale as `threshold` (its Min) — see getDriveWindowMax. */
+  windowMax?: number;
+  /** The generic engine gate's window softening, 0..1 — see getDriveSmoothness. */
   smoothness?: number;
-  /** Whether that knee is switched on, independent of the threshold — absent
+  /** Whether that softening is switched on, independent of the threshold — absent
    *  means on. See getDriveSmoothnessOn. */
   smoothnessOn?: boolean;
   /** A hit driver's Reaction row, Flat or Sized — see getDriveReadout. */
   readout?: HitReadout;
+  /** A trigger driver's Shortest, in seconds — see getDriveTrigger. */
+  triggerShortest?: number;
+  /** Its Longest, in seconds; LONGEST_NEVER_SEC is never. */
+  triggerLongest?: number;
+  /** How far its line sinks between Shortest and Longest, 0..1. */
+  triggerSink?: number;
+  /** Whether its Longest cut waits for a beat. */
+  triggerOnBeat?: boolean;
 }
 
 type Store = Record<string, Record<string, DriveEntry>>;
@@ -124,6 +143,7 @@ registerSyncedStore(STORAGE_KEY, () => {
   const next = readStore();
   for (const k of Object.keys(cache)) delete cache[k];
   Object.assign(cache, next);
+  migrateLegacyNodeWires();
 });
 
 function persist(): void {
@@ -132,6 +152,30 @@ function persist(): void {
   } catch {
     // Not fatal — drive settings/lines just won't persist across reloads.
   }
+}
+
+// Not run at module load: drives.ts and this file import each other, so when
+// drives.ts loads first this body runs before drives.ts's constants exist and
+// the sanitizer throws a TDZ ReferenceError (a blank page on Insiders).
+let nodeWiresMigrated = false;
+
+/** This file's header, Migration: rewrites every stored patch that still
+ *  names a retired modifier node. */
+function migrateLegacyNodeWires(): void {
+  nodeWiresMigrated = true;
+  let changed = false;
+  for (const bucket of Object.values(cache)) {
+    if (!bucket || typeof bucket !== "object") continue;
+    for (const entry of Object.values(bucket)) {
+      if (!entry || typeof entry !== "object" || entry.patch === undefined) continue;
+      if (!JSON.stringify(entry.patch).includes('"shaped"')) continue;
+      const setting = sanitizeDriveSetting(entry.patch);
+      if (setting === null) continue;
+      entry.patch = encodeDriveSetting(setting);
+      changed = true;
+    }
+  }
+  if (changed) persist();
 }
 
 function entryFor(scope: string, key: string): DriveEntry {
@@ -169,20 +213,30 @@ function isValidGridIndex(n: unknown): n is number {
   return typeof n === "number" && Number.isInteger(n) && n >= 0 && n < BEAT_GRIDS.length;
 }
 
+function hasOwn(o: object, key: string): boolean {
+  // biome-ignore lint/suspicious/noPrototypeBuiltins: Object.hasOwn is past the es2017 target
+  return Object.prototype.hasOwnProperty.call(o, key);
+}
+
 /** `raw` sanitized into a real DriveChoice, or null if it doesn't match any
  *  of the shapes a choice can take (a stale/foreign localStorage value, or —
  *  another caller — a `DriveSource.choice` inside a patch, or an untrusted
  *  Look share code; sanitizeDriveSetting/sceneLooks.ts reuse this rather
  *  than re-validating the same shape a second way). Accepts `"scene"` for
  *  the legacy top-level `choice` field/Look `d` entries; sanitizeSourceChoice
- *  below is the same check with `"scene"` rejected, for a patch source. */
+ *  below is the same check with `"scene"` rejected, for a patch source. The
+ *  object shapes are `{source:"line"}` and `{source:"beat", grid}`; the
+ *  retired `{source:"shaped", id}` is legacyNodeId's. */
 function sanitizeChoice(raw: unknown): DriveChoice | null {
   if (raw === "scene") return "scene";
   // Own-property check, not `in`: SIGNALS is a plain object, so `in` would
   // also pass "constructor"/"toString"/"__proto__" from a crafted Look link
   // or corrupt storage, and drives.ts would then throw reading `.read` off
   // the inherited function on every frame.
-  if (typeof raw === "string") return Object.prototype.hasOwnProperty.call(SIGNALS, raw) ? (raw as DriveChoice) : null;
+  if (typeof raw === "string") {
+    if (hasOwn(RETIRED_SIGNALS, raw)) return RETIRED_SIGNALS[raw];
+    return hasOwn(SIGNALS, raw) ? (raw as DriveChoice) : null;
+  }
   if (raw && typeof raw === "object") {
     const source = (raw as { source?: unknown }).source;
     if (source === "line") return { source: "line" };
@@ -194,6 +248,17 @@ function sanitizeChoice(raw: unknown): DriveChoice | null {
   return null;
 }
 
+/** The node id of a retired `{source:"shaped", id}` choice (this file's
+ *  header, Migration), else null. */
+function legacyNodeId(raw: unknown): string | null {
+  if (!raw || typeof raw !== "object" || (raw as { source?: unknown }).source !== "shaped") return null;
+  const id = (raw as { id?: unknown }).id;
+  return typeof id === "string" && LEGACY_NODE_ID_RE.test(id) ? id : null;
+}
+
+/** The modifiers saved in the retired node store, read once at load. */
+const legacyNodes: ReadonlyMap<string, LegacyNode> = readLegacyNodes();
+
 /** `sanitizeChoice`, with `"scene"` rejected — what one `DriveSource.choice`
  *  inside a patch must sanitize to. */
 function sanitizeSourceChoice(raw: unknown): DriveSourceChoice | null {
@@ -201,7 +266,6 @@ function sanitizeSourceChoice(raw: unknown): DriveSourceChoice | null {
   return choice === null || choice === "scene" ? null : choice;
 }
 
-const HIT_HEIGHTS: readonly HitHeight[] = ["graded", "fixed", "loud"];
 const DRIVE_MIXES: readonly DriveMix[] = ["add", "max", "gate"];
 
 /** `raw` sanitized into a real DriveSetting, or null if it doesn't match
@@ -211,7 +275,8 @@ const DRIVE_MIXES: readonly DriveMix[] = ["add", "max", "gate"];
  *  round-trips through this form, both in localStorage and in a Look's `d`
  *  — see sceneLooks.ts's own header) or a compact patch
  *  `{m: DriveMix, s: [{c: DriveChoice, w?: number, h?: HitHeight, g?: 1,
- *  o?: 1, e?: number}, …]}`. A source's own `g`/`o` (present only when
+ *  o?: 1, e?: number, x?: StoredWireMod}, …]}`. `x` is a catalogue wire's
+ *  modifier (wireMod.ts's encodeWireMod). A source's own `g`/`o` (present only when
  *  `true`) are `DriveSource.when`/`.off` — drives.ts's header covers what
  *  each does; `g` for "gate condition", `o` for "off", one letter each to
  *  match `c`/`w`/`h`. `e` is `DriveSource.every`, Beat wave's own every-N-
@@ -239,10 +304,17 @@ const DRIVE_MIXES: readonly DriveMix[] = ["add", "max", "gate"];
  *  read as exactly that: no condition, so the gate acts as add (drives.ts's
  *  header). It must not invent one: "every condition switched back to
  *  plays" is a real state the panel writes, and guessing a condition here
- *  would change the setting's behaviour on the next reload. */
-export function sanitizeDriveSetting(raw: unknown): DriveSetting | null {
+ *  would change the setting's behaviour on the next reload.
+ *
+ *  **Retired modifier wires.** A `c` (or a bare choice) of
+ *  `{source:"shaped", id}` resolves through `nodes` (the local retired
+ *  store, or a Look's own `h`) into the plain wire on that node's input with
+ *  its Height and modifier; one `nodes` lacks is dropped, as it read 0. */
+export function sanitizeDriveSetting(raw: unknown, nodes: ReadonlyMap<string, LegacyNode> = legacyNodes): DriveSetting | null {
   const asChoice = sanitizeChoice(raw);
   if (asChoice !== null) return driveSettingFromChoice(asChoice);
+  const bareNode = legacyNodeId(raw);
+  if (bareNode !== null) return sanitizeDriveSetting({ m: "add", s: [{ c: raw }] }, nodes);
   if (!raw || typeof raw !== "object" || !("s" in raw)) return null;
 
   const mix = (raw as { m?: unknown }).m;
@@ -254,7 +326,11 @@ export function sanitizeDriveSetting(raw: unknown): DriveSetting | null {
   const sources: DriveSource[] = [];
   for (const item of rawSources) {
     if (!item || typeof item !== "object") return null;
-    const choice = sanitizeSourceChoice((item as { c?: unknown }).c);
+    const rawChoice = (item as { c?: unknown }).c;
+    const nodeId = legacyNodeId(rawChoice);
+    const node = nodeId === null ? undefined : nodes.get(nodeId);
+    if (nodeId !== null && !node) continue;
+    const choice = node ? node.src : sanitizeSourceChoice(rawChoice);
     if (choice === null) return null;
 
     const rawWeight = (item as { w?: unknown }).w;
@@ -267,12 +343,18 @@ export function sanitizeDriveSetting(raw: unknown): DriveSetting | null {
     const rawHeight = (item as { h?: unknown }).h;
     let height: HitHeight | undefined;
     if (rawHeight !== undefined) {
-      if (typeof rawHeight !== "string" || !(HIT_HEIGHTS as readonly string[]).includes(rawHeight)) return null;
-      height = rawHeight as HitHeight;
+      height = parseHitHeight(rawHeight) ?? undefined;
+      if (height === undefined) return null;
     }
 
     const source: DriveSource = { choice, weight };
-    if (height !== undefined) source.height = height;
+    if (node) {
+      // A node owned its input's Height; the wire through it had none.
+      if (node.height === "graded") source.height = "graded";
+      source.mod = node.mod;
+    } else if (height !== undefined) {
+      source.height = height;
+    }
 
     const rawGate = (item as { g?: unknown }).g;
     if (rawGate !== undefined) {
@@ -288,6 +370,12 @@ export function sanitizeDriveSetting(raw: unknown): DriveSetting | null {
     if (rawEvery !== undefined) {
       if (typeof rawEvery !== "number" || !(DRIVE_EVERY_VALUES as readonly number[]).includes(rawEvery)) return null;
       source.every = rawEvery as DriveSource["every"];
+    }
+    const rawMod = (item as { x?: unknown }).x;
+    if (rawMod !== undefined) {
+      const mod = decodeWireMod(rawMod);
+      if (mod === null) return null;
+      source.mod = mod;
     }
     sources.push(source);
   }
@@ -309,7 +397,8 @@ export function sanitizeDriveSetting(raw: unknown): DriveSetting | null {
  *  function. Both `DriveEntry.patch` (localStorage) and a Look's `d` entry
  *  (sceneLooks.ts) are one of these, never a bare `DriveSetting` — see this
  *  file's header for why one canonical shape serves both boundaries. */
-export type StoredDriveSetting = DriveChoice | { m: DriveMix; s: { c: DriveChoice; w?: number; h?: HitHeight; g?: 1; o?: 1; e?: number }[] };
+export type StoredDriveSetting = DriveChoice | { m: DriveMix; s: StoredDriveSource[] };
+type StoredDriveSource = { c: DriveChoice; w?: number; h?: HitHeight; g?: 1; o?: 1; e?: number; x?: StoredWireMod };
 
 /** `setting` written the way `sanitizeDriveSetting` reads it back: a
  *  one-source, weight-1, Graded, unconditioned, unmuted, every-1 `add` patch
@@ -328,10 +417,11 @@ export function encodeDriveSetting(setting: DriveSetting): StoredDriveSetting {
     const only = setting.sources[0]!;
     if (
       only.weight === 1 &&
-      (only.height === undefined || only.height === "graded") &&
+      only.height === undefined &&
       !only.when &&
       !only.off &&
-      (only.every === undefined || only.every === 1)
+      (only.every === undefined || only.every === 1) &&
+      only.mod === undefined
     ) {
       return only.choice;
     }
@@ -339,12 +429,13 @@ export function encodeDriveSetting(setting: DriveSetting): StoredDriveSetting {
   return {
     m: setting.mix,
     s: setting.sources.map((src) => {
-      const entry: { c: DriveChoice; w?: number; h?: HitHeight; g?: 1; o?: 1; e?: number } = { c: src.choice };
+      const entry: StoredDriveSource = { c: src.choice };
       if (src.weight !== 1) entry.w = src.weight;
-      if (src.height !== undefined && src.height !== "graded") entry.h = src.height;
+      if (src.height === "graded") entry.h = "graded";
       if (src.when) entry.g = 1;
       if (src.off) entry.o = 1;
       if (src.every !== undefined && src.every !== 1) entry.e = src.every;
+      if (src.mod) entry.x = encodeWireMod(src.mod);
       return entry;
     }),
   };
@@ -385,6 +476,7 @@ function defaultFor(spec: SceneSetting): DriveSetting {
  *  this for a setting the panel has already shown a source picker on. The
  *  result is shared between calls: never mutate it. */
 export function getDriveSetting(sceneId: string, spec: SceneSetting): DriveSetting {
+  if (!nodeWiresMigrated) migrateLegacyNodeWires();
   const scope = settingScope(sceneId, spec.key);
   const entry = cache[scope]?.[spec.key];
 
@@ -430,9 +522,14 @@ export function resetDriveSetting(sceneId: string, spec: SceneSetting): void {
   }
   delete entry.threshold; // "Reset to scene default" covers the threshold row too
   delete entry.thresholdOn;
+  delete entry.windowMax;
   delete entry.smoothness;
   delete entry.smoothnessOn;
   delete entry.readout;
+  delete entry.triggerShortest;
+  delete entry.triggerLongest;
+  delete entry.triggerSink;
+  delete entry.triggerOnBeat;
   persist();
 }
 
@@ -454,6 +551,12 @@ export function setSourceWeight(sceneId: string, spec: SceneSetting, choice: Dri
 
 export function setSourceHeight(sceneId: string, spec: SceneSetting, choice: DriveSourceChoice, height: HitHeight): void {
   setDriveSetting(sceneId, spec, pureSetSourceHeight(getDriveSetting(sceneId, spec), choice, height));
+}
+
+/** A catalogue wire's modifier (wireMod.ts); null puts the plain wire back —
+ *  drives.ts's setSourceMod. */
+export function setSourceMod(sceneId: string, spec: SceneSetting, choice: DriveSourceChoice, mod: WireMod | null): void {
+  setDriveSetting(sceneId, spec, pureSetSourceMod(getDriveSetting(sceneId, spec), choice, mod));
 }
 
 /** Beat wave's own every-N-beats divider (deviceMenu.ts's Every seg) —
@@ -577,11 +680,24 @@ export function setDriveThresholdOn(sceneId: string, spec: SceneSetting, on: boo
   persist();
 }
 
-/** How wide the generic engine gate's soft knee is, 0..1 (drives.ts's header's
- *  threshold paragraph) — the bottom of the range is a hard cut at the line.
- *  Every drive setting starts at `GENERIC_SMOOTHNESS_DEFAULT`, which is the
- *  knee the gate always had. Only the generic gate reads it: a scene-handled
- *  threshold shapes its own gate. */
+/** The generic gate window's Max (drives.ts's header's threshold paragraph), 0..1 — GENERIC_WINDOW_MAX_DEFAULT until moved. Generic gates only. */
+export function getDriveWindowMax(sceneId: string, spec: SceneSetting): number {
+  const stored = cache[settingScope(sceneId, spec.key)]?.[spec.key]?.windowMax;
+  return typeof stored === "number" && Number.isFinite(stored) ? Math.min(1, Math.max(0, stored)) : GENERIC_WINDOW_MAX_DEFAULT;
+}
+
+export function setDriveWindowMax(sceneId: string, spec: SceneSetting, value: number): void {
+  if (!Number.isFinite(value)) return;
+  entryFor(settingScope(sceneId, spec.key), spec.key).windowMax = Math.min(1, Math.max(0, value));
+  persist();
+}
+
+/** How far the generic engine gate's window softens, 0..1 (drives.ts's
+ *  header's threshold paragraph; the formula is gateWindow.ts's
+ *  windowReading) — the bottom of the range is a hard cut at the line. Every
+ *  drive setting starts at `GENERIC_SMOOTHNESS_DEFAULT`, a small softening.
+ *  Only the generic gate reads it: a scene-handled threshold shapes its own
+ *  gate. */
 export function getDriveSmoothness(sceneId: string, spec: SceneSetting): number {
   const stored = cache[settingScope(sceneId, spec.key)]?.[spec.key]?.smoothness;
   return typeof stored === "number" && Number.isFinite(stored) ? Math.min(1, Math.max(0, stored)) : GENERIC_SMOOTHNESS_DEFAULT;
@@ -593,7 +709,7 @@ export function setDriveSmoothness(sceneId: string, spec: SceneSetting, value: n
   persist();
 }
 
-/** Whether the knee is on, separately from the threshold itself: off is a
+/** Whether the softening is on, separately from the threshold itself: off is a
  *  hard cut at the line whatever the Smoothness slider says (the slider keeps
  *  its value). Starts on, so nothing changes until it is switched off. */
 export function getDriveSmoothnessOn(sceneId: string, spec: SceneSetting): boolean {
@@ -623,5 +739,35 @@ export function getDriveReadout(sceneId: string, spec: SceneSetting): HitReadout
 export function setDriveReadout(sceneId: string, spec: SceneSetting, readout: HitReadout): void {
   if (readout !== "flat" && readout !== "sized") return;
   entryFor(settingScope(sceneId, spec.key), spec.key).readout = readout;
+  persist();
+}
+
+function clampedOr(stored: unknown, min: number, max: number, fallback: number): number {
+  return typeof stored === "number" && Number.isFinite(stored) ? Math.min(max, Math.max(min, stored)) : fallback;
+}
+
+/** A trigger driver's wait (SceneSetting.drive.trigger, lineTrigger.ts): each
+ *  stored value that is valid, else the declaration's. Undefined for a
+ *  setting that isn't a trigger driver. */
+export function getDriveTrigger(sceneId: string, spec: SceneSetting): LineTriggerWait | undefined {
+  const declared = spec.drive?.trigger;
+  if (!declared) return undefined;
+  const stored = cache[settingScope(sceneId, spec.key)]?.[spec.key];
+  return {
+    shortestSec: clampedOr(stored?.triggerShortest, 0, SHORTEST_MAX_SEC, declared.shortestSec),
+    longestSec: clampedOr(stored?.triggerLongest, LONGEST_MIN_SEC, LONGEST_NEVER_SEC, declared.longestSec),
+    sink: clampedOr(stored?.triggerSink, 0, 1, declared.sink),
+    onBeat: typeof stored?.triggerOnBeat === "boolean" ? stored.triggerOnBeat : declared.onBeat,
+  };
+}
+
+/** Writes only the given fields, clamped; a non-finite number is ignored. */
+export function setDriveTrigger(sceneId: string, spec: SceneSetting, part: Partial<LineTriggerWait>): void {
+  if (!spec.drive?.trigger) return;
+  const entry = entryFor(settingScope(sceneId, spec.key), spec.key);
+  if (part.shortestSec !== undefined && Number.isFinite(part.shortestSec)) entry.triggerShortest = clampedOr(part.shortestSec, 0, SHORTEST_MAX_SEC, 0);
+  if (part.longestSec !== undefined && Number.isFinite(part.longestSec)) entry.triggerLongest = clampedOr(part.longestSec, LONGEST_MIN_SEC, LONGEST_NEVER_SEC, 0);
+  if (part.sink !== undefined && Number.isFinite(part.sink)) entry.triggerSink = clampedOr(part.sink, 0, 1, 0);
+  if (typeof part.onBeat === "boolean") entry.triggerOnBeat = part.onBeat;
   persist();
 }
