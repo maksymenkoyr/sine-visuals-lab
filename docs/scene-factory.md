@@ -11,7 +11,7 @@ with `/scene-factory <id>` for a scene that exists, or `/scene-factory new <idea
 | 2. Fast check | `npm run scene-check -- <id>`, no judgement | numbers for the scene, one verdict and one picture strip per control |
 | 3. Deep check | `.claude/workflows/scene-deep-check.js`, three agents | one list of changes, each with what it rests on and how to test it |
 | 4. Build | a builder, from that list | the scene, its card and its record changed |
-| 5. Fast check again | `npm run scene-check -- <id> --against origin/main` | the same table, before and after |
+| 5. Fast check again | `npm run scene-check -- <id> --at scene-<id> --against origin/main` | the same table, before and after |
 | 6. Blind judges | `.claude/workflows/scene-judge.js`, two agents | yes or no to the new look |
 | 7. Pull request | `/finish-changes` | one draft per scene, with both tables and both pictures |
 

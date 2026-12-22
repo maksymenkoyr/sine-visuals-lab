@@ -8,6 +8,7 @@
 //   npm run scene-check -- caustics --only scene # just the scene measures (seconds)
 //   npm run scene-check -- caustics --controls grain,flare
 //   npm run scene-check -- caustics --against origin/main   # this checkout beside another version
+//   npm run scene-check -- caustics --at scene-caustics --against origin/main   # another branch instead of this checkout
 //   npm run scene-check -- --plans <result file>   # keep what scene-deep-check returned
 //
 // The scene plays six real songs and silence on a virtual clock
@@ -89,11 +90,12 @@ const opt = (n, d) => {
   const i = args.indexOf(n);
   return i >= 0 ? args[i + 1] : d;
 };
-const VALUED = new Set(["--only", "--controls", "--against", "--pages", "--out", "--plans"]);
+const VALUED = new Set(["--only", "--controls", "--at", "--against", "--pages", "--out", "--plans"]);
 const idArg = args.find((a, i) => !a.startsWith("--") && !VALUED.has(args[i - 1]));
 const only = opt("--only", null);
 const onlyControls = opt("--controls", null)?.split(",") ?? null;
 const pages = Number(opt("--pages", "2"));
+const at = opt("--at", null);
 const against = opt("--against", null);
 const outRoot = opt("--out", cacheRoot());
 
@@ -167,9 +169,9 @@ class Pool {
 const save = (file, dataUrl) => writeFileSync(file, Buffer.from(dataUrl.split(",")[1], "base64"));
 
 /** Whether the scene's record says it is calm on purpose. */
-function calmOnPurpose(id) {
+function calmOnPurpose(checkout, id) {
   try {
-    return /^Calm on purpose\b/m.test(readFileSync(join(ROOT, "docs/scenes", `${id}.md`), "utf8"));
+    return /^Calm on purpose\b/m.test(readFileSync(join(checkout, "docs/scenes", `${id}.md`), "utf8"));
   } catch {
     return false;
   }
@@ -194,7 +196,7 @@ async function profileScene(pool, scene, feeds, warm) {
   return { settleSec, sweepRun, heavy: isSlow(seeds), songs: feeds.songs.map((f) => f.id), noise: lookNoise(seeds.map((s) => s.look)), base: seeds[0].metrics };
 }
 
-async function checkScene(pool, scene, feeds, profile, dir, warm) {
+async function checkScene(pool, scene, feeds, profile, dir, warm, calm) {
   const run = (o) => ({ scene: scene.id, settleSec: profile.settleSec, sec: SONG_SEC, hz: 20, size: SONG_SIZE, ...o });
   const jobs = [
     ...feeds.songs.map((f) => (p) => p.run(run({ feed: f.id, from: f.from }))),
@@ -226,7 +228,7 @@ async function checkScene(pool, scene, feeds, profile, dir, warm) {
     songs: songs.map((r) => r.metrics).filter(Boolean),
     quiet: quiet.metrics,
     shapes: shapes.map((r, i) => ({ ...r.metrics, shape: SHAPES[i].join(" x ") })).filter((m) => m.light !== undefined),
-    calm: calmOnPurpose(scene.id),
+    calm,
     errors,
   });
   return { ...verdict, perSong: Object.fromEntries(feeds.songs.map((f, i) => [f.id, songs[i].metrics])), quiet: quiet.metrics };
@@ -425,6 +427,7 @@ function controlsTable(controls) {
   return ["| Control | Range | Default | Changes at most | Its wire moves | Findings |", "|---|---|---|---|---|---|", ...rows].join("\n");
 }
 
+/** Measures the scenes of the app in `checkout` into `label`'s folder. */
 async function checkAll(checkout, label, wanted) {
   const { index } = feedsInfo;
   const songs = index.feeds.filter((f) => f.kind !== "quiet").map((f) => ({ ...f, from: pickWindow(f, SONG_SEC, index.fps), sweepFrom: pickWindow(f, SWEEP_SEC, index.fps, 16) }));
@@ -457,7 +460,7 @@ async function checkAll(checkout, label, wanted) {
       const report = { id: scene.id, name: scene.name, stage: scene.stage, settleSec: profile.settleSec, scene: last.scene, controls: last.controls, at: last.at ?? {} };
       const now = new Date().toISOString().slice(0, 16);
       if (only !== "controls" && !onlyControls) {
-        report.scene = await checkScene(pool, scene, feeds, profile, dir, warm);
+        report.scene = await checkScene(pool, scene, feeds, profile, dir, warm, calmOnPurpose(checkout, scene.id));
         report.at.scene = now;
       }
       if (only !== "scene") {
@@ -471,7 +474,7 @@ async function checkAll(checkout, label, wanted) {
       writeFileSync(join(dir, "report.json"), JSON.stringify(report, null, 1));
       writeFileSync(join(dir, "report.md"), md.join("\n"));
       const shown = [];
-      if (report.at.scene === now) shown.push(SCENE_HEAD, sceneLine(scene.id, report.scene));
+      if (report.at.scene === now) shown.push(`${SCENE_HEAD}\n${sceneLine(scene.id, report.scene)}`);
       if (report.at.controls === now) shown.push(controlsTable(report.controls));
       console.log(`\n# ${scene.name} (${scene.id}, ${scene.stage})\n${shown.join("\n\n")}\n(${Math.round((Date.now() - t0) / 1000)} s, drawn ${profile.settleSec} s before measuring, pictures in ${dir})`);
       reports.push(report);
@@ -484,11 +487,27 @@ async function checkAll(checkout, label, wanted) {
   return reports;
 }
 
-/** The two sheets of each scene under names that don't give the new one away. */
+/** Runs `work` on a temporary checkout of another version, with this one's node_modules. */
+async function onCheckout(ref, work) {
+  const dir = mkdtempSync(join(tmpdir(), "scene-check-version-"));
+  const git = (...a) => spawnSync("git", a, { cwd: ROOT, encoding: "utf8" });
+  const added = git("worktree", "add", "--detach", dir, ref);
+  if (added.status !== 0) fail(`can't check out ${ref}: ${added.stderr}`);
+  try {
+    symlinkSync(join(ROOT, "node_modules"), join(dir, "node_modules"));
+    return await work(dir);
+  } finally {
+    git("worktree", "remove", "--force", dir);
+  }
+}
+
+/** The two sheets of each scene under names that don't give the new one away.
+ *  Pairs of other scenes from earlier runs stay in the file. */
 function writePairs(ids) {
   const dir = join(outRoot, "pairs");
+  const file = join(dir, "pairs.json");
   mkdirSync(dir, { recursive: true });
-  const pairs = [];
+  const pairs = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")).pairs.filter((p) => !ids.includes(p.id)) : [];
   for (const id of ids) {
     const [now, old] = ["now", "against"].map((l) => join(outRoot, l, id, "moments.jpg"));
     if (!existsSync(now) || !existsSync(old)) continue;
@@ -498,8 +517,8 @@ function writePairs(ids) {
     copyFileSync(newIs === "a" ? old : now, b);
     pairs.push({ id, what: "", a, b, newIs });
   }
-  writeFileSync(join(dir, "pairs.json"), JSON.stringify({ pairs }, null, 1));
-  console.log(`\npairs for the judges: ${join(dir, "pairs.json")}`);
+  writeFileSync(file, JSON.stringify({ pairs }, null, 1));
+  console.log(`\npairs for the judges: ${file}`);
 }
 
 function fail(text) {
@@ -520,26 +539,16 @@ if (plansFrom) {
 if (!idArg && !flag("--all")) fail("name scenes (caustics,sky) or pass --all");
 const feedsInfo = loadFeeds();
 const wanted = idArg ? idArg.split(",") : null;
-const reports = await checkAll(ROOT, "now", wanted);
+const reports = at ? await onCheckout(at, (dir) => checkAll(dir, "now", wanted)) : await checkAll(ROOT, "now", wanted);
 
 if (against) {
-  // A checkout of the other version, with this one's node_modules.
-  const other = mkdtempSync(join(tmpdir(), "scene-check-against-"));
-  const git = (...a) => spawnSync("git", a, { cwd: ROOT, encoding: "utf8" });
-  const added = git("worktree", "add", "--detach", other, against);
-  if (added.status !== 0) fail(`can't check out ${against}: ${added.stderr}`);
-  try {
-    symlinkSync(join(ROOT, "node_modules"), join(other, "node_modules"));
-    const before = await checkAll(other, "against", wanted);
-    console.log(`\n## ${against}, then this checkout\n${SCENE_HEAD}`);
-    reports.forEach((r, i) => {
-      if (before[i]?.scene) console.log(sceneLine(`${r.id} before`, before[i].scene));
-      if (r.scene) console.log(sceneLine(`${r.id} now`, r.scene));
-    });
-    writePairs(reports.map((r) => r.id));
-  } finally {
-    git("worktree", "remove", "--force", other);
-  }
+  const before = await onCheckout(against, (dir) => checkAll(dir, "against", wanted));
+  console.log(`\n## ${against}, then ${at ?? "this checkout"}\n${SCENE_HEAD}`);
+  reports.forEach((r, i) => {
+    if (before[i]?.scene) console.log(sceneLine(`${r.id} before`, before[i].scene));
+    if (r.scene) console.log(sceneLine(`${r.id} now`, r.scene));
+  });
+  writePairs(reports.map((r) => r.id));
 }
 
 if (reports.length > 1) {

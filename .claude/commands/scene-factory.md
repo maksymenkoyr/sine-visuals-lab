@@ -17,9 +17,11 @@ already under it: older directions still hold unless a newer one replaces them.
    `moments.jpg` and at the strip of every control with a finding, yourself,
    before any agent does.
 2. Run the workflow `scene-deep-check` with
-   `{ scenes, reports: "<cache>/scene-check/now", repo: "<this checkout>", steer }`.
-   The script prints the folder; `steer` maps a scene id to its directions.
-   At most three scenes a run: each takes three agents.
+   `{ scenes, reports: "<cache>/scene-check/now", repo: "<this checkout>", steer,
+   notes }`. The script prints the folder; `steer` maps a scene id to its
+   directions, `notes` to what you saw yourself and where you would take it,
+   which only the weighing agent reads. At most three scenes a run: each takes
+   three agents.
 3. `npm run scene-check -- --plans <the run's result file>` keeps each plan as
    `plans/<id>.json`. Check it against the strips, and edit the file where you can
    see it is wrong. Show the owner the list in a few lines and go on; they can
@@ -27,10 +29,10 @@ already under it: older directions still hold unless a newer one replaces them.
    for that.
 4. Run the workflow `scene-build` with `{ scenes: [{ id, steer, notes }], base,
    reports: "<cache>/scene-check" }`; `base` is a branch that has this check.
-   Each scene gets a builder in its own worktree, which measures and looks after
-   every change. Look at its sheet yourself, and merge its branch into yours.
-5. `npm run scene-check -- <ids> --against origin/main`. Nothing may get worse
-   that the plan didn't mean to change. Then the real-song table of
+   Each scene gets a builder in its own worktree and branch (`scene-<id>`), which
+   measures and looks after every change. Look at its sheet yourself.
+5. `npm run scene-check -- <id> --only scene --at scene-<id> --against origin/main`.
+   Nothing may get worse that the plan didn't mean to change. Then the real-song table of
    `tools/tune-real.mjs`, which CLAUDE.md asks for.
 6. Fill in `what` in the `pairs.json` that run wrote and pass it to the workflow
    `scene-judge`. A scene the judges refuse goes back to step 4 once, with their
