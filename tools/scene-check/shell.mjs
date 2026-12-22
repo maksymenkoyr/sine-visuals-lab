@@ -229,8 +229,9 @@ const kept = new Map();
 const breathe = () => new Promise((r) => setTimeout(r, 0));
 
 /** One run. `req`: scene, feed, from and sec (the measured window on the
- *  feed's clock), and optionally settleSec, hz, seed, set {key: value}, mute
- *  [keys], palette, size [w, h], shots [seconds into the window], shotWidth,
+ *  feed's clock), and optionally settleSec, fps (drawn frames; the music always
+ *  ticks at the feed's own rate, and `hz` must divide it), hz, seed,
+ *  set {key: value}, mute [keys], palette, size [w, h], shots [seconds into the window], shotWidth,
  *  keep (a name), mini (send a small copy out), lookEvery (seconds: also a look
  *  for each such stretch). */
 async function run(req) {
@@ -238,6 +239,7 @@ async function run(req) {
   const frames = data.length / FIELDS.length;
   const hz = req.hz ?? 15;
   const every = Math.round(FEED_FPS / hz);
+  const drawEvery = Math.round(FEED_FPS / (req.fps ?? FEED_FPS));
   const [w, h] = req.size ?? [960, 540];
   if (canvas.width !== w || canvas.height !== h) {
     canvas.width = w;
@@ -268,9 +270,12 @@ async function run(req) {
     for (let i = warmFrom; i < end; i++) {
       clock.ms = 1000 + (i - warmFrom) * dt * 1000;
       clock.calls = 0;
-      player.tick(frameAt(data, i, i * dt), clock.ms, i >= drawFrom);
-      if (i >= start) {
-        if (data[i * FIELDS.length + KICK] > 0) kicks.push((i - start) * dt);
+      // The canvas is only sure to hold the picture right after a draw, so
+      // samples and photographs wait for one.
+      const draws = i >= drawFrom && (start - i) % drawEvery === 0;
+      player.tick(frameAt(data, i, i * dt), clock.ms, draws ? "draw" : i >= drawFrom ? "hear" : "warm");
+      if (i >= start && data[i * FIELDS.length + KICK] > 0) kicks.push((i - start) * dt);
+      if (i >= start && draws) {
         if ((i - start) % every === 0) {
           samples.push(sample());
           level.push(data[i * FIELDS.length + LEVEL]);
@@ -319,8 +324,42 @@ function stretches(samples, hz, kicks, sec) {
   return looks;
 }
 
+/** What each wired setting of a scene reads over whole songs, without drawing:
+ *  { key: { feed id: [lowest, highest] per half second } }. */
+async function listen({ scene, feeds: ids }) {
+  const heard = {};
+  const dt = 1 / FEED_FPS;
+  for (const id of ids) {
+    const data = await feed(id);
+    clock.on = true;
+    clock.ms = 1000;
+    clock.state = 7919;
+    try {
+      const player = await freshApp().open(gl, { scene, set: {}, mute: [], palette: "neon", dt });
+      const bins = player.wired.map(() => []);
+      for (let i = 0; i < data.length / FIELDS.length; i++) {
+        clock.ms = 1000 + i * dt * 1000;
+        clock.calls = 0;
+        player.tick(frameAt(data, i, i * dt), clock.ms, "warm");
+        const at = Math.floor((i * dt) / 0.5);
+        player.readings().forEach((v, k) => {
+          const b = (bins[k][at] ??= [v, v]);
+          b[0] = Math.min(b[0], v);
+          b[1] = Math.max(b[1], v);
+        });
+      }
+      player.wired.forEach((key, k) => ((heard[key] ??= {})[id] = bins[k]));
+    } finally {
+      clock.on = false;
+    }
+    await breathe();
+  }
+  return heard;
+}
+
 window.__check = {
   run,
+  listen,
   strip,
   compare(a, b, floor) {
     const x = kept.get(a);

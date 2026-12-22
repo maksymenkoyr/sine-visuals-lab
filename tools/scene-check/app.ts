@@ -21,7 +21,7 @@ import {
 } from "../../src/render/autoTune.ts";
 import { applySensitivity } from "../../src/audio/sensitivity.ts";
 import { toggleDriveMute } from "../../src/render/driveMute.ts";
-import { createDriveEngine } from "../../src/render/drives.ts";
+import { createDriveEngine, PASSTHROUGH_DRIVES } from "../../src/render/drives.ts";
 import { createGL } from "../../src/render/gl.ts";
 import { getHitShape } from "../../src/audio/hitStrength.ts";
 import { loadScene } from "../../src/render/lazyScene.ts";
@@ -58,19 +58,28 @@ async function open(gl: WebGL2RenderingContext, o: OpenOptions) {
   const animClock = createAnimClock();
   const latch = createRenderLatch();
   const engine = createDriveEngine();
+  const wired = settings.filter((s) => s.drive).map((s) => s.key);
+  let drives = PASSTHROUGH_DRIVES;
   return {
     mount: () => host.mount(scene),
     unmount: () => host.unmount(scene),
-    tick(frame: FeatureFrame, ms: number, draw: boolean): void {
+    /** One tick of the app's loop. "hear": this tick isn't drawn, as under the
+     *  app's own render cap; what it heard waits for the next drawn one.
+     *  "warm": nor is it waited for. */
+    tick(frame: FeatureFrame, ms: number, mode: "draw" | "hear" | "warm"): void {
       const anim = animClock.advance(o.dt, frame, resolveSmoothing(scene.id), SILENCE_GATE_OFF, { shape: getHitShape() }, ms);
       advanceAutoTune(o.dt, anim.profile);
       latch.accumulate(anim);
       const shown = applySensitivity(frame, resolveSensitivity(scene.id), resolveExpansion(scene.id));
       engine.accumulate(o.dt, frame, shown.energy, anim, scene.id, settings);
+      if (mode === "hear") return;
       const latched = latch.consume(anim, ms);
-      const drives = engine.forScene(scene.id, settings, latched);
-      if (draw) scene.render(host.ctx, shown, FULL_VIEWPORT, palette, latched, drives);
+      drives = engine.forScene(scene.id, settings, latched);
+      if (mode === "draw") scene.render(host.ctx, shown, FULL_VIEWPORT, palette, latched, drives);
     },
+    wired,
+    /** What each wired setting reads now, in `wired`'s order; 0 for a scene's own mix. */
+    readings: () => wired.map((k) => drives.valueOf(k, 0)),
   };
 }
 

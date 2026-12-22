@@ -54,11 +54,17 @@ import {
   sceneVerdict,
   settleOf,
   sweepValues,
+  wireWindow,
 } from "./sceneCheckLib.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SONG_SEC = 8;
 const SWEEP_SEC = 5;
+/** A sweep draws at the rate of the app's low preset: it only compares its runs
+ *  with each other, and there are hundreds of them. */
+const SWEEP_FPS = 30;
+/** A scene whose sweep run takes longer than this gets fewer values per slider. */
+const HEAVY_MS = 2500;
 /** The songs play at this size: the measuring grid is far coarser, and a full
  *  HD frame costs twice as much. SHAPES has that one, for errors. */
 const SONG_SIZE = [1280, 720];
@@ -171,13 +177,14 @@ function calmOnPurpose(id) {
  *  seeds of the default settings are. */
 async function profileScene(pool, scene, feeds, warm) {
   const feed = feeds.sweep;
-  const base = { scene: scene.id, feed: feed.id };
+  const base = { scene: scene.id, feed: feed.id, fps: SWEEP_FPS };
   const [grown] = await pool.all([(p) => p.run({ ...base, from: feed.sweepFrom - 4, sec: GROW_SEC, settleSec: 0.1, lookEvery: GROW_STEP })], warm);
   if (grown.error) return { error: grown.error };
   const settleSec = settleOf(grown.looks, GROW_STEP);
   const sweepRun = { ...base, from: feed.sweepFrom, sec: SWEEP_SEC, settleSec };
   const seeds = await pool.all([1, 2, 3].map((seed) => (p) => p.run({ ...sweepRun, seed })), warm);
-  return { settleSec, sweepRun, noise: lookNoise(seeds.map((s) => s.look)), base: seeds[0].metrics };
+  const heavy = median(seeds.map((s) => s.ms)) > HEAVY_MS;
+  return { settleSec, sweepRun, heavy, songs: feeds.songs.map((f) => f.id), noise: lookNoise(seeds.map((s) => s.look)), base: seeds[0].metrics };
 }
 
 async function checkScene(pool, scene, feeds, profile, dir, warm) {
@@ -219,12 +226,13 @@ async function checkScene(pool, scene, feeds, profile, dir, warm) {
 }
 
 /** One control over its range, on one page: the runs, the strip and the raw rows.
- *  `late` draws for longer first and brings its own baseline. */
-async function sweepControl(p, scene, spec, profile, late = false) {
-  const run = { ...profile.sweepRun, mini: true, ...(late && { settleSec: LATE_SEC }) };
-  const base = late ? "late" : "base";
-  if (late) await p.run({ ...run, keep: base });
-  const rows = sweepValues(spec);
+ *  `own` replaces parts of the shared run (another stretch of music, more
+ *  drawing first) and then needs its own baseline. */
+async function sweepControl(p, scene, spec, profile, own = null) {
+  const run = { ...profile.sweepRun, mini: true, ...own };
+  const base = own ? "own" : "base";
+  if (own) await p.run({ ...run, keep: base });
+  const rows = sweepValues(spec, profile.heavy ? 5 : 7);
   const name = (r) => `${spec.key}:${r.v}`;
   const shots = [0.4, SWEEP_SEC / 2, SWEEP_SEC - 0.4];
   for (const r of rows) {
@@ -265,8 +273,8 @@ async function sweepControl(p, scene, spec, profile, late = false) {
         mark: r.kind === "default",
       })),
   );
-  await p.drop([...rows.map(name), "nudge", "muted", "late"]);
-  return { spec, rows, pairs, chaos, chaotic: floor !== null, wire, strip, late };
+  await p.drop([...rows.map(name), "nudge", "muted", "own"]);
+  return { spec, rows, pairs, chaos, chaotic: floor !== null, wire, strip, own };
 }
 
 /** For a control that shows nothing: which other control has to be on first. */
@@ -278,17 +286,23 @@ async function findWaker(p, scene, spec, profile) {
     return effectOf(await p.compare("lo", "hi"), { used: profile.base.used });
   };
   const others = scene.settings.filter((s) => s.key !== spec.key && !s.item && !s.dev);
-  const contexts = [];
+  const picks = [];
+  const asleep = [];
   for (const s of others) {
-    if (s.type === "enum") s.options.forEach((o, v) => v !== s.default && contexts.push({ set: { [s.key]: v }, text: `${s.label} is ${o}` }));
-    else if (s.type === "boolean") contexts.push({ set: { [s.key]: 1 - s.default }, text: `${s.label} is ${s.default ? "off" : "on"}` });
-    else if (s.default === s.min && s.min >= 0) contexts.push({ set: { [s.key]: s.min + (s.max - s.min) * 0.6 }, text: `${s.label} is up` });
+    if (s.type === "enum") s.options.forEach((o, v) => v !== s.default && picks.push({ set: { [s.key]: v }, text: `${s.label} is ${o}` }));
+    else if (s.type === "boolean") picks.push({ set: { [s.key]: 1 - s.default }, text: `${s.label} is ${s.default ? "off" : "on"}` });
+    else if (s.default === s.min && s.min >= 0) asleep.push({ set: { [s.key]: s.min + (s.max - s.min) * 0.6 }, text: `${s.label} is up` });
   }
   const found = [];
-  for (const c of contexts.slice(0, 24)) {
-    const e = await effect(c.set);
-    if (e > 0.05) found.push({ text: c.text, effect: e });
-  }
+  const tryOut = async (contexts) => {
+    for (const c of contexts) {
+      const e = await effect(c.set);
+      if (e > 0.12) found.push({ text: c.text, effect: e });
+    }
+  };
+  // All sleeping sliders up at once first: one test instead of one each, when none of them matters.
+  if (asleep.length > 2 && (await effect(Object.assign({}, ...asleep.map((c) => c.set)))) <= 0.05) asleep.length = 0;
+  await tryOut([...asleep, ...picks]);
   await p.drop(["lo", "hi"]);
   return found.sort((a, b) => b.effect - a.effect).slice(0, 4);
 }
@@ -302,13 +316,16 @@ async function checkControls(pool, scene, profile, dir, warm) {
     await warm(p);
     await p.run({ ...profile.sweepRun, mini: true, keep: "base" });
   };
+  const [heard] = await pool.all([(p) => p.listen({ scene: scene.id, feeds: profile.songs })]);
+  const where = Object.fromEntries(Object.entries(heard).map(([key, bins]) => [key, wireWindow(bins, { feed: profile.sweepRun.feed, from: profile.sweepRun.from }, SWEEP_SEC)]));
   const judge = (spec, r) => controlVerdicts(spec, r.rows, (a, b) => r.pairs[`${a}-${b}`], { base: profile.base, chaotic: r.chaotic });
   let done = 0;
   const swept = await pool.all(
     specs.map((spec) => async (p) => {
-      let r = await sweepControl(p, scene, spec, profile);
+      const at = typeof where[spec.key] === "object" ? where[spec.key] : null;
+      let r = await sweepControl(p, scene, spec, profile, at);
       if (isUnseen(judge(spec, r).verdicts)) {
-        const later = await sweepControl(p, scene, spec, profile, true);
+        const later = await sweepControl(p, scene, spec, profile, { ...at, settleSec: LATE_SEC });
         if (judge(spec, later).strength > judge(spec, r).strength * 1.5) r = later;
       }
       process.stderr.write(`${scene.id} ${++done}/${specs.length} ${spec.key}\n`);
@@ -323,7 +340,8 @@ async function checkControls(pool, scene, profile, dir, warm) {
     if (!r.rows) return { key: spec.key, label: spec.label, verdicts: [{ fault: "breaks", text: `the sweep failed: ${r.error}` }], strength: 0 };
     save(join(dir, "controls", `${spec.key}.jpg`), r.strip);
     const judged = judge(spec, r);
-    if (r.late) judged.verdicts.push({ fault: "slow", text: `takes some ${LATE_SEC} s to show` });
+    if (r.own?.settleSec) judged.verdicts.push({ fault: "slow", text: `takes some ${LATE_SEC} s to show` });
+    if (where[spec.key] === "asleep") judged.verdicts.push({ fault: "asleep", text: "its signal hardly moves in any of the six songs" });
     const opts = { used: profile.base.used, chaotic: r.chaotic };
     if (r.wire && Math.max(r.wire.atDefault, r.wire.atMost) < 0.006) judged.verdicts.push({ fault: "dead wire", text: "its wire moves nothing you can see, even with the slider all the way up" });
     return {
@@ -357,7 +375,7 @@ async function checkControls(pool, scene, profile, dir, warm) {
   const bytes = (b64) => Uint8Array.from(Buffer.from(b64, "base64"));
   const comparable = swept
     .map((r, i) => ({ r, spec: specs[i] }))
-    .filter(({ r, spec }) => r.rows && !r.chaotic && !r.late && spec.type !== "enum")
+    .filter(({ r, spec }) => r.rows && !r.chaotic && !r.own && spec.type !== "enum")
     .map(({ r, spec }) => {
       const rows = r.rows.filter((x) => x.kind !== "past" && x.mini);
       const strongest = rows.reduce((b, x, j) => ((x.fromDefault?.step ?? 0) > (rows[b].fromDefault?.step ?? 0) ? j : b), 0);

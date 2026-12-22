@@ -533,10 +533,10 @@ export const nudged = (spec) => {
   return Number((spec.default + by <= spec.max ? spec.default + by : spec.default - by).toPrecision(8));
 };
 
-/** The values a control is tried at: seven even steps for a slider with its
+/** The values a control is tried at: `count` even steps for a slider with its
  *  default among them, every option of a choice, and for a slider two values
  *  past its ends, to see whether the range stops too early. */
-export function sweepValues(spec) {
+export function sweepValues(spec, count = 7) {
   if (spec.type === "boolean") return [0, 1].map((v) => ({ v, kind: v === spec.default ? "default" : "in" }));
   if (spec.type === "enum") return spec.options.map((_, v) => ({ v, kind: v === spec.default ? "default" : "in" }));
   const span = spec.max - spec.min;
@@ -545,7 +545,7 @@ export function sweepValues(spec) {
     return Number(Math.min(spec.max, Math.max(spec.min, s)).toPrecision(6));
   };
   const values = new Map();
-  const steps = Math.min(6, Math.max(1, Math.round(span / spec.step)));
+  const steps = Math.min(count - 1, Math.max(1, Math.round(span / spec.step)));
   for (let i = 0; i <= steps; i++) values.set(snap(spec.min + (span * i) / steps), "in");
   // The default replaces its nearest step unless that step is an end.
   const near = [...values.keys()].filter((v) => v !== spec.min && v !== spec.max).sort((a, b) => Math.abs(a - spec.default) - Math.abs(b - spec.default))[0];
@@ -589,6 +589,36 @@ export function healthFault(m, base) {
 /** Below this share, a range that runs out while the change is still growing is
  *  worth stretching; a control that already repaints the frame has reach enough. */
 const REACH = 0.4;
+
+/** A wire that moves less than this over a stretch can't show what its control does. */
+const WIRE_MOVES = 0.25;
+
+/** Where to try a wired control: null for the stretch every control shares, when
+ *  its signal moves there; else the stretch of any song where it moves most; or
+ *  "asleep" when it stays still in all of them. A drop comes once a minute, so
+ *  the shared five seconds would call a control that waits for one dead.
+ *  `heard`: { feed id: [lowest, highest] per half second }; `shared`: { feed, from }. */
+export function wireWindow(heard, shared, sec) {
+  const n = Math.round(sec * 2);
+  const swing = (bins, at) => {
+    const part = bins.slice(at, at + n);
+    return part.length < n ? 0 : Math.max(...part.map((b) => b[1])) - Math.min(...part.map((b) => b[0]));
+  };
+  if (Object.values(heard).every((bins) => bins.every((b) => b[0] === 0 && b[1] === 0))) return "unread";
+  if (heard[shared.feed] && swing(heard[shared.feed], Math.floor(shared.from * 2)) >= WIRE_MOVES) return null;
+  let best = { swing: 0 };
+  for (const [feed, bins] of Object.entries(heard)) {
+    // From 12 s on, so the tempo and the levels have settled; half a second of
+    // the lull before the climb belongs in the stretch.
+    for (let at = 24; at + n <= bins.length; at++) {
+      const s = swing(bins, at);
+      const peak = Math.max(...bins.slice(at + 1, at + Math.ceil(n / 2)).map((b) => b[1]));
+      const early = s >= WIRE_MOVES && peak - bins[at][0] >= s * 0.9;
+      if (s + (early ? 0.05 : 0) > best.swing) best = { swing: s + (early ? 0.05 : 0), feed, from: at / 2 };
+    }
+  }
+  return best.swing < WIRE_MOVES / 2 ? "asleep" : { feed: best.feed, from: best.from };
+}
 
 /** A control that shows nothing gets a second look with this much more drawing
  *  before it: in a simulation (Sky's clouds) a slider changes what grows from

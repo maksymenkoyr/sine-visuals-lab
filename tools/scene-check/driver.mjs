@@ -122,6 +122,7 @@ export async function openPage(browser, url) {
   return {
     errors,
     run: call("run"),
+    listen: call("listen"),
     compare: call("compare"),
     strip: call("strip"),
     drop: call("drop"),

@@ -21,6 +21,7 @@ import {
   settleOf,
   sweepValues,
   usedShare,
+  wireWindow,
 } from "../tools/sceneCheckLib.mjs";
 
 const HZ = 20;
@@ -199,6 +200,19 @@ describe("planning the runs", () => {
 
   it("tries every option of a choice", () => {
     expect(sweepValues({ type: "enum", options: ["A", "B", "C"], min: 0, max: 2, step: 1, default: 1 }).map((r) => r.v)).toEqual([0, 1, 2]);
+  });
+
+  it("tries a wired control where its signal moves", () => {
+    const still = Array.from({ length: 120 }, () => [0.1, 0.1]);
+    const drop = still.map((b, i) => (i === 70 ? [0.1, 1] : b));
+    const shared = { feed: "a", from: 30 };
+    expect(wireWindow({ a: drop, b: still }, { feed: "a", from: 34 }, 5)).toBe(null);
+    const far = wireWindow({ a: still, b: drop }, shared, 5) as { feed: string; from: number };
+    expect(far.feed).toBe("b");
+    expect(35 - far.from).toBeGreaterThan(0.4);
+    expect(35 - far.from).toBeLessThan(3);
+    expect(wireWindow({ a: still, b: still }, shared, 5)).toBe("asleep");
+    expect(wireWindow({ a: still.map(() => [0, 0]) }, shared, 5)).toBe("unread");
   });
 
   it("picks the stretch of a song where the loudness moves", () => {
