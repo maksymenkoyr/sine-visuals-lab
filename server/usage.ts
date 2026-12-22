@@ -37,7 +37,7 @@ import { rateLimitKey, type RateLimiter } from "./rateLimit.ts";
 
 /** A scene started running on live audio: `start` for the first one in a
  *  page load, `scene` for each different scene after it. */
-export type UsageEventKind = "start" | "scene";
+type UsageEventKind = "start" | "scene";
 export type UsageSource = "mic" | "display" | "remote";
 /** `site` is one of our own pages, such as a scene page (/scenes/<id>/). */
 export type VisitFrom = "search" | "ai" | "social" | "site" | "direct" | "other";

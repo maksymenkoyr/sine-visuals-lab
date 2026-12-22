@@ -48,7 +48,7 @@ on the app's bar lines. A draft, on main.
   settings are the body's own objects.
 - `src/render/scenes/toonrave/index.ts` — the body, loaded after first paint: the
   `Scene` (id `"toonrave"`, with its settings and panel from `card.ts`), `probe()`, `shapeState` (applies Lights and Shake after `frameAt`,
-  so the prototype's numbers stay untouched at the defaults), `HERO_C`,
+  so the prototype's numbers stay untouched at the defaults),
   `CAST_RIGS`, `DROP_CYCLE_BEATS` and the DEV `freeze` command.
 - Tests: `tests/toonrave.test.ts` (motion, conductor, drawing, settings) with
   the golden in `tests/toonraveMotion.golden.ts`.
