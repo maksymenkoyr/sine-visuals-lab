@@ -376,13 +376,13 @@ describe("caustics Fog pulse / fog", () => {
 });
 
 describe("caustics caustic density", () => {
-  it("the default (0.5) reproduces the old fixed noise-sampling frequency exactly (scale = 1)", () => {
-    expect(causticDensityScale(0.5)).toBeCloseTo(1, 10);
+  it("the dial's middle (0.5) resolves half the old fixed noise-sampling frequency", () => {
+    expect(causticDensityScale(0.5)).toBeCloseTo(0.5, 10);
   });
 
-  it("the endpoints span roughly a 0.33x..3x range, monotone across it", () => {
-    expect(causticDensityScale(0)).toBeCloseTo(0.330, 2);
-    expect(causticDensityScale(1)).toBeCloseTo(3.031, 2);
+  it("the endpoints span roughly a 0.17x..1.5x range, monotone across it", () => {
+    expect(causticDensityScale(0)).toBeCloseTo(0.165, 2);
+    expect(causticDensityScale(1)).toBeCloseTo(1.516, 2);
     let prev = causticDensityScale(0);
     for (let d = 0.1; d <= 1; d += 0.1) {
       const s = causticDensityScale(d);
@@ -392,19 +392,24 @@ describe("caustics caustic density", () => {
   });
 
   // drives.ts's header's "Nothing plugged in" paragraph: an unplugged jack
-  // (drive 0) leaves exactly the slider, never the coarsest cells.
-  it("densityTargetFor is the slider at drive 0, rises with the drive, and stays in 0..1", () => {
+  // (drive 0) leaves exactly the slider, never the coarsest cells; and #453:
+  // Density reach 0 holds the slider at any reading.
+  it("densityTargetFor is the slider at drive 0 or reach 0, rises with both, and stays in 0..1", () => {
     for (const slider of [0, 0.35, 0.7, 1]) {
-      expect(densityTargetFor(slider, 0)).toBeCloseTo(slider, 10);
-      let prev = densityTargetFor(slider, 0);
-      for (const drive of [0.25, 0.5, 1, 2]) {
-        const t = densityTargetFor(slider, drive);
-        expect(t).toBeGreaterThanOrEqual(prev);
-        expect(t).toBeLessThanOrEqual(1);
-        prev = t;
+      for (const reach of [0, 0.15, 0.5, 1]) {
+        expect(densityTargetFor(slider, reach, 0)).toBeCloseTo(slider, 10);
+        let prev = densityTargetFor(slider, reach, 0);
+        for (const drive of [0.25, 0.5, 1, 2]) {
+          const t = densityTargetFor(slider, reach, drive);
+          expect(t).toBeGreaterThanOrEqual(prev);
+          expect(t).toBeLessThanOrEqual(1);
+          if (reach === 0) expect(t).toBeCloseTo(slider, 10);
+          prev = t;
+        }
       }
+      expect(densityTargetFor(slider, 0.5, 1)).toBeGreaterThanOrEqual(densityTargetFor(slider, 0.15, 1));
     }
-    expect(densityTargetFor(0.35, NaN)).toBeCloseTo(0.35, 10);
+    expect(densityTargetFor(0.35, 0.15, NaN)).toBeCloseTo(0.35, 10);
   });
 });
 
@@ -600,5 +605,12 @@ describe("caustics level glow (brightnessGain, #449)", () => {
   it("FRAG's brightness line is the one brightnessGain mirrors: level glow through its drive, no raw uEnergy", () => {
     expect(FRAG).toContain("uLevelGlow * 1.40 * pow(max(levelGlowDrive(uEnergy), 0.0), 1.50)");
     expect(FRAG).not.toContain("pow(uEnergy");
+  });
+});
+
+describe("caustics Beat ripple Rings start (Random spot)", () => {
+  it("FRAG picks the centre or spot branch on uRingOrigin and samples the spot profile texture", () => {
+    expect(FRAG).toContain("if (uRingOrigin < 0.5) {");
+    expect(FRAG).toContain("textureLod(uRippleSpotTex,");
   });
 });

@@ -47,6 +47,25 @@ export const FAMILY_ACCENTS = ["#8ea2ff", "#f28bd0", "#c9e26b"] as const;
 export const STRIP_LOW = "#89e29d";
 export const STRIP_MID = "#c0a2f5";
 export const STRIP_HIGH = "#f6b15b";
+/** The Stems card's rows (audioMeters.ts): their own
+ *  colours, so they don't read as Mid, Treble or Bass. Picked for the widest
+ *  CIELAB distance from every card accent, FAMILY_ACCENTS entry and
+ *  drive-source colour (all ≥ 39 ΔE on 2026-10-25); re-measure before adding
+ *  a colour near them. */
+export const STEM_LEAD = "#eb64f7";
+export const STEM_HATS = "#6464f7";
+export const KICK_GREEN = "#64f764";
+/** Clap and Chord, the Hits roll's other two instruments: the colours the
+ *  owner picked on the song-layer proposal page. Not yet measured against the
+ *  colours above, which a new colour near them has to be. */
+export const CLAP_CREAM = "#f4eeaf";
+export const CHORD_LILAC = "#c0a2f5";
+/** A picked band's row (audioMeters.ts), cycled by band number so neighbouring
+ *  bands differ. Picked for the widest CIELAB distance from every card accent,
+ *  FAMILY_ACCENTS entry and drive-source colour, the stem and Kick colours
+ *  above included (all ≥ 26 ΔE on 2026-10-25); re-measure before adding a
+ *  colour near them. */
+export const BAND_COLORS = ["#f4eeaf", "#fac3a8", "#86e5f9"] as const;
 export const LIVE_DOT = "#83dc97";
 /** Warning ramp: the Input level wash near clipping and the meters' clip/drop
  *  flashes (audioMeters.ts). */
@@ -69,11 +88,14 @@ export const STACK_BELOW_PX = 940 + CABLE_GUTTER_PX;
 /** The folded Power card's side (powerCard.ts); a notch under FOLDED_BAR_PX so
  *  it reads as a button, not a card. */
 export const POWER_SQUARE_PX = 26;
+/** The folded Power card's width: the square's height plus room for the live
+ *  status dot and FPS beside the glyph. */
+export const POWER_FOLDED_W_PX = 70;
 /** A folded card's title-bar height; the Auto master bar (deviceMenu.ts) matches it. */
 export const FOLDED_BAR_PX = 32;
-/** Right-edge room the Hits and Timing strips (audioMeters.ts) keep free for
- *  lane jacks, so no trace runs under a jack or its usage dots. */
-export const LANE_JACK_GUTTER_PX = 20;
+/** The heat floor under a Hits drum-roll track's lane (audioMeters.ts): thinner
+ *  than a line row's, so the touching tracks keep room for their notes. */
+export const HIT_TRACK_FLOOR_PX = 2;
 
 /** `#rrggbb` + alpha in [0,1] -> `#rrggbbaa`. */
 export function withAlpha(hex: string, alpha: number): string {
@@ -152,7 +174,7 @@ const stylesheet = `
 .vc-root.vc-open { display: flex; }
 .vc-root > * { pointer-events: auto; }
 /* Power (powerCard.ts). Folded, the wide-layout media query below shrinks the
- * card to a POWER_SQUARE_PX square and the column hugs it (width: auto there). */
+ * card to a POWER_FOLDED_W_PX by POWER_SQUARE_PX strip and the column hugs it (width: auto there). */
 .vc-power-col {
   width: 200px; flex: none; display: flex; flex-direction: column; gap: 4px;
   max-height: calc(var(--vc-vh) - 74px);
@@ -189,24 +211,6 @@ const stylesheet = `
 }
 /* Cards scroll past the column's edge rather than squashing to fit it. */
 .vc-controls-col > * { flex-shrink: 0; }
-/* The shaping column (shapingColumn.ts) is centred in the gap between the meters
- * and settings columns so cables have room on both sides. deviceMenu.ts's
- * placeShapingColumn overwrites left/top/width/max-height inline on every
- * recompute; left and width here are only the fallback before the first one. */
-.vc-shape-col {
-  position: fixed; top: 60px; z-index: 30;
-  --vc-shape-gap: calc(100vw - 409px - 346px);
-  width: min(300px, var(--vc-shape-gap));
-  left: calc(409px + (var(--vc-shape-gap) - min(300px, var(--vc-shape-gap))) / 2);
-  max-height: calc(var(--vc-vh) - 150px); overflow-y: auto;
-  display: flex; flex-direction: column; gap: 4px;
-}
-.vc-shape-col > * { flex-shrink: 0; }
-.vc-root.vc-meters-hidden .vc-shape-col { display: none; }
-.vc-shape-inport {
-  display: inline-block; width: 10px; height: 10px; margin-right: 7px; vertical-align: -1px;
-  border: 2px solid var(--c); border-radius: 3px; box-sizing: border-box; background: transparent;
-}
 /* Patch focus (refreshChain, patchChain.ts): while a chain is lit, the items on it glow.
  * Nothing off it dims: a faded row read as switched off. */
 .vc-root.vc-chain-on .vc-chain-lit:not(:hover):not(:focus-within) {
@@ -214,12 +218,6 @@ const stylesheet = `
     0 0 0 1px color-mix(in srgb, var(--vc-accent, #fff) 35%, transparent),
     0 0 18px color-mix(in srgb, var(--vc-accent, #fff) 28%, transparent);
 }
-.vc-root.vc-chain-on .vc-shape-node.vc-chain-lit:not(:hover):not(:focus-within) {
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--vc-node-c, #fff) 45%, transparent), 0 0 16px -6px var(--vc-node-c, #fff);
-}
-.vc-shape-node.vc-chain-focus { box-shadow: 0 0 0 1px var(--vc-node-c, #fff), 0 0 18px -6px var(--vc-node-c, #fff); }
-.vc-shape-node.vc-shape-pinned { box-shadow: 0 0 0 1px var(--vc-node-c, #fff), 0 0 22px -4px var(--vc-node-c, #fff); }
-.vc-shape-inport.vc-shape-inport-on { background: var(--c); }
 /* Power folds to a small square, wide layout only (powerCard.ts's header says why:
  * the card's content stays laid out at full width so it is clipped, never reflowed). */
 @media (min-width: ${STACK_BELOW_PX + 1}px) {
@@ -234,19 +232,26 @@ const stylesheet = `
   /* The card's border eats into its box, so the pad is that much narrower.
    * flex: none so it never shrinks to less than its written width. */
   .vc-power-card > .vc-card-pad { flex: none; width: 198px; box-sizing: border-box; }
-  .vc-power-card.vc-folded { width: ${POWER_SQUARE_PX}px; height: ${POWER_SQUARE_PX}px; }
+  .vc-power-card.vc-folded, .vc-root:not(.vc-open) .vc-power-card { width: ${POWER_FOLDED_W_PX}px; height: ${POWER_SQUARE_PX}px; }
   /* Hidden, not removed: the pad stays laid out at full width so unfolding doesn't reflow. */
-  .vc-power-card.vc-folded > .vc-card-pad { visibility: hidden; }
+  .vc-power-card.vc-folded > .vc-card-pad, .vc-root:not(.vc-open) .vc-power-card > .vc-card-pad { visibility: hidden; }
   /* Pinned at the square's inner size (inside the border), not inset: 0, so the
    * glyph stays put while the card opens (powerCard.ts's foldTransition). */
   .vc-power-square {
-    display: grid; place-items: center; position: absolute; z-index: 1;
-    top: 0; right: 0; width: ${POWER_SQUARE_PX - 2}px; height: ${POWER_SQUARE_PX - 2}px;
-    padding: 0; margin: 0; background: transparent; border: 0; cursor: pointer;
+    display: flex; align-items: center; justify-content: flex-end; gap: 6px; position: absolute; z-index: 1;
+    top: 0; right: 0; width: ${POWER_FOLDED_W_PX - 2}px; height: ${POWER_SQUARE_PX - 2}px;
+    padding: 0 6px 0 0; margin: 0; background: transparent; border: 0; cursor: pointer;
     color: ${POWER_TEAL}; opacity: 0; visibility: hidden; pointer-events: none;
     transition: color 0.15s ease;
   }
-  .vc-power-card.vc-folded > .vc-power-square { opacity: 1; visibility: visible; pointer-events: auto; }
+  .vc-power-card.vc-folded > .vc-power-square, .vc-root:not(.vc-open) .vc-power-card > .vc-power-square { opacity: 1; visibility: visible; pointer-events: auto; }
+  /* Panel closed: the root stays up for the Power strip alone, however the card was folded
+   * (deviceMenu.ts opens the panel from a click on it). */
+  .vc-root:not(.vc-open) { display: flex; }
+  .vc-root:not(.vc-open) > :not(.vc-cols-wrap),
+  .vc-root:not(.vc-open) .vc-cols-wrap > :not(.vc-power-col),
+  .vc-root:not(.vc-open) .vc-power-col > :nth-child(n+2) { display: none; }
+  .vc-root:not(.vc-open) .vc-cols-wrap > .vc-power-col { display: flex; }
   .vc-power-square:hover, .vc-power-square:focus-visible { color: #fff; }
   .vc-power-square:focus-visible { outline: none; filter: drop-shadow(0 0 4px rgba(255, 255, 255, 0.7)); }
 }
@@ -289,7 +294,6 @@ const stylesheet = `
   .vc-spectrum-col { display: contents; }
   .vc-power-col, .vc-spectrum-card, .vc-controls-col { width: 100%; max-height: none; overflow: visible; }
   .vc-spectrum-col > .vc-meters { width: 100%; order: 1; max-height: none; overflow: visible; }
-  .vc-shape-col { position: static; width: 100%; max-height: none; overflow: visible; order: 1; }
   /* The triangle-collapse only makes sense beside other columns: dissolve the
    * wrapper and undo vc-cols-folded's hiding. Wins by coming later at equal
    * specificity. */
@@ -463,10 +467,42 @@ body.vc-keys-reveal [data-keycap]::after {
  * below); above the cable layer, which it can sit over. */
 .vc-row-hint {
   position: fixed; z-index: 40; pointer-events: none; box-sizing: border-box;
-  background: rgba(8, 11, 10, 0.94); border-left: 2px solid var(--c, #fff); border-radius: 3px;
-  padding: 6px 9px 7px; font: 400 11px/1.5 ${FONT_LABEL}; color: rgba(255, 255, 255, 0.82);
+  background: rgba(8, 11, 10, 0.94); border-radius: 3px;
+  padding: 6px 9px 7px 11px; font: 400 11px/1.5 ${FONT_LABEL}; color: rgba(255, 255, 255, 0.82);
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
 }
+/* The accent rule is drawn, not a border, so it can grow on the way in. */
+.vc-row-hint::before {
+  content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 2px;
+  border-radius: 3px 0 0 3px; background: var(--c, #fff); transform-origin: 50% 0;
+}
+/* rowHints.ts sets --dx/--dy so the layer comes out of the row's column.
+ * Only the swap class glides top: a glide on every place() would lag the
+ * layer behind its row while the panel scrolls. */
+@media (prefers-reduced-motion: no-preference) {
+  .vc-row-hint-in { animation: vc-row-hint-in 0.22s cubic-bezier(0.2, 0.9, 0.3, 1.15) both; }
+  .vc-row-hint-in::before {
+    animation: vc-row-hint-rule 0.32s cubic-bezier(0.3, 0.8, 0.3, 1) both;
+  }
+  .vc-row-hint-swap { transition: top 0.16s cubic-bezier(0.25, 0.8, 0.3, 1); }
+  .vc-row-hint-swap .vc-row-hint-text { animation: vc-row-hint-text 0.18s ease-out both; }
+  .vc-row-hint-out { animation: vc-row-hint-out 0.12s ease-in both; }
+}
+@keyframes vc-row-hint-in {
+  from {
+    opacity: 0; filter: blur(3px);
+    transform: translate(var(--dx, 0px), var(--dy, 0px)) scale(0.97);
+  }
+  to { opacity: 1; filter: none; transform: none; }
+}
+@keyframes vc-row-hint-rule {
+  from { transform: scaleY(0); box-shadow: 0 0 0 transparent; }
+  60% { box-shadow: 0 0 10px var(--c, #fff); }
+  to { transform: scaleY(1); box-shadow: 0 0 0 transparent; }
+}
+@keyframes vc-row-hint-text { from { opacity: 0; transform: translateY(3px); } }
+.vc-row-hint-text { display: block; }
+@keyframes vc-row-hint-out { to { opacity: 0; transform: translate(var(--dx, 0px), var(--dy, 0px)); } }
 /* Auto takeover line (AUTO_HOLDING_HINT): a second line in auto's colour while auto
  * holds the row, so the description above stays readable. */
 .vc-hint-auto { color: ${withAlpha(AUTO_SKY, 0.85)}; }
@@ -572,18 +608,6 @@ body.vc-keys-reveal [data-keycap]::after {
   box-shadow: 0 0 3px var(--c, rgba(255, 255, 255, 0.6));
 }
 
-/* Band fader hit area (bandFaders.ts): an invisible column over the spectrum canvas.
- * touch-action: none, unlike the slider's pan-y: a vertical drag moves the fader and
- * must never scroll the stacked panel. The focus ring is inset to stay inside the
- * card's overflow: hidden. */
-.vc-fader {
-  position: absolute; top: 0; touch-action: none; cursor: ns-resize;
-  outline: none; border-radius: 3px;
-}
-.vc-fader:focus-visible {
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--vc-accent) 70%, transparent);
-}
-
 .vc-toggle {
   position: relative; width: 28px; height: 14px; margin: 6px 0 0 auto; padding: 0;
   border: none; border-radius: 7px; background: rgba(255, 255, 255, 0.18);
@@ -617,7 +641,7 @@ body.vc-keys-reveal [data-keycap]::after {
  * the row grammar in this file's header for why a click expands the patch panel). */
 .vc-drive-port {
   position: absolute; left: 6px; top: 6px; width: 10px; height: 10px; border-radius: 50%;
-  padding: 0; cursor: pointer; transition: transform 0.15s ease, box-shadow 0.15s ease;
+  padding: 0; cursor: pointer; transition: transform 0.15s ease, box-shadow 0.15s ease, filter 0.15s ease;
 }
 .vc-drive-port:hover { transform: scale(1.25); }
 .vc-drive-port:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
@@ -625,6 +649,17 @@ body.vc-keys-reveal [data-keycap]::after {
 .vc-row.vc-drive-pinned {
   background-color: color-mix(in srgb, var(--vc-pin-color, ${SCENE_VIOLET}) 8%, transparent);
   box-shadow: 0 0 0 1.5px var(--vc-pin-color, ${SCENE_VIOLET});
+}
+/* Hovering the pinned row glows it; deviceMenu.ts lifts its cables too (cableLayer.ts setLift).
+ * Mostly an inset glow: the card's overflow: hidden clips an outer one to a sliver. */
+@media (hover: hover) {
+  .vc-row.vc-drive-pinned:hover {
+    background-color: color-mix(in srgb, var(--vc-pin-color, ${SCENE_VIOLET}) 11%, transparent);
+    box-shadow:
+      0 0 0 1.5px var(--vc-pin-color, ${SCENE_VIOLET}),
+      inset 0 0 22px color-mix(in srgb, var(--vc-pin-color, ${SCENE_VIOLET}) 35%, transparent),
+      0 0 12px color-mix(in srgb, var(--vc-pin-color, ${SCENE_VIOLET}) 50%, transparent);
+  }
 }
 /* Solo's eye (positionSoloEye): fixed on <body> just outside the pinned row's left
  * edge, in the pin's colour. The lids draw back (--open) while this setting is the
@@ -675,7 +710,7 @@ body.vc-keys-reveal [data-keycap]::after {
   .vc-custom-glow { animation: none; }
 }
 
-/* Jacks (jack.ts): a ring a meter row or hits lane mounts, in its source's colour
+/* Jacks (jack.ts): a ring a meter row mounts, in its source's colour
  * (driveSources.ts). Solid when it feeds the shown (preview ?? pinned) setting; the
  * usage dots count this scene's settings using it, always on. jack.ts's header has
  * the split between this file and deviceMenu.ts. */
@@ -683,7 +718,7 @@ body.vc-keys-reveal [data-keycap]::after {
   position: relative; width: 13px; height: 13px; border-radius: 50%; padding: 0;
   border: 1.5px solid var(--c); flex-shrink: 0; cursor: pointer;
   background: radial-gradient(circle, rgba(5, 4, 8, 0.9) 0 34%, color-mix(in srgb, var(--c) 18%, transparent) 36%);
-  transition: transform 0.15s ease, box-shadow 0.2s ease;
+  transition: transform 0.15s ease, box-shadow 0.2s ease, filter 0.15s ease;
 }
 .vc-jack:hover { transform: scale(1.2); box-shadow: 0 0 0 4px color-mix(in srgb, var(--c) 22%, transparent); }
 .vc-jack-filled {
@@ -715,6 +750,9 @@ body.vc-keys-reveal [data-keycap]::after {
 .vc-heat-monitor-line { display: flex; align-items: center; gap: 5px; }
 .vc-heat-monitor-line::before { content: ""; flex: none; width: 4px; height: 4px; border-radius: 50%; background: var(--c); }
 .vc-heat-monitor-line .vc-heat-strip { flex: 1; margin-top: 0; }
+/* A one-line row's heat (audioMeters.ts's createLineRow): the floor of its trace lane, no dot. */
+.vc-heat-floor { height: 3px; border-radius: 1px; background: rgba(255,255,255,0.06); }
+.vc-hit-track .vc-heat-floor { height: ${HIT_TRACK_FLOOR_PX}px; border-radius: 0; }
 .vc-heat-hist { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 4px 8px; align-items: center; }
 .vc-heat-hist-label { font: 400 11px/1.2 ${FONT_LABEL}; color: rgba(255,255,255,0.78); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .vc-heat-hist-strip { height: 5px; border-radius: 1px; background: rgba(255,255,255,0.06); }
@@ -747,22 +785,17 @@ body.vc-keys-reveal [data-keycap]::after {
  *  - .vc-row-fed: feeds the pinned setting, nothing else previewed. Strong glow.
  *  - .vc-row-fed-soft: feeds the previewed setting (wins over a pinned feed on the
  *    same row) or is named in a "scene" setting's display-only sceneSources (drives.ts).
- *  - .vc-row-fed-faint: feeds the pinned setting while a different one is previewed.
- * A hit lane also gets its own glow bar (audioMeters.ts), since each lane can feed
- * a different setting. */
+ *  - .vc-row-fed-faint: feeds the pinned setting while a different one is previewed. */
 /* .vc-row-keep (the Bands faders row) opts out: it is the primary display and gets
  * band-range dimming (spectrumStrip.ts setHighlight) instead of a flat opacity drop. */
 .vc-spectrum-col.vc-patching .vc-row:not(.vc-row-fed):not(.vc-row-fed-soft):not(.vc-row-fed-faint):not(.vc-row-keep) { opacity: 0.45; }
+/* "Only this" (driveSolo.ts): the soloed row stays at full strength, with the rows of its own open panel. */
+.vc-drive-solo-dim .vc-row:not(.vc-row-solo):not(.vc-row-solo .vc-row) { opacity: 0.45; }
 .vc-row-fed, .vc-row-fed-soft, .vc-row-fed-faint {
   box-shadow: inset 0 0 0 1px var(--vc-hl, transparent), 0 0 16px color-mix(in srgb, var(--vc-hl, transparent) 20%, transparent);
 }
 .vc-row-fed-soft { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--vc-hl, transparent) 45%, transparent); }
 .vc-row-fed-faint { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--vc-hl, transparent) 25%, transparent); }
-.vc-lane-glow {
-  position: absolute; left: 0; right: ${LANE_JACK_GUTTER_PX}px; pointer-events: none; border-radius: 2px;
-  background: color-mix(in srgb, var(--c) 22%, transparent); opacity: 0; transition: opacity 0.15s ease;
-}
-.vc-lane-glow.on { opacity: 1; }
 
 /* Hovering a jack highlights every scene row it feeds: a transient echo of
  * .vc-row-fed, keyed to the jack (onJackHover). */
@@ -796,7 +829,6 @@ body.vc-keys-reveal [data-keycap]::after {
 .vc-cable-preview { fill: none; stroke-width: 1; stroke-dasharray: 3 3; opacity: 0.5; }
 .vc-cable-drag { fill: none; stroke-width: 2.5; stroke-linecap: round; stroke-dasharray: 6 6; opacity: 0.95; }
 .vc-root.vc-dragging .vc-drive-port { box-shadow: 0 0 0 4px rgba(195,165,249,0.28); }
-.vc-root.vc-dragging .vc-shape-col { outline: 1px dashed rgba(249,185,108,0.6); outline-offset: 2px; }
 .vc-root.vc-dragging .vc-drop-target { box-shadow: 0 0 0 1px rgba(255,255,255,0.7), 0 0 14px -4px #fff; }
 @media (min-width: ${STACK_BELOW_PX + 1}px) { .vc-jack { cursor: grab; } }
 .vc-root.vc-dragging, .vc-root.vc-dragging * { cursor: grabbing !important; }
@@ -812,30 +844,82 @@ body.vc-keys-reveal [data-keycap]::after {
 /* A muted source's cable (DriveSource.off): one flat path, no glow/flow layer
  * (cableLayer.ts skips them), with a longer dash than the others. */
 .vc-cable-muted { fill: none; stroke-width: 1; stroke-dasharray: 14 8; opacity: 0.3; }
-/* Pressing a cable unplugs it (cableLayer.ts onPress, wired by deviceMenu.ts
- * cableGroupFor). The layer is pointer-events: none, so this transparent hit stroke is
- * the only part that answers; its width, not the core's, makes a thin cable easy to
- * press. The same stroke carries the hover lift: a drop-shadow in the group's CSS
- * color (via currentColor), a thicker core, a brighter glow, and flow beads lifted
- * toward white and wider (at resting width they'd sink into the thicker core and the
- * flow would vanish exactly while the cable is looked at). The bead lift is
- * motion-only: reduced motion draws the flow as a solid line, which whitening would
- * just recolour. Preview/scene-mix cables never grow a hit stroke, so they never
- * light up like this. */
+/* A pinned cable answers the pointer through its transparent hit stroke (the layer
+ * itself is pointer-events: none; cableLayer.ts header: a click on it unplugs). The
+ * stroke's width, not the core's, makes a thin cable easy to hit. Hovering arms the cable (.vc-cable-armed), which carries the lift: a
+ * drop-shadow in the group's CSS color (via currentColor), a thicker core, a brighter
+ * glow, and flow beads lifted toward white and wider (at resting width they'd sink
+ * into the thicker core and the flow would vanish exactly while the cable is looked
+ * at). The bead lift is motion-only: reduced motion draws the flow as a solid line,
+ * which whitening would just recolour.
+ * While one cable is armed the others' strokes stop answering (.vc-cable-has-armed),
+ * so the cable followed in keeps the pointer where a setting's cables meet at its
+ * port. Preview/scene-mix cables never grow a hit stroke, so they never arm.
+ * .vc-cables-lift (cableLayer.ts setLift) lifts every pinned cable at once, while the
+ * pointer is on the pinned row. */
 .vc-cable-hit { fill: none; stroke: transparent; stroke-width: 14; stroke-linecap: round; pointer-events: stroke; cursor: pointer; }
-.vc-cable-g { transition: filter 0.15s ease; }
+.vc-cable-has-armed .vc-cable-g:not(.vc-cable-armed) .vc-cable-hit { pointer-events: none; }
+.vc-cable-g { transition: filter 0.15s ease, opacity 0.12s ease; }
 .vc-cable-core { transition: stroke-width 0.12s ease, opacity 0.12s ease; }
 .vc-cable-glow { transition: opacity 0.12s ease, stroke-width 0.12s ease; }
 .vc-cable-flow { transition: opacity 0.12s ease, stroke-width 0.12s ease; }
 .vc-cable-muted { transition: opacity 0.12s ease; }
-.vc-cable-g:hover { filter: drop-shadow(0 0 3px currentColor) drop-shadow(0 0 9px currentColor); }
-.vc-cable-g:hover .vc-cable-core { stroke-width: 3; opacity: 1; }
-.vc-cable-g:hover .vc-cable-glow { opacity: 0.5; stroke-width: 9; }
-.vc-cable-g:hover .vc-cable-flow { opacity: 1; }
+.vc-cable-g.vc-cable-armed, .vc-cables-lift .vc-cable-g { filter: drop-shadow(0 0 3px currentColor) drop-shadow(0 0 9px currentColor); }
+.vc-cable-g.vc-cable-armed .vc-cable-core, .vc-cables-lift .vc-cable-g .vc-cable-core { stroke-width: 3; opacity: 1; }
+.vc-cable-g.vc-cable-armed .vc-cable-glow, .vc-cables-lift .vc-cable-g .vc-cable-glow { opacity: 0.5; stroke-width: 9; }
+.vc-cable-g.vc-cable-armed .vc-cable-flow, .vc-cables-lift .vc-cable-g .vc-cable-flow { opacity: 1; }
 @media (prefers-reduced-motion: no-preference) {
-  .vc-cable-g:hover .vc-cable-flow { stroke-width: 3.5; stroke: color-mix(in srgb, currentColor 25%, white); }
+  .vc-cable-g.vc-cable-armed .vc-cable-flow, .vc-cables-lift .vc-cable-g .vc-cable-flow { stroke-width: 3.5; stroke: color-mix(in srgb, currentColor 25%, white); }
 }
-.vc-cable-g:hover .vc-cable-muted { opacity: 0.8; }
+.vc-cable-g.vc-cable-armed .vc-cable-muted, .vc-cables-lift .vc-cable-g .vc-cable-muted { opacity: 0.8; }
+/* A lit cable's jack and port (cableLayer.ts syncLit) take its bloom in its colour, so
+ * the focus carries into what it plugs into. A filter, because the port's own
+ * box-shadow is written inline. */
+.vc-jack[data-cable-lit], .vc-drive-port[data-cable-lit] {
+  transform: scale(1.3);
+  filter: drop-shadow(0 0 2px var(--vc-lit)) drop-shadow(0 0 6px var(--vc-lit));
+}
+/* The unplug retract (cableLayer.ts playUnplug): the cable's core runs back from the
+ * unplugged end (the copy's pathLength makes one dash the whole path), and a spark
+ * rings the socket it left. Never played under reduced motion. */
+.vc-cable-ghost { fill: none; stroke-width: 2; stroke-linecap: round; stroke-dasharray: 100 100; animation: vc-cable-retract 0.26s ease-in forwards; }
+.vc-cable-ghost-rev .vc-cable-ghost { animation-name: vc-cable-retract-rev; }
+@keyframes vc-cable-retract { from { stroke-dashoffset: 0; opacity: 0.9; } to { stroke-dashoffset: 100; opacity: 0; } }
+@keyframes vc-cable-retract-rev { from { stroke-dashoffset: 0; opacity: 0.9; } to { stroke-dashoffset: -100; opacity: 0; } }
+.vc-cable-spark { fill: none; stroke-width: 1.5; transform-box: fill-box; transform-origin: center; animation: vc-cable-spark 0.3s ease-out forwards; }
+@keyframes vc-cable-spark { from { transform: scale(0.3); opacity: 1; } to { transform: scale(1.6); opacity: 0; } }
+/* A pinned wire's knot (cableKnots.ts): just over the cables, under tooltips. Its
+ * place and size are springs written inline per frame; only the fades are CSS. */
+.vc-knot-layer { position: fixed; inset: 0; pointer-events: none; z-index: 32; }
+.vc-knot {
+  position: fixed; box-sizing: border-box; pointer-events: auto; overflow: hidden; cursor: pointer;
+  background: #17131c; border: 1.5px solid var(--c); border-radius: 12px; color: rgba(255,255,255,0.88);
+  font: 400 12px/1.3 ${FONT_LABEL}; transition: opacity 0.25s ease, background-color 0.2s ease, border-radius 0.3s ease, filter 0.15s ease;
+}
+.vc-knot.vc-knot-rest { border-radius: 9px; }
+.vc-knot.vc-knot-rest.vc-knot-mod { background: var(--c); }
+.vc-knot.vc-knot-peeking { z-index: 1; }
+.vc-knot.vc-knot-open { cursor: default; z-index: 2; }
+.vc-knot.vc-knot-dim { opacity: 0.3; }
+/* Its cable lit (cableKnots.ts setLit): the cable's bloom, as a filter since tick()
+ * writes the box-shadow, and a hollow bead tinted so it no longer reads as a hole in the
+ * lit cable. An open knot is a panel by then, and keeps its plain border. */
+.vc-knot.vc-knot-lit:not(.vc-knot-open) { filter: drop-shadow(0 0 3px var(--c)) drop-shadow(0 0 9px var(--c)); }
+.vc-knot.vc-knot-lit:not(.vc-knot-open):not(.vc-knot-mod) { background: color-mix(in srgb, var(--c) 30%, #17131c); }
+/* A switched-off wire's knot (deviceMenu.ts buildKnotBody) dims below its header, as a
+ * switched-off line does, so the switch reads as what brings it back. */
+.vc-knot-muted > :not(:first-child) { opacity: 0.45; }
+.vc-knot:focus-visible { outline: 2px solid ${SCENE_VIOLET}; outline-offset: 3px; }
+.vc-knot-glyph { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); pointer-events: none; transition: opacity 0.12s; }
+.vc-knot:not(.vc-knot-rest) .vc-knot-glyph { opacity: 0; }
+.vc-knot-peek { position: absolute; left: 3px; top: 3px; width: calc(100% - 6px); height: calc(100% - 6px); pointer-events: none; opacity: 0; transition: opacity 0.15s; }
+.vc-knot-peeking .vc-knot-peek { opacity: 1; transition-delay: 0.14s; }
+.vc-knot-body {
+  position: absolute; left: 0; top: 0; box-sizing: border-box; padding: 12px;
+  display: flex; flex-direction: column; gap: 8px; opacity: 0; pointer-events: none; transition: opacity 0.12s;
+}
+.vc-knot-open .vc-knot-body { opacity: 1; pointer-events: auto; transition: opacity 0.22s 0.2s; }
+@media (prefers-reduced-motion: reduce) { .vc-knot, .vc-knot-glyph, .vc-knot-peek, .vc-knot-body { transition: none !important; } }
 @media (prefers-reduced-motion: reduce) {
   .vc-cable-g, .vc-cable-core, .vc-cable-glow, .vc-cable-flow, .vc-cable-muted { transition: none; }
 }

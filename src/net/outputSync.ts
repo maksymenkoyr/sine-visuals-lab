@@ -1,6 +1,7 @@
-import type { FeatureFrame } from "../audio/types.ts";
+import type { EngineReading, FeatureFrame } from "../audio/types.ts";
 import type { HeldEffects } from "../render/heldEffects.ts";
 import type { CastMode } from "../render/outputPower.ts";
+import type { PictureGrade } from "../render/pictureGrade.ts";
 import type { PowerMode } from "../render/powerMode.ts";
 import type { QualityPreset } from "../render/quality.ts";
 import type { QualityChoice } from "../render/qualityPref.ts";
@@ -49,7 +50,7 @@ import { SHELF_KEYS, VOLATILE_PREFIXES } from "./syncedStores.ts";
  *  - `frame`: one per main render tick — the band-gained feature frame (the
  *    same one the main scene sees before Sensitivity/Expansion), plus the
  *    live-only extras the output's anim clock can't recompute (the local
- *    extractor's broadband ratio, the waveform peak). `p` carries the
+ *    extractor's broadband ratio). `p` carries the
  *    main window's resolved Sensitivity/Expansion/Smoothing for its scene;
  *    it is left off unless the output shows the preview live (Cue held, or
  *    the two match), so a held look keeps the numbers it was sent with.
@@ -57,9 +58,9 @@ import { SHELF_KEYS, VOLATILE_PREFIXES } from "./syncedStores.ts";
  *    they describe the room and the mic, not the look, so a held look never
  *    keeps stale ones (and under Auto the stored marks stay at their defaults
  *    while the controller's room-floor tracker moves the real ones).
- *  - `power`: the output's own Quality, Energy saving, Resolution and Cast
- *    choice (render/outputPower.ts; Cast is how it is drawn for Chrome's
- *    Cast). Not part of the look, so Cue never holds it and
+ *  - `power`: the output's own Quality, Energy saving, Resolution, Cast
+ *    and projector grade (render/outputPower.ts; Cast is how it is drawn for
+ *    Chrome's Cast, the grade render/pictureGrade.ts). Not part of the look, so Cue never holds it and
  *    the synced snapshot never carries it: it is how this window renders.
  *    Re-sent with every heartbeat reply, so a missed one heals.
  *  - `effects`: the held effects (render/heldEffects.ts's EFFECTS) the main
@@ -108,11 +109,6 @@ export interface OutputState {
 }
 
 export interface WireFrame extends FeatureFrame {
-  /** features.ts's broadband ratio (animClock.advance's `beatRatio`), null off a local mic. */
-  beatRatio: number | null;
-  /** Waveform peak for AnimFrame.wavePeak: the local mic's, or a followed
-   *  feed's (app.ts's waveSamples); null with neither. */
-  wavePeak: number | null;
   /** See the header; absent while the output shows its own look, not the preview. */
   p?: OutputParams;
   /** The main window's resolved silence-gate marks (audio/silenceGate.ts's
@@ -122,13 +118,15 @@ export interface WireFrame extends FeatureFrame {
 }
 
 /** How the output window renders: its Quality choice, Energy saving mode,
- *  Resolution scale (outputPower.ts's RESOLUTION_MIN..RESOLUTION_MAX) and
- *  Cast mode (render/outputPower.ts). */
+ *  Resolution scale (outputPower.ts's RESOLUTION_MIN..RESOLUTION_MAX), Cast
+ *  mode (render/outputPower.ts) and projector grade. */
 export interface OutputPower {
   quality: QualityChoice;
   mode: PowerMode;
   resolution: number;
   cast: CastMode;
+  /** Absent from an older main window: the output reads that as neutral. */
+  grade?: PictureGrade;
 }
 
 /** The output window's live render readouts — the fields of the Power card's
@@ -322,9 +320,11 @@ export function createCueController(
 
 /** The output's frame mailbox: frames arrive at the main window's tick rate,
  *  the output renders at its own, so the latest frame is kept and the
- *  one-shot edges (onset, pulseOnset) are OR-ed until a render consumes
+ *  one-shot edges (onset, pulseOnset, the engine reading's hits, surge
+ *  and blocked flag, as their strongest, and the song reading's four edges) are latched until a render consumes
  *  them — a hit between two output ticks isn't lost, and one isn't fired
- *  twice when the output ticks faster than the main window. */
+ *  twice when the output ticks faster than the main window. A latched hit
+ *  keeps the level of the frame it came in (EngineReading.hitLevel). */
 export interface FrameInbox {
   push(f: WireFrame, nowMs: number): void;
   /** Latest frame with pending one-shots delivered (and cleared), or null if none yet. */
@@ -341,6 +341,16 @@ export function createFrameInbox(): FrameInbox {
   let lastMs = -Infinity;
   let onset = false;
   let pulse = false;
+  const songEdges = { kick: false, clap: false, hat: false, chord: false };
+  const hits: Pick<EngineReading, "kick" | "snare" | "hat" | "hitLevel" | "surge" | "surgeKind" | "blocked"> = {
+    kick: 0,
+    snare: 0,
+    hat: 0,
+    hitLevel: undefined,
+    surge: 0,
+    surgeKind: "kick",
+    blocked: false,
+  };
   let params: OutputParams = DEFAULT_OUTPUT_PARAMS;
   return {
     push(f, nowMs) {
@@ -348,13 +358,38 @@ export function createFrameInbox(): FrameInbox {
       lastMs = nowMs;
       onset = onset || f.onset;
       pulse = pulse || f.pulseOnset;
+      const s = f.song;
+      if (s) {
+        songEdges.kick = songEdges.kick || s.kick;
+        songEdges.clap = songEdges.clap || s.clap;
+        songEdges.hat = songEdges.hat || s.hat;
+        songEdges.chord = songEdges.chord || s.chord;
+      }
+      const e = f.engine;
+      if (e) {
+        hits.kick = Math.max(hits.kick, e.kick);
+        hits.snare = Math.max(hits.snare, e.snare);
+        hits.hat = Math.max(hits.hat, e.hat);
+        if (e.kick > 0 || e.snare > 0 || e.hat > 0) hits.hitLevel = Math.max(hits.hitLevel ?? 0, f.level);
+        if (e.surge > hits.surge) {
+          hits.surge = e.surge;
+          hits.surgeKind = e.surgeKind;
+        }
+        hits.blocked = hits.blocked || e.blocked;
+      }
       if (f.p) params = f.p;
     },
     take() {
       if (!latest) return null;
-      const out: WireFrame = { ...latest, onset, pulseOnset: pulse };
+      const e = latest.engine;
+      const engine = e ? { ...e, ...hits } : null;
+      const out: WireFrame = { ...latest, onset, pulseOnset: pulse, engine, song: latest.song ? { ...latest.song, ...songEdges } : null };
       onset = false;
       pulse = false;
+      songEdges.kick = songEdges.clap = songEdges.hat = songEdges.chord = false;
+      hits.kick = hits.snare = hits.hat = hits.surge = 0;
+      hits.hitLevel = undefined;
+      hits.blocked = false;
       return out;
     },
     ageMs: (nowMs) => (lastMs === -Infinity ? Infinity : nowMs - lastMs),

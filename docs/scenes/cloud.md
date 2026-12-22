@@ -3,11 +3,12 @@
 Saturated blue cloud on near-black: soft blobs with fine curling threads
 through their edges, boiling in place, with no pan, zoom, spin or cut. With
 no music it keeps churning at its resting pace. Music speeds the churn, kicks
-light the whole cloud, and hits flash the threads. In development, not yet on main.
+light the whole cloud, and hits flash the threads. In development.
 
 ## Where the code is
 
-`src/render/scenes/cloud.ts`, built on `createFullscreenScene`. The picture is
+`src/render/scenes/cloud.card.ts` has the card (settings, gallery);
+`src/render/scenes/cloud.ts` the body, built on `createFullscreenScene`. The picture is
 a noise field (`fbmBoil`) read through two nested domain warps, plus a ridged
 noise layer for the threads, weighted toward the cloud's edges. Two kinds of
 motion, both computed in JS so the shader never sees a growing coordinate
@@ -29,7 +30,7 @@ The pure helpers (`churnOffsets`, `boilDepths`, `advanceChurn`,
 
 Settings: Form `scale`, `warp` (Curl), `filaments`; Motion `churn`, `surge`;
 Look `light` (Brightness), `glow`, `flare`, `colours`. Drives (drives.ts):
-`surge` ← All level (`frame.energy`), `glow` ← Bass hit (`uLowPulse`),
+`surge` ← All level (`frame.energy`), `glow` ← Kick (`uKickPulse`),
 `flare` ← Any hit, a hit driver (`drives.fired` + `hitSize`), decaying at
 `FLARE_DECAY_PER_SEC`. `colours` blends toward the room palette's ramp, the
 same pattern as Echoes.
@@ -74,6 +75,16 @@ correlation at 3 s comes from that loop; ours doesn't loop. The scan's
 
 Song p95 / silence p95 = 2.2×. Silence change is the designed churn. Song
 frame median blue 0.58 vs 0.48 in silence.
+
+2026-12-22, after Glow moved to Kick, on main's v6 signals: the same tool and
+song, 20 s from 4 s:
+
+| source | change med | change p95 | hits/min | kick/min | energy | fps |
+|---|---|---|---|---|---|---|
+| song | 2.75 | 4.31 | 342 | 78 | 0.65 | 117 |
+| silence | 1.26 | 1.59 | 0 | 0 | 0.00 | 119 |
+
+Song p95 / silence p95 = 2.7×.
 
 ## Decisions and pivots
 
@@ -146,3 +157,6 @@ frame median blue 0.58 vs 0.48 in silence.
   closed unmerged and replaced by #666 after a rebase.
 - #666 (2026-10-22): the same scene, moved from Draft to In development on
   the owner's ask.
+- #666, before merging (2026-12-22): split into a card and a lazy body, and
+  Glow moved from the retired Bass hit to Kick, its successor in
+  `RETIRED_SIGNALS`.

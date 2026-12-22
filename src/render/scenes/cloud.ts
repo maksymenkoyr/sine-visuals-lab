@@ -1,5 +1,5 @@
 import { createFullscreenScene } from "../fullscreenScene.ts";
-import type { SceneSetting } from "../sceneSettings.ts";
+import { card } from "./cloud.card.ts";
 import { NOISE_HASH_GLSL, NOISE_MASK, wrapFlow } from "../noiseHash.ts";
 
 /**
@@ -25,7 +25,7 @@ import { NOISE_HASH_GLSL, NOISE_MASK, wrapFlow } from "../noiseHash.ts";
  * noise hash never sees a growing coordinate (noiseHash.ts's header).
  *
  * Reactions, each on a drive (drives.ts): `surge` speeds the churn up
- * (energy), `glow` lifts the whole cloud (bass level), `flare` brightens
+ * (energy), `glow` lifts the whole cloud on a kick, `flare` brightens
  * the filaments on a hit and lets them fade at FLARE_DECAY_PER_SEC.
  *
  * Colour: the cloud's value maps to blue alone, with the ramp's ends set
@@ -110,111 +110,6 @@ export function advanceFlare(env: number, dtSec: number, hit: number): number {
   const decayed = env * Math.exp(-Math.max(0, dtSec) * FLARE_DECAY_PER_SEC);
   return hit > 0 ? Math.max(decayed, hit) : decayed;
 }
-
-const SETTINGS: SceneSetting[] = [
-  {
-    key: "scale",
-    label: "Cloud size",
-    description: "How big the cloud's blobs are — bigger shows fewer, softer shapes.",
-    group: "Form",
-    min: 0.4,
-    max: 2.5,
-    step: 0.05,
-    default: 1,
-    auto: { density: -0.2 },
-  },
-  {
-    key: "warp",
-    label: "Curl",
-    description: "How hard the cloud is twisted — calm puffs at the left, tangled smoke at the right.",
-    group: "Form",
-    min: 0,
-    max: 2,
-    step: 0.05,
-    default: 1,
-    auto: { dynamics: 0.2, brightness: 0.15 },
-  },
-  {
-    key: "filaments",
-    label: "Filaments",
-    description: "How many fine curling threads run through the cloud's edges.",
-    group: "Form",
-    min: 0,
-    max: 2,
-    step: 0.05,
-    default: 1,
-    auto: { brightness: 0.3 },
-  },
-  {
-    key: "churn",
-    label: "Churn",
-    description: "How fast the cloud reshapes itself, even with no music.",
-    group: "Motion",
-    min: 0,
-    max: 3,
-    step: 0.05,
-    default: 1,
-    auto: { tempo: 0.3, pulse: 0.15 },
-  },
-  {
-    key: "surge",
-    label: "Surge",
-    description: "How much the music speeds the churn up.",
-    group: "Motion",
-    min: 0,
-    max: 3,
-    step: 0.05,
-    default: 1,
-    auto: { loudness: 0.2 },
-    drive: { default: "anim.energy" },
-  },
-  {
-    key: "light",
-    label: "Brightness",
-    description: "How bright the whole cloud is.",
-    group: "Look",
-    min: 0.3,
-    max: 1.6,
-    step: 0.05,
-    default: 1,
-  },
-  {
-    key: "glow",
-    label: "Glow",
-    description: "How much each hit lights the whole cloud up before it dims again.",
-    group: "Look",
-    min: 0,
-    max: 2,
-    step: 0.05,
-    default: 1,
-    auto: { loudness: 0.2 },
-    // A pulse, not the bass level: a held level kept the whole picture
-    // lifted for an entire song, which read as "brighter", not "reacting".
-    drive: { default: "anim.lowOnset" },
-  },
-  {
-    key: "flare",
-    label: "Flare",
-    description: "How bright the threads flash on a hit before they fade.",
-    group: "Look",
-    min: 0,
-    max: 2,
-    step: 0.05,
-    default: 0.8,
-    auto: { attack: 0.3 },
-    drive: { default: "feature.onset", hit: { reactionLabel: "flare" } },
-  },
-  {
-    key: "colours",
-    label: "Colours",
-    description: "How far the cloud pulls toward the app's own palette instead of the measured blue.",
-    group: "Look",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0,
-  },
-];
 
 /** One standard deviation of the warped fbm FRAG reads as the cloud,
  *  measured on our own frames. */
@@ -330,7 +225,7 @@ void main() {
   float edge = smoothstep(-1.2, 0.0, z) * (1.0 - smoothstep(1.0, 2.2, z));
   float threads = ridge * edge * uFilaments * (1.0 + 1.2 * flare);
 
-  float lift = 1.0 + 0.35 * uGlow * glowDrive(uLowPulse);
+  float lift = 1.0 + 0.35 * uGlow * glowDrive(uKickPulse);
   float x = max((0.385 + 0.183 * z + 0.036 * z * z + 0.35 * threads) * uLight * lift, 0.0);
   // A soft shoulder instead of a clip, so Glow brightens without flattening
   // the bright half into solid blue. It starts above the reference's 95th
@@ -343,11 +238,8 @@ void main() {
 }
 `;
 
-// This scene's gallery section and the day it was added (scenes/sceneModules.ts).
-export const gallery = { stage: "development", added: "2026-10-21" } as const;
-
-export const cloudScene = createFullscreenScene("cloud", "Cosmic Cloud", FRAG, {
-  settings: SETTINGS,
+export const cloudScene = createFullscreenScene(card.id, card.name, FRAG, {
+  settings: card.settings,
   extraUniformDecls: `uniform float uChurnOffset[${CHURN_LEN}];\nuniform float uBoilDepth[${FBM_OCTAVES}];\nuniform float uFlareEnv;`,
   extraUniforms: (() => {
     const offsets = new Float32Array(CHURN_LEN);

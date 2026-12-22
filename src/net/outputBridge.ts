@@ -116,7 +116,7 @@ export interface OutputBridge {
   update(nowMs: number): void;
   pushFrame(
     frame: FeatureFrame,
-    extras: { beatRatio: number | null; wavePeak: number | null; gate: SilenceGateMarks },
+    extras: { gate: SilenceGateMarks },
     params: OutputParams,
   ): void;
   /** Send the output its Quality / Energy saving now (it also gets them on
@@ -331,8 +331,8 @@ export function createOutputBridge(opts: OutputBridgeOptions): OutputBridge {
           pulseOnset: frame.pulseOnset,
           bpm: frame.bpm,
           onsetPhase: frame.onsetPhase,
-          beatRatio: extras.beatRatio,
-          wavePeak: extras.wavePeak,
+          engine: frame.engine,
+          song: frame.song,
           gate: extras.gate,
           ...(cue.following() ? { p: params } : {}),
         },

@@ -134,21 +134,26 @@ Darker means more important.
     a scene setting can go past its slider, which stretches to fit, marked ⚠ ·
     `src/ui/typedValue.ts`, `src/render/customValues.ts`
   - ●○○ **Sound in**
-    - ●○○ **Input card** — Source, device, Sensitivity, Expansion,
-      Smoothing, the silence gate, and one Auto for the whole mic ·
-      `src/ui/deviceMenu.ts`, `src/audio/silenceGate.ts`
-    - ●○○ **Bands card** — the live spectrum, a fader per band, and a line
-      you draw across it · `src/ui/spectrumStrip.ts`,
-      `src/ui/bandFaders.ts`, `src/ui/bandLineEditor.ts`
-    - ○○○ **Meters: Dynamics, Hits, Tempo, Character** — live readouts of
-      what the analysis hears; each row's jack is a signal you can wire ·
+    - ●○○ **Input card** — Source and device; nothing else about the sound
+      is a setting · `src/ui/deviceMenu.ts`
+    - ○○○ **Meters: Sound, Stems, Hits, Beat, Song** — live readouts of
+      what the analysis hears; each row's jack is a signal you can wire.
+      Sound is a thin spectrum over Level, Bass, Mid, Treble
+      and a row for each band you click on the spectrum (or wire), then
+      the Hits roll: Any, an instrument track for each of the song layer's
+      hits with its level as the track's floor (two jacks, and a dashed
+      firing line on the device that hears the music), and Onset surge;
+      Stems holds Lead and Keys; Song holds Playing, Section, a Drop track
+      like an instrument's on the Hits roll (the drop level as its floor, two
+      jacks, a dashed firing line every device shows) and the dials ·
       `src/ui/audioMeters.ts`, the dials are `MUSIC_DIALS`
-      - ●○○ **Tap tempo** — tap Ctrl or the Tempo card's Tap to set the
+    - ○○○ **Heat history** — the last meter card, folded by default: one
+      strip per wired setting and per signal, second by second · `src/ui/audioMeters.ts`
+      - ●○○ **Tap tempo** — tap Ctrl or the Beat card's Tap to set the
         tracker's BPM. For DJs · `src/render/tapTempo.ts`
   - ●○○ **Look**
     - ●○○ **Master card** — Scale, Expansion and its shape for the whole
-      scene, the picture meter, and Auto for everything ·
-      `src/ui/leashGauge.ts`, `src/render/pictureMeter.ts`
+      scene, and Auto for everything · `src/ui/leashGauge.ts`
     - ●○○ **Scene card** — the scene's own settings, each with Auto and
       Reset, plus any custom widget the scene declares ·
       `src/render/sceneSettings.ts`, `src/ui/widgets/registry.ts`
@@ -189,6 +194,9 @@ Darker means more important.
 
 - ●●○ **Pop-out output** — a chrome-free second window for a projector or a
   second monitor. For DJs · `src/output.ts`, `src/net/outputSync.ts`
+  - ●○○ **Projector grade** — Black floor, Midtones and Colour on the Output
+    card, for a cheap projector's grey blacks and washed-out colour ·
+    `src/render/pictureGrade.ts`, `src/ui/powerCard.ts`
   - ●●○ **Cue and Play** — hold Cue to try a change on the output, Play to
     send it; hold Play to glide · `src/ui/outputControls.ts`,
     `src/ui/outputKeys.ts`
@@ -212,10 +220,10 @@ Darker means more important.
 Nothing here has a button, but the Core features stand on it.
 
 - ●●● **Audio analysis** — bands, levels, hits, all normalised to the room's
-  own loudness · `src/audio/features.ts`
+  own loudness · `src/audio/features.ts`, `src/audio/engine/`
 - ●●● **Tempo and beat** — the tracker, beat clock and metronome that put
-  motion on the beat · `src/audio/tempoAnalyzer.ts`,
-  `src/render/beatClock.ts`
+  motion on the beat · `src/audio/engine/tempo.ts`,
+  `src/audio/engine/clock.ts`, `src/render/metronome.ts`
 - ●●● **Auto** — every setting resolves from the music unless someone pinned
   it. This is what makes "just turn it on" true · `src/render/autoTune.ts`,
   `src/render/musicProfile.ts`

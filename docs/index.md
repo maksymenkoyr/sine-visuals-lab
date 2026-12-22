@@ -8,6 +8,9 @@ rules before adding a note here; this file doesn't restate them.
 
 - [Architecture](architecture.md) — the cross-file map: how a sound in the room
   becomes a pixel on screen, and how that pixel reaches a second device.
+- [Audio engine](audio-engine.md) — the engine behind the levels, hits, tempo and
+  beat: where each stage's idea came from, what the app added, how a reading
+  reaches a TV, and what it measured.
 - [Feature map](feature-map.md) — every feature a visitor can meet, as a tree
   by where they meet it, each marked by how much it matters, with what the
   usage counts measured.
@@ -32,6 +35,9 @@ rules before adding a note here; this file doesn't restate them.
   is, what inspired it, what was measured, every decision and pivot, what's
   still off, and how to pick it back up. New ones start from
   [the template](scenes/_template.md).
+- Public scene pages, `/scenes/<id>/`: a record's `## Page` copy plus the
+  media `tools/scene-page-media.mjs` films become a static page in the build
+  and an entry in `sitemap.xml` (`tools/scenePagesLib.mjs` header).
 
 The session rituals that walk these notes live in `.claude/commands/` — run `/`
 in Claude Code to see them. Work handed on to later build sessions lives in

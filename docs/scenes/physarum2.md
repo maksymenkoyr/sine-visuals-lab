@@ -10,9 +10,28 @@ table, Touch (`touch<i><j>`), lets a strain feed or eat another's trail
 directly, on top of what smell alone can do. Featured, on main (a draft until
 2026-09-27).
 
+## Page
+
+Four strains of slime mould grow glowing networks of trails, each claiming its own colour and territory, live to your music in the browser.
+
+Each strain follows its own trail and steers clear of the others', so the screen splits into interlocking coloured territories. Beats seed new colonies, and the networks keep reshaping as the music moves.
+
+No two runs grow the same way. Put it on a big screen and let it run through a whole set.
+
 ## Where the code is
 
-`src/render/scenes/physarum2.ts` — the header comment is the primary source
+`src/render/scenes/physarum2.card.ts` is the scene's card, loaded with the page:
+id, name, `SETTINGS` (the per-strain item settings, the global rows and the
+constants they use, `STRAIN_BAND_SIGNALS`, the motion presets), `PANEL`, the
+`gallery` record and `loadBody`. The body spreads the card, so the registered
+settings are the body's own objects. `src/render/scenes/physarum2Strains.ts`
+holds what the body, the card and the panel's widgets
+(`src/ui/widgets/previews.ts`) all share (`STRAINS`, the slider-to-motion
+maps, `hueRotateRGB`, `resolveStrainEffective`, `DEPOSIT`, `NUTRIENT_REST`),
+with no GLSL and no GL, so none of them pulls in the body.
+
+`src/render/scenes/physarum2.ts` — the body, loaded after first paint; its
+header comment is the primary source
 for the whole simulation design (strain/attraction-table packing, the
 per-step fixed-rate stepper, the RGBA=strain trail, evaporation precision,
 the composite's exposure/gamma, and — since 2026-09-27 — the per-strain
@@ -38,9 +57,9 @@ header is the source: key pass, bitonic network, gather), called from
 `render()` just ahead of the step loop; its pure twins are tested in
 `tests/physarum2Sort.test.ts`.
 
-Reuses `packUnit` and `createBeatSeeder` from `physarum.ts` (the same 16-bit
-packing round trip and the same beat-rise detector with its own refractory),
-and `grainTextureSide` from `chladni.ts` for the agent-state texture sizing.
+Reuses `packUnit` and `SEED_RISE_REFRACTORY_SEC` from `physarumPack.ts` (the same 16-bit
+packing round trip and the same beat-rise refractory, shared with Physarum),
+and `grainTextureSide` from `grainTexture.ts` for the agent-state texture sizing.
 The GLSL packing/hash/room-mapping helpers are copied into this file's own
 `PHYSARUM2_GLSL` shared block rather than exported from `physarum.ts`, so
 that file's behaviour is untouched. Exported pure helpers —
@@ -1093,6 +1112,29 @@ configs are used.
   its visible readout shows, so a screen reader no longer hears only the
   bare number. Attribute only: no change to the sim, the stored values or the
   look.
+- 2026-10-24 — Id, name, settings, panel and gallery record moved to `src/render/scenes/physarum2.card.ts`, so the scene's code loads after the page's first paint. The strain math the panel's widgets share moved to `src/render/scenes/physarum2Strains.ts`. Nothing visible changed. (#536)
+- 2026-10-30, #802: Speed pump's wire moved from the bass hit to the Kick.
+  - tune-real on a real song (around-the-world) then silence, main → this
+    change: song change median 7.14 → 6.75, p95 9.03 → 8.31; silence
+    median 3.03 → 3.21, p95 3.88 → 3.80; hits a minute on the song 410 →
+    428, in silence 0 → 0; main's bass / mid / treble lanes 146 / 138 /
+    242 a minute against kick / clap / hats / chord 118 / 48 / 280 / 120.
+- 2026-10-30, #804: The fourth strain's default driver and the level the
+  Speed pump reads moves with Level, which now reads audio v6's Loudness
+  (the song's loudness on a fixed decibel scale), not the band mean.
+  - tune-real on a real song (around-the-world) then silence, before →
+    after: at full level change median 6.24 → 7.48, p95 8.07 → 8.92 on the
+    song, median 3.25 → 2.84, p95 3.71 → 3.76 in silence; hits a minute 410
+    → 392 on the song, 0 → 0 in silence; with the song 20 dB down change
+    median 7.16 → 6.95, p95 8.75 → 8.64 on the song, median 2.93 → 3.14, p95
+    3.79 → 3.79 in silence; hits a minute 398 → 418 on the song, 0 → 0 in
+    silence.
+- 2026-11-06 — Random no longer wires a lane to a single band. The user, with
+  a screenshot of the Sound card's Bands block full of rows: "can physarum
+  random stop using separate bands like this". A wired band always shows its
+  row, so one roll filled the card. `RANDOM_WIRE_SIGNALS` leaves `BAND_SIGNALS`
+  out, as it already did Tempo and the dials. Wires already plugged stay until
+  the next Random or a manual unplug; a band stays wireable by hand.
 
 ## Tuning notes
 

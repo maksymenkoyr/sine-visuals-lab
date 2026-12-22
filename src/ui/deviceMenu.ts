@@ -1,17 +1,4 @@
-import {
-  EXPANSION_DEFAULT,
-  EXPANSION_MAX,
-  EXPANSION_MIN,
-  applySensitivity,
-  SENSITIVITY_DEFAULT,
-  SENSITIVITY_MAX,
-  SENSITIVITY_MIN,
-  SMOOTHING_DEFAULT,
-  SMOOTHING_MAX,
-  SMOOTHING_MIN,
-  shapeExpansion,
-  shapeLevel,
-} from "../audio/sensitivity.ts";
+import { applySensitivity, shapeExpansion, shapeLevel } from "../audio/sensitivity.ts";
 import {
   SCENE_EXPANSION_DEFAULT,
   SCENE_EXPANSION_MAX,
@@ -37,23 +24,12 @@ import { routeWheelByHalves } from "./wheelHalves.ts";
 import "./widgets/index.ts";
 import { getWidget, type LinkedSetting, type WidgetCtx } from "./widgets/registry.ts";
 import { formatMixedSummary } from "./widgets/itemSelection.ts";
-import { SIGNALS, type SignalId, type SignalSpec } from "../render/signals.ts";
+import { levelOf, SIGNALS, type SignalId, type SignalSpec } from "../render/signals.ts";
 import { takeSettingMarks } from "../render/settingMarks.ts";
 import { NUM_BANDS, type FeatureFrame } from "../audio/types.ts";
-import { type BandSplit } from "../audio/bandSplit.ts";
-import { AUTO_GAIN_DEFAULT, AUTO_GAIN_MAX, AUTO_GAIN_MIN } from "../audio/autoGain.ts";
-import {
-  SILENCE_GATE_CLOSED_DEFAULT,
-  SILENCE_GATE_MAX,
-  SILENCE_GATE_MIN,
-  SILENCE_GATE_OPEN_DEFAULT,
-  type SilenceGateMarks,
-  type SilenceGateReading,
-} from "../audio/silenceGate.ts";
-import type { HitShape, HitShapePatch } from "../audio/hitStrength.ts";
+import { BAND_SPLIT } from "../audio/bandSplit.ts";
+import type { SilenceGateMarks, SilenceGateReading } from "../audio/silenceGate.ts";
 import type { OnsetDiag } from "../audio/onsetDiag.ts";
-import type { LufsReading } from "../audio/lufs.ts";
-import { BAND_FADER_COUNT } from "../audio/bandGains.ts";
 import { LINE_STRENGTH_DEFAULT } from "../audio/bandLine.ts";
 import {
   defaultDriveSetting,
@@ -63,9 +39,7 @@ import {
   GATE_OPEN_HIGH,
   GATE_OPEN_LOW,
   isEngineHitDriver,
-  isShapedChoice,
   sameDriveSetting,
-  shapeSource,
   smoothstep,
   sourceKey,
   type DriveMix,
@@ -74,15 +48,16 @@ import {
   type DriveSource,
   type DriveSourceChoice,
   type HitHeight,
+  HIT_HEIGHT_DEFAULT,
   type SceneDrives,
 } from "../render/drives.ts";
 import type { DriveThresholdState } from "../render/driveStore.ts";
-import { isDefaultDriveSetting } from "../render/wireModifiers.ts";
+import { hasHitStrength } from "../render/gateWindow.ts";
 import { clearDriveSolo, getDriveSolo, onDriveSoloChange, setDriveSolo } from "../render/driveSolo.ts";
 import type { HitReadout } from "../render/standout.ts";
 import { BEAT_GRIDS, type BeatGridIndex } from "../audio/beatGrid.ts";
 import {
-  driveAddGroups,
+  DRIVE_ADD_GROUPS,
   DRIVE_WHITE,
   driveGridDivisionLabel,
   driveSourceColor,
@@ -92,17 +67,15 @@ import {
   isGridSourceChoice,
   isLineSourceChoice,
   jackKey,
-  shapingNodeLabel,
 } from "./driveSources.ts";
-import { addShapingNode, getShapingNode, listShapingNodes, updateShapingNode } from "../render/shapingNodes.ts";
-import { installRowHints } from "./rowHints.ts";
+import { freshWireMod, wireModCurve, wireModIsIdle, type WireMod, type WireModState } from "../render/wireMod.ts";
+import { createWireModControls, type WireModControls } from "./wireModControls.ts";
+import { focusWithoutHint, installRowHints } from "./rowHints.ts";
 import { hideTooltip, showTooltip } from "./tooltip.ts";
 import { setHintText } from "./hintSwatches.ts";
 import { installKeyHints, noteKeyUse, SHORTCUTS, welcomeOnce } from "./keyHints.ts";
-import { createBandFaders } from "./bandFaders.ts";
-import { createBandLineEditor } from "./bandLineEditor.ts";
-import { createAudioMeters, createMeterRow, createTraceStrip, meterGroupHeading, type AudioMetersDeps } from "./audioMeters.ts";
-import { createShapingColumn } from "./shapingColumn.ts";
+import { createAudioMeters, type AudioMetersDeps } from "./audioMeters.ts";
+import type { SongMarks } from "../audio/song/songLayer.ts";
 import { chainOf, type ChainFocus, type ChainGraph } from "./patchChain.ts";
 import { isOffReadout, sliderValueText } from "./sliderValueText.ts";
 import {
@@ -119,17 +92,11 @@ import {
   type HeatTrack,
 } from "./heat.ts";
 import { getHistorySpan } from "./historySpan.ts";
-import {
-  PICTURE_MEASURES,
-  displayLevel,
-  overallLevel,
-  type PictureMeasureKey,
-  type PictureReading,
-} from "../render/pictureMeter.ts";
-import { createJack, setRowFed, type JackHandle } from "./jack.ts";
+import type { CableKnotBody, CableKnotSpec } from "./cableKnots.ts";
 import { createCableLayer, type CableGroupSpec, type CableSourceSpec } from "./cableLayer.ts";
 import { createPowerCard, type PowerStatus } from "./powerCard.ts";
 import type { CastMode, PreviewSize } from "../render/outputPower.ts";
+import type { PictureGrade } from "../render/pictureGrade.ts";
 import type { OutputRenderStatus } from "../net/outputSync.ts";
 import { isFolded, setFolded, METERS_COLUMN } from "./panelFolds.ts";
 import type { PowerMode } from "../render/powerMode.ts";
@@ -171,7 +138,6 @@ import {
   createChipButton,
   createPickerRow,
   createSignalStrip,
-  createTraceLegend,
   digitsStyle,
   digitsTextStyle,
   groupHeading,
@@ -181,7 +147,6 @@ import {
   paletteSwatchChipLitStyle,
   paletteSwatchChipStyle,
   paletteSwatchStyle,
-  percentReadout,
   readoutStyle,
   rowHeadStyle,
   rowLabelStyle,
@@ -191,7 +156,8 @@ import {
   unitStyle,
 } from "./controlsKit.ts";
 import { GENERIC_SMOOTHNESS_DEFAULT, GENERIC_THRESHOLD_DEFAULT } from "../render/gateWindow.ts";
-import { getGateFormula, setGateFormula } from "../render/gateFormulas.ts";
+import { LONGEST_MIN_SEC, LONGEST_NEVER_SEC, SHORTEST_MAX_SEC, type LineTriggerWait } from "../render/lineTrigger.ts";
+import { getGateFormula, getWireGateFormula, setGateFormula, setWireGateFormula } from "../render/gateFormulas.ts";
 import { buildGateFormulaPicker } from "./gateFormulaPicker.ts";
 
 /**
@@ -199,13 +165,10 @@ import { buildGateFormulaPicker } from "./gateFormulaPicker.ts";
  *
  * Glass columns over the live scene, docked to opposite screen edges in the
  * wide layout (controlsTheme.ts) with the scene and the patch bay's own
- * cables (src/ui/cableLayer.ts) showing through the open middle: the Bands
- * card (scene name, audio source, and the live bars with the band faders
- * drawn over them — see src/ui/bandFaders.ts) anchored top-left, and the
- * controls column anchored top-right alongside Power, whose cards run the
- * Auto master bar → Input
- * (its own header carries a second Auto button, next to Reset — see
- * src/audio/micAuto.ts for how it differs from the master block) → Scene →
+ * cables (src/ui/cableLayer.ts) showing through the open middle: the meters
+ * column (scene name, audio source, then the meter cards) anchored top-left,
+ * and the controls column anchored top-right alongside Power, whose cards run the
+ * Auto master bar → Input (the source picker) → Scene →
  * Palette → a footer strip. A drive setting (SceneSetting.drive — see
  * src/render/drives.ts) is the patch bay: its row grows an input port (a
  * small ring at the row's left edge, in its first source's colour —
@@ -241,11 +204,13 @@ import { buildGateFormulaPicker } from "./gateFormulaPicker.ts";
  * (that only writes the store and a readout) and never from the panel's
  * periodic refresh, matching the click-loss lesson in this file's carried
  * rules. It shows: a mix segmented control (Add/Strongest/Only when), one
- * line per source (colour dot, name, weight 0–2×, a "+ Modifier" button on a
- * catalogue wire that puts a modifier (shaping node) on it, a hit source's Height
- * Graded/Fixed/Loud only while it still carries an old one, a grid source's
- * division chips, the line source's
- * Strength + Clear reusing lineEditor.strengthRow), a 4 s output graph off
+ * line per source (colour dot, name, weight 0–2×, a hit source's Height
+ * Fixed/Graded, a grid source's division chips, the line source's
+ * Clear chip, and under a catalogue
+ * wire its modifier: Window, Smoothness, Length and Invert, wireModControls.ts;
+ * while cables show, a catalogue wire's Height, weight and modifier move
+ * into its knot on the cable, cableKnots.ts, and its line keeps one summary
+ * chip that opens it), a 4 s output graph off
  * `sourceValues`/`valueOf`, and "+ Add by name" chip groups
  * (src/ui/driveSources.ts's DRIVE_ADD_GROUPS) — always open in the stacked
  * layout, since Phase 2b's jacks (the primary way in) are far away there.
@@ -255,9 +220,8 @@ import { buildGateFormulaPicker } from "./gateFormulaPicker.ts";
  * file's own names (patch, source, cable) stay code-side.
  *
  * Jacks and cables (Phase 2b) are how a meter actually gets plugged in.
- * Every reactive meter row/lane — audioMeters.ts's own (Hits/Tempo/Dynamics/
- * Character) plus this file's own Bands level rows (BAND_LEVELS/STEM_LEVELS) and
- * its Frequencies corner (mountBandsJack) — grows a jack (src/ui/jack.ts): a
+ * Every reactive meter row/lane — audioMeters.ts's own (Sound/Hits/Beat/
+ * Song) — grows a jack (src/ui/jack.ts): a
  * ring in its source's colour, filled when it feeds the shown (preview ??
  * pinned) setting, with tiny usage dots around the ring for how many of
  * this scene's settings use it. While a signal's row is lit (hover or
@@ -266,12 +230,12 @@ import { buildGateFormulaPicker } from "./gateFormulaPicker.ts";
  * patch (onJackClick); with nothing pinned, it pins whichever setting was
  * last previewed (`lastPreview`, since `preview` itself goes back to null
  * the moment the pointer leaves) and plugs in in the same click, or shows a
- * toast if nothing ever was. A jack can also be dragged onto a setting, a
- * shaping node, or the middle column. Hovering a jack highlights every scene
+ * toast if nothing ever was. A jack can also be dragged onto a setting.
+ * Hovering a jack highlights every scene
  * row it already feeds (onJackHover, independent of the shown-setting highlight).
  * While a setting is shown, `refreshPatchHighlight` — called from every
  * place `pinned`/`preview`/a patch actually changes, never per frame —
- * dims the rest of the Bands+meters column (`.vc-patching`, controlsTheme.ts)
+ * dims the rest of the meters column (`.vc-patching`, controlsTheme.ts)
  * and dims the spectrum's own unheard bands (refreshSpectrumDriveHighlight).
  * A feeding row/lane's own glow (jack.ts's setRowFed) and the cables
  * themselves now distinguish *pinned* from *previewed* rather than
@@ -302,9 +266,9 @@ import { buildGateFormulaPicker } from "./gateFormulaPicker.ts";
  * `stroke-dashoffset` written per tick, on the pinned group alone
  * (cableLayer.tick, flow speed off each source's own live value). A
  * pinned cable is also pressable: cableGroupFor gives its real patch
- * sources an onPress, and cableLayer.ts draws a hit stroke over the
- * group for it, so pressing a cable unplugs that source — the same
- * toggle as the source line's own × button. A preview cable and a
+ * sources an onUnplug, and cableLayer.ts draws a hit stroke for it, so a
+ * click on the cable unplugs that source — the same toggle as the source
+ * line's own × button. A preview cable and a
  * display-only scene-mix cable stay decoration (no per-source press).
  *
  * In Only when mode, a source's *role* (drives.ts's `DriveSource.when`) is
@@ -360,31 +324,21 @@ import { buildGateFormulaPicker } from "./gateFormulaPicker.ts";
  * `driveSourceDescription` map (the one place a source's plain-language
  * description lives, next to its colour/label).
  *
- * The Bands card is plain again: the live bars with the band faders drawn
- * over them (src/ui/bandFaders.ts) — its knobs, *except* while the pinned
- * setting's patch has a source on Frequencies, when the strip swaps to that
- * line's drawing overlay (src/ui/bandLineEditor.ts, backed by
- * src/audio/bandLine.ts; refreshLineMode derives this from the pinned
- * patch, not from focus). Its readouts (bandFaders.ts's own `readouts`,
- * plus the fader hint) live in `eqLayer` under the strip, hover/focus/drag-
- * revealed rather than always on (refreshEqLayer below), so the card no
- * longer grows by default just to show them. Scene name and audio source
- * moved out of the card entirely, into one column head above it — a live
- * dot, a status text, and the column's single RAW chip (see that chip's own
- * comment for what it drives) — sitting together with the "Sound" heading
- * in `vc-bands-block`, a wrapper that carries the stacked layout's
- * `.vc-spectrum-card` class (controlsTheme.ts) so head+heading+card travel
- * as one unit there. Under the Bands card, the read-only meters
- * (audioMeters.ts) scroll in their own strip. Below the breakpoint in
+ * Scene name and audio source live in one
+ * column head above the meters — a live dot, a status text, and the column's
+ * single RAW chip (see that chip's own comment for what it drives) — in
+ * `vc-bands-block`, a wrapper that carries the stacked layout's
+ * `.vc-spectrum-card` class (controlsTheme.ts). Under it, the read-only
+ * meters (audioMeters.ts, the Sound card first) scroll in their own strip. Below the breakpoint in
  * controlsTheme.ts everything stacks into one scrolling column with the
- * meters last, so the knobs stay in reach. It's corner-docked, not a modal:
- * the whole point is to watch the scene react while you tune it, so it also
- * stays open across palette taps.
+ * meters last. It's corner-docked, not a modal: the whole point is to watch
+ * the scene react while you tune it, so it also stays open across palette
+ * taps.
  *
- * Every card in that left column — Power, Bands, and each meter card —
+ * Every card in that left column — Power and each meter card —
  * collapses to just its title bar (createCard's foldId, controlsKit.ts):
  * click the chevron or anywhere on the header outside a Reset-style chip.
- * The Bands+meters column can also go away at once — "Hide left" in the
+ * The meters column can also go away at once — "Hide left" in the
  * footer strip, or M — which leaves Power and the controls where they are
  * rather than reflowing anything. Solo (O, the footer's "Solo", or the
  * Solo eye just outside a pinned setting's left edge) goes further: only the
@@ -409,8 +363,8 @@ import { buildGateFormulaPicker } from "./gateFormulaPicker.ts";
  * which goes through DeviceMenuDeps, this doesn't, since nothing outside
  * src/ui/ ever needs to know which card is folded.
  *
- * Row grammar (createControlRow, exported for audioMeters.ts's Hits card's
- * Shape section to reuse directly rather than duplicate; most meter rows instead
+ * Row grammar (createControlRow, exported for overlayCard.ts to reuse
+ * directly rather than duplicate; most meter rows instead
  * follow the same grammar with a meter in the slider's place — the shared
  * pieces live in controlsKit.ts): label · seven-segment readout + unit ·
  * "A" chip · "T" chip · ↺. The A chip *is* the auto indicator — filled when
@@ -451,14 +405,13 @@ import { buildGateFormulaPicker } from "./gateFormulaPicker.ts";
  * Keyboard layer, live only while the panel is open (see onKeyDown): H
  * closes it, M hides/shows the meters column, O solos the pinned setting (or the Scene card), ?
  * lists the keys. Tab / Shift+Tab walk a ring over every
- * .vc-slider/.vc-toggle/.vc-picker/.vc-fader in document order, wrapping at both ends
+ * .vc-slider/.vc-toggle/.vc-picker in document order, wrapping at both ends
  * and skipping every chip and button — so Tab alone never leaves the panel
  * and never lands anywhere but a control. That's the soft (preview) walk;
  * while a setting is pinned, Tab / Shift+Tab instead carry the pin itself
  * to the next/previous drive row, wrapping (moveTabPin) — skipping the
  * pinned row's own patch panel and every row that can't be pinned. On whichever control has focus, A
- * toggles auto, R resets, T mutes/restores (see above; a fader's arrow keys
- * are its own, in bandFaders.ts). A focused
+ * toggles auto, R resets, T mutes/restores (see above). A focused
  * slider also takes Home/End to its min/max — the browser's own native
  * range-input behavior, left alone by onKeyDown below — plus z/x/c
  * (wireSliderQuickJump) to jump straight to the middle of the track, the
@@ -510,6 +463,8 @@ export interface DeviceMenuDeps {
   currentPaletteId: () => string;
   /** False while app.ts skips the stem split (src/render/stemReaders.ts); Heat records a gap. */
   stemsMeasured: () => boolean;
+  /** Where the song layer's triggers fire (EngineSource.marks); null wherever this device runs no song layer of its own. */
+  getSongMarks: () => SongMarks | null;
   onPickPalette: (id: string) => void;
   getAudioStatus: () => AudioStatus;
   /** Mic-vs-screen state (src/audio/sourcePref.ts). Null on a renderer or the synthetic feed, which hides the Source row. */
@@ -530,12 +485,6 @@ export interface DeviceMenuDeps {
   setInputPreviewActive: (active: boolean) => void;
   /** By label (inputDevice.ts's hidden-inputs paragraph); app.ts stores it and re-syncs the idle preview, which skips hidden inputs. */
   onInputHiddenChange: (label: string, hide: boolean) => void;
-  getSensitivity: (sceneId: string) => number;
-  onSensitivityChange: (sceneId: string, value: number) => void;
-  getExpansion: (sceneId: string) => number;
-  onExpansionChange: (sceneId: string, value: number) => void;
-  getSmoothing: (sceneId: string) => number;
-  onSmoothingChange: (sceneId: string, value: number) => void;
   /** Empty: the card hides itself. */
   getSceneSettings: (sceneId: string) => SceneSetting[];
   /** For its optional `panel` (src/render/scene.ts); nothing else here reaches into a Scene. */
@@ -562,17 +511,12 @@ export interface DeviceMenuDeps {
   /** See src/ui/setCard.ts. */
   set: Omit<SetCardDeps, "sceneName">;
   overlay: OverlayCardDeps;
-  /** Per device, not per scene; only colours the strip's bars by pulse group, unrelated to the faders (src/audio/bandSplit.ts). */
-  getBandSplit: () => BandSplit;
-  /** Real Hz edges once the analyser exists, the nominal ladder before mic access. Also labels the faders. */
+  /** Real Hz edges once the analyser exists, the nominal ladder before mic access. */
   getBandEdgesHz: () => Float32Array;
-  getBandGain: (sceneId: string, fader: number) => number;
-  onBandGainChange: (sceneId: string, fader: number, value: number) => void;
-  onBandGainsReset: (sceneId: string) => void;
   /** A drive setting's whole patch plus the store-level editing helpers below, mirroring driveStore.ts's exports. Keyed per (scene, setting): two settings on one scene keep independent patches and drawn lines. */
   getDriveSetting: (sceneId: string, spec: SceneSetting) => DriveSetting;
-  /** A shaping node's live input/output, panel open or closed. */
-  getShapingReading(id: string): { input: number; output: number; line: number; top: number } | null;
+  /** A catalogue wire's live modifier state (DriveEngine.wire): its input, output and window lines. */
+  getWireReading(sceneId: string, key: string, choice: SignalId): Readonly<WireModState> | null;
   /** Writes a whole DriveSetting (driveStore.ts's setDriveSetting), the primitive the narrower onSetXxx wrap. appendSettingRow's multi-item bridge uses it to copy a row's patch onto its `linked` siblings verbatim; right even for a "scene" choice, since items' scene defaults can differ. */
   onSetDriveSetting: (sceneId: string, spec: SceneSetting, setting: DriveSetting) => void;
   onResetDriveSetting: (sceneId: string, spec: SceneSetting) => void;
@@ -581,6 +525,8 @@ export interface DeviceMenuDeps {
   onTogglePatchSource: (sceneId: string, spec: SceneSetting, choice: DriveSourceChoice) => void;
   onSetSourceWeight: (sceneId: string, spec: SceneSetting, choice: DriveSourceChoice, weight: number) => void;
   onSetSourceHeight: (sceneId: string, spec: SceneSetting, choice: DriveSourceChoice, height: HitHeight) => void;
+  /** A catalogue wire's modifier (src/render/wireMod.ts); null puts the plain wire back. */
+  onSetSourceMod: (sceneId: string, spec: SceneSetting, choice: DriveSourceChoice, mod: WireMod | null) => void;
   /** Only on a plain Beat wave source line (drives.ts's setSourceEvery). */
   onSetSourceEvery: (sceneId: string, spec: SceneSetting, choice: DriveSourceChoice, every: number) => void;
   onSetSourceGrid: (sceneId: string, spec: SceneSetting, grid: BeatGridIndex) => void;
@@ -609,18 +555,16 @@ export interface DeviceMenuDeps {
   /** Flat or Sized (SceneSetting.drive.hit); undefined for a setting that isn't a hit driver. */
   getDriveReadout: (sceneId: string, spec: SceneSetting) => HitReadout | undefined;
   onSetDriveReadout: (sceneId: string, spec: SceneSetting, readout: HitReadout) => void;
+  /** A trigger driver's wait (SceneSetting.drive.trigger), shown under its line; undefined for any other setting. */
+  getDriveTrigger: (sceneId: string, spec: SceneSetting) => LineTriggerWait | undefined;
+  onSetDriveTrigger: (sceneId: string, spec: SceneSetting, part: Partial<LineTriggerWait>) => void;
   setDriveLineStrength: (sceneId: string, spec: SceneSetting, value: number) => void;
-  onLufsReset: () => void;
   onTap: (timeStamp: number) => void;
   /** Live value for a row on auto (autoTune.ts). */
   resolveSceneSettingValue: (sceneId: string, spec: SceneSetting) => number;
+  /** Sensitivity and Expansion for the Input card's level wash (autoTune.ts's resolveSensitivity). */
   resolveSensitivityValue: (sceneId: string) => number;
   resolveExpansionValue: (sceneId: string) => number;
-  resolveSmoothingValue: (sceneId: string) => number;
-  /** Synthetic SceneSettings so these pseudo-params drive an auto chip through the same contract as a real row. */
-  getSensitivitySpec: () => SceneSetting;
-  getExpansionSpec: () => SceneSetting;
-  getSmoothingSpec: () => SceneSetting;
   isSettingAutoEnabled: (sceneId: string, key: string) => boolean;
   onSettingAutoToggle: (sceneId: string, spec: SceneSetting, on: boolean) => void;
   isSceneAuto: (sceneId: string) => boolean;
@@ -634,8 +578,6 @@ export interface DeviceMenuDeps {
   /** Index into sceneSettings.ts's EXPANSION_SHAPES. Device-local. */
   getSceneExpansionShape: () => number;
   onSceneExpansionShapeChange: (index: number) => void;
-  /** Null once the meter has gone stale (panel just opened, or nothing forced sampling while closed), never a frozen last value. See src/render/pictureMeter.ts. */
-  getPictureReading: () => PictureReading | null;
   /** A value typed past the slider's ends, and how far the slider stretches to fit it (render/customValues.ts). */
   customValues: {
     get(sceneId: string, key: string): number | undefined;
@@ -645,27 +587,8 @@ export interface DeviceMenuDeps {
     stretchTo(sceneId: string, key: string, to: number): void;
     reset(sceneId: string, key: string): void;
   };
-  /** Global per-band adaptive normalization (src/audio/autoGain.ts). AUTO_GAIN_MIN is the fixed mapping against the analyser's dB window, matching the spectrum strip's raw feed; AUTO_GAIN_MAX is fully adaptive. */
-  getAutoGain: () => number;
-  onAutoGainChange: (value: number) => void;
-  /** The row's own A chip: resolves from the room's measured span, not MUSIC_DIALS (autoGain.ts's header). Independent of the master Auto button, which is scoped to isSceneAuto's per-scene store. */
-  isAutoGainAuto: () => boolean;
-  onAutoGainAutoToggle: (on: boolean) => void;
-  resolveAutoGain: () => number;
-  /** The two silence-gate marks (src/audio/silenceGate.ts), device-wide: how quiet the room is describes the input, not one scene. Setting one can push the other (open >= closed + SILENCE_GATE_MIN_WIDTH), so both rows re-sync from getSilenceGate() after either change. */
-  getSilenceGate: () => SilenceGateMarks;
-  onSilenceGateClosedChange: (value: number) => void;
-  onSilenceGateOpenChange: (value: number) => void;
-  /** One flag for both marks; they resolve against steadiness, not MUSIC_DIALS (silenceGate.ts's "Auto mode" paragraph). Independent of the master Auto button. */
-  isSilenceGateAuto: () => boolean;
-  onSilenceGateAutoToggle: (on: boolean) => void;
+  /** This tick's silence-gate marks (src/audio/silenceGate.ts), for the meters. */
   resolveSilenceGate: () => SilenceGateMarks;
-  /** Global per device, not per scene: how a hit's stand-out and loudness blend into pulse height is a taste about detection (src/audio/hitStrength.ts). */
-  getHitShape: () => HitShape;
-  setHitShape: (partial: HitShapePatch) => void;
-  /** Whether every member of "the whole mic" is auto for this scene (src/audio/micAuto.ts's header); overlaps isSceneAuto. */
-  isMicAuto: (sceneId: string) => boolean;
-  onMicAutoToggle: (sceneId: string, on: boolean) => void;
   /** Device-wide (src/render/powerMode.ts). */
   getPowerMode: () => PowerMode;
   onPowerModeChange: (mode: PowerMode) => void;
@@ -691,6 +614,8 @@ export interface DeviceMenuDeps {
   onOutputResolutionChange: (value: number) => void;
   getOutputCastMode: () => CastMode;
   onOutputCastModeChange: (mode: CastMode) => void;
+  getOutputGrade: () => PictureGrade;
+  onOutputGradeChange: (grade: PictureGrade) => void;
   getOutputPowerMode: () => PowerMode;
   onOutputPowerModeChange: (mode: PowerMode) => void;
   /** Excluded from the tap-outside focus reset; ringed (aria-pressed) while open. */
@@ -700,22 +625,16 @@ export interface DeviceMenuDeps {
 export interface DeviceMenu {
   toggle(): void;
   close(): void;
-  /** Fed every frame while in a viz. Any may be null (frame/ungained/anim before audio is up; rawBands on a mic-less renderer, mono there too unless the feed sends its waveform).
-   *  `frame` has the band faders applied, `ungained` is the same before them (the ghost bars).
-   *  `fixedEnergy`, `lufs`, `beatDiag`, `gate` and `drives` are null wherever this device runs no extractor of its own (renderer, synthetic feed).
+  /** Fed every frame while in a viz. Any may be null (frame/anim before audio is up; rawBands on a mic-less renderer).
+   *  `beatDiag`, `gate` and `drives` are null wherever this device runs no extractor of its own (renderer, synthetic feed).
    *  `rateScale` is app.ts's already-resolved smoothingRateScale; not re-resolved here because resolveSmoothing() slews its auto value and this runs every rAF tick.
    *  `drives` comes off the same un-latched AnimFrame as `anim`: row pills read uniformPair() and the Frequencies overlay reads excess(); neither calls fired(), so polling can't steal a grid setting's pending edge from the scene.
    *  `draw` is false on ticks the panel skips (a display faster than the render cap): only the meters' traces, the heat and the drive graphs' peaks record, with no draw or DOM write. */
   update(
     frame: FeatureFrame | null,
     rawBands: Float32Array | null,
-    ungained: FeatureFrame | null,
-    pinnedBands: Uint8Array | null,
     anim: AnimFrame | null,
-    mono: Float32Array | null,
     rateScale: number,
-    fixedEnergy: number | null,
-    lufs: LufsReading | null,
     beatDiag: OnsetDiag | null,
     gate: SilenceGateReading | null,
     drives: SceneDrives | null,
@@ -727,8 +646,8 @@ export interface DeviceMenu {
   isOpen(): boolean;
   /** The scene or palette changed from outside (Set pad, key, Autopilot): rebuilds what follows the scene. No-op while closed (open() does it). */
   sceneChanged(): void;
-  /** app.ts samples the frame for the Picture block only while it is on screen (onScreen.ts says why that sample isn't free). */
-  isPictureOnScreen(): boolean;
+  /** One of the scene's settings was written outside the panel (its arrow keys, ui/sceneArrows.ts): its slider row shows the new value. */
+  settingChanged(sceneId: string, key: string): void;
   /** The stem split runs only while this is true (src/render/stemReaders.ts). */
   isStemsRowOnScreen(): boolean;
 }
@@ -776,42 +695,16 @@ const autoMasterLabelStyle = (lit: boolean) =>
 const autoMasterSubStyle = (lit: boolean) =>
   `font: 400 8.5px/1.4 ${FONT_MONO}; letter-spacing: 0.14em; color: ${lit ? withAlpha("#8dccf9", 0.8) : "rgba(255,255,255,0.4)"};`;
 
-const micAutoBaseStyle = `
-  font: 500 9.5px/1.2 ${FONT_MONO}; letter-spacing: 0.04em; padding: 2.5px 8px;
-  border-radius: 4px; cursor: pointer;
-  -webkit-backdrop-filter: ${GLASS_FILTER}; backdrop-filter: ${GLASS_FILTER};
-`;
-const micAutoStyle = `${micAutoBaseStyle} background: ${GLASS_BG}; border: 1px solid ${withAlpha(INPUT_GREEN, 0.35)}; color: rgba(255,255,255,0.55);`;
-const micAutoLitStyle = `${micAutoBaseStyle} background: linear-gradient(${withAlpha(INPUT_GREEN, 0.28)}, ${withAlpha(INPUT_GREEN, 0.28)}), ${GLASS_BG}; border: 1px solid ${withAlpha(INPUT_GREEN, 0.7)}; color: #eafff0;`;
-// createCard's `right` slot takes one element, not a list.
-const inputCardHeaderRightStyle = `display: flex; align-items: center; gap: 6px;`;
-
-// Column head above the Bands card, no card of its own; audioMeters.ts's
-// meterGroupHeadingStyle sizes its top margin to sit flush under it.
+// Column head above the meters, no card of its own.
 const columnHeadStyle = `display: flex; align-items: center; justify-content: space-between; margin: 2px 0 10px;`;
 const spectrumStatusStyle = `display: flex; align-items: center; gap: 6px; flex-shrink: 0;`;
 const liveDotStyle = (on: boolean) =>
   `width: 4px; height: 4px; border-radius: 50%; background: ${on ? LIVE_DOT : "rgba(255,255,255,0.3)"};`;
 const statusTextStyle = `font: 400 10.5px/1 ${FONT_MONO}; letter-spacing: 0.1em; text-transform: uppercase; color: rgba(255,255,255,0.5);`;
 
-// Plain text, not .vc-hint: that class waits for hover/focus on an enclosing
-// .vc-row, and this line has none.
-const eqHintStyle = `font: 400 11px/1.5 ${FONT_LABEL}; color: rgba(255,255,255,0.5); margin-top: 6px;`;
-const FADER_HINT_TEXT =
-  "Drag a knob up to boost a band, down to cut it. Pin an animation node to plug input nodes into it.";
-
-const levelsRowStyle = `display: flex; flex-direction: column; gap: 4px; margin-top: 10px;`;
-const levelsLabelStyle = `font: 400 9.5px/1 ${FONT_MONO}; letter-spacing: 0.1em; text-transform: uppercase; color: rgba(255,255,255,0.45);`;
-const levelsGridStyle = `display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px;`;
-// Cells are narrow, so the row label wants a smaller font. Padding/margin
-// cancel a `.vc-row` hover glow (controlsTheme.ts), which reaches past its
-// content, back to the cell's edge.
-const levelsCellStyle = `padding: 2px 8px; margin: -2px -8px;`;
-const levelsCellLabelStyle = `font-size: 11.5px;`;
-
 // See the build site near spectrumCol for why one chip drives two raw modes.
 const RAW_CHIP_TITLE =
-  "Raw: the spectrum before the adaptive envelope and Bands gain, and every meter reading below its pre-smoothing value. Drag Smoothing (Input card) to Off instead to close that second gap for good — at Off, every eased reading already lands on exactly what this shows.";
+  "Raw: the spectrum before the adaptive envelope, and every meter reading below its pre-smoothing value.";
 const HEAT_CHIP_TITLE =
   "Heat lens: every wired animation node and input node glows in its heat colour, brighter as it moves. Colder = barely moves, hotter = big moves on loud music. Also L.";
 
@@ -881,6 +774,19 @@ const driveWeightWrapStyle = `display: flex; align-items: center; gap: 7px; flex
 const driveWeightRangeStyle = `flex: 1;`;
 const driveWeightOutStyle = `font: 400 10.5px/1 ${FONT_MONO}; color: rgba(255,255,255,0.6); min-width: 34px; text-align: right;`;
 const driveDrawHintStyle = `font: 400 11px/1.3 ${FONT_LABEL}; color: rgba(255,255,255,0.5);`;
+
+// An open knot's body (buildKnotBody); cableKnots.ts's layer gives it its width and padding.
+const knotBodyStyle = `display: flex; flex-direction: column; gap: 8px;`;
+const knotHeadStyle = `display: flex; align-items: center; gap: 7px; height: 22px; white-space: nowrap; font: 500 13px/1 ${FONT_LABEL}; color: #fff;`;
+const knotToStyle = `font: 400 12px/1 ${FONT_LABEL}; color: rgba(255,255,255,0.5); overflow: hidden; text-overflow: ellipsis; min-width: 0;`;
+const knotRowStyle = `display: flex; align-items: center; gap: 9px; flex-wrap: wrap;`;
+const knotUnplugStyle = `
+  align-self: flex-start; background: none; border: none; padding: 0;
+  font: 500 11px/1 ${FONT_LABEL}; letter-spacing: 0.06em; color: rgba(255,255,255,0.55);
+  text-decoration: underline; text-underline-offset: 3px; cursor: pointer;
+`;
+/** Points of a modifier's transfer curve in a knot's rest glyph. */
+const KNOT_CURVE_SAMPLES = 9;
 
 // Too long for a plugged-in source line, which shows buildSourceLine's short
 // drawHint instead.
@@ -1009,7 +915,7 @@ function unmarkBlock(heading: HTMLElement): void {
   heading.querySelector(".vc-block-n")?.remove();
 }
 
-// Exported for audioMeters.ts's Hits card Shape section (hitStrength.ts).
+// Exported with createControlRow (overlayCard.ts).
 export interface ControlRowSpec {
   label: string;
   accent: string;
@@ -1035,7 +941,7 @@ export interface ControlRowSpec {
     /** Read when the chip turns auto off: reveals what's stored, not what the slider showed. */
     getManual: () => number;
   };
-  /** After every chip click that flips `auto` and every commit() (a drag or reset hands the row back to manual through onChange). The one hook the Input card rows use for refreshMicAuto and the scene rows for refreshAutoMaster. */
+  /** After every chip click that flips `auto` and every commit() (a drag or reset hands the row back to manual through onChange). The scene rows use it for refreshAutoMaster. */
   onAutoToggled?: () => void;
   /** Lets a value typed past the slider's ends stand as a custom value (render/customValues.ts), shown with ⚠. Without it, typed values clamp. */
   custom?: {
@@ -1166,8 +1072,7 @@ const HOVER_SELECT_DELAY_MS = 150;
 /** Focus on real pointer movement, so the keyboard agrees with the hover
  *  styling (controlsTheme.ts styles :hover and :focus-within alike).
  *  `preventScroll` is required: a bare focus() would scroll the `.vc-scroll`
- *  column and slide the row from under the cursor (as bandFaders.ts's
- *  hit.focus()). Never steals from a typing target: a typed readout's blur
+ *  column and slide the row from under the cursor. Never steals from a typing target: a typed readout's blur
  *  commits, and the check is on document.activeElement since the pointer is
  *  over this row, not the readout. */
 function wireHoverFocus(row: HTMLElement, control: HTMLElement): void {
@@ -1244,6 +1149,66 @@ function wireSliderQuickJump(row: HTMLElement, slider: HTMLInputElement): void {
     const hi = Number(slider.max);
     slider.value = String(lo + frac * (hi - lo));
     slider.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+// How soon and how near a second press must land to count as a double press;
+// the time is the usual OS double-click default.
+const GRAB_DOUBLE_PRESS_MS = 500;
+const GRAB_DOUBLE_PRESS_PX = 8;
+// Vertical travel for the whole track: one trackpad stroke covers it.
+const GRAB_TRAVEL_PX = 200;
+
+/** Double press and hold: until the press lifts, the slider follows vertical
+ *  motion (up raises) wherever the pointer goes, so a trackpad finger needn't
+ *  stay on the thin track. The first press's native jump is undone, so the
+ *  grab starts from the value the row had. preventDefault on the second
+ *  pointerdown suppresses its mousedown, which is what starts the native drag.
+ *  Not on touch: a vertical touch drag scrolls the column. Sets .value and
+ *  redispatches "input" like wireSliderQuickJump. */
+function wireSliderGrab(slider: HTMLInputElement): void {
+  let prev: { t: number; x: number; y: number; value: string } | null = null;
+  slider.addEventListener("pointerdown", (e) => {
+    if (e.pointerType === "touch" || e.button !== 0) return;
+    const first = prev;
+    prev = { t: e.timeStamp, x: e.clientX, y: e.clientY, value: slider.value };
+    if (
+      !first ||
+      e.timeStamp - first.t > GRAB_DOUBLE_PRESS_MS ||
+      Math.hypot(e.clientX - first.x, e.clientY - first.y) > GRAB_DOUBLE_PRESS_PX
+    ) {
+      return;
+    }
+    prev = null;
+    e.preventDefault();
+    const set = (value: number) => {
+      slider.value = String(value);
+      slider.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    const start = Number(first.value);
+    set(start);
+    const lo = Number(slider.min);
+    const hi = Number(slider.max);
+    const startY = e.clientY;
+    const id = e.pointerId;
+    slider.setPointerCapture(id);
+    slider.style.cursor = "ns-resize";
+    const move = (m: PointerEvent) => {
+      if (m.pointerId !== id) return;
+      set(Math.min(hi, Math.max(lo, start + ((startY - m.clientY) / GRAB_TRAVEL_PX) * (hi - lo))));
+    };
+    const end = (u: PointerEvent) => {
+      if (u.pointerId !== id) return;
+      slider.style.cursor = "";
+      slider.removeEventListener("pointermove", move);
+      slider.removeEventListener("pointerup", end);
+      slider.removeEventListener("pointercancel", end);
+      slider.removeEventListener("lostpointercapture", end);
+    };
+    slider.addEventListener("pointermove", move);
+    slider.addEventListener("pointerup", end);
+    slider.addEventListener("pointercancel", end);
+    slider.addEventListener("lostpointercapture", end);
   });
 }
 
@@ -1461,6 +1426,9 @@ export function createControlRow(spec: ControlRowSpec) {
     onlyChip.type = "button";
     onlyChip.textContent = "O";
     onlyChip.dataset.soloKey = `${sceneId}:${key}`;
+    // The hover tooltip (keyHints.ts), like the T chip's; no data-keycap, as
+    // O is not this chip's key.
+    onlyChip.dataset.key = "only";
     onlyChip.dataset.soloAccent = spec.accent;
     onlyChip.addEventListener("click", () => {
       const now = getDriveSolo();
@@ -1590,6 +1558,7 @@ export function createControlRow(spec: ControlRowSpec) {
   wireHoverFocus(el, slider);
   wireThumbMagnet(el, slider);
   wireSliderQuickJump(el, slider);
+  wireSliderGrab(slider);
 
   // Log-mapped so the midpoint lands near defaultValue. With zeroAtMin,
   // position 0 is an explicit kill and the curve covers 1..100: a reserved
@@ -1995,6 +1964,8 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
       onPowerModeChange: deps.onOutputPowerModeChange,
       getCastMode: deps.getOutputCastMode,
       onCastModeChange: deps.onOutputCastModeChange,
+      getGrade: deps.getOutputGrade,
+      onGradeChange: deps.onOutputGradeChange,
       getQualityChoice: deps.getOutputQualityChoice,
       onQualityChoiceChange: deps.onOutputQualityChoiceChange,
       getResolution: deps.getOutputResolution,
@@ -2029,18 +2000,9 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
   powerCol.className = "vc-power-col";
   powerCol.append(powerCard.el, outputPowerCard.el);
 
-  // One card for the live spectrum and the band gains: bandFaders.ts draws the
-  // faders over the bars, so what you tune and what you watch are the same
-  // pixels. Always mounted (unlike the Scene card); per-scene fader values are
-  // pushed in by refreshBandFaders on open() and after a Reset.
-  const bandFaders = createBandFaders({
-    onChange: (fader, gain) => deps.onBandGainChange(deps.currentSceneId(), fader, gain),
-  });
-  const spectrumStrip = bandFaders.strip;
   // The functions referenced below are hoisted declarations further down this
   // closure (patch-bay section); none is called until createDeviceMenu() has
-  // finished, so referencing them early is safe. One bundle, shared by the
-  // meters and the shaping column (shapingColumn.ts).
+  // finished, so referencing them early is safe.
   // The real choice each jack element carries: its jackKey collapses beat-grid
   // divisions, and a drag needs the choice (registerJack, mountBandsJack).
   const jackChoices = new WeakMap<HTMLElement, DriveSourceChoice>();
@@ -2060,39 +2022,16 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
   };
   const audioMeters = createAudioMeters({
     heatSettings: heatSettingRows,
-    onLufsReset: deps.onLufsReset,
     onTap: deps.onTap,
-    getSilenceGate: () => deps.getSilenceGate(),
+    getSilenceGate: () => deps.resolveSilenceGate(),
+    getBandEdgesHz: () => deps.getBandEdgesHz(),
     stemsMeasured: () => deps.stemsMeasured(),
-    hitShape: {
-      get: () => deps.getHitShape(),
-      set: (partial) => deps.setHitShape(partial),
-    },
+    getSongMarks: () => deps.getSongMarks(),
     patch: jackPatch,
-  });
-  const shapingCol = createShapingColumn({
-    patch: jackPatch,
-    getReading: deps.getShapingReading,
-    onStructureChanged: shapingStructureChanged,
-    onLayout: scheduleCableRecompute,
-    onNodePress: toggleNodePin,
-    isNodePinned: (id) => pinnedNode === id,
   });
 
   const spectrumCol = document.createElement("div");
   spectrumCol.className = "vc-spectrum-col";
-
-  const bandsResetChip = createChipButton("Reset", "Every fader back to 1×", () => {
-    deps.onBandGainsReset(deps.currentSceneId());
-    refreshBandFaders();
-  });
-  const bandsCard = createCard({
-    title: "Bands",
-    accent: BANDS_AMBER,
-    right: bandsResetChip,
-    foldId: "bands",
-  });
-  markBlock(bandsCard.title);
 
   const columnHead = document.createElement("div");
   columnHead.style.cssText = columnHeadStyle;
@@ -2104,17 +2043,17 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
   statusLabel.style.cssText = statusTextStyle;
   spectrumStatus.append(liveDot, statusLabel);
   // One chip, two raw modes. Lit, the spectrum shows the raw mic signal: no
-  // adaptive envelope (features.ts), no Bands gain. Sensitivity/Expansion are
+  // adaptive envelope (features.ts). Sensitivity/Expansion are
   // not undone: they apply later, on the render path only (applySensitivity in
   // app.ts), after this strip is fed. The same click sets every meter row's raw
   // mode (audioMeters.ts's setRaw; its header says which rows change). The
-  // halves differ: the spectrum's always differs while Auto-gain is on (the two
-  // sides normalize against different windows, features.ts's autoGain doc); the
-  // meters' half is a no-op once Smoothing (Input card) is Off, since eased
-  // readings then equal raw.
+  // halves differ: the spectrum's differs while Auto-gain pulls the bands (the
+  // two sides normalize against different windows, features.ts's autoGain doc);
+  // the meters' half shows each reading before its easing.
+  let rawOn = false;
   const rawChip = createChipButton("RAW", RAW_CHIP_TITLE, () => {
-    const on = !spectrumStrip.showRaw();
-    spectrumStrip.setShowRaw(on);
+    rawOn = !rawOn;
+    const on = rawOn;
     audioMeters.setRaw(on);
     rawChip.style.cssText = on ? chipBtnLitStyle : chipBtnStyle;
   });
@@ -2126,40 +2065,6 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
   headChips.append(heatChip, rawChip);
   columnHead.append(spectrumStatus, headChips);
 
-  // In a .vc-row so it wakes (glow) on hover and focus-within like a slider row.
-  const fadersRow = document.createElement("div");
-  // vc-row-keep: opts out of .vc-patching's flat dim (controlsTheme.ts);
-  // refreshSpectrumDriveHighlight dims by band range instead.
-  fadersRow.className = "vc-row vc-row-keep";
-  fadersRow.style.setProperty("--vc-accent", BANDS_AMBER);
-  // Explains the sky-blue centroid marker spectrumStrip.ts's drawCentroidMarker
-  // draws (same AUTO_SKY, so the swatch can't drift); same signal as the
-  // Character card's Brightness trace (audioMeters.ts).
-  const spectrumLegend = createTraceLegend([
-    { color: AUTO_SKY, label: "Centroid", note: "where the spectrum's energy balances" },
-  ]);
-  fadersRow.append(bandFaders.el, spectrumLegend.el);
-  // R/T on a focused fader, like every row; no A (faders have no auto weights).
-  bandFaders.faders.forEach((el, i) => {
-    wireRowKeys(el, {
-      reset: () => bandFaders.reset(i),
-      toggleOff: () => bandFaders.toggleOff(i),
-    });
-    wireHoverFocus(el, el);
-  });
-
-  // Hidden by default (in flow: the card grows while shown), revealed by
-  // hover/focus/drag over fadersRow (refreshEqLayer's wiring) and forced hidden
-  // while the pinned setting's patch has a Frequencies source (refreshLineMode).
-  // refreshEqLayer is the one writer of eqLayer.style.display, so the two
-  // conditions can't stomp each other.
-  const fadersHint = document.createElement("div");
-  fadersHint.style.cssText = eqHintStyle;
-  fadersHint.textContent = FADER_HINT_TEXT;
-  const eqLayer = document.createElement("div");
-  eqLayer.append(bandFaders.readouts, fadersHint);
-  eqLayer.style.display = "none";
-
   // ---- The patch bay (this file's header doc comment has the contract) ----
 
   /** Hover/keyboard focus: port lit only, no layout change. Written only by previewDrive(). */
@@ -2168,9 +2073,6 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
    *  One at a time; written only by togglePin(), Escape (onKeyDown), or a scene
    *  switch (renderSceneSettings's tail). */
   let pinned: { sceneId: string; spec: SceneSetting } | null = null;
-  /** A pinned shaping node (shapingColumn.ts): its chain stays lit, and a click on an input jack makes it read that input. Never set together with `pinned`. */
-  let pinnedNode: string | null = null;
-  let hoverNode: string | null = null;
   // Solo's on/off (setSolo/applySolo); declared here because togglePin and
   // every pinned panel's Solo chip read it.
   let soloOn = false;
@@ -2187,11 +2089,6 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
    *  the pointer leaving. A jack click with nothing pinned pins it and plugs
    *  in, rather than a bare toast. */
   let lastPreview: { sceneId: string; spec: SceneSetting } | null = null;
-  /** The Bands card's line-drawing mode, derived from `pinned`'s patch by
-   *  refreshLineMode() (only a pinned setting's panel can add/remove its line
-   *  source), not from focus. A variable so update()'s per-tick overlay refresh
-   *  knows which excess() to read without re-deriving. */
-  let lineMode: { sceneId: string; spec: SceneSetting } | null = null;
   /** The pinned setting's DriveSetting as of its panel's last build; update()'s
    *  refresh compares against it to notice an external change (a paired
    *  device's command) without rebuilding every tick (the click-loss rule).
@@ -2202,198 +2099,13 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
     return !!a && !!b && a.sceneId === b.sceneId && a.spec.key === b.spec.key;
   }
 
-  const lineEditor = createBandLineEditor({
-    onLineChange: (band, height) => {
-      if (lineMode) deps.setDriveLineBand(lineMode.sceneId, lineMode.spec, band, height);
-    },
-    onStrengthChange: (value) => {
-      if (lineMode) deps.setDriveLineStrength(lineMode.sceneId, lineMode.spec, value);
-    },
-  });
-  lineEditor.el.style.display = "none";
-  // Appended after the faders' hit divs, so it paints on top and captures every
-  // pointer event over the strip while visible; the faders' handlers need no
-  // suppression, only spectrumStrip.setShowFaders for the drawn markers.
-  bandFaders.el.appendChild(lineEditor.el);
   // Also used in the pinned row's patch panel (buildSourceLine) for its line source.
   const clearLineChip = createChipButton("Clear line", "Erase the drawn line — every band is ignored again.", () => {
-    if (!lineMode) return;
-    deps.resetDriveLine(lineMode.sceneId, lineMode.spec);
-    deps.setDriveLineStrength(lineMode.sceneId, lineMode.spec, LINE_STRENGTH_DEFAULT);
-    lineEditor.setLine(deps.getDriveLine(lineMode.sceneId, lineMode.spec));
-    lineEditor.setStrength(deps.getDriveLineStrength(lineMode.sceneId, lineMode.spec));
+    if (!pinned) return;
+    deps.resetDriveLine(pinned.sceneId, pinned.spec);
+    deps.setDriveLineStrength(pinned.sceneId, pinned.spec, LINE_STRENGTH_DEFAULT);
   });
   clearLineChip.dataset.hint = clearLineChip.title;
-  // Static, so set once here, not per buildSourceLine() rebuild; the panel's
-  // bottom hint line reads it off this element wherever it is appended.
-  lineEditor.strengthRow.title = "How hard the drawn line drives the setting when bars rise above it.";
-  lineEditor.strengthRow.dataset.hint = lineEditor.strengthRow.title;
-
-  /** Called after every pin change and patch edit (patchChanged), never per tick. */
-  function refreshLineMode(): void {
-    const setting = pinned ? deps.getDriveSetting(pinned.sceneId, pinned.spec) : "scene";
-    const hasLine = !!pinned && setting !== "scene" && setting.sources.some((s) => isLineSourceChoice(s.choice));
-    if (hasLine && pinned) {
-      const isNew = !samePair(lineMode, pinned);
-      lineMode = { sceneId: pinned.sceneId, spec: pinned.spec };
-      if (isNew) {
-        spectrumStrip.setShowFaders(false);
-        lineEditor.el.style.display = "";
-        refreshEqLayer();
-      }
-      lineEditor.setLine(deps.getDriveLine(lineMode.sceneId, lineMode.spec));
-      lineEditor.setStrength(deps.getDriveLineStrength(lineMode.sceneId, lineMode.spec));
-    } else if (lineMode) {
-      lineMode = null;
-      spectrumStrip.setShowFaders(true);
-      lineEditor.el.style.display = "none";
-      refreshEqLayer();
-    }
-  }
-
-  // ---- eqLayer's hover/focus/drag reveal (refreshEqLayer is the one writer of
-  // its display). Hiding waits EQ_HIDE_DELAY_MS so a pointer crossing a knob
-  // gap, or a quick refocus between faders, doesn't flash it off and on.
-  let eqHovering = false;
-  let eqFocused = false;
-  let eqDragging = false;
-  let eqHideTimer: ReturnType<typeof setTimeout> | null = null;
-  const EQ_HIDE_DELAY_MS = 400;
-  function refreshEqLayer(): void {
-    if (eqHideTimer !== null) {
-      clearTimeout(eqHideTimer);
-      eqHideTimer = null;
-    }
-    const wantShown = eqHovering || eqFocused || eqDragging;
-    if (!lineMode && wantShown) {
-      eqLayer.style.display = "";
-      return;
-    }
-    if (eqLayer.style.display === "none") return;
-    if (lineMode) {
-      // The drawing overlay needs the space now: hide at once.
-      eqLayer.style.display = "none";
-    } else {
-      eqHideTimer = setTimeout(() => {
-        eqHideTimer = null;
-        eqLayer.style.display = "none";
-      }, EQ_HIDE_DELAY_MS);
-    }
-  }
-  // A finger has no hover: a press already shows the readouts (eqDragging
-  // below), and showing them as the tap lands moved what was under it.
-  fadersRow.addEventListener("pointerenter", (e) => {
-    if (e.pointerType === "touch") return;
-    eqHovering = true;
-    refreshEqLayer();
-  });
-  fadersRow.addEventListener("pointerleave", () => {
-    eqHovering = false;
-    refreshEqLayer();
-  });
-  // Keyboard focus only: wireHoverFocus also focuses a fader on plain pointer
-  // movement, and that focus outlives the pointer; counting it would leave the
-  // readouts up. pointerFocusOriginated is true exactly during that focus().
-  fadersRow.addEventListener("focusin", () => {
-    eqFocused = !pointerFocusOriginated;
-    refreshEqLayer();
-  });
-  fadersRow.addEventListener("focusout", () => {
-    eqFocused = false;
-    refreshEqLayer();
-  });
-  fadersRow.addEventListener("pointerdown", (e) => {
-    // The Frequencies jack sits in this row, but pressing it isn't a fader
-    // drag: popping the readouts up under a tap cost the tap its click on
-    // iPad Safari.
-    if ((e.target as Element | null)?.closest(".vc-jack")) return;
-    eqDragging = true;
-    refreshEqLayer();
-    const stopDrag = (): void => {
-      eqDragging = false;
-      refreshEqLayer();
-      window.removeEventListener("pointerup", stopDrag);
-      window.removeEventListener("pointercancel", stopDrag);
-    };
-    window.addEventListener("pointerup", stopDrag);
-    window.addEventListener("pointercancel", stopDrag);
-  });
-
-  // ---- The Bands card's own jacks: the Frequencies corner plus the Levels and
-  // Stems rows below eqLayer. Built here, not via audioMeters.ts's mountJack,
-  // because the Bands card lives in this file; they share the hoisted
-  // onJackClick/onJackHover/jackIsShown with the meters' `patch` deps, so every
-  // jack answers to identical logic. bandsJackEls is this card's half of the
-  // cable layer's source-endpoint lookup (combinedJackElements).
-  const bandsJackEls = new Map<string, HTMLElement>();
-  function mountBandsJack(choice: DriveSourceChoice, host: HTMLElement, feedEl: HTMLElement): JackHandle {
-    const jack = createJack(
-      driveSourceColor(choice),
-      () => onJackClick(choice),
-      (on) => onJackHover(choice, on),
-    );
-    jackChoices.set(jack.el, choice);
-    host.appendChild(jack.el);
-    bandsJacks.push({ choice, jack, feedEl });
-    bandsJackEls.set(jackKey(choice), jack.el);
-    return jack;
-  }
-  const bandsJacks: { choice: DriveSourceChoice; jack: JackHandle; feedEl: HTMLElement }[] = [];
-
-  const lineJack = mountBandsJack({ source: "line" }, fadersRow, fadersRow);
-  lineJack.el.style.cssText += "position: absolute; top: 4px; right: 4px; z-index: 2;";
-
-  interface LevelCell {
-    choice: SignalId;
-    read: (anim: AnimFrame) => number;
-  }
-  const BAND_LEVELS: readonly LevelCell[] = [
-    { choice: "anim.low", read: (a) => a.low },
-    { choice: "anim.mid", read: (a) => a.mid },
-    { choice: "anim.high", read: (a) => a.high },
-  ];
-  // Lead and Hats (src/audio/stemSplit.ts) sit under the Mid and Treble rows
-  // they cover; Bass stays empty.
-  const STEM_LEVELS: readonly (LevelCell | null)[] = [
-    null,
-    { choice: "anim.lead", read: (a) => a.lead },
-    { choice: "anim.hats", read: (a) => a.hats },
-  ];
-  const bandLevelRows: (LevelCell & { row: ReturnType<typeof createMeterRow> })[] = [];
-  // Labels drop driveSourceLabel's " level" suffix (needed elsewhere to tell it
-  // from a hit); the Levels caption already says it.
-  function levelsGridRow(caption: string, cells: readonly (LevelCell | null)[]): HTMLElement {
-    const label = document.createElement("div");
-    label.textContent = caption;
-    label.style.cssText = levelsLabelStyle;
-    const grid = document.createElement("div");
-    grid.style.cssText = levelsGridStyle;
-    for (const cell of cells) {
-      if (!cell) {
-        grid.appendChild(document.createElement("div"));
-        continue;
-      }
-      const row = createMeterRow({
-        label: driveSourceLabel(cell.choice).replace(/ level$/, ""),
-        accent: driveSourceColor(cell.choice),
-      });
-      row.el.style.cssText += levelsCellStyle;
-      row.el.querySelector<HTMLElement>(".vc-label")!.style.cssText += levelsCellLabelStyle;
-      const jack = mountBandsJack(cell.choice, row.right, row.el);
-      // Heat (heat.ts), as for a meter card's signal jack.
-      audioMeters.addHeatJack(cell.choice, jack.el, row.el, bandsCard.title.textContent ?? "", () => bandsCard.fold?.isFolded() ?? false);
-      grid.appendChild(row.el);
-      bandLevelRows.push({ ...cell, row });
-    }
-    const el = document.createElement("div");
-    el.style.cssText = levelsRowStyle;
-    el.append(label, grid);
-    return el;
-  }
-
-  const stemsRow = levelsGridRow("Stems", STEM_LEVELS);
-  const stemsOnScreen = watchOnScreen(stemsRow);
-  bandsCard.body.append(fadersRow, eqLayer, levelsGridRow("Levels", BAND_LEVELS), stemsRow);
 
   // One at a time: set by buildPatchPanel() when the pinned row builds an
   // output graph, cleared by togglePin()/patchChanged() when there's nothing to
@@ -2425,13 +2137,32 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
   onDriveSoloChange(() => {
     for (const h of driveRowHandles) h.rebuildIfPinned();
     for (const chip of document.querySelectorAll<HTMLElement>("[data-solo-key]")) paintOnlyChip(chip);
+    paintDriveSoloDim();
   });
+
+  /** Greys out every Scene-setting row but the one "Only this" holds, the
+   *  same dim as `.vc-patching`; a rebuilt card is repainted from
+   *  renderSceneSettings(). */
+  function paintDriveSoloDim(): void {
+    const solo = getDriveSolo();
+    const key = solo ? `${solo.sceneId}:${solo.key}` : null;
+    for (const card of pinnableCards()) {
+      let soloRow: HTMLElement | null = null;
+      for (const chip of card.querySelectorAll<HTMLElement>("[data-solo-key]")) {
+        const hit = chip.dataset.soloKey === key;
+        const row = chip.closest<HTMLElement>(".vc-row");
+        row?.classList.toggle("vc-row-solo", hit);
+        if (hit) soloRow = row;
+      }
+      card.classList.toggle("vc-drive-solo-dim", soloRow !== null);
+    }
+  }
 
   // Heat (heat.ts) for the current scene's wired settings and each wire (keyed
   // by jackKey), recorded every tick by recordHeat, panel open or closed, and
-  // cleared on a scene change. All read the Dynamics card's span chip: the
+  // cleared on a scene change. All read the Sound card's span chip: the
   // Scene card has none of its own.
-  const HEAT_SPAN_CARD = "signal";
+  const HEAT_SPAN_CARD = "sound";
   let heatSceneId: string | null = null;
   const settingHeat = new Map<string, HeatTrack>();
   const wireHeat = new Map<string, Map<string, HeatTrack>>();
@@ -2815,12 +2546,12 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
     return seg;
   }
 
-  function buildHeightSeg(sceneId: string, spec: SceneSetting, src: DriveSource): HTMLElement {
+  function buildHeightSeg(sceneId: string, spec: SceneSetting, src: DriveSource, after?: () => void): HTMLElement {
     const seg = document.createElement("div");
     seg.style.cssText = driveMiniSegStyle;
     seg.setAttribute("role", "group");
     seg.setAttribute("aria-label", "Height");
-    const current = src.height ?? "graded";
+    const current = src.height ?? HIT_HEIGHT_DEFAULT;
     for (const opt of HEIGHT_OPTIONS) {
       const btn = document.createElement("button");
       btn.type = "button";
@@ -2832,6 +2563,7 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
         if (current === opt.h) return;
         deps.onSetSourceHeight(sceneId, spec, src.choice, opt.h);
         patchChanged(sceneId, spec);
+        after?.();
       });
       seg.appendChild(btn);
     }
@@ -3181,6 +2913,125 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
     return column;
   }
 
+  /** A trigger driver's wait (SceneSetting.drive.trigger) as four rows under
+   *  its line: Shortest, Longest, Sink, On the beat (lineTrigger.ts). Null for
+   *  any other setting. Live-write, no rebuild, as buildThresholdRow. */
+  function buildTriggerRows(sceneId: string, spec: SceneSetting, onLiveEdit: () => void): HTMLElement | null {
+    const trigger = spec.drive?.trigger;
+    if (!trigger) return null;
+    const r = trigger.reactionLabel ?? "reaction";
+    const column = document.createElement("div");
+    column.style.cssText = `display: flex; flex-direction: column; gap: 6px; margin-top: 6px;`;
+
+    const line = (text: string, hint: string) => {
+      const row = document.createElement("div");
+      row.style.cssText = `display: flex; align-items: center; gap: 8px; padding-left: 12px;`;
+      setHint(row, hint);
+      const name = document.createElement("span");
+      name.style.cssText = driveDrawHintStyle + " white-space: nowrap; min-width: 62px;";
+      name.textContent = text;
+      row.append(name);
+      return row;
+    };
+    const slider = (text: string, hint: string, min: number, max: number, step: number, format: (v: number) => string, read: () => number, write: (v: number) => void) => {
+      const row = line(text, hint);
+      const rng = document.createElement("input");
+      rng.type = "range";
+      rng.className = "vc-slider";
+      rng.min = String(min);
+      rng.max = String(max);
+      rng.step = String(step);
+      rng.setAttribute("aria-label", text);
+      rng.style.cssText = driveWeightRangeStyle;
+      const out = document.createElement("output");
+      out.style.cssText = driveWeightOutStyle + " min-width: 40px;";
+      const show = (v: number) => {
+        rng.value = String(v);
+        rng.style.setProperty("--vc-fill", `${((v - min) / (max - min)) * 100}%`);
+        const shown = format(v);
+        out.textContent = shown;
+        rng.setAttribute("aria-valuetext", shown);
+      };
+      show(read());
+      rng.addEventListener("input", () => {
+        const v = Number(rng.value);
+        show(v);
+        write(v);
+        onLiveEdit();
+      });
+      row.append(rng, out);
+      return row;
+    };
+
+    const wait = () => deps.getDriveTrigger(sceneId, spec)!;
+    const beatRow = line(
+      "On the beat",
+      `On: a ${r} at Longest waits for the first beat after it. Off: it comes the moment the time is up.`,
+    );
+    const seg = document.createElement("div");
+    seg.style.cssText = driveMiniSegStyle;
+    seg.setAttribute("role", "group");
+    seg.setAttribute("aria-label", "On the beat");
+    const onBtn = document.createElement("button");
+    onBtn.type = "button";
+    onBtn.textContent = "On";
+    const offBtn = document.createElement("button");
+    offBtn.type = "button";
+    offBtn.textContent = "Off";
+    seg.append(onBtn, offBtn);
+    const showOnOff = (on: boolean) => {
+      onBtn.setAttribute("aria-pressed", String(on));
+      offBtn.setAttribute("aria-pressed", String(!on));
+      onBtn.style.cssText = on ? driveMiniSegBtnLitStyle : driveMiniSegBtnStyle;
+      offBtn.style.cssText = !on ? driveMiniSegBtnLitStyle : driveMiniSegBtnStyle;
+    };
+    showOnOff(wait().onBeat);
+    for (const [btn, on] of [[onBtn, true], [offBtn, false]] as const) {
+      btn.addEventListener("click", () => {
+        if (btn.getAttribute("aria-pressed") === "true") return;
+        deps.onSetDriveTrigger(sceneId, spec, { onBeat: on });
+        showOnOff(on);
+        onLiveEdit();
+      });
+    }
+    beatRow.append(seg);
+
+    column.append(
+      slider(
+        "Shortest",
+        `The least time between two ${r}s, in seconds: a climb through the line sooner than this is skipped. Left: ${r}s can come fast. Right: each lasts longer.`,
+        0,
+        SHORTEST_MAX_SEC,
+        0.25,
+        (v) => `${v.toFixed(2)} s`,
+        () => wait().shortestSec,
+        (v) => deps.onSetDriveTrigger(sceneId, spec, { shortestSec: v }),
+      ),
+      slider(
+        "Longest",
+        `The most time between two ${r}s: at this time a ${r} comes by itself, even if nothing crossed the line. Left: more often. Far right: never by itself.`,
+        LONGEST_MIN_SEC,
+        LONGEST_NEVER_SEC,
+        1,
+        (v) => (v >= LONGEST_NEVER_SEC ? "never" : `${v} s`),
+        () => wait().longestSec,
+        (v) => deps.onSetDriveTrigger(sceneId, spec, { longestSec: v }),
+      ),
+      slider(
+        "Sink",
+        `How far the line drops between Shortest and Longest, so a rise that falls short still brings a ${r} as the time runs out. Left: the line stays put. Right: it falls to the floor.`,
+        0,
+        1,
+        0.05,
+        (v) => v.toFixed(2),
+        () => wait().sink,
+        (v) => deps.onSetDriveTrigger(sceneId, spec, { sink: v }),
+      ),
+      beatRow,
+    );
+    return column;
+  }
+
   /** A hit driver's Reaction row (SceneSetting.drive.hit): Flat or Sized, under
    *  the threshold row. A `flatOnly` setting shows Sized greyed out, the
    *  declaration's hint saying why. Live-write, no rebuild, as
@@ -3282,8 +3133,9 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
    *  on whether a line has one. Styled like `.vc-toggle` (controlsTheme.ts) at a
    *  compact size (`.vc-mute-switch`) without reusing the class: `.vc-toggle` is
    *  the Tab ring's selector (ringElements()), and a mute switch isn't meant to
-   *  join it. */
-  function buildMuteSwitch(sceneId: string, spec: SceneSetting, index: number, src: DriveSource): HTMLElement {
+   *  join it. `after` runs once the patch has changed: a knot rebuilds its
+   *  body there. */
+  function buildMuteSwitch(sceneId: string, spec: SceneSetting, index: number, src: DriveSource, after?: () => void): HTMLElement {
     const muted = !!src.off;
     const btn = document.createElement("button");
     btn.type = "button";
@@ -3296,52 +3148,30 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
     btn.addEventListener("click", () => {
       deps.onSetSourceMuted(sceneId, spec, index, !muted);
       patchChanged(sceneId, spec);
+      after?.();
     });
     return btn;
   }
 
-  /** "+ Modifier": puts a new shaping node (shapingNodes.ts) on this catalogue
-   *  wire and re-points the wire at it, so the picture doesn't change until the
-   *  node is edited. The node takes the wire's Height, and the setting's window
-   *  too when this is its only wire and the gate is on (the setting's own window
-   *  then goes off). */
-  function buildShapeButton(sceneId: string, spec: SceneSetting, src: DriveSource): HTMLElement {
-    const choice = src.choice as SignalId;
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.style.cssText = driveResetLinkStyle;
-    btn.textContent = "+ Modifier";
-    btn.setAttribute("aria-label", `Put a modifier on ${driveSourceLabel(src.choice)}`);
-    setHint(btn, "Put a modifier on this wire: it reads the same until you change the modifier.");
-    btn.addEventListener("click", () => {
-      const setting = deps.getDriveSetting(sceneId, spec);
-      if (setting === "scene") return;
-      const generic = spec.drive?.threshold === undefined && !isEngineHitDriver(spec);
-      const gate = deps.getDriveThresholdState(sceneId, spec);
-      // The setting's own window moves into the node only when this is its only wire.
-      const carryGate = generic && gate.on && setting.sources.length === 1;
-      const node = addShapingNode(choice, {
-        height: src.height ?? "graded",
-        windowOn: carryGate,
-        ...(carryGate
-          ? {
-              min: gate.value,
-              max: deps.getDriveWindowMax(sceneId, spec),
-              smoothOn: deps.getDriveSmoothnessOn(sceneId, spec),
-              smoothness: deps.getDriveSmoothness(sceneId, spec),
-            }
-          : {}),
-      });
-      if (!node) {
-        showToast("No room for another modifier");
-        return;
-      }
-      deps.onSetDriveSetting(sceneId, spec, shapeSource(setting, src.choice, node.id));
-      if (carryGate) deps.onSetDriveThresholdOn(sceneId, spec, false);
-      patchChanged(sceneId, spec);
-      showToast(`This wire now runs through ${shapingNodeLabel(node.id)}`);
+  /** A catalogue wire's modifier controls (wireModControls.ts). Live-write,
+   *  no rebuild, as buildWeightSlider. */
+  function buildWireMod(sceneId: string, spec: SceneSetting, src: DriveSource & { choice: SignalId }, onLiveEdit: () => void): WireModControls {
+    const choice = src.choice;
+    return createWireModControls({
+      label: driveSourceLabel(choice),
+      accent: driveSourceColor(choice),
+      mod: src.mod ?? freshWireMod(),
+      onChange: (mod) => {
+        deps.onSetSourceMod(sceneId, spec, choice, mod);
+        if (samePair(pinned, { sceneId, spec })) lastPinnedSetting = deps.getDriveSetting(sceneId, spec);
+        syncLinkedDriveSetting(sceneId, spec);
+        onLiveEdit();
+      },
+      // Dev only, while PR #544 picks Smoothness's formula (gateFormulas.ts's header).
+      formula: import.meta.env.DEV
+        ? { current: getWireGateFormula(sceneId, spec.key, choice), onPick: (f) => setWireGateFormula(sceneId, spec.key, choice, f) }
+        : undefined,
     });
-    return btn;
   }
 
   function buildSourceLine(
@@ -3351,6 +3181,7 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
     src: DriveSource,
     i: number,
     onLiveEdit: () => void,
+    wireMods: { choice: SignalId; controls: WireModControls }[],
   ): HTMLElement {
     const isGate = patch.mix === "gate" && patch.sources.length > 1;
     const isCondition = isGate && !!src.when;
@@ -3385,6 +3216,7 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
     removeBtn.setAttribute("aria-label", `Unplug ${driveSourceLabel(src.choice)}`);
     setHint(removeBtn, "Unplug this wire.");
     removeBtn.addEventListener("click", () => {
+      if (samePair(pinned, { sceneId, spec })) cableLayer.playUnplug(wireKey, "port");
       deps.onTogglePatchSource(sceneId, spec, src.choice);
       patchChanged(sceneId, spec);
     });
@@ -3392,33 +3224,133 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
     const ctrls = document.createElement("div");
     ctrls.style.cssText = driveSrcCtrlsStyle;
     if (isGate) ctrls.appendChild(buildRoleToggle(sceneId, spec, patch, i));
-    // Fixed/Loud height only mean something for a hit-kind source: an
-    // edge-kind catalogue entry or a beat grid (drives.ts's header).
-    const isHitKind = isGridSourceChoice(src.choice) || (typeof src.choice === "string" && SIGNALS[src.choice].kind === "edge");
-    // Only a wire still carrying an old Fixed/Loud shows Height; nodes own it
-    // now (the engine still honours it).
-    if (isHitKind && src.height !== undefined && src.height !== "graded") ctrls.appendChild(buildHeightSeg(sceneId, spec, src));
+    // Graded height only means something for a hit that measures its own
+    // size (drives.ts's header).
+    const isHitKind = typeof src.choice === "string" && hasHitStrength(src.choice);
+    // With cables shown, a catalogue wire's Height, weight and modifier live
+    // in its knot instead (buildKnotBody), so only one copy is ever live.
+    const knotted = typeof src.choice === "string" && cablesShown();
+    if (isHitKind && !knotted) ctrls.appendChild(buildHeightSeg(sceneId, spec, src));
     // Every-N-beats only means something for a plain Beat wave (DriveSource.every).
     if (src.choice === "anim.beatWave") ctrls.appendChild(buildEverySeg(sceneId, spec, src));
     if (isGridSourceChoice(src.choice)) ctrls.appendChild(buildGridChips(sceneId, spec, src));
-    if (isLineSourceChoice(src.choice)) {
-      lineEditor.strengthRow.style.flex = "1 1 160px";
-      ctrls.append(lineEditor.strengthRow, clearLineChip);
-      const drawHint = document.createElement("span");
-      drawHint.style.cssText = driveDrawHintStyle;
-      drawHint.textContent = "Draw on the spectrum.";
-      ctrls.appendChild(drawHint);
+    if (knotted) {
+      ctrls.appendChild(buildKnotChip(src, isHitKind));
+    } else if (isLineSourceChoice(src.choice)) {
+      ctrls.appendChild(clearLineChip);
     } else {
-      // A catalogue wire can take a node, except a Beat wave on an every-N
-      // divider: shapeSource would drop that divider (DriveSource.every).
-      if (typeof src.choice === "string" && !(src.choice === "anim.beatWave" && src.every !== undefined && src.every !== 1)) {
-        ctrls.appendChild(buildShapeButton(sceneId, spec, src));
-      }
       ctrls.appendChild(buildWeightSlider(sceneId, spec, src, onLiveEdit));
+    }
+    if (typeof src.choice === "string" && !knotted) {
+      const controls = buildWireMod(sceneId, spec, src as DriveSource & { choice: SignalId }, onLiveEdit);
+      wireMods.push({ choice: src.choice, controls });
+      ctrls.appendChild(controls.el);
     }
 
     line.append(gutter, muteBtn, dot, name, removeBtn, ctrls);
     return line;
+  }
+
+  /** The wide layout's stand-in for a catalogue wire's Height, weight and
+   *  modifier: one chip summing them up that opens the wire's knot. */
+  function buildKnotChip(src: DriveSource, isHitKind: boolean): HTMLElement {
+    const mod = src.mod;
+    const parts: string[] = [];
+    if (isHitKind) parts.push(HEIGHT_OPTIONS.find((o) => o.h === (src.height ?? HIT_HEIGHT_DEFAULT))?.label ?? "");
+    parts.push(`${src.weight.toFixed(2)}×`);
+    const modParts: string[] = [];
+    if (mod?.windowOn) modParts.push("Window");
+    if (mod?.windowOn && mod.smoothOn) modParts.push("Smoothness");
+    if (mod && mod.length > 0) modParts.push("Length");
+    if (mod?.invert) modParts.push("Inverted");
+    if (modParts.length) parts.push(modParts.join(", "));
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.style.cssText = driveChipStyle;
+    chip.textContent = parts.join(" · ");
+    chip.setAttribute("aria-label", `${driveSourceLabel(src.choice)}: ${chip.textContent}. Open its Height and modifier.`);
+    setHint(chip, "Open this wire's Height and modifier on its cable.");
+    chip.addEventListener("click", (e) => {
+      e.stopPropagation();
+      cableLayer.openKnot(jackKey(src.choice));
+    });
+    return chip;
+  }
+
+  /** An open knot's body (cableKnots.ts): a catalogue wire's on/off switch,
+   *  Height, weight, modifier and Unplug. The builders are the line's own, so
+   *  they keep lastPinnedSetting in step and the per-frame external-change
+   *  check never rebuilds mid-drag. */
+  function buildKnotBody(
+    sceneId: string,
+    spec: SceneSetting,
+    src: DriveSource & { choice: SignalId },
+    ctx: { close(): void; rebuild(): void },
+  ): CableKnotBody {
+    const choice: SignalId = src.choice;
+    const name = driveSourceLabel(choice);
+    const handle = () => driveRowHandles.find((r) => r.sceneId === sceneId && r.spec.key === spec.key);
+    const onLiveEdit = (): void => handle()?.refreshMeta();
+    const el = document.createElement("div");
+    el.style.cssText = knotBodyStyle;
+
+    const head = document.createElement("div");
+    head.style.cssText = knotHeadStyle;
+    const dot = document.createElement("span");
+    dot.style.cssText = driveSrcDotStyle(driveSourceColor(choice));
+    const title = document.createElement("span");
+    title.textContent = name;
+    const to = document.createElement("span");
+    to.style.cssText = knotToStyle;
+    to.textContent = `→ ${spec.label}`;
+    const x = document.createElement("button");
+    x.type = "button";
+    x.style.cssText = `${driveSrcRemoveStyle} margin-left: auto;`;
+    x.textContent = "×";
+    x.setAttribute("aria-label", "Close");
+    x.addEventListener("click", () => ctx.close());
+    // By index, read now: an unplug since the knot was built shifts it.
+    const setting = deps.getDriveSetting(sceneId, spec);
+    const index = setting === "scene" ? -1 : setting.sources.findIndex((s) => s.choice === choice);
+    if (index >= 0) head.appendChild(buildMuteSwitch(sceneId, spec, index, src, ctx.rebuild));
+    head.append(dot, title, to, x);
+    el.classList.toggle("vc-knot-muted", !!src.off);
+    el.appendChild(head);
+
+    const row = document.createElement("div");
+    row.style.cssText = knotRowStyle;
+    if (hasHitStrength(choice)) row.appendChild(buildHeightSeg(sceneId, spec, src, ctx.rebuild));
+    row.appendChild(buildWeightSlider(sceneId, spec, src, onLiveEdit));
+    el.appendChild(row);
+
+    const controls = buildWireMod(sceneId, spec, src, onLiveEdit);
+    // The line's indent rule means nothing inside the knot's own border.
+    controls.el.style.borderLeft = "none";
+    controls.el.style.paddingLeft = "0";
+    el.appendChild(controls.el);
+
+    const unplug = document.createElement("button");
+    unplug.type = "button";
+    unplug.style.cssText = knotUnplugStyle;
+    unplug.textContent = `Unplug ${name}`;
+    unplug.addEventListener("click", () => {
+      cableLayer.playUnplug(jackKey(choice), "port");
+      deps.onTogglePatchSource(sceneId, spec, choice);
+      patchChanged(sceneId, spec);
+    });
+    el.appendChild(unplug);
+
+    return {
+      el,
+      entryEl: (controls.el.firstElementChild as HTMLElement | null) ?? undefined,
+      update: () => controls.update(deps.getWireReading(sceneId, spec.key, choice), true),
+      dispose: () => {
+        const h = handle();
+        h?.refreshMeta();
+        h?.rebuildIfPinned();
+        scheduleCableRecompute();
+      },
+    };
   }
 
   function buildAddChips(sceneId: string, spec: SceneSetting, patch: DrivePatch): HTMLElement {
@@ -3449,7 +3381,7 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
     } else {
       groupsHost.style.cssText = driveAddGroupsStyle;
     }
-    for (const group of driveAddGroups()) {
+    for (const group of DRIVE_ADD_GROUPS) {
       const row = document.createElement("div");
       row.style.cssText = driveAddGroupRowStyle;
       const label = document.createElement("b");
@@ -3799,9 +3731,10 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
     spec: SceneSetting,
   ): { el: HTMLElement; outputCanvas: HTMLCanvasElement | null; tick: ((drives: SceneDrives, slots: number) => void) | null } {
     wireHeatPips = [];
+    const wireMods: { choice: SignalId; controls: WireModControls }[] = [];
     const setting = deps.getDriveSetting(sceneId, spec);
     const patch: DrivePatch = setting === "scene" ? { mix: "add", sources: [] } : setting;
-    // Legacy window rows: a saved Look from before shaping nodes (buildThresholdRow).
+    // Legacy window rows: a saved Look from before wire modifiers (buildThresholdRow).
     const generic = spec.drive?.threshold === undefined && !isEngineHitDriver(spec);
     const legacyWindow = generic && deps.getDriveThresholdState(sceneId, spec).on;
 
@@ -3829,8 +3762,14 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
         !!spec.drive && declared === undefined && !isEngineHitDriver(spec) && (deps.getDriveSmoothness(sceneId, spec) !== GENERIC_SMOOTHNESS_DEFAULT || !deps.getDriveSmoothnessOn(sceneId, spec));
       const hit = spec.drive?.hit;
       const readoutMoved = !!hit && hit.flatOnly === undefined && deps.getDriveReadout(sceneId, spec) !== (hit.readout ?? "flat");
+      const declaredWait = spec.drive?.trigger;
+      const wait = declaredWait && deps.getDriveTrigger(sceneId, spec);
+      const triggerMoved =
+        !!declaredWait &&
+        !!wait &&
+        (wait.shortestSec !== declaredWait.shortestSec || wait.longestSec !== declaredWait.longestSec || wait.sink !== declaredWait.sink || wait.onBeat !== declaredWait.onBeat);
       resetBtn.hidden =
-        !thresholdMoved && !smoothnessMoved && !readoutMoved && isDefaultDriveSetting(spec, deps.getDriveSetting(sceneId, spec));
+        !thresholdMoved && !smoothnessMoved && !readoutMoved && !triggerMoved && sameDriveSetting(deps.getDriveSetting(sceneId, spec), defaultDriveSetting(spec));
     }
 
     const head = document.createElement("div");
@@ -3888,14 +3827,8 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
       list.appendChild(empty);
     }
     patch.sources.forEach((src, i) => {
-      list.appendChild(buildSourceLine(sceneId, spec, patch, src, i, refreshResetVisibility));
+      list.appendChild(buildSourceLine(sceneId, spec, patch, src, i, refreshResetVisibility, wireMods));
     });
-    if (generic && patch.sources.some((s) => !isShapedChoice(s.choice))) {
-      const shapeNote = document.createElement("div");
-      shapeNote.style.cssText = driveEmptySrcStyle;
-      shapeNote.textContent = "Window, Smoothness, Length and Height live on modifiers now. Press + Modifier on a wire to give it one.";
-      list.appendChild(shapeNote);
-    }
     panel.appendChild(list);
     panel.appendChild(buildAddChips(sceneId, spec, patch));
 
@@ -3905,21 +3838,22 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
       const graph = buildOutputGraph(sceneId, spec, patch);
       panel.appendChild(graph.el);
       outputCanvas = graph.canvas;
-      tick = graph.tick;
+      tick = (drives, slots) => {
+        graph.tick(drives, slots);
+        for (const w of wireMods) w.controls.update(deps.getWireReading(sceneId, spec.key, w.choice), true);
+      };
     }
     if (!generic || legacyWindow) {
       if (legacyWindow) {
         const legacyNote = document.createElement("div");
         legacyNote.style.cssText = driveEmptySrcStyle;
-        // Shape carries the window into the node only from a setting's only wire (buildShapeButton).
-        legacyNote.textContent =
-          patch.sources.length === 1
-            ? "This setting's own window, from before modifiers. Press + Modifier on its wire to move it into a modifier."
-            : "This setting's own window, from before modifiers. To move it, give its wires modifiers, set each one's window, then switch this Off.";
+        legacyNote.textContent = "This setting's own window, from before wires had their own. It acts after the wires mix; each wire's Window acts before.";
         panel.appendChild(legacyNote);
       }
       panel.appendChild(buildThresholdRow(sceneId, spec, refreshResetVisibility));
     }
+    const triggerRows = buildTriggerRows(sceneId, spec, refreshResetVisibility);
+    if (triggerRows) panel.appendChild(triggerRows);
     const readoutRow = buildReadoutRow(sceneId, spec, refreshResetVisibility);
     if (readoutRow) panel.appendChild(readoutRow);
 
@@ -4259,7 +4193,6 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
     const h = driveRowHandles.find((r) => r.sceneId === sceneId && r.spec.key === spec.key);
     h?.refreshMeta();
     h?.rebuildIfPinned();
-    refreshLineMode();
     refreshPatchHighlight();
   }
 
@@ -4268,12 +4201,11 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
    *  setting equal to the scene default is a reset, so Back after a Random
    *  leaves a lane on its default rather than a stored copy of it. */
   function setDriveFromWidget(sceneId: string, spec: SceneSetting, setting: DriveSetting): void {
-    if (isDefaultDriveSetting(spec, setting)) deps.onResetDriveSetting(sceneId, spec);
+    if (sameDriveSetting(setting, defaultDriveSetting(spec))) deps.onResetDriveSetting(sceneId, spec);
     else deps.onSetDriveSetting(sceneId, spec, setting);
     const h = driveRowHandles.find((r) => r.sceneId === sceneId && r.spec.key === spec.key);
     h?.refreshMeta();
     h?.rebuildIfPinned();
-    refreshLineMode();
     refreshPatchHighlight();
   }
 
@@ -4284,7 +4216,6 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
     cancelPendingPreview();
     const next = { sceneId, spec };
     pinned = samePair(pinned, next) ? null : next;
-    if (pinned) pinnedNode = null;
     preview = null;
     activeOutputTick = null;
     if (!pinned) lastPinnedSetting = null;
@@ -4292,7 +4223,6 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
     // refreshPin() never touches the preview tint; resync so another row isn't
     // left showing a stale one.
     for (const h of driveRowHandles) h.refreshPreviewLit();
-    refreshLineMode();
     refreshPatchHighlight();
     // Solo follows the pin.
     if (soloOn) applySolo();
@@ -4336,8 +4266,7 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
 
   // ---- Jacks (jack.ts) and cables (cableLayer.ts) ----
   // These predicates answer "does `choice` feed the shown (preview ?? pinned)
-  // setting" for both createAudioMeters's jacks and the Bands card's
-  // (mountBandsJack). jackKey (driveSources.ts) collapses every beat-grid
+  // setting" for createAudioMeters's jacks. jackKey (driveSources.ts) collapses every beat-grid
   // division to one key: a patch carries at most one, and the Grid jack means
   // whichever is there.
 
@@ -4364,22 +4293,15 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
     return n;
   }
 
-  /** The pinned shaping node's input jack, when a node is pinned and no setting is — the node's input lights as the one it reads. */
-  function pinnedNodeInput(choice: DriveSourceChoice): boolean {
-    if (!pinnedNode) return false;
-    const node = getShapingNode(pinnedNode);
-    return !!node && jackKey(node.src) === jackKey(choice);
-  }
-
   function jackIsShown(choice: DriveSourceChoice): boolean {
     const sel = shownSelection();
-    if (!sel) return pinnedNodeInput(choice);
+    if (!sel) return false;
     const setting = deps.getDriveSetting(sel.sceneId, sel.spec);
     return setting !== "scene" && setting.sources.some((s) => jackKey(s.choice) === jackKey(choice));
   }
 
   function jackIsPinned(choice: DriveSourceChoice): boolean {
-    if (!pinned) return pinnedNodeInput(choice);
+    if (!pinned) return false;
     const setting = deps.getDriveSetting(pinned.sceneId, pinned.spec);
     return setting !== "scene" && setting.sources.some((s) => jackKey(s.choice) === jackKey(choice));
   }
@@ -4403,7 +4325,7 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
   /** `jackIsPinned`, but false for a muted source: its jack stays filled
    *  (still plugged in) while its row stops lighting (header's Muting). */
   function jackIsPinnedActive(choice: DriveSourceChoice): boolean {
-    if (!pinned) return pinnedNodeInput(choice);
+    if (!pinned) return false;
     const src = sourceForChoice(deps.getDriveSetting(pinned.sceneId, pinned.spec), choice);
     return !!src && !src.off;
   }
@@ -4427,7 +4349,7 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
     return (sel.spec.drive?.sceneSources ?? []).includes(choice);
   }
 
-  /** Something is shown: drives the Bands card's `.vc-patching` dim. */
+  /** Something is shown: drives the meters column's `.vc-patching` dim. */
   function isAnythingShown(): boolean {
     return shownSelection() !== null;
   }
@@ -4447,10 +4369,6 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
 
   function jackDescribe(choice: DriveSourceChoice): { aria: string; title: string } {
     const name = driveSourceLabel(choice);
-    if (pinnedNode && getShapingNode(pinnedNode)) {
-      const aria = typeof choice === "string" ? `Make ${shapingNodeLabel(pinnedNode)} read ${name}` : `${name} — a modifier reads one input node`;
-      return { aria, title: name };
-    }
     const target = jackTarget();
     if (!target) return { aria: `${name} — pick a setting first`, title: name };
     const already = jackFeeds(target, choice);
@@ -4463,12 +4381,8 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
    *  click does now. */
   function jackTooltipLines(choice: DriveSourceChoice): string[] {
     const line1 = `${driveSourceLabel(choice)} — ${driveSourceDescription(choice)}`;
-    const heat = audioMeters.jackHeatText(choice) ?? shapingCol.jackHeatText(choice);
+    const heat = audioMeters.jackHeatText(choice);
     const tail = heat ? [heat] : [];
-    if (pinnedNode && getShapingNode(pinnedNode)) {
-      const line2 = typeof choice === "string" ? `Click to make ${shapingNodeLabel(pinnedNode)} read this` : "A modifier reads one input node";
-      return [line1, line2, ...tail];
-    }
     const target = jackTarget();
     if (!target) return [line1, "Pin a setting first", ...tail];
     const line2 = jackFeeds(target, choice) ? `Click to unplug from ${target.spec.label}` : `Click to plug into ${target.spec.label}`;
@@ -4482,28 +4396,17 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
 
   function onJackClick(choice: DriveSourceChoice): void {
     if (jackDragJustEnded) return;
-    if (pinnedNode) {
-      const node = getShapingNode(pinnedNode);
-      if (node) {
-        if (typeof choice !== "string") {
-          showToast("A modifier reads one input node");
-          return;
-        }
-        if (node.src !== choice) {
-          updateShapingNode(node.id, { src: choice });
-          showToast(`${shapingNodeLabel(node.id)} now reads ${driveSourceLabel(choice)}`);
-        }
-        return;
-      }
-    }
     const target = jackTarget();
     if (!target) {
       showToast("Pick a setting first");
       return;
     }
+    // Only the pinned setting's cables are drawn, so only its unplug can play.
+    const drawn = samePair(pinned, target);
     pinSetting(target.sceneId, target.spec);
     const existed = jackFeeds(target, choice);
     justAddedKey = existed ? null : jackKey(choice);
+    if (existed && drawn) cableLayer.playUnplug(jackKey(choice), "jack");
     deps.onTogglePatchSource(target.sceneId, target.spec, choice);
     patchChanged(target.sceneId, target.spec);
   }
@@ -4517,56 +4420,26 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
   let dropTargetEl: HTMLElement | null = null;
   const DRAG_START_PX = 5;
 
-  type DropTarget =
-    | { kind: "setting"; el: HTMLElement; sceneId: string; spec: SceneSetting }
-    | { kind: "node"; el: HTMLElement; id: string }
-    | { kind: "column"; el: HTMLElement };
+  type DropTarget = { el: HTMLElement; sceneId: string; spec: SceneSetting };
 
-  /** What a jack dropped at (x, y) lands on. A node's own jack (a shaped choice) only lands on a setting. */
-  function dropTargetAt(x: number, y: number, choice: DriveSourceChoice): DropTarget | null {
+  /** The drive setting a jack dropped at (x, y) lands on. */
+  function dropTargetAt(x: number, y: number): DropTarget | null {
     const under = document.elementFromPoint(x, y);
     if (!under) return null;
     const sceneId = deps.currentSceneId();
     const h = driveRowHandles.find((r) => r.sceneId === sceneId && r.spec.drive && r.rowEl.contains(under));
-    if (h) return { kind: "setting", el: h.rowEl, sceneId, spec: h.spec };
-    if (typeof choice !== "string") return null;
-    const nodeEl = under.closest<HTMLElement>(".vc-shape-node");
-    if (nodeEl?.dataset.nodeId) return { kind: "node", el: nodeEl, id: nodeEl.dataset.nodeId };
-    if (under.closest(".vc-shape-col")) return { kind: "column", el: shapingCol.el };
-    return null;
+    return h ? { el: h.rowEl, sceneId, spec: h.spec } : null;
   }
 
   /** Plugging never unplugs: dropping a wire that is already there just pins its setting. */
   function dropJack(choice: DriveSourceChoice, t: DropTarget): void {
-    if (t.kind === "setting") {
-      pinSetting(t.sceneId, t.spec);
-      if (!jackFeeds({ sceneId: t.sceneId, spec: t.spec }, choice)) {
-        justAddedKey = jackKey(choice);
-        deps.onTogglePatchSource(t.sceneId, t.spec, choice);
-        patchChanged(t.sceneId, t.spec);
-        showToast(`${driveSourceLabel(choice)} → ${t.spec.label}`);
-      }
-      return;
+    pinSetting(t.sceneId, t.spec);
+    if (!jackFeeds({ sceneId: t.sceneId, spec: t.spec }, choice)) {
+      justAddedKey = jackKey(choice);
+      deps.onTogglePatchSource(t.sceneId, t.spec, choice);
+      patchChanged(t.sceneId, t.spec);
+      showToast(`${driveSourceLabel(choice)} → ${t.spec.label}`);
     }
-    if (typeof choice !== "string") return;
-    if (t.kind === "node") {
-      const node = getShapingNode(t.id);
-      if (!node) return;
-      if (node.src !== choice) {
-        updateShapingNode(node.id, { src: choice });
-        showToast(`${shapingNodeLabel(node.id)} now reads ${driveSourceLabel(choice)}`);
-      }
-      if (pinnedNode !== node.id) toggleNodePin(node.id);
-      return;
-    }
-    const node = addShapingNode(choice);
-    if (!node) {
-      showToast("No room for another modifier");
-      return;
-    }
-    showToast(`New modifier: ${shapingNodeLabel(node.id)}. Drag its jack onto a setting.`);
-    // Pinned after the add: the column rebuilds itself from the store.
-    toggleNodePin(node.id);
   }
 
   function setDropTarget(el: HTMLElement | null): void {
@@ -4600,7 +4473,7 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
       hideTooltip();
     }
     cableLayer.setDrag({ from: d.el, x: e.clientX, y: e.clientY, color: driveSourceColor(d.choice) });
-    setDropTarget(dropTargetAt(e.clientX, e.clientY, d.choice)?.el ?? null);
+    setDropTarget(dropTargetAt(e.clientX, e.clientY)?.el ?? null);
   });
   window.addEventListener("pointerup", (e) => {
     const d = jackDrag;
@@ -4611,7 +4484,7 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
     setTimeout(() => {
       jackDragJustEnded = false;
     }, 0);
-    const t = dropTargetAt(e.clientX, e.clientY, d.choice);
+    const t = dropTargetAt(e.clientX, e.clientY);
     if (t) dropJack(d.choice, t);
   });
   window.addEventListener("pointercancel", (e) => {
@@ -4641,42 +4514,10 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
     }
   }
 
-  /** The Bands card's jacks: the same refresh as audioMeters.ts's
-   *  refreshPatchView, plus the row-level fed/dim (jack.ts's setRowFed). Glow
-   *  priority per shared row: active preview (soft), then pinned feed (full,
-   *  faint while another preview is live), then the scene-mix fallback
-   *  (jackIsSceneSource; a "scene" setting has no patch sources). */
-  function refreshBandsJacks(): void {
-    const ap = activePreview();
-    const feedGroups = new Map<HTMLElement, DriveSourceChoice[]>();
-    for (const { choice, jack, feedEl } of bandsJacks) {
-      jack.setFilled(jackIsShown(choice));
-      jack.setPressed(jackIsPinned(choice));
-      jack.setUses(jackUsage(choice));
-      const { aria, title } = jackDescribe(choice);
-      jack.setLabel(aria, title);
-      let list = feedGroups.get(feedEl);
-      if (!list) {
-        list = [];
-        feedGroups.set(feedEl, list);
-      }
-      list.push(choice);
-    }
-    for (const [rowEl, choices] of feedGroups) {
-      // Mute-aware: a muted source keeps its jack filled but doesn't light the row.
-      const previewHit = ap ? choices.find((c) => jackFeedsPreviewActive(c)) : undefined;
-      const pinnedHit = pinned ? choices.find((c) => jackIsPinnedActive(c)) : undefined;
-      const sceneSoftHit = previewHit || pinnedHit ? undefined : choices.find((c) => jackIsSceneSource(c));
-      if (previewHit) {
-        setRowFed(rowEl, "soft", driveSourceColor(previewHit));
-      } else if (pinnedHit) {
-        setRowFed(rowEl, ap ? "faint" : "full", driveSourceColor(pinnedHit));
-      } else if (sceneSoftHit) {
-        setRowFed(rowEl, "soft", driveSourceColor(sceneSoftHit));
-      } else {
-        setRowFed(rowEl, "none", "");
-      }
-    }
+  /** Dims every band outside `range` on the Sound card's spectrum; null clears. */
+  function setSpectrumHighlight(range: { lo: number; hi: number } | null): void {
+    audioMeters.soundSpectrum.setHighlight(range);
+    audioMeters.soundSpectrum.redraw();
   }
 
   /** Dims the unheard bands on the spectrum strip for the shown setting:
@@ -4686,8 +4527,7 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
   function refreshSpectrumDriveHighlight(): void {
     const sel = shownSelection();
     if (!sel) {
-      spectrumStrip.setHighlight(null);
-      spectrumStrip.redraw();
+      setSpectrumHighlight(null);
       return;
     }
     const setting = deps.getDriveSetting(sel.sceneId, sel.spec);
@@ -4695,7 +4535,6 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
       setting === "scene"
         ? [...(sel.spec.drive?.sceneSources ?? [])]
         : setting.sources.map((s) => s.choice).filter((c): c is SignalId => typeof c === "string");
-    const split = deps.getBandSplit();
     let lo = NUM_BANDS;
     let hi = 0;
     let any = false;
@@ -4706,39 +4545,23 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
         any = false;
         break; // whole spectrum: nothing to dim, same convention as wireBandHighlight
       }
-      const r = resolveBandRange(range, split);
+      const r = resolveBandRange(range);
       lo = Math.min(lo, r.lo);
       hi = Math.max(hi, r.hi);
       any = true;
     }
-    spectrumStrip.setHighlight(any ? { lo, hi } : null);
-    spectrumStrip.redraw();
+    setSpectrumHighlight(any ? { lo, hi } : null);
   }
 
   // ---- Cables ----
   const cableLayer = createCableLayer();
   document.body.appendChild(cableLayer.el);
-  // Also drives bandLevelRows (setValue's dtSec is only a peak-hold decay
-  // rate, so a rough per-tick delta is enough).
+  document.body.appendChild(cableLayer.knotEl);
   let lastCableTickMs = performance.now();
   const narrowMQ = window.matchMedia(`(max-width: ${STACK_BELOW_PX}px)`);
 
-  /** A shaping node was added or removed (shapingColumn.ts). */
-  function shapingStructureChanged(): void {
-    if (pinnedNode && !getShapingNode(pinnedNode)) pinnedNode = null;
-    if (hoverNode && !getShapingNode(hoverNode)) hoverNode = null;
-    for (const h of driveRowHandles) {
-      h.refreshMeta();
-      h.rebuildIfPinned();
-    }
-    refreshLineMode();
-    refreshPatchHighlight();
-  }
-
   function combinedJackElements(): ReadonlyMap<string, HTMLElement> {
     const merged = new Map(audioMeters.jackElements());
-    for (const [k, v] of shapingCol.jackElements()) merged.set(k, v);
-    for (const [k, v] of bandsJackEls) merged.set(k, v);
     return merged;
   }
 
@@ -4749,9 +4572,9 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
   let lastAnim: AnimFrame | null = null;
 
   /** One cable group (cableLayer.ts's CableGroupSpec) for `pinned` or
-   *  activePreview(). `interactive` marks the pinned group: pressing a real
-   *  source's cable unplugs it, like the source line's × button. A preview
-   *  isn't a committed patch, and display-only sceneSources have no per-source
+   *  activePreview(). `interactive` marks the pinned group: a click on a real
+   *  source's cable unplugs it, like the source line's × button. A preview isn't a
+   *  committed patch, and display-only sceneSources have no per-source
    *  unplug (the row's Unplug owns that). */
   function cableGroupFor(sel: { sceneId: string; spec: SceneSetting } | null, interactive: boolean): CableGroupSpec {
     if (!sel) return { sources: [], portEl: null };
@@ -4791,7 +4614,8 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
           jackEl,
           getValue: () => lastDrives?.sourceValues(specKey)?.[idx] ?? 0,
           isNew: key === justAddedKey,
-          onPress: interactive
+          knot: interactive && typeof src.choice === "string" ? knotSpecFor(target, src as DriveSource & { choice: SignalId }) : undefined,
+          onUnplug: interactive
             ? () => {
                 justAddedKey = null;
                 deps.onTogglePatchSource(target.sceneId, target.spec, src.choice);
@@ -4802,6 +4626,33 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
       });
     }
     return { sources, portEl: handle.portEl };
+  }
+
+  /** The pinned setting's current source for `choice`: the snapshot, so a
+   *  live edit in an open knot shows at once. */
+  function pinnedSourceOf(sel: { sceneId: string; spec: SceneSetting }, choice: SignalId): DriveSource | undefined {
+    const setting = samePair(pinned, sel) && lastPinnedSetting ? lastPinnedSetting : deps.getDriveSetting(sel.sceneId, sel.spec);
+    return setting === "scene" ? undefined : setting.sources.find((s) => s.choice === choice);
+  }
+
+  /** A pinned catalogue wire's knot (cableKnots.ts). */
+  function knotSpecFor(sel: { sceneId: string; spec: SceneSetting }, src: DriveSource & { choice: SignalId }): CableKnotSpec {
+    const choice = src.choice;
+    const mod = src.mod;
+    return {
+      label: driveSourceLabel(choice),
+      curve: mod && !wireModIsIdle(mod) ? Array.from({ length: KNOT_CURVE_SAMPLES }, (_, i) => wireModCurve(mod, i / (KNOT_CURVE_SAMPLES - 1))) : null,
+      read: () => {
+        const r = deps.getWireReading(sel.sceneId, sel.spec.key, choice);
+        if (!r) return null;
+        // The plain wire passes its input on, as wireModControls.ts's graph draws it.
+        return { input: r.input, output: wireModIsIdle(pinnedSourceOf(sel, choice)?.mod) ? r.input : r.output };
+      },
+      buildBody: (ctx) => {
+        const cur = pinnedSourceOf(sel, choice) ?? src;
+        return buildKnotBody(sel.sceneId, sel.spec, { ...cur, choice }, ctx);
+      },
+    };
   }
 
   /** Both groups of cableLayer.ts's two-path-group recompute; independent, see activePreview(). */
@@ -4818,11 +4669,10 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
     cableRecomputeQueued = true;
     requestAnimationFrame(() => {
       cableRecomputeQueued = false;
-      placeShapingColumn();
       positionSoloEye();
       if (!isOpen) return;
       const { pinned: pinnedGroup, preview: previewGroup } = cableSpecsForShown();
-      cableLayer.recompute(pinnedGroup, previewGroup, [...shapingCol.feedGroups(combinedJackElements()), ...litSignalFan()]);
+      cableLayer.recompute(pinnedGroup, previewGroup, litSignalFan());
     });
   }
 
@@ -4850,15 +4700,16 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
   }
   // Not for a finger: a tap is no hover, and drawing a wired jack's cables
   // as the tap lands cost the tap its click on iPad Safari.
+  // The pinned row's hover also lifts its cables, beside the row's own glow
+  // (controlsTheme.ts's `.vc-row.vc-drive-pinned:hover`).
   root.addEventListener("pointerover", (e) => {
     if (e.pointerType === "touch") return;
     setLitJackRows(jackRowOf(e.target), focusJackRow);
-    const card = e.target instanceof Element ? e.target.closest<HTMLElement>(".vc-shape-node") : null;
-    setHoverNode(card?.dataset.nodeId ?? null);
+    cableLayer.setLift(e.target instanceof Element && e.target.closest(".vc-drive-pinned") !== null);
   });
   root.addEventListener("pointerleave", () => {
     setLitJackRows(null, focusJackRow);
-    setHoverNode(null);
+    cableLayer.setLift(false);
   });
   root.addEventListener("focusin", (e) => setLitJackRows(hoverJackRow, jackRowOf(e.target)));
   root.addEventListener("focusout", (e) => setLitJackRows(hoverJackRow, jackRowOf(e.relatedTarget)));
@@ -4893,9 +4744,20 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
     }
     return groups;
   }
+  /** Soloed, the meters column is hidden: cables would run to jacks off screen. */
+  function cablesShown(): boolean {
+    return isOpen && !narrowMQ.matches && !soloOn;
+  }
+  let lastCablesShown = false;
   function refreshCableVisibility(): void {
-    // Soloed, the meters column is hidden: cables would run to jacks off screen.
-    cableLayer.setVisible(isOpen && !narrowMQ.matches && !soloOn);
+    const shown = cablesShown();
+    cableLayer.setVisible(shown);
+    // The pinned wire lines swap between their full controls and the knot
+    // chip (buildSourceLine).
+    if (shown !== lastCablesShown) {
+      lastCablesShown = shown;
+      for (const h of driveRowHandles) h.rebuildIfPinned();
+    }
   }
   narrowMQ.addEventListener("change", () => {
     refreshCableVisibility();
@@ -4980,41 +4842,20 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
    *  scheduleCableRecompute() does the measuring. */
   function refreshPatchHighlight(): void {
     audioMeters.refreshPatchView();
-    shapingCol.refreshPatchView();
-    refreshBandsJacks();
     refreshSpectrumDriveHighlight();
     spectrumCol.classList.toggle("vc-patching", isAnythingShown());
     refreshChain();
     scheduleCableRecompute();
   }
 
-  // ---- Patch focus across the three columns (patchChain.ts) ----
+  // ---- Patch focus across the panel's columns (patchChain.ts) ----
   // chainGraph() reads the patch as plain keys; refreshChain() paints it. Runs
   // only on focus and patch changes, never per frame.
 
-  /** A pinned shaping node's pin toggle (shapingColumn.ts onNodePress). Pinning one unpins any setting. */
-  function toggleNodePin(id: string): void {
-    const next = pinnedNode === id ? null : id;
-    if (next && pinned) togglePin(pinned.sceneId, pinned.spec);
-    pinnedNode = next;
-    refreshPatchHighlight();
-    scheduleCableRecompute();
-  }
-
-  function setHoverNode(id: string | null): void {
-    if (id === hoverNode) return;
-    hoverNode = id;
-    refreshChain();
-    scheduleCableRecompute();
-  }
-
-  /** What the panel's chain light follows (patchChain.ts): a hovered node card, a hovered or keyboard-focused input row, a previewed setting, a pinned node, a pinned setting — in that order. */
+  /** What the panel's chain light follows (patchChain.ts): a hovered or keyboard-focused input row, a previewed setting, a pinned setting — in that order. */
   function shownChainFocus(): ChainFocus | null {
-    if (hoverNode) return { kind: "node", id: hoverNode };
     const row = hoverJackRow ?? focusJackRow;
     if (row) {
-      const card = row.closest<HTMLElement>(".vc-shape-node");
-      if (card?.dataset.nodeId) return { kind: "node", id: card.dataset.nodeId };
       const keyOfEl = new Map<HTMLElement, string>();
       for (const [key, el] of combinedJackElements()) keyOfEl.set(el, key);
       const keys: string[] = [];
@@ -5026,14 +4867,12 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
     }
     const ap = activePreview();
     if (ap) return { kind: "setting", key: ap.spec.key };
-    if (pinnedNode) return { kind: "node", id: pinnedNode };
     if (pinned?.spec.drive) return { kind: "setting", key: pinned.spec.key };
     return null;
   }
 
-  /** The patch as plain keys (patchChain.ts's ChainGraph): every shaping node with its own jack key and its input's, and every wired setting in the active scene with its wires' jack keys. */
+  /** The patch as plain keys (patchChain.ts's ChainGraph): every wired setting in the active scene with its wires' jack keys. */
   function chainGraph(): ChainGraph {
-    const nodes = listShapingNodes().map((n) => ({ id: n.id, key: jackKey({ source: "shaped", id: n.id }), inputKey: jackKey(n.src) }));
     const sceneId = deps.currentSceneId();
     const settings: ChainGraph["settings"][number][] = [];
     for (const h of driveRowHandles) {
@@ -5041,75 +4880,24 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
       const setting = deps.getDriveSetting(h.sceneId, h.spec);
       settings.push({ key: h.spec.key, wireKeys: setting === "scene" ? [] : setting.sources.map((s) => jackKey(s.choice)) });
     }
-    return { nodes, settings };
+    return { settings };
   }
 
-  /** Paints the chain of shownChainFocus(): glows the settings, shaping nodes and input rows on it, marks the focused node, and root's vc-chain-on switches the glow on. */
+  /** Paints the chain of shownChainFocus(): glows the settings and input rows on it, and root's vc-chain-on switches the glow on. */
   function refreshChain(): void {
     const focus = shownChainFocus();
     const chain = focus ? chainOf(chainGraph(), focus) : null;
     root.classList.toggle("vc-chain-on", chain !== null);
     for (const h of driveRowHandles) h.rowEl.classList.toggle("vc-chain-lit", !!chain && chain.settings.has(h.spec.key));
-    shapingCol.setChain(chain ? chain.nodes : null, focus?.kind === "node" ? focus.id : null);
-    // Input rows: only for an input or node focus — a setting's focus already marks the meters through .vc-patching.
-    const litInputs = focus !== null && focus.kind !== "setting";
+    // Input rows: only for an input focus — a setting's focus already marks the meters through .vc-patching.
+    const litInputs = focus?.kind === "input";
     const rowLit = new Map<HTMLElement, boolean>();
-    // The Bands card's level and stem jacks sit beside rows of their own (mountBandsJack's feedEl), not inside a .vc-row.
-    const bandsFeed = new Map<HTMLElement, HTMLElement>(bandsJacks.map((b) => [b.jack.el, b.feedEl]));
     for (const [key, el] of combinedJackElements()) {
-      if (shapingCol.el.contains(el)) continue;
-      const row = bandsFeed.get(el) ?? el.closest<HTMLElement>(".vc-row");
+      const row = el.closest<HTMLElement>(".vc-row");
       if (!row) continue;
       rowLit.set(row, (rowLit.get(row) ?? false) || (!!chain && chain.inputs.has(key)));
     }
     for (const [row, lit] of rowLit) row.classList.toggle("vc-chain-lit", litInputs && lit);
-  }
-
-  // The middle column's place in the open gap (controlsTheme.ts's
-  // .vc-shape-col rules are only the fallback before the first placement).
-  const SHAPE_COL_MIN_PX = 240;
-  const SHAPE_COL_MAX_PX = 300;
-  const SHAPE_COL_GAP_PX = 16;
-  /** Matches .vc-shape-col's CSS top (controlsTheme.ts). */
-  const SHAPE_COL_TOP_PX = 60;
-  /** What .vc-shape-col's max-height leaves below its top (the CSS fallback's own subtraction). */
-  const SHAPE_COL_BELOW_PX = 90;
-  const SHAPE_COL_CLEAR = { left: "", top: "", width: "", maxHeight: "" };
-
-  /** Writes each inline value only when it differs, since this runs on every scroll's recompute. */
-  function setShapePlacement(p: { left: string; top: string; width: string; maxHeight: string }): void {
-    const style = shapingCol.el.style;
-    if (style.left !== p.left) style.left = p.left;
-    if (style.top !== p.top) style.top = p.top;
-    if (style.width !== p.width) style.width = p.width;
-    if (style.maxHeight !== p.maxHeight) style.maxHeight = p.maxHeight;
-  }
-
-  /** Places the shaping column in the open gap between the meters and the settings side (controlsTheme.ts's .vc-shape-col sets the fallback). The gap's right end is the Power card's left edge while Power shows; if that leaves less than SHAPE_COL_MIN_PX, the column drops below the Power card and runs to the settings column instead. */
-  function placeShapingColumn(): void {
-    if (narrowMQ.matches || spectrumCol.getClientRects().length === 0) {
-      setShapePlacement(SHAPE_COL_CLEAR);
-      return;
-    }
-    const meters = spectrumCol.getBoundingClientRect();
-    const settings = controlsCol.getBoundingClientRect();
-    const powerRect = powerCol.querySelector<HTMLElement>(".vc-power-card")?.getBoundingClientRect();
-    const power = powerRect && powerRect.width > 0 ? powerRect : null;
-    const left0 = meters.right + SHAPE_COL_GAP_PX;
-    let right0 = (power ? power.left : settings.left) - SHAPE_COL_GAP_PX;
-    let top = SHAPE_COL_TOP_PX;
-    if (right0 - left0 < SHAPE_COL_MIN_PX && power) {
-      right0 = settings.left - SHAPE_COL_GAP_PX;
-      top = Math.max(SHAPE_COL_TOP_PX, power.bottom + 8);
-    }
-    const width = Math.max(0, Math.min(SHAPE_COL_MAX_PX, right0 - left0));
-    const left = left0 + (right0 - left0 - width) / 2;
-    setShapePlacement({
-      left: `${Math.round(left)}px`,
-      top: `${Math.round(top)}px`,
-      width: `${Math.round(width)}px`,
-      maxHeight: `calc(var(--vc-vh) - ${Math.round(top + SHAPE_COL_BELOW_PX)}px)`,
-    });
   }
 
   // A hover-scheduled preview change not yet committed (wireHoverFocus's
@@ -5124,14 +4912,12 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
     }
   }
 
-  // The column head, "Sound" heading (audioMeters.ts's meterGroupHeading,
-  // shared so group headings can't drift) and Bands card travel as one unit,
-  // vc-bands-block, so the stacked layout (controlsTheme.ts) keeps them
-  // together.
+  // The column head sits in vc-bands-block, so the stacked layout
+  // (controlsTheme.ts) treats it as the spectrum column's lead unit.
   const bandsBlock = document.createElement("div");
   bandsBlock.className = "vc-bands-block vc-spectrum-card";
   bandsBlock.style.cssText = "display: flex; flex-direction: column; gap: 4px;";
-  bandsBlock.append(columnHead, meterGroupHeading("Sound"), bandsCard.el);
+  bandsBlock.append(columnHead);
 
   spectrumCol.append(bandsBlock, audioMeters.el);
 
@@ -5151,9 +4937,19 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
   const columnsWrap = document.createElement("div");
   columnsWrap.className = "vc-cols-wrap";
   columnsWrap.append(columnsToggle, powerCol, spectrumCol);
+  // Closed, the Power strip is all that shows (controlsTheme.ts); a click on it opens the panel.
+  powerCol.addEventListener(
+    "click",
+    (e) => {
+      if (isOpen || !(e.target as Element).closest(".vc-power-square")) return;
+      e.stopPropagation();
+      open();
+    },
+    true,
+  );
 
   // Recomputed off each card's vc-folded class via the observer below. With
-  // "Hide left" active, Bands and the meter cards are excluded
+  // "Hide left" active, the meter cards are excluded
   // (isFolded(METERS_COLUMN), not an offsetParent probe: that forced a
   // synchronous layout per class mutation and stalled the panel), and so is
   // Power, whose folded square (powerCard.ts) needs no "▸".
@@ -5183,38 +4979,17 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
     }
   }
 
-  const faderGains = new Float32Array(BAND_FADER_COUNT);
-  function refreshBandFaders(): void {
-    const sceneId = deps.currentSceneId();
-    for (let i = 0; i < BAND_FADER_COUNT; i++) faderGains[i] = deps.getBandGain(sceneId, i);
-    bandFaders.setGains(faderGains);
-    bandFaders.clearOff();
-  }
-
-
-  // The split is fixed (it only tints bars by pulse group), but the Hz edges
-  // depend on the analyser's sample rate, unknown until mic access is granted,
-  // so re-run on every open(). The Frequencies overlay needs neither.
-  function refreshBandsSplit(): void {
-    bandFaders.setEdgesHz(deps.getBandEdgesHz());
-    spectrumStrip.setSplit(deps.getBandSplit());
-  }
-
   // ---- controls column ----
   const controlsCol = document.createElement("div");
   controlsCol.className = "vc-controls-col vc-scroll";
   cableColumnsRO.observe(controlsCol);
   controlsCol.addEventListener("scroll", scheduleCableRecompute, { passive: true });
-  cableColumnsRO.observe(shapingCol.el);
-  shapingCol.el.addEventListener("scroll", scheduleCableRecompute, { passive: true });
 
-  // Global "Auto" master switch: toggles every auto-capable row (app.ts's
-  // isSceneAuto). Overlaps the Input card's Auto button (micAuto.ts header) on
-  // Sensitivity/Expansion/Smoothing only, so toggling either refreshes the
-  // other's lit state (toggleAutoMaster/toggleMicAuto).
+  // Global "Auto" master switch: toggles every auto-capable scene row (app.ts's
+  // isSceneAuto).
   const autoMasterBtn = document.createElement("button");
   autoMasterBtn.className = GLASS_PANE_CLASS;
-  autoMasterBtn.title = "Auto-tune everything — sensitivity, expansion, smoothing, and every scene setting";
+  autoMasterBtn.title = "Auto-tune every scene setting";
   const autoMasterLabel = document.createElement("div");
   autoMasterLabel.textContent = "Auto";
   const autoMasterSub = document.createElement("div");
@@ -5224,15 +4999,11 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
   autoMasterBtn.appendChild(autoMasterInner);
 
   // Master: device-wide dials. Scale sets every numeric scene param's normal
-  // line (autoTune.ts's resolveSceneSetting; not drives, enums/booleans or the
-  // Input card's gain stages); Expansion sets how far and how long the music
+  // line (autoTune.ts's resolveSceneSetting; not drives, enums/booleans or
+  // Sensitivity/Expansion/Smoothing); Expansion sets how far and how long the music
   // pulls the picture from it (drives.ts header, "Master Expansion"). Its own
   // always-visible card, not part of the auto system, so it stays on scenes
   // with no settings. Violet like the Scene card because it scales that card.
-  //
-  // The Picture block measures the rendered frame itself, since a setting has
-  // no "more intense" direction (src/render/pictureMeter.ts;
-  // tools/master-sweep.mjs sweeps it).
   const masterCard = createCard({ title: "Master", accent: SCENE_VIOLET });
   markBlock(masterCard.title);
   const masterRow = createControlRow({
@@ -5249,7 +5020,6 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
     description: "Scales every scene param at once — 1 is as dialed",
   });
   masterRow.onChange((value) => deps.onSceneMasterChange(value));
-  // Same range, log slider and readout as the Input card's Expansion row.
   const masterExpansionRow = createControlRow({
     label: "Expansion",
     accent: SCENE_VIOLET,
@@ -5305,123 +5075,8 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
   const leashOnScreen = watchOnScreen(leashRow);
   masterCard.body.append(masterRow.el, masterExpansionRow.el, masterShapeRow.el, leashRow);
 
-  // Picture block (see above): a plain .vc-row/.vc-hint block, not
-  // createMeterRow's bar shape, since there's no single amount to fill.
-  // Folded, one Overall row: every PICTURE_MEASURES trace in its PICTURE_COLORS
-  // colour plus overallLevel's line in violet. Unfolded, a row per measure
-  // (createTraceStrip). Rows record while folded, so they unfold with their
-  // last 10 s drawn. Captions follow powerCard.ts's readoutCaptionStyle (kept
-  // local).
-  const pictureHeading = groupHeading("Picture");
-  const pictureCaptionStyle = `
-    font: 400 9.5px/1 ${FONT_MONO}; letter-spacing: 0.12em; text-transform: uppercase;
-    color: rgba(255,255,255,0.5); white-space: nowrap;
-  `;
-  // DSEG7 (the face of the digits style) has no dashes, so "--" needs the
-  // text style (as createMeterRow's setReadout does).
-  const pictureReadoutDigitsStyle = `${digitsStyle} font-size: 11px; color: #fff; display: block; text-align: right;`;
-  const pictureReadoutTextStyle = `${digitsTextStyle} font-size: 11px; color: #fff; display: block; text-align: right;`;
-  // One colour per measure, for its row and its Overall overlay line; clear of
-  // SCENE_VIOLET (the Overall line). A Record so a new key can't ship without.
-  const PICTURE_COLORS: Record<PictureMeasureKey, string> = {
-    brightness: "#f4f4f4",
-    colour: "#f28bd0",
-    motion: "#59bbfb",
-    detail: "#8ce6a0",
-    flashes: "#eab308",
-  };
-  const pictureGridStyle = `display: grid; grid-template-columns: 76px minmax(0, 1fr) 26px; align-items: center; gap: 5px 8px;`;
-  const pictureBlock = document.createElement("div");
-  pictureBlock.className = "vc-row";
-  pictureBlock.tabIndex = 0;
-  pictureBlock.setAttribute("role", "button");
-  pictureBlock.style.cursor = "pointer";
-  pictureBlock.style.setProperty("--vc-accent", SCENE_VIOLET);
-
-  const pictureSummary = document.createElement("div");
-  pictureSummary.style.cssText = pictureGridStyle;
-  const pictureCaret = document.createElement("span");
-  const pictureSummaryCaption = document.createElement("div");
-  pictureSummaryCaption.style.cssText = `${pictureCaptionStyle} color: rgba(255,255,255,0.75);`;
-  pictureSummaryCaption.append(pictureCaret, "Overall");
-  const pictureSummaryStrip = createTraceStrip(
-    [
-      ...PICTURE_MEASURES.map((m) => ({ color: withAlpha(PICTURE_COLORS[m.key], 0.55), width: 1 })),
-      { color: SCENE_VIOLET, width: 2.5 },
-    ],
-    40,
-    { label: "History of the Overall picture reading" },
-  );
-  pictureSummaryStrip.canvas.style.marginTop = "0";
-  const pictureSummaryReadout = document.createElement("span");
-  pictureSummaryReadout.style.cssText = pictureReadoutTextStyle;
-  pictureSummaryReadout.textContent = "--";
-  pictureSummary.append(pictureSummaryCaption, pictureSummaryStrip.canvas, pictureSummaryReadout);
-  let pictureSummaryText = "--";
-
-  // Folded, a key naming the overlay's colours; hidden once the rows show.
-  const pictureLegend = document.createElement("div");
-  pictureLegend.style.cssText = `flex-wrap: wrap; gap: 2px 10px; margin: 5px 0 0 84px; font: 400 8.5px/1.2 ${FONT_MONO}; letter-spacing: 0.1em; text-transform: uppercase;`;
-  for (const m of PICTURE_MEASURES) {
-    const key = document.createElement("span");
-    key.textContent = m.label;
-    key.style.color = PICTURE_COLORS[m.key];
-    pictureLegend.appendChild(key);
-  }
-
-  const pictureGrid = document.createElement("div");
-  pictureGrid.style.cssText = `${pictureGridStyle} padding-top: 6px;`;
-  const pictureFold = document.createElement("div");
-  pictureFold.style.overflow = "hidden";
-  pictureFold.appendChild(pictureGrid);
-  const pictureHint = document.createElement("div");
-  pictureHint.className = "vc-hint";
-  setHintText(
-    pictureHint,
-    "Measured from the picture itself, 15 times a second, over the last 10 s. Overall is the average of them all. 100 is about as far as scenes go; a few go further and stay pinned at 100. Click to show or hide each one on its own.",
-  );
-  const pictureRows = PICTURE_MEASURES.map((measure) => {
-    const caption = document.createElement("div");
-    caption.textContent = measure.label;
-    caption.title = measure.description;
-    caption.style.cssText = `${pictureCaptionStyle} color: ${PICTURE_COLORS[measure.key]};`;
-    // The caption and the number beside the trace give the current reading;
-    // the trace adds its history.
-    const strip = createTraceStrip([{ color: PICTURE_COLORS[measure.key], width: 1.5 }], 18, {
-      label: `History of ${measure.label}`,
-    });
-    strip.canvas.style.marginTop = "0";
-    const readout = document.createElement("span");
-    readout.style.cssText = pictureReadoutTextStyle;
-    readout.textContent = "--";
-    pictureGrid.append(caption, strip.canvas, readout);
-    return { measure, strip, readout, lastText: "--" };
-  });
-
-  let pictureOpen = false;
-  function setPictureOpen(open: boolean): void {
-    pictureOpen = open;
-    pictureBlock.setAttribute("aria-expanded", String(open));
-    pictureCaret.textContent = open ? "▾ " : "▸ ";
-    pictureFold.style.height = open ? "" : "0";
-    pictureFold.inert = !open;
-    pictureLegend.style.display = open ? "none" : "flex";
-  }
-  setPictureOpen(false);
-  pictureBlock.addEventListener("click", () => setPictureOpen(!pictureOpen));
-  pictureBlock.addEventListener("keydown", (e) => {
-    if (e.key !== "Enter" && e.key !== " ") return;
-    e.preventDefault();
-    setPictureOpen(!pictureOpen);
-  });
-
-  pictureBlock.append(pictureSummary, pictureLegend, pictureFold, pictureHint);
-  masterCard.body.append(pictureHeading, pictureBlock);
-  const pictureOnScreen = watchOnScreen(pictureBlock);
-
-  // Binds a row's typed entry to deps.customValues. The args are getters
-  // because the Input card's rows outlive scene switches (makeInputRow). A dev
-  // build lifts customReach's bound, for tuning.
+  // Binds a row's typed entry to deps.customValues. A dev build lifts
+  // customReach's bound, for tuning.
   function customConfig(sceneId: () => string, spec: () => SceneSetting, resolve: () => number): ControlRowSpec["custom"] {
     const store = deps.customValues;
     return {
@@ -5440,94 +5095,9 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
     };
   }
 
-  // Input: Sensitivity/Expansion/Smoothing share one array of rows (and so the
-  // auto-refresh call sites), so a fourth row can't ship half-wired to Auto.
-  function makeInputRow(
-    label: string,
-    range: { min: number; max: number; defaultValue: number; zeroAtMin?: boolean },
-    spec: () => SceneSetting,
-    getManual: () => number,
-    resolveLive: () => number,
-    onChange: (value: number) => void,
-    description: string,
-  ) {
-    const row = createControlRow({
-      label,
-      accent: INPUT_GREEN,
-      min: range.min,
-      max: range.max,
-      defaultValue: range.defaultValue,
-      mapping: "log",
-      zeroAtMin: range.zeroAtMin,
-      unit: "×",
-      format: formatGain,
-      description,
-      auto: {
-        isEnabled: () => deps.isSettingAutoEnabled(deps.currentSceneId(), spec().key),
-        toggle: (on) => deps.onSettingAutoToggle(deps.currentSceneId(), spec(), on),
-        resolveLive,
-        getManual,
-      },
-      // One of the whole-mic Auto button's members (micAuto.ts header); also
-      // refreshes the Auto master bar.
-      onAutoToggled: refreshMicAutoAndMaster,
-      // Dev only: these rows keep their own store (audio/sensitivity.ts), which
-      // doesn't drop a custom value on a write the way setSceneSetting does, so
-      // the public build clamps them. A custom value is one past the slider's
-      // own range, not the Auto spec's (Smoothing's slider reaches past
-      // SMOOTHING_SPEC.max, see SMOOTHING_AUTO_MAX).
-      custom: import.meta.env.DEV
-        ? customConfig(() => deps.currentSceneId(), () => ({ ...spec(), min: range.min, max: range.max }), resolveLive)
-        : undefined,
-    });
-    row.onChange(onChange);
-    return { row, getManual, defaultValue: range.defaultValue, onChange };
-  }
-  const inputRows = [
-    makeInputRow(
-      "Sensitivity",
-      { min: SENSITIVITY_MIN, max: SENSITIVITY_MAX, defaultValue: SENSITIVITY_DEFAULT },
-      deps.getSensitivitySpec,
-      () => deps.getSensitivity(deps.currentSceneId()),
-      () => deps.resolveSensitivityValue(deps.currentSceneId()),
-      (value) => deps.onSensitivityChange(deps.currentSceneId(), value),
-      "How hard the visuals react to the room",
-    ),
-    makeInputRow(
-      "Expansion",
-      { min: EXPANSION_MIN, max: EXPANSION_MAX, defaultValue: EXPANSION_DEFAULT },
-      deps.getExpansionSpec,
-      () => deps.getExpansion(deps.currentSceneId()),
-      () => deps.resolveExpansionValue(deps.currentSceneId()),
-      (value) => deps.onExpansionChange(deps.currentSceneId(), value),
-      "Distance between the quiet parts and the loud parts",
-    ),
-    // zeroAtMin: this slider's bottom is a carved-out Off stop, genuinely
-    // unsmoothed (sensitivity.ts header). Auto never lands there
-    // (SMOOTHING_SPEC.min in autoTune.ts stays SMOOTHING_MIN); only a
-    // deliberate drag or R-reset-then-drag does.
-    makeInputRow(
-      "Smoothing",
-      { min: SMOOTHING_MIN, max: SMOOTHING_MAX, defaultValue: SMOOTHING_DEFAULT, zeroAtMin: true },
-      deps.getSmoothingSpec,
-      () => deps.getSmoothing(deps.currentSceneId()),
-      () => deps.resolveSmoothingValue(deps.currentSceneId()),
-      (value) => deps.onSmoothingChange(deps.currentSceneId(), value),
-      "How much the picture lags and softens the sound — drag to the bottom for Off, the meters panel's RAW chip with nothing left to bypass",
-    ),
-  ];
-  function syncInputRows(): void {
-    for (const { row, getManual } of inputRows) row.sync(getManual);
-    // Not in inputRows (built separately) but need the same resync.
-    autoGainRow.sync(() => deps.getAutoGain());
-    syncSilenceGateRows();
-  }
-
   // Source: one list of every pickable input plus Screen (sourcePref.ts for
   // mic-vs-display, inputDevice.ts for which device Mic opens). Not built
-  // through createControlRow: a list of rows where a slider would sit. Left
-  // out of the card's Reset chip (that resets per-scene taste, not a
-  // device-wide choice) and out of inputRows (no Auto behavior).
+  // through createControlRow: a list of rows where a slider would sit.
   //
   // CRITICAL: refresh() runs on update()'s ~10Hz timer; rebuilding the row
   // list's DOM there breaks a click in progress (pointerdown lands on one
@@ -5588,8 +5158,7 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
   const sourceHiddenLineStyle = `align-self: flex-start; margin-top: 2px; padding: 2px 0; background: none; border: 0; cursor: pointer; font: 400 10.5px/1.3 ${FONT_MONO}; color: rgba(255,255,255,0.4); text-decoration: underline dotted rgba(255,255,255,0.25); text-underline-offset: 3px;`;
   const sourceScreenCaptionStyle = `margin-top: 10px; font: 400 9.5px/1 ${FONT_MONO}; letter-spacing: 0.14em; text-transform: uppercase; color: rgba(255,255,255,0.35);`;
   // Always visible while Screen is active, not a .vc-hint: on touch a hint
-  // shows only after the tap that already opened the picker (as
-  // createTraceLegend in controlsKit.ts).
+  // shows only after the tap that already opened the picker.
   const sourceGuideStyle = `margin-top: 6px; font: 400 11px/1.45 ${FONT_LABEL}; color: rgba(255,255,255,0.55);`;
   // Always on too: it answers "which is picked and is it listening". No
   // inline color: the .vc-src-status class (controlsTheme.ts) owns it so its
@@ -5997,156 +5566,18 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
   }
   const sourceRow = createSourceRow();
 
-  // Auto-gain: how much of features.ts's per-band adaptive normalization
-  // reaches the output. At the bottom the mic's real levels show (bass louder
-  // than treble); at the top mics and rooms converge toward one look at the
-  // cost of that balance, and a Bands boost clamps against a full band.
-  // Linear, not log: it's a mix amount. Global per device, so left out of this
-  // card's Reset chip (per-scene taste). Its "A" chip resolves from the room's
-  // measured span (FeatureExtractor.bandSpanDb), not MUSIC_DIALS, which has no
-  // dial for how much of the analyser's window the room uses, and eases slowly
-  // (autoGain.ts's EASE_RATE) so the Dynamics history trace reads as room
-  // drift.
-  const autoGainRow = createControlRow({
-    label: "Auto-gain",
-    accent: INPUT_GREEN,
-    min: AUTO_GAIN_MIN,
-    max: AUTO_GAIN_MAX,
-    defaultValue: AUTO_GAIN_DEFAULT,
-    mapping: "linear",
-    ...percentReadout,
-    description:
-      "How much each band is rescaled to fill the display. 0 shows the mic's real levels; higher flattens bass-vs-treble balance but converges different mics and rooms toward the same look.",
-    auto: {
-      isEnabled: () => deps.isAutoGainAuto(),
-      toggle: (on) => deps.onAutoGainAutoToggle(on),
-      resolveLive: () => deps.resolveAutoGain(),
-      getManual: () => deps.getAutoGain(),
-    },
-    // One of the whole-mic Auto button's members (micAuto.ts header);
-    // refreshMicAuto keeps its lit state honest.
-    onAutoToggled: refreshMicAuto,
-  });
-  autoGainRow.onChange((value) => deps.onAutoGainChange(value));
-  autoGainRow.sync(() => deps.getAutoGain());
-
-  // Silence gate: two volume marks in FeatureFrame.level units (silenceGate.ts
-  // for the why: relative onset detection misfiring on mic hiss in a quiet
-  // room). Both rows share one `auto` block (isSilenceGateAuto /
-  // resolveSilenceGate), resolved from silenceGate.ts's room-floor tracker, not
-  // MUSIC_DIALS (nothing there describes how quiet a room is). One flag drives
-  // both marks, so each row's `toggle` also refreshes the other's chip.
-  // syncSilenceGateRows re-reads both manual marks after either drags, since
-  // moving one can push the other.
-  const silenceClosedRow = createControlRow({
-    label: "Silence below",
-    accent: INPUT_GREEN,
-    min: SILENCE_GATE_MIN,
-    max: SILENCE_GATE_MAX,
-    defaultValue: SILENCE_GATE_CLOSED_DEFAULT,
-    mapping: "linear",
-    zeroAtMin: true,
-    ...percentReadout,
-    description:
-      "Quieter than this on Input level, the room counts as silent and no beat can fire. All the way down turns the gate off.",
-    auto: {
-      isEnabled: () => deps.isSilenceGateAuto(),
-      toggle: (on) => {
-        deps.onSilenceGateAutoToggle(on);
-        silenceOpenRow.refreshChip();
-      },
-      resolveLive: () => deps.resolveSilenceGate().closed,
-      getManual: () => deps.getSilenceGate().closed,
-    },
-    onAutoToggled: refreshMicAuto,
-  });
-  const silenceOpenRow = createControlRow({
-    label: "Sound above",
-    accent: INPUT_GREEN,
-    min: SILENCE_GATE_MIN,
-    max: SILENCE_GATE_MAX,
-    defaultValue: SILENCE_GATE_OPEN_DEFAULT,
-    mapping: "linear",
-    ...percentReadout,
-    description:
-      "Louder than this, beats are detected exactly as before. Between the two marks a hit has to stand out more the quieter the room is.",
-    auto: {
-      isEnabled: () => deps.isSilenceGateAuto(),
-      toggle: (on) => {
-        deps.onSilenceGateAutoToggle(on);
-        silenceClosedRow.refreshChip();
-      },
-      resolveLive: () => deps.resolveSilenceGate().open,
-      getManual: () => deps.getSilenceGate().open,
-    },
-    onAutoToggled: refreshMicAuto,
-  });
-  function syncSilenceGateRows(): void {
-    const marks = deps.getSilenceGate();
-    silenceClosedRow.sync(() => marks.closed);
-    silenceOpenRow.sync(() => marks.open);
-  }
-  silenceClosedRow.onChange((value) => {
-    deps.onSilenceGateClosedChange(value);
-    syncSilenceGateRows();
-  });
-  silenceOpenRow.onChange((value) => {
-    deps.onSilenceGateOpenChange(value);
-    syncSilenceGateRows();
-  });
-  syncSilenceGateRows();
-
-  // The Input card's Auto button: hands the whole mic to auto in one tap
-  // (micAuto.ts header). refreshMicAuto/toggleMicAuto live further down beside
-  // refreshAutoMaster, which they overlap; the button is built here as part of
-  // this card's header.
-  const micAutoBtn = document.createElement("button");
-  micAutoBtn.textContent = "Auto";
-  micAutoBtn.title = "Auto for the whole mic — gain, silence gate, sensitivity, expansion, smoothing";
-  micAutoBtn.style.cssText = micAutoStyle;
-  micAutoBtn.addEventListener("click", () => toggleMicAuto());
-
-  const inputCardHeaderRight = document.createElement("div");
-  inputCardHeaderRight.style.cssText = inputCardHeaderRightStyle;
-  inputCardHeaderRight.append(
-    micAutoBtn,
-    createChipButton("Reset", "Reset sensitivity, expansion and smoothing", () => {
-      for (const { row, defaultValue, onChange } of inputRows) {
-        onChange(defaultValue);
-        // Clear the T restore point first: setValue() renders a row muted
-        // while one is held.
-        row.clearOff();
-        row.setValue(defaultValue);
-        row.refreshChip();
-      }
-      // onChange took those rows back to manual without a row's commit(), so onAutoToggled never heard.
-      refreshMicAuto();
-      refreshAutoMaster();
-    }),
-  );
-
   const inputCard = createCard({
     title: "Input",
     accent: INPUT_GREEN,
-    right: inputCardHeaderRight,
   });
   markBlock(inputCard.title);
   inputCard.el.style.cssText += inputCardWashStyle;
-  inputCard.body.append(
-    sourceRow.el,
-    spacer(),
-    autoGainRow.el,
-    spacer(),
-    silenceClosedRow.el,
-    spacer(),
-    silenceOpenRow.el,
-    spacer(),
-    inputRows[0].row.el,
-    spacer(),
-    inputRows[1].row.el,
-    spacer(),
-    inputRows[2].row.el,
-  );
+  inputCard.body.append(sourceRow.el);
+  // The card holds only the Source row, so it hides with it (following, or the synthetic feed).
+  function refreshInputCard(): void {
+    sourceRow.refresh();
+    inputCard.el.style.display = sourceRow.el.style.display;
+  }
 
   // Scene: per-scene look knobs; rebuilt on every open() since the rows depend on the active scene.
   const sceneCard = createCard({
@@ -6186,6 +5617,9 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
     refreshAuto(): void;
   }
   let sceneRowHandles: SceneRowHandle[] = [];
+  // Per setting key, a slider row re-reading the store: the panel doesn't
+  // watch it, so a write from outside (a scene's arrow keys) asks for this.
+  const sceneRowSyncs = new Map<string, () => void>();
   // Cleanup callbacks from WidgetCtx.onDispose (widgets/registry.ts), run once before the next full rebuild.
   let widgetDisposers: (() => void)[] = [];
 
@@ -6243,16 +5677,14 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
     });
   }
 
-  // SignalSpec.bandRange (signals.ts) against the live split, since
-  // bandSplit.ts's crossover is user-configurable.
-  function resolveBandRange(kind: "all" | "low" | "mid" | "high", split: BandSplit): { lo: number; hi: number } {
+  function resolveBandRange(kind: "all" | "low" | "mid" | "high"): { lo: number; hi: number } {
     switch (kind) {
       case "low":
-        return { lo: 0, hi: split.lowMid };
+        return { lo: 0, hi: BAND_SPLIT.lowMid };
       case "mid":
-        return { lo: split.lowMid, hi: split.midHigh };
+        return { lo: BAND_SPLIT.lowMid, hi: BAND_SPLIT.midHigh };
       case "high":
-        return { lo: split.midHigh, hi: NUM_BANDS };
+        return { lo: BAND_SPLIT.midHigh, hi: NUM_BANDS };
       case "all":
         return { lo: 0, hi: NUM_BANDS };
     }
@@ -6269,23 +5701,20 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
     if (!withRange?.length) return;
 
     function show(): void {
-      const split = deps.getBandSplit();
       let lo = NUM_BANDS;
       let hi = 0;
       let any = false;
       for (const r of withRange!) {
         if (!r.active()) continue;
-        const range = resolveBandRange(r.signal.bandRange!, split);
+        const range = resolveBandRange(r.signal.bandRange!);
         lo = Math.min(lo, range.lo);
         hi = Math.max(hi, range.hi);
         any = true;
       }
-      spectrumStrip.setHighlight(any ? { lo, hi } : null);
-      spectrumStrip.redraw();
+      setSpectrumHighlight(any ? { lo, hi } : null);
     }
     function hide(): void {
-      spectrumStrip.setHighlight(null);
-      spectrumStrip.redraw();
+      setSpectrumHighlight(null);
     }
 
     el.addEventListener("pointerenter", show);
@@ -6445,6 +5874,20 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
         });
         wireBandHighlight(picker.el, reads);
       }
+      if (spec.onScreen) {
+        const options = spec.options;
+        sceneRowHandles.push({
+          updateSignalPills: () => {
+            const shown = deps.getScene(sceneId)?.probe?.()?.[spec.key];
+            const index = typeof shown === "number" ? Math.round(shown) : null;
+            picker.setOnScreen(index);
+            // Named beside the readout too: in a long strip the outline alone is hard to find.
+            const chosen = Math.round(deps.getSceneSettingValue(sceneId, spec));
+            picker.setStatus(index !== null && index !== chosen && options[index] ? `now ${options[index]}` : "");
+          },
+          refreshAuto: () => {},
+        });
+      }
       return;
     }
     if (spec.type === "boolean") {
@@ -6517,6 +5960,7 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
       if (linked.length) row.setLinkedTicks(linked.map((l) => ({ value, colour: l.colour })));
     });
     row.sync(() => deps.getSceneSettingValue(sceneId, spec));
+    sceneRowSyncs.set(spec.key, () => row.sync(() => deps.getSceneSettingValue(sceneId, spec)));
     wirePreviewFocus(row.el);
     container.appendChild(row.el);
     sceneRowHandles.push(row);
@@ -6620,6 +6064,7 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
     sceneRows.innerHTML = "";
     sceneWidgetCardsHost.innerHTML = "";
     sceneRowHandles = [];
+    sceneRowSyncs.clear();
     for (const c of driveSparkCanvases) untrackDriveCanvas(c);
     driveSparkCanvases = [];
     driveRowHandles = [];
@@ -6631,10 +6076,6 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
     looksCard.el.style.display = specs.length === 0 ? "none" : "";
     looksCard.refresh();
     refreshAutoMaster();
-    // Not scene-specific, but the one place already re-syncing on every
-    // open()/scene-change/Look apply; mic-auto has per-scene and device-wide
-    // members (micAuto.ts header), so piggybacking avoids a stale button.
-    refreshMicAuto();
 
     let lastGroup: string | undefined;
     let first = true;
@@ -6726,6 +6167,7 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
       const spec = specs[i];
       if (spec.item && claimedFamilies.has(spec.item.family)) continue;
       if (claimedKeys.has(spec.key)) continue;
+      if (spec.dev && !import.meta.env.DEV) continue;
       const groupChanged = spec.group !== undefined && spec.group !== lastGroup;
       if (groupChanged) {
         hasGroups = true;
@@ -6741,7 +6183,7 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
         if (!advancedBody) {
           if (!groupChanged && !first) sceneRows.appendChild(spacer());
           let count = 1;
-          for (let j = i + 1; j < specs.length && specs[j].advanced; j++) count++;
+          for (let j = i + 1; j < specs.length && specs[j].advanced; j++) if (!specs[j].dev || import.meta.env.DEV) count++;
           const noun = count === 1 ? "control" : "controls";
           const section = createAdvancedSection(
             `scene:${sceneId}:${spec.group ?? ""}:advanced`,
@@ -6794,8 +6236,8 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
     // A jack click with nothing pinned reaches for lastPreview: drop it on a
     // scene switch so a click can't pin a setting on the scene just left.
     if (lastPreview && lastPreview.sceneId !== sceneId) lastPreview = null;
-    refreshLineMode();
     refreshPatchHighlight();
+    paintDriveSoloDim();
     // Rows were just rebuilt unmarked: re-hide around the solo.
     if (soloOn) applySolo();
   }
@@ -6837,7 +6279,7 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
   }
 
   // Footer strip: view toggles and a way out, in the column that never hides
-  // (a chip above Bands needed its own row and pushed the column out of line
+  // (a chip above the column head needed its own row and pushed the column out of line
   // with Power and the Auto bar). The dock is sticky to the bottom (.vc-dock,
   // controlsTheme.ts): at the bottom of the scroll the buttons were out of
   // sight whenever the column overflowed.
@@ -6944,8 +6386,8 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
     root.classList.toggle("vc-meters-hidden", hidden);
     metersBtn.textContent = hidden ? "Show left  M" : "Hide left  M";
     metersBtn.title = hidden
-      ? "Bring back the Bands card and the meters (M)"
-      : "Hide the Bands card and the meters, keep the controls (M)";
+      ? "Bring back the meters (M)"
+      : "Hide the meters, keep the controls (M)";
     // Hiding/showing the column changes which cards have a layout box without
     // touching any vc-folded class, so the observer never fires: recompute.
     refreshColumnsFold();
@@ -7040,7 +6482,6 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
   // What each button last painted: these also run on the slow tick and
   // re-assigning cssTexts is wasteful. null so the first paint writes.
   let autoMasterLitShown: boolean | null = null;
-  let micAutoLitShown: boolean | null = null;
 
   function refreshAutoMaster(): void {
     const lit = deps.isSceneAuto(deps.currentSceneId());
@@ -7052,40 +6493,12 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
     autoMasterSub.textContent = lit ? "ON" : "OFF";
   }
 
-  // Overlaps the Input card's Auto button (micAuto.ts) on
-  // Sensitivity/Expansion/Smoothing, so refresh it too: flipping every scene
-  // setting can flip it out from under mic-auto's lit state.
   function toggleAutoMaster(): void {
     const sceneId = deps.currentSceneId();
     deps.onSceneAutoToggle(sceneId, !deps.isSceneAuto(sceneId));
     renderSceneSettings();
-    syncInputRows();
-    refreshMicAuto();
   }
   autoMasterBtn.addEventListener("click", toggleAutoMaster);
-
-  // The Input card's Auto button (micAuto.ts header says which members "the
-  // whole mic" covers).
-  function refreshMicAuto(): void {
-    const lit = deps.isMicAuto(deps.currentSceneId());
-    if (lit === micAutoLitShown) return;
-    micAutoLitShown = lit;
-    micAutoBtn.style.cssText = lit ? micAutoLitStyle : micAutoStyle;
-  }
-  // The Input rows are members of both buttons (see toggleMicAuto below).
-  function refreshMicAutoAndMaster(): void {
-    refreshMicAuto();
-    refreshAutoMaster();
-  }
-  function toggleMicAuto(): void {
-    const sceneId = deps.currentSceneId();
-    deps.onMicAutoToggle(sceneId, !deps.isMicAuto(sceneId));
-    syncInputRows();
-    refreshMicAuto();
-    // Those members are shared with the scene master (toggleAutoMaster):
-    // refresh its lit state too.
-    refreshAutoMaster();
-  }
 
   // MIDI: a controller's knobs and pads (ui/midiCard.ts). Hidden where the
   // browser has no Web MIDI; absent entirely when app.ts wired no session.
@@ -7100,7 +6513,7 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
     : null;
 
   controlsCol.append(autoMasterBtn, masterCard.el, inputCard.el, sceneCard.el, sceneWidgetCardsHost, looksCard.el, setCard.el, paletteCard.el, overlayCard.el, ...(midiCard ? [midiCard.el] : []), dock);
-  root.append(columnsWrap, controlsCol, shapingCol.el);
+  root.append(columnsWrap, controlsCol);
   // Every card is built once and lives for the panel's lifetime: one pass covers them (cableColumnsRO).
   for (const card of root.querySelectorAll<HTMLElement>(".vc-card")) cableColumnsRO.observe(card);
   document.body.appendChild(root);
@@ -7116,9 +6529,9 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
   function onDocPointerDown(e: PointerEvent) {
     const t = e.target as Node | null;
     // The cable layer sits on <body> outside root (cableLayer.ts header), but
-    // pressing a cable is a patch edit like a jack click: without this clause
-    // it would unpin the setting it just unplugged from.
-    if (t && (root.contains(t) || deps.toggleButton.contains(t) || soloEyeEl.contains(t) || cableLayer.el.contains(t)))
+    // a click on a cable edits the patch like a jack click: without
+    // this clause it would unpin the setting it was editing.
+    if (t && (root.contains(t) || deps.toggleButton.contains(t) || soloEyeEl.contains(t) || cableLayer.el.contains(t) || cableLayer.knotEl.contains(t)))
       return;
     const active = document.activeElement;
     if (active instanceof HTMLElement && root.contains(active)) active.blur();
@@ -7135,7 +6548,7 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
   // chips are: a folded Power card is only visibility:hidden (it keeps its
   // layout box), so Tab would dead-end on a hidden control.
   function ringElements(): HTMLElement[] {
-    return [...root.querySelectorAll<HTMLElement>(".vc-slider, .vc-toggle, .vc-picker, .vc-fader")].filter(
+    return [...root.querySelectorAll<HTMLElement>(".vc-slider, .vc-toggle, .vc-picker")].filter(
       (el) => el.getClientRects().length > 0 && !el.closest(".vc-power-col"),
     );
   }
@@ -7200,10 +6613,8 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
       e.preventDefault();
       return;
     }
-    if (e.key === "Escape" && pinnedNode) {
-      pinnedNode = null;
-      refreshPatchHighlight();
-      scheduleCableRecompute();
+    if (e.key === "Escape" && cableLayer.knotOpen()) {
+      cableLayer.closeKnot();
       e.preventDefault();
       return;
     }
@@ -7263,12 +6674,9 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
   // while the panel is open.
   function syncToScene(): void {
     renderPalettes();
-    syncInputRows();
     // The panel may have been closed on another scene: renderSceneSettings()'s
     // tail unpins if so and rebuilds the pinned patch panel.
     renderSceneSettings();
-    refreshBandsSplit();
-    refreshBandFaders();
     masterRow.sync(() => deps.getSceneMaster());
     masterExpansionRow.sync(() => deps.getSceneExpansion());
     masterShapeRow.sync();
@@ -7280,7 +6688,7 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
   function open() {
     welcomeOnce();
     refreshSpectrumHeader();
-    sourceRow.refresh();
+    refreshInputCard();
     overlayCard.refresh();
     syncToScene();
     root.classList.add("vc-open");
@@ -7302,7 +6710,8 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
     // Keyboard users reach the panel with S: move into it (the first Tab-ring
     // control, where Tab would land), without scrolling the column. Read after
     // vc-open and syncToScene(), since ringElements() needs the laid-out rows.
-    ringElements()[0]?.focus({ preventScroll: true });
+    const first = ringElements()[0];
+    if (first) focusWithoutHint(first);
   }
 
   function close() {
@@ -7343,12 +6752,6 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
   const SPARKLINE_REFRESH_MS = 1000 / 30;
   const SPARKLINE_MAX_SLOTS = 15;
   let lastSparklineMs = 0;
-  // The Picture block's readout text rides a slow cadence like
-  // AUTO_UI_REFRESH_MS, kept separate since the two blocks' DOM writes are
-  // independent (its traces redraw every tick, like the sparklines).
-  const PICTURE_TEXT_REFRESH_MS = 100;
-  let lastPictureTextMs = 0;
-
   return {
     toggle() {
       if (isOpen) close();
@@ -7359,19 +6762,16 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
     sceneChanged() {
       if (isOpen) syncToScene();
     },
+    settingChanged(sceneId, key) {
+      if (isOpen && renderedSceneId === sceneId) sceneRowSyncs.get(key)?.();
+    },
     applyMidiCc: (target, cc) => midiCard?.applyCc(target, cc),
-    isPictureOnScreen: () => isOpen && pictureOnScreen(),
-    isStemsRowOnScreen: () => isOpen && stemsOnScreen(),
+    isStemsRowOnScreen: () => isOpen && audioMeters.stemRowsOnScreen(),
     update(
       frame: FeatureFrame | null,
       rawBands: Float32Array | null,
-      ungained: FeatureFrame | null,
-      pinnedBands: Uint8Array | null,
       anim: AnimFrame | null,
-      mono: Float32Array | null,
       rateScale: number,
-      fixedEnergy: number | null,
-      lufs: LufsReading | null,
       beatDiag: OnsetDiag | null,
       gate: SilenceGateReading | null,
       drives: SceneDrives | null,
@@ -7388,48 +6788,39 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
       // tick. Open but not `draw`, it also records the drive graphs' peak-hold
       // (notePeaks) so a one-tick hit reaches the next drawn sparkline.
       if (!isOpen || !draw) {
-        audioMeters.update(frame, anim, mono, rawBands, rateScale, fixedEnergy, lufs, beatDiag, gate, false);
+        audioMeters.update(frame, anim, rawBands, rateScale, beatDiag, gate, false);
         if (isOpen && drives && driveRowHandles.length && !sceneCard.fold?.isFolded()) notePeaks(drives);
-        shapingCol.update(frame?.level ?? null, false);
         return;
       }
       // A scene switch leaves `pinned` on a setting of another scene; checked
       // here, not at each scene-change call site, since this runs every tick
       // however the switch happened. Cheap when nothing changed.
       if (pinned && pinned.sceneId !== deps.currentSceneId()) togglePin(pinned.sceneId, pinned.spec);
-      audioMeters.update(frame, anim, mono, rawBands, rateScale, fixedEnergy, lufs, beatDiag, gate, true);
-      shapingCol.update(frame?.level ?? null, true);
+      audioMeters.update(frame, anim, rawBands, rateScale, beatDiag, gate, true);
       // Unthrottled: the live row's meter should track frame.level like any
       // other live meter, not the structural-refresh cadence.
       sourceRow.updateMeters(frame?.level ?? null);
       // The cable layer's per-tick flow (dashoffset only, no reads;
-      // cableLayer.ts header) and the Bands level rows need a live dtSec.
+      // cableLayer.ts header) needs a live dtSec.
       lastDrives = drives;
       lastFrame = frame;
       lastAnim = anim;
       const cableNowMs = performance.now();
       const cableDtSec = Math.min(1 / 15, Math.max(1e-4, (cableNowMs - lastCableTickMs) / 1000));
       lastCableTickMs = cableNowMs;
-      if (!bandsCard.fold?.isFolded()) {
-        for (const r of bandLevelRows) r.row.setValue(anim ? r.read(anim) : null, cableDtSec);
-      }
       if (!narrowMQ.matches) cableLayer.tick(cableDtSec);
       // Unthrottled, like audioMeters' fills (createControlRow's
       // updateSignalPills). Free for rows without `reads`.
       for (const row of sceneRowHandles) row.updateSignalPills(frame, anim);
       // The tick is FeatureFrame.level: absolute, fixed-window loudness that
       // Auto-gain doesn't touch, so it reads the room. The fill starts from
-      // .energy (which Auto-gain shapes) and runs the render path's
-      // sensitivity+expansion curve, so it shows what the scene reacts to.
+      // Level (levelOf) and runs the render path's sensitivity+expansion
+      // curve, so it shows what the scene reacts to.
       const tick = Math.min(1, Math.max(0, frame?.level ?? 0));
-      const energy = Math.min(1, Math.max(0, frame?.energy ?? 0));
+      const energy = Math.min(1, Math.max(0, frame ? levelOf(frame) : 0));
       const sceneId = deps.currentSceneId();
-      const sensitivity = deps.isSettingAutoEnabled(sceneId, deps.getSensitivitySpec().key)
-        ? deps.resolveSensitivityValue(sceneId)
-        : deps.getSensitivity(sceneId);
-      const expansion = deps.isSettingAutoEnabled(sceneId, deps.getExpansionSpec().key)
-        ? deps.resolveExpansionValue(sceneId)
-        : deps.getExpansion(sceneId);
+      const sensitivity = deps.resolveSensitivityValue(sceneId);
+      const expansion = deps.resolveExpansionValue(sceneId);
       const shaped = Math.min(
         1,
         Math.max(0, shapeExpansion(shapeLevel(energy, sensitivity), expansion)),
@@ -7446,23 +6837,12 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
       }
 
       // The processed feed is the render path's sensitivity+expansion pipeline
-      // (applySensitivity in app.ts); the raw feed shows the mic as-is. The
-      // ghost is the same pipeline over the pre-fader frame and goes first:
-      // applySensitivity returns one shared scratch buffer on its fast path, so
-      // the ghost must be copied into the strip before the second call
-      // overwrites it.
-      spectrumStrip.setGhost(ungained ? applySensitivity(ungained, sensitivity, expansion).bands : null);
-      spectrumStrip.setPinned(pinnedBands);
-      const processedBands = frame ? applySensitivity(frame, sensitivity, expansion).bands : null;
-      spectrumStrip.update(rawBands, processedBands);
-      // The Frequencies overlay draws on this strip's own canvas
-      // (bandLineEditor.ts header) from this tick's live excess, unthrottled
-      // like the strip. Skipped without lineMode or with the Bands card
-      // folded.
-      const nowMs = performance.now();
-      if (lineMode && !bandsCard.fold?.isFolded()) {
-        lineEditor.update(drives?.excess(lineMode.spec.key) ?? null);
+      // (applySensitivity in app.ts); the raw feed shows the mic as-is.
+      if (audioMeters.soundSpectrumShown()) {
+        const processedBands = frame ? applySensitivity(frame, sensitivity, expansion).bands : null;
+        audioMeters.soundSpectrum.update(rawBands, processedBands);
       }
+      const nowMs = performance.now();
       // Sparklines: every drive row's valueOf() plus the pinned row's output
       // graph; canvas draws only. Skipped while the Scene card is folded or
       // nothing is readable.
@@ -7492,13 +6872,6 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
         for (const h of driveRowHandles) h.tickHeatGlow();
       }
 
-      // Picture: the Overall trace plus one per measure (pictureMeter.ts),
-      // drawn every tick (canvas draws are cheap; the DOM write is throttled).
-      // getPictureReading() is null once the meter goes stale: a gap in the
-      // trace and "--". While the column is scrolled past, traces record and
-      // skip the draw; app.ts stops sampling the frame (isPictureOnScreen), so
-      // they record gaps.
-      const pictureShown = pictureOnScreen();
       if (leashOnScreen()) {
         leashGauge.draw({
           normal: deps.getSceneMaster() / SCENE_MASTER_MAX,
@@ -7506,37 +6879,6 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
           excursion: drives?.masterExcursion() ?? null,
         });
       }
-
-      const pictureReading = deps.getPictureReading();
-      const pictureTextDue = nowMs - lastPictureTextMs >= PICTURE_TEXT_REFRESH_MS;
-      if (pictureTextDue) lastPictureTextMs = nowMs;
-      const pictureLevels = pictureRows.map((row) =>
-        displayLevel(row.measure, pictureReading ? pictureReading[row.measure.key] : null),
-      );
-      const pictureOverall = overallLevel(pictureLevels);
-      pictureSummaryStrip.push([...pictureLevels, pictureOverall], nowMs);
-      if (pictureShown) pictureSummaryStrip.draw();
-      if (pictureTextDue) {
-        const text = pictureOverall === null ? "--" : String(Math.round(pictureOverall * 100));
-        if (text !== pictureSummaryText) {
-          pictureSummaryText = text;
-          setLiveText(pictureSummaryReadout, text); // inside the Picture block's press target
-          pictureSummaryReadout.style.cssText = text === "--" ? pictureReadoutTextStyle : pictureReadoutDigitsStyle;
-        }
-      }
-      pictureRows.forEach((row, i) => {
-        const level = pictureLevels[i]!;
-        // Folded rows still record; they skip only the redraw and the readout.
-        row.strip.push([level], nowMs);
-        if (!pictureOpen || !pictureShown) return;
-        row.strip.draw();
-        if (!pictureTextDue) return;
-        const text = level === null ? "--" : String(Math.round(level * 100));
-        if (text === row.lastText) return;
-        row.lastText = text;
-        setLiveText(row.readout, text);
-        row.readout.style.cssText = text === "--" ? pictureReadoutTextStyle : pictureReadoutDigitsStyle;
-      });
 
       if (nowMs - lastAutoRefreshMs < AUTO_UI_REFRESH_MS) return;
       lastAutoRefreshMs = nowMs;
@@ -7552,18 +6894,11 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
         refreshColumnsFold();
       }
       if (outputShown) outputPowerCard.refresh();
-      sourceRow.refresh();
-      for (const { row } of inputRows) row.refreshAuto();
-      autoGainRow.refreshAuto();
-      // The gate rows ease continuously while their auto is on; without this
-      // they'd show the value from when last touched.
-      silenceClosedRow.refreshAuto();
-      silenceOpenRow.refreshAuto();
+      refreshInputCard();
       for (const row of sceneRowHandles) row.refreshAuto();
-      // The two Auto buttons follow their rows' auto flags, which an
-      // external change (a paired device, a drag elsewhere) can flip.
+      // The Auto button follows its rows' auto flags, which an external
+      // change (a paired device, a drag elsewhere) can flip.
       refreshAutoMaster();
-      refreshMicAuto();
       // The Set's markers move when Play or Autopilot acts, and a paired
       // device or the pop-out can change its pads; it redraws only on change.
       setCard.refresh();

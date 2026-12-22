@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 // `npm run check`: every automatic check this repo has, in one command, so a
-// session finishing (the Stop hook, .claude/hooks/check-on-stop.sh), a push
+// session finishing (the global Stop hook, running .claude/project.json's
+// "check-short"), a push
 // (.githooks/pre-push) and a pull request (deploy.yml) all fail on exactly
 // the same things with the same messages.
 //
 //   npm run check                       # everything, the whole test suite
-//   npm run check -- --changed          # the Stop hook's run: only the tests related to changed files
+//   npm run check -- --changed          # the Stop and pre-push hooks' run: only the tests related to changed files
 //   npm run check -- --only rules,lint  # some steps (names below)
 //   npm run check -- --prune-baseline   # drop baseline entries that no longer occur
 //   npm run check -- --accept-baseline  # record every current finding as known (a person's call, never an agent's)
@@ -47,8 +48,9 @@
 //              before its first paint (its entry chunk and every chunk that
 //              one imports statically, from the build manifest), gzipped at
 //              level 9, and the raw bytes pinAsset() fetches after load
-//              (src/pinnedAssets.ts). Lowering a budget is always welcome;
-//              raising one needs a reason in the pull request.
+//              (src/pinnedAssets.ts). Each budget keeps a margin above the
+//              measured size, so a feature's few kB never fail it;
+//              size-budget.json's `about` says how much and when to reset it.
 //              Skipped in --changed runs, and wherever
 //              src/render/scenes/private/ is checked out: paid scenes would
 //              count, and CI measures the public tree on every pull request.
@@ -345,7 +347,7 @@ const steps = {
   },
 
   async size() {
-    if (changedMode) return { skipped: "not in --changed runs; a push and CI run it" };
+    if (changedMode) return { skipped: "not in --changed runs; CI and a plain npm run check run it" };
     // Paid scenes join the bundle where they are checked out. Skip without
     // naming them: CI measures the public tree.
     if (existsSync(join(ROOT, "src/render/scenes/private"))) {

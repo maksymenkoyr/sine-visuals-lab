@@ -7,13 +7,17 @@ or split into a spectrum by Rainbow) that glints through them on each beat,
 Haidinger's brush turning over the centre of view and swelling on the beat,
 and blue-field sprites darting all over the sky, surging on each beat. The
 sky runs a 24-hour day with no night. Featured: `stage: "released"` in
-its `gallery` record (`sky/index.ts`).
+its `gallery` record (`sky/card.ts`).
 
 ## Where the code is
 
-- `src/render/scenes/sky/index.ts` — the scene module: re-exports the
-  scene and holds its `gallery` record (`scenes/sceneModules.ts`).
-- `src/render/scenes/sky/sky.ts` — the whole scene: `SETTINGS`, the display
+- `src/render/scenes/sky/card.ts` — the card, loaded with the page: id, name,
+  `SETTINGS` and the `gallery` record (`scenes/sceneModules.ts`); `loadBody`
+  imports `index.ts`.
+- `src/render/scenes/sky/index.ts` — the scene module, loaded after first paint:
+  re-exports the scene.
+- `src/render/scenes/sky/sky.ts` — the whole scene (the body): `SETTINGS` comes
+  from the card, the display
   shader (`buildDisplayFrag`), and the pure, tested helpers the render loop
   drives it with. The file header walks through every part.
   - Clouds: `DRIFTER_SEEDS` sources placed by `driftCenter`, gated on and
@@ -424,6 +428,17 @@ measurement scripts in the local bundle `tools/.cache/refs/sky-stills/`
   real GPU at 1280×800, before and after side by side: the clouds are
   identical (they hash with `NOISE_HASH_GLSL`); only which spots the
   floaters and sprites land on moved.
+- 2026-10-24 — Id, name, settings and gallery record moved to `src/render/scenes/sky/card.ts`, so the scene's code loads after the page's first paint. Nothing visible changed. (#536)
+- 2026-10-30, #804: Flow speed's drive and the number of Floaters a beat
+  releases moves with Level, which now reads audio v6's Loudness (the song's
+  loudness on a fixed decibel scale), not the band mean.
+  - tune-real on a real song (around-the-world) then silence, before →
+    after: at full level change median 0.59 → 0.65, p95 0.8 → 0.93 on the
+    song, median 0.2 → 0.2, p95 0.31 → 0.31 in silence; hits a minute 404 →
+    400 on the song, 0 → 0 in silence; with the song 20 dB down change
+    median 0.58 → 0.62, p95 0.84 → 0.84 on the song, median 0.19 → 0.19, p95
+    0.31 → 0.31 in silence; hits a minute 404 → 402 on the song, 0 → 0 in
+    silence.
 
 ## Tuning notes
 

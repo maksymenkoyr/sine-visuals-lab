@@ -1,12 +1,32 @@
 import { describe, it, expect } from "vitest";
 import { JitterBuffer } from "../src/net/jitterBuffer.ts";
 import { NUM_BANDS } from "../src/audio/types.ts";
+import type { WireEngine } from "../src/net/protocol.ts";
+import { engineReading } from "./engineReading.ts";
+import { songFrame } from "./songFrame.ts";
 
 function frame(roomTimeMs: number, energy: number, onset = false, bpm = 0, level = energy, pulseOnset = onset) {
   return { bands: new Float32Array(NUM_BANDS).fill(energy), energy, onset, pulseOnset, bpm, level, hats: 0, lead: 0, roomTimeMs };
 }
 
+/** An engine reading as it travels, with the fields a test names. */
+function wire(over: Parameters<typeof engineReading>[0] = {}): WireEngine {
+  const { beatTime: _beat, downbeatTime: _downbeat, ...rest } = engineReading(over);
+  return { ...rest, beatAgoMs: 0, downbeatAgoMs: 0 };
+}
+
 describe("JitterBuffer", () => {
+  it("hands a hit out with the level of the frame it came in, not the level at the instant", () => {
+    const buf = new JitterBuffer();
+    buf.push({ ...frame(0, 0.2, false, 0, 0.6), engine: wire({ snare: 3 }) });
+    buf.push({ ...frame(33, 0.2, false, 0, 0.05), engine: wire() });
+    const s = buf.sampleAt(20)!;
+    expect(s.engine!.snare).toBe(3);
+    expect(s.level).toBeLessThan(0.6);
+    expect(s.engine!.hitLevel).toBe(0.6);
+    expect(buf.sampleAt(30)!.engine!.hitLevel).toBeUndefined();
+  });
+
   it("interpolates linearly between two bracketing frames", () => {
     const buf = new JitterBuffer();
     buf.push(frame(0, 0.0));
@@ -105,5 +125,42 @@ describe("JitterBuffer", () => {
     buf.push(frame(0, 0.5));
     expect(buf.sampleAt(0)!.wave).toBeNull();
   });
-});
 
+  it("hands on gateOff from the frame at or before the instant", () => {
+    const buf = new JitterBuffer();
+    buf.push(frame(0, 0.5));
+    buf.push({ ...frame(33, 0.5), gateOff: true });
+    expect(buf.sampleAt(0)!.gateOff).toBe(false);
+    expect(buf.sampleAt(20)!.gateOff).toBe(false);
+    expect(buf.sampleAt(33)!.gateOff).toBe(true);
+    expect(buf.sampleAt(9999)!.gateOff).toBe(true);
+  });
+
+  it("interpolates the song levels between frames", () => {
+    const buf = new JitterBuffer();
+    buf.push({ ...frame(0, 0.5), song: songFrame({ keys: 0, loudness: 1 }) });
+    buf.push({ ...frame(100, 0.5), song: songFrame({ keys: 1, loudness: 0 }) });
+    const mid = buf.sampleAt(25)!.song!;
+    expect(mid.keys).toBeCloseTo(0.25, 5);
+    expect(mid.loudness).toBeCloseTo(0.75, 5);
+  });
+
+  it("hands a song edge out once, when its time comes due", () => {
+    const buf = new JitterBuffer();
+    buf.push({ ...frame(0, 0.5), song: songFrame() });
+    buf.push({ ...frame(50, 0.5), song: songFrame({ clap: true }) });
+    buf.push({ ...frame(100, 0.5), song: songFrame() });
+    expect(buf.sampleAt(25)!.song!.clap).toBe(false);
+    expect(buf.sampleAt(60)!.song!.clap).toBe(true);
+    expect(buf.sampleAt(70)!.song!.clap).toBe(false);
+    expect(buf.sampleAt(100)!.song!.clap).toBe(false);
+  });
+
+  it("gives song null for a sender that sent none", () => {
+    const buf = new JitterBuffer();
+    buf.push(frame(0, 0.5));
+    buf.push(frame(100, 0.5));
+    expect(buf.sampleAt(50)!.song).toBeNull();
+    expect(buf.sampleAt(500)!.song).toBeNull();
+  });
+});

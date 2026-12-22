@@ -20,6 +20,8 @@ const FRAME: FeatureFrame = {
   pulseOnset: false,
   bpm: 120,
   onsetPhase: 0,
+  engine: null,
+  song: null,
 };
 const ANIM = createAnimClock().advance(DT, FRAME);
 const SPEC: SceneSetting = { key: "amt", label: "Amount", min: 0, max: 1, step: 0.05, default: 0, drive: { default: "anim.energy" } };

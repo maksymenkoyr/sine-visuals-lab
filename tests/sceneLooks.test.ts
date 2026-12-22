@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
 import { deflateSync, inflateSync, strFromU8 } from "fflate";
 import type { SceneSetting } from "../src/render/sceneSettings.ts";
 import { getSceneSetting, setSceneSetting } from "../src/render/sceneSettings.ts";
@@ -20,7 +20,7 @@ import {
   type SceneLook,
 } from "../src/render/sceneLooks.ts";
 import { clearCustomValue, getCustomValue, getSliderStretch, setCustomValue, stretchSlider } from "../src/render/customValues.ts";
-import { addShapingNode, listShapingNodes, removeShapingNode } from "../src/render/shapingNodes.ts";
+import { freshWireMod } from "../src/render/wireMod.ts";
 
 // Vitest runs under environment: "node" (vitest.config.ts) — no localStorage
 // global at all, mirroring panelFolds.test.ts. Proves the module tolerates
@@ -137,23 +137,23 @@ describe("encodeLook / decodeLook", () => {
       name: "Driven",
       sceneId: "caustics",
       manual: { focus: 0.4 },
-      drives: { flash: driveSettingFromChoice("anim.lowOnset"), ripple: driveSettingFromChoice({ source: "beat", grid: 3 }) },
+      drives: { flash: driveSettingFromChoice("anim.kickOnset"), ripple: driveSettingFromChoice({ source: "beat", grid: 3 }) },
     };
     expect(decodeLook(encodeLook(look))).toEqual(look);
   });
 
   it("a one-source, weight-1, Graded patch encodes on the wire as the bare DriveChoice (old-app compatible)", () => {
-    const look: SceneLook = { name: "D", sceneId: "caustics", manual: {}, drives: { flash: driveSettingFromChoice("anim.lowOnset") } };
+    const look: SceneLook = { name: "D", sceneId: "caustics", manual: {}, drives: { flash: driveSettingFromChoice("anim.kickOnset") } };
     const code = encodeLook(look);
     const wire = wireOf(code);
-    expect(wire.d).toEqual({ flash: "anim.lowOnset" });
+    expect(wire.d).toEqual({ flash: "anim.kickOnset" });
   });
 
   it("a real multi-source patch round-trips as the compact {m,s} form", () => {
     const patch: DriveSetting = {
       mix: "gate",
       sources: [
-        { choice: "anim.lowOnset", weight: 1.5, height: "fixed" },
+        { choice: "anim.kickOnset", weight: 1.5, height: "graded" },
         { choice: "anim.mid", weight: 0.7 },
       ],
     };
@@ -163,7 +163,7 @@ describe("encodeLook / decodeLook", () => {
     expect(wire.d.flash).toEqual({
       m: "gate",
       s: [
-        { c: "anim.lowOnset", w: 1.5, h: "fixed" },
+        { c: "anim.kickOnset", w: 1.5, h: "graded" },
         { c: "anim.mid", w: 0.7 },
       ],
     });
@@ -174,7 +174,7 @@ describe("encodeLook / decodeLook", () => {
     const patch: DriveSetting = {
       mix: "gate",
       sources: [
-        { choice: "anim.lowOnset", weight: 1 },
+        { choice: "anim.kickOnset", weight: 1 },
         { choice: "anim.mid", weight: 1, when: true },
         { choice: "anim.high", weight: 1, when: true, off: true },
       ],
@@ -233,9 +233,9 @@ describe("captureLook", () => {
     const look = captureLook("Test", sceneId, SPECS_WITH_DRIVE);
     expect(look.drives).toBeUndefined(); // flash is still at its default (feature.onset)
 
-    setDriveSetting(sceneId, FLASH, driveSettingFromChoice("anim.lowOnset"));
+    setDriveSetting(sceneId, FLASH, driveSettingFromChoice("anim.kickOnset"));
     const look2 = captureLook("Test", sceneId, SPECS_WITH_DRIVE);
-    expect(look2.drives).toEqual({ flash: driveSettingFromChoice("anim.lowOnset") });
+    expect(look2.drives).toEqual({ flash: driveSettingFromChoice("anim.kickOnset") });
   });
 });
 
@@ -258,10 +258,10 @@ describe("applyLook", () => {
 
   it("sets a listed drive choice and resets an unlisted one back to its default", () => {
     const sceneId = "look-apply-2";
-    setDriveSetting(sceneId, FLASH, driveSettingFromChoice("anim.highOnset"));
+    setDriveSetting(sceneId, FLASH, driveSettingFromChoice("anim.hats"));
 
-    applyLook({ name: "L", sceneId, manual: {}, drives: { flash: driveSettingFromChoice("anim.lowOnset") } }, SPECS_WITH_DRIVE);
-    expect(getDriveSetting(sceneId, FLASH)).toEqual(driveSettingFromChoice("anim.lowOnset"));
+    applyLook({ name: "L", sceneId, manual: {}, drives: { flash: driveSettingFromChoice("anim.kickOnset") } }, SPECS_WITH_DRIVE);
+    expect(getDriveSetting(sceneId, FLASH)).toEqual(driveSettingFromChoice("anim.kickOnset"));
 
     applyLook({ name: "L2", sceneId, manual: {} }, SPECS_WITH_DRIVE);
     expect(getDriveSetting(sceneId, FLASH)).toEqual(driveSettingFromChoice("feature.onset"));
@@ -379,72 +379,111 @@ describe("primeUndo / takeUndo", () => {
   });
 });
 
-describe("shaping nodes in a Look (h)", () => {
-  // A node that differs from every default: its window off, a Min/Max pair, a Length.
-  const NODE = { windowOn: false, min: 0.4, max: 0.9, smoothOn: false, smoothness: 0.02, height: "graded" as const, length: 0.5 };
-  const DEF = { src: "anim.low" as const, ...NODE };
+describe("wire modifiers in a Look", () => {
+  // A modifier that differs from the fresh one: its window off, a Min/Max pair, a Length.
+  const MOD = { ...freshWireMod(), min: 0.4, max: 0.9, smoothOn: false, length: 0.5 };
   const wireJson = (payload: unknown): string => btoa(JSON.stringify(payload)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 
-  it("captureLook embeds the definitions its wires reference", () => {
-    const node = addShapingNode("anim.low", NODE)!;
-    const sceneId = "look-shaped-capture";
-    setDriveSetting(sceneId, FLASH, { mix: "add", sources: [{ choice: { source: "shaped", id: node.id }, weight: 1 }, { choice: "anim.high", weight: 1 }] });
+  it("captureLook keeps a wire's modifier, and encode then decode keeps it", () => {
+    const sceneId = "look-wiremod-capture";
+    setDriveSetting(sceneId, FLASH, { mix: "add", sources: [{ choice: "anim.low", weight: 1, mod: MOD }, { choice: "anim.high", weight: 1 }] });
     const look = captureLook("L", sceneId, [FLASH]);
-    expect(look.shapingNodes).toEqual({ [node.id]: DEF });
-    removeShapingNode(node.id);
-  });
-
-  it("encode then decode keeps shapingNodes", () => {
-    const look: SceneLook = {
-      name: "S",
-      sceneId: "caustics",
-      manual: {},
-      drives: { flash: { mix: "add", sources: [{ choice: { source: "shaped", id: "n4" }, weight: 1 }, { choice: "anim.high", weight: 1 }] } },
-      shapingNodes: { n4: DEF },
-    };
+    expect(look.drives?.flash).toEqual({ mix: "add", sources: [{ choice: "anim.low", weight: 1, mod: MOD }, { choice: "anim.high", weight: 1 }] });
     expect(decodeLook(encodeLook(look))).toEqual(look);
   });
 
+  it("a code from when modifiers were cards decodes to wires carrying them (h)", () => {
+    const node = { src: "anim.low", windowOn: false, min: 0.4, max: 0.9, smoothOn: false, smoothness: 0.02, height: "loud", length: 0.5 };
+    const look = decodeLook(wireJson({ v: 1, n: "x", s: "caustics", m: {}, d: { flash: { m: "add", s: [{ c: { source: "shaped", id: "n4" } }, { c: "anim.high" }] } }, h: { n4: node } }));
+    expect(look?.drives?.flash).toEqual({ mix: "add", sources: [{ choice: "anim.low", weight: 1, height: "graded", mod: MOD }, { choice: "anim.high", weight: 1 }] });
+  });
+
   it("decode rejects a bad h key or value", () => {
+    const node = { src: "anim.low", windowOn: false, min: 0.4, max: 0.9, smoothOn: false, smoothness: 0.02, height: "graded", length: 0.5 };
     const base = { v: 1, n: "x", s: "caustics", m: {}, d: { flash: "anim.high" } };
-    expect(decodeLook(wireJson({ ...base, h: { x1: DEF } }))).toBeNull();
-    expect(decodeLook(wireJson({ ...base, h: { n1: { ...DEF, src: "__proto__" } } }))).toBeNull();
+    expect(decodeLook(wireJson({ ...base, h: { x1: node } }))).toBeNull();
+    expect(decodeLook(wireJson({ ...base, h: { n1: { ...node, src: "__proto__" } } }))).toBeNull();
     expect(decodeLook(wireJson({ ...base, h: { n1: "x" } }))).toBeNull();
     expect(decodeLook(wireJson({ ...base, h: [] }))).toBeNull();
   });
+});
 
-  it("applyLook adds the node a Look needs and rewires its wire to the new id", () => {
-    const sceneId = "look-shaped-apply-new";
-    const look: SceneLook = {
-      name: "L",
-      sceneId,
-      manual: {},
-      drives: { flash: { mix: "add", sources: [{ choice: { source: "shaped", id: "n77" }, weight: 1 }] } },
-      shapingNodes: { n77: DEF },
-    };
-    const before = listShapingNodes().length;
-    applyLook(look, [FLASH]);
-    expect(listShapingNodes().length).toBe(before + 1);
-    const added = listShapingNodes()[before]!;
-    expect(added.min).toBe(0.4);
-    expect(getDriveSetting(sceneId, FLASH)).toEqual({ mix: "add", sources: [{ choice: { source: "shaped", id: added.id }, weight: 1 }] });
-    removeShapingNode(added.id);
+describe("a retired signal id in a Look", () => {
+  const wireJson = (payload: unknown): string => btoa(JSON.stringify(payload)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+
+  afterEach(() => {
+    delete (globalThis as { localStorage?: unknown }).localStorage;
+    vi.resetModules();
   });
 
-  it("applyLook reuses an identical node that is already on the device", () => {
-    const sceneId = "look-shaped-apply-reuse";
-    const existing = addShapingNode("anim.low", NODE)!;
-    const before = listShapingNodes().length;
-    const look: SceneLook = {
-      name: "L",
-      sceneId,
-      manual: {},
-      drives: { flash: { mix: "add", sources: [{ choice: { source: "shaped", id: "n9" }, weight: 1 }] } },
-      shapingNodes: { n9: DEF },
+  it("a share code made on main with Bass hit decodes onto Kick", () => {
+    // main's ids: the code carries what the app wrote before the retirement.
+    const look = decodeLook(
+      wireJson({
+        v: 1,
+        n: "old",
+        s: "caustics",
+        m: {},
+        d: { flash: "anim.lowOnset", ripple: { m: "add", s: [{ c: "anim.midOnset" }, { c: "anim.highOnset", w: 0.5 }, { c: "anim.kickBand" }] } },
+      }),
+    );
+    expect(look?.drives?.flash).toEqual(driveSettingFromChoice("anim.kickOnset"));
+    expect(look?.drives?.ripple).toEqual({
+      mix: "add",
+      sources: [
+        { choice: "anim.chordOnset", weight: 1 },
+        { choice: "anim.hats", weight: 0.5 },
+        { choice: "anim.kickLevel", weight: 1 },
+      ],
+    });
+  });
+
+  it("a saved Look with a Bass hit wire applies as Kick", () => {
+    const sceneId = "look-retired-apply";
+    const old = { mix: "add", sources: [{ choice: "anim.lowOnset", weight: 1 }] } as unknown as DriveSetting;
+    applyLook({ name: "old", sceneId, manual: {}, drives: { flash: old } }, SPECS_WITH_DRIVE);
+    expect(getDriveSetting(sceneId, FLASH)).toEqual(driveSettingFromChoice("anim.kickOnset"));
+  });
+
+  it("an entry that fails is dropped from the Look, not the Look: applied, the setting returns to its default", () => {
+    const sceneId = "look-retired-bad";
+    setDriveSetting(sceneId, FLASH, driveSettingFromChoice("anim.hats"));
+    const bad = { mix: "add", sources: [{ choice: "anim.nope", weight: 1 }] } as unknown as DriveSetting;
+    applyLook({ name: "bad", sceneId, manual: { focus: 0.3 }, drives: { flash: bad } }, SPECS_WITH_DRIVE);
+    expect(getDriveSetting(sceneId, FLASH)).toEqual(driveSettingFromChoice("feature.onset"));
+    expect(getSceneSetting(sceneId, FOCUS)).toBeCloseTo(0.3);
+  });
+
+  it("when the store loads, each saved Look's drives are read through the current catalogue and a bad entry goes alone", async () => {
+    const raw = new Map<string, string>();
+    raw.set(
+      "vibe.looks",
+      JSON.stringify({
+        caustics: [
+          {
+            name: "old",
+            sceneId: "caustics",
+            manual: { focus: 0.2 },
+            drives: {
+              flash: { mix: "add", sources: [{ choice: "anim.highOnset", weight: 1 }] },
+              ripple: { mix: "add", sources: [{ choice: "anim.nope", weight: 1 }] },
+              sparkle: 12,
+              glow: "scene",
+            },
+          },
+        ],
+      }),
+    );
+    (globalThis as { localStorage?: unknown }).localStorage = {
+      getItem: (k: string) => raw.get(k) ?? null,
+      setItem: (k: string, v: string) => void raw.set(k, v),
+      removeItem: (k: string) => void raw.delete(k),
     };
-    applyLook(look, [FLASH]);
-    expect(listShapingNodes().length).toBe(before);
-    expect(getDriveSetting(sceneId, FLASH)).toEqual({ mix: "add", sources: [{ choice: { source: "shaped", id: existing.id }, weight: 1 }] });
-    removeShapingNode(existing.id);
+    vi.resetModules();
+    const fresh = await import("../src/render/sceneLooks.ts");
+    const [look] = fresh.listLooks("caustics");
+    expect(look?.manual).toEqual({ focus: 0.2 });
+    expect(look?.drives).toEqual({ flash: driveSettingFromChoice("anim.hats"), glow: "scene" });
+    expect(JSON.parse(raw.get("vibe.looks")!).caustics[0].drives.flash.sources[0].choice).toBe("anim.hats");
   });
 });

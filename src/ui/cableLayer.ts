@@ -32,37 +32,77 @@
  * preview (`.vc-cable-fan`, solid where a preview is dashed), so it costs
  * the tick loop nothing.
  *
- * A source carrying its own onPress (CableSourceSpec below) is pressable:
- * it's drawn inside a `.vc-cable-g` group with a transparent hit stroke
- * over it (controlsTheme.ts's .vc-cable-hit — the layer itself stays
- * pointer-events:none, so only that stroke answers the pointer, and its
- * width is what makes a thin cable easy to press), and a click on the
- * stroke calls onPress — deviceMenu.ts wires it to the same patch toggle
- * the source line's own × button takes, so pressing a cable unplugs it.
- * The hit stroke answers only in the open gap between the cable's jack card
- * and its port card (pressBandFor; a `<clipPath>` per cable): the layer
- * paints over every card, so a cable crossing a card (Bass level's runs
- * straight over Mid and Treble) would otherwise take a press meant for the
- * jack, fader or slider under it and unplug itself instead.
- * The group also carries the hover lift (controlsTheme.ts's
- * .vc-cable-g:hover rules — a neon-ish bloom in the cable's own colour,
- * a thicker core, a brighter glow, and the flow beads lightened so the
- * signal still visibly runs inside it) and holds that colour as its CSS
- * `color` so the bloom's currentColor resolves per cable.
- * deviceMenu.ts only ever sets onPress on the pinned group's real patch
- * sources: a preview cable and a display-only scene mix are decoration,
- * not something a press should edit.
+ * A source carrying its own onUnplug (CableSourceSpec below) is pressable:
+ * it's drawn inside a `.vc-cable-g` group with a transparent hit stroke over
+ * it (controlsTheme.ts's .vc-cable-hit — the layer itself stays
+ * pointer-events:none, so only that stroke answers the pointer, and its width
+ * is what makes a thin cable easy to hit), and a click on the stroke unplugs
+ * it. deviceMenu.ts wires onUnplug to the same patch toggle the source line's
+ * × button takes. The hit stroke answers only in the open gap between the
+ * cable's jack card and its port card (pressBandFor; a `<clipPath>` per
+ * cable): the layer paints over every card, so a cable crossing a card (Bass
+ * level's runs straight over Mid and Treble) would otherwise take a press
+ * meant for the jack, fader or slider under it and unplug itself instead.
+ *
+ * Hovering a pressable cable arms it (arm, disarmSoon): its group takes
+ * `.vc-cable-armed`, which carries the hover lift (controlsTheme.ts — a
+ * neon-ish bloom in the cable's own colour, a thicker core, a brighter glow,
+ * and the flow beads lightened so the signal still visibly runs inside it).
+ * The group holds the cable's colour as its CSS `color` so the bloom's
+ * currentColor resolves per cable. While one cable is armed, every other
+ * cable's stroke stops answering (`.vc-cable-has-armed`): a setting's cables
+ * all meet at its port and run within a few pixels of each other for the
+ * last stretch before it, where whichever was drawn last would otherwise take
+ * the click meant for the cable followed in. A leave disarms after
+ * ARM_GRACE_MS.
+ * deviceMenu.ts only ever sets onUnplug on the pinned group's real patch
+ * sources: a preview cable and a display-only scene mix are decoration, not
+ * something a press should edit. setLift gives every pinned cable the hover
+ * lift at once, for deviceMenu.ts while the pointer is on the pinned row.
+ *
+ * A lit cable (armed, or every pinned one under setLift) lights what it plugs
+ * into too (syncLit), so the focus never stops at the cable's ends: its jack
+ * and its port take `data-cable-lit` with the cable's colour as `--vc-lit`,
+ * and its knot takes `.vc-knot-lit`. The ends get an attribute, not a class:
+ * deviceMenu.ts rebuilds every cable on any class change in its columns
+ * (refreshColumnsFold), and that rebuild disarms the very cable that lit
+ * them. Hovering a closed knot arms its cable (cableKnots.ts's
+ * onHover): without it the cable went dark under the pointer once it moved
+ * onto the knot, the next thing a hover reaches for.
+ *
+ * An unplug plays a short retract (playUnplug): a copy of the cable's core
+ * runs back from the unplugged end into the other, and a spark rings the
+ * socket it left. The copy lives in `ghosts`, which recompute() never
+ * clears: the unplug's own rebuild lands a frame later, and a rebuilt copy
+ * would restart its animation. A click on the cable plays it from the end
+ * nearer the click (nearerEnd; on a split cable, the clicked half's end), and
+ * deviceMenu.ts plays it for every other unplug of a drawn cable (its jack,
+ * the line's ×, the knot's Unplug).
+ * Reduced motion skips it.
  *
  * Resting the pointer on a pressable cable — still, for REVEAL_REST_MS —
  * scrolls its two ends into view (revealEnds): the signal's jack in the
- * meters column (or a shaping node's jack in the shaping column, which
- * also takes a cable from a meter jack and sends one on to a setting) and
- * the setting's port in the settings column, each only
+ * meters column and the setting's port in the settings column, each only
  * if it's out of its column's visible band (where endpointFor clamps it).
  * The pointer is never moved; a move of more than REVEAL_STILL_PX restarts
  * the wait, and one rest reveals once. The wait lives in the layer, not on
  * the elements, because the scroll's own recompute() rebuilds every path —
  * including the one under the pointer.
+ *
+ * A pinned source with a knot (CableSourceSpec.knot, cableKnots.ts) and a
+ * press band is drawn in two halves: jack to the knot's left edge, and the
+ * knot's right edge to the port, each through cablePathD so each keeps its
+ * stubs (and the second its detour under Power). The knot rests on the whole
+ * cable's bend (cablePointAt), one setting's knots spread along their cables
+ * (KNOT_SPREAD_T) since those cables all meet at one port and would stack
+ * their knots at the middle; it is HTML in its own layer (knotEl), so
+ * it can grow into a panel; as it springs open and shut, tick() rewrites the
+ * halves' `d` to follow its sides. A peek leaves the halves where they are. The first half's flow rides the wire's
+ * input, the second's its output, so the knot visibly changes the signal.
+ * Both halves keep the hit stroke: a click on either unplugs and hovering
+ * either peeks the knot (setPeek). The knot opens from its own click or from
+ * deviceMenu.ts's summary chip (openKnot). A source without a knot draws as
+ * one path.
  *
  * Every cable leaves its jack and enters its port through a short straight
  * CABLE_STUB_PX run before the bezier takes over (cablePathD) — a real
@@ -93,16 +133,23 @@
  * called by deviceMenu.ts on a selection/patch change and on its own list
  * of layout triggers (scroll, resize, fold, ResizeObserver, a Scene-card
  * rebuild) — never per frame. Each call is one batch of reads (endpointFor)
- * then one batch of writes (the `<path>` elements it builds). tick() is the
- * only per-frame entry point, and it only ever writes `stroke-dashoffset` on
- * the pinned group's own flow paths — no reads, so it can run every rAF
+ * then one batch of writes (the `<path>` elements it builds, and the knots'
+ * sync()). tick() is the only per-frame entry point, and it only ever writes
+ * — the pinned group's `stroke-dashoffset`, the knots' styles, a split
+ * cable's `d` when its knot moved — never reads, so it can run every rAF
  * tick for free; the preview group never animates, so it never needs a tick
  * write either.
  *
  * A jack being dragged (deviceMenu.ts's jack drag) draws one temporary
  * dashed `.vc-cable-drag` path from its own jack to the pointer (setDrag).
- * It belongs to no group, so recompute() re-appends it after its rebuild.
+ * It sits outside `cables`, the group recompute() rebuilds, so a rebuild
+ * leaves it in place.
  */
+
+import { createCableKnotLayer, type CableKnotGeometry, type CableKnotPlacement, type CableKnotSpec } from "./cableKnots.ts";
+
+/** Which end of a cable: the jack it leaves or the port it enters. */
+export type CableEnd = "jack" | "port";
 
 export interface CableSourceSpec {
   /** Unique per cable within one recompute() call — carries a flowing
@@ -133,17 +180,19 @@ export interface CableSourceSpec {
   /** Read every tick — flow speed rides this source's own live value.
    *  Unused for a preview cable (it never animates). */
   getValue: () => number;
-  /** Pressing this cable's hit stroke unplugs the source — see this
-   *  file's header. When set, the cable is wrapped in a `.vc-cable-g`
-   *  group with a `.vc-cable-hit` stroke over it that answers the
-   *  pointer; when absent the paths stay plain and click-transparent.
-   *  deviceMenu.ts's cableGroupFor only ever sets it on the pinned
-   *  group's real patch sources. */
-  onPress?: () => void;
+  /** Unplugs the source: a click on the cable (see this file's header).
+   *  When set, the cable is wrapped in a `.vc-cable-g` group with a
+   *  `.vc-cable-hit` stroke that answers the pointer; when absent the paths
+   *  stay plain and click-transparent. deviceMenu.ts's cableGroupFor only
+   *  ever sets it on the pinned group's real patch sources. */
+  onUnplug?: () => void;
   /** This source was just toggled on — draws on over ~250ms
    *  (controlsTheme.ts's vc-cable-new rule) instead of appearing instantly.
    *  Only ever true on the pinned group — a preview is never mid-edit. */
   isNew?: boolean;
+  /** A knot in this cable (cableKnots.ts) — see this file's header. Only
+   *  drawn for a pressable source with a press band. */
+  knot?: CableKnotSpec;
 }
 
 /** One end of a cable group: its sources and the port they all point at.
@@ -165,8 +214,21 @@ export interface CableLayer {
    *  prefers-reduced-motion. */
   tick(dtSec: number): void;
   setVisible(v: boolean): void;
+  /** Every pinned cable takes the hover lift, as if the pointer were on it
+   *  (controlsTheme.ts's `.vc-cables-lift`). Survives recompute(). */
+  setLift(on: boolean): void;
   /** The cable a jack drag pulls (deviceMenu.ts): from `from`'s jack to the pointer at (x, y), dashed, drawn over every other cable; null removes it. Survives recompute(). */
   setDrag(drag: { from: HTMLElement; x: number; y: number; color: string } | null): void;
+  /** The knot layer (cableKnots.ts), its own element for `document.body`. */
+  knotEl: HTMLElement;
+  /** Opens the knot in a pinned source's cable, by its CableSourceSpec key. */
+  openKnot(sourceKey: string): void;
+  closeKnot(): void;
+  knotOpen(): boolean;
+  /** The unplug retract (see this file's header) for a pinned cable, by its
+   *  CableSourceSpec key, from `end`; nothing for a cable not drawn. Call it
+   *  before the patch edit that removes the cable. */
+  playUnplug(sourceKey: string, end: CableEnd): void;
 }
 
 const NS = "http://www.w3.org/2000/svg";
@@ -189,6 +251,13 @@ const REVEAL_STILL_PX = 3;
 /** Room kept between a revealed end and its column's edge, so the jack or
  *  port lands clear of the edge rather than flush against it. */
 const REVEAL_MARGIN_PX = 40;
+
+const SPARK_R_PX = 6;
+/** Room to cross from one of a cable's strokes to the next, e.g. its knot. */
+const ARM_GRACE_MS = 120;
+/** When an unplug's retract is removed: well after controlsTheme.ts's
+ *  .vc-cable-ghost animations have ended. */
+const GHOST_MAX_MS = 600;
 
 /** Extra clearance kept above/below Power's own card before a port counts
  *  as "in its band" (cablePathD's own detour) — enough that the detoured
@@ -216,7 +285,7 @@ function powerAvoidBand(): { top: number; bottom: number } | null {
  *     that card's own header instead (and, if the header has no box either
  *     — the column itself is hidden — there is no endpoint and no cable);
  *   - a jack scrolled outside its column's own visible band (`.vc-meters`/
- *     `.vc-shape-col`/`.vc-controls-col`) — the cable ends at the column's
+ *     `.vc-controls-col`) — the cable ends at the column's
  *     visible edge;
  *   - otherwise, the element's own centre. */
 function endpointFor(el: HTMLElement): { x: number; y: number } | null {
@@ -225,19 +294,40 @@ function endpointFor(el: HTMLElement): { x: number; y: number } | null {
     // The header has no box either when the whole column is hidden (M, or
     // every card folded away) — its rect would be all zeros and the cable
     // would run to the viewport's top-left corner, so draw nothing instead.
-    if (!header || header.getClientRects().length === 0) return null;
+    if (!header || header.getClientRects().length === 0) {
+      return null;
+    }
     const r = header.getBoundingClientRect();
     return { x: r.right - 8, y: r.top + r.height / 2 };
   }
   const r = el.getBoundingClientRect();
   let y = r.top + r.height / 2;
-  const scroller = el.closest<HTMLElement>(".vc-meters, .vc-shape-col, .vc-controls-col");
+  const scroller = el.closest<HTMLElement>(".vc-meters, .vc-controls-col");
   if (scroller) {
     const sr = scroller.getBoundingClientRect();
     if (y < sr.top) y = sr.top + 2;
     else if (y > sr.bottom) y = sr.bottom - 2;
   }
   return { x: r.left + r.width / 2, y };
+}
+
+/** The jack->port path bent through `via`: two smooth cubics instead of one,
+ *  each keeping its stub at the socket end. Horizontal tangents at `via`
+ *  (both control points share its y) keep the bend seamless, the same
+ *  C1-continuity trick the single-cubic path gets for free from its own
+ *  stubs. cablePathD's detour under Power. */
+function bentPathD(pt: { x: number; y: number }, via: { x: number; y: number }, port: { x: number; y: number }): string {
+  const dir = port.x >= pt.x ? 1 : -1;
+  const jackStubX = pt.x + dir * CABLE_STUB_PX;
+  const portStubX = port.x - dir * CABLE_STUB_PX;
+  const dx1 = Math.max(30, Math.abs(via.x - jackStubX) * 0.6);
+  const dx2 = Math.max(30, Math.abs(portStubX - via.x) * 0.6);
+  return (
+    `M${pt.x},${pt.y} H${jackStubX} ` +
+    `C${jackStubX + dir * dx1},${pt.y} ${via.x - dir * dx1},${via.y} ${via.x},${via.y} ` +
+    `C${via.x + dir * dx2},${via.y} ${portStubX - dir * dx2},${port.y} ${portStubX},${port.y} ` +
+    `H${port.x}`
+  );
 }
 
 /** The jack->port path, stub-out, bend, stub-in — see this file's header.
@@ -255,27 +345,64 @@ function cablePathD(
   const jackStubX = pt.x + dir * CABLE_STUB_PX;
   const portStubX = port.x - dir * CABLE_STUB_PX;
   if (avoidBand && port.y >= avoidBand.top && port.y <= avoidBand.bottom) {
-    // Two smooth cubics via a waypoint under Power's own bottom edge,
-    // rather than one straight bezier into the port — see this file's
-    // header. Horizontal tangents at the waypoint (both control points
-    // share its y) keep the dip-then-rise seamless, the same C1-continuity
-    // trick the single-cubic path below gets for free from its own stubs.
-    const wpX = (jackStubX + portStubX) / 2;
-    const wpY = avoidBand.bottom;
-    const dx1 = Math.max(30, Math.abs(wpX - jackStubX) * 0.6);
-    const dx2 = Math.max(30, Math.abs(portStubX - wpX) * 0.6);
-    return (
-      `M${pt.x},${pt.y} H${jackStubX} ` +
-      `C${jackStubX + dir * dx1},${pt.y} ${wpX - dir * dx1},${wpY} ${wpX},${wpY} ` +
-      `C${wpX + dir * dx2},${wpY} ${portStubX - dir * dx2},${port.y} ${portStubX},${port.y} ` +
-      `H${port.x}`
-    );
+    // Via a waypoint under Power's own bottom edge rather than one straight
+    // bezier into the port — see this file's header.
+    return bentPathD(pt, { x: (jackStubX + portStubX) / 2, y: avoidBand.bottom }, port);
   }
   const dx = Math.max(40, Math.abs(portStubX - jackStubX) * 0.55);
   const cp1x = jackStubX + dir * dx;
   const cp2x = portStubX - dir * dx;
   return `M${pt.x},${pt.y} H${jackStubX} C${cp1x},${pt.y} ${cp2x},${port.y} ${portStubX},${port.y} H${port.x}`;
 }
+
+/** The point at `t` along the cubic from (x0, y0) to (x3, y3) whose control
+ *  points share the ends' y, as every cubic in cablePathD does. */
+function flatCubicAt(x0: number, y0: number, x1: number, x2: number, x3: number, y3: number, t: number): { x: number; y: number } {
+  const u = 1 - t;
+  const x = u * u * u * x0 + 3 * u * u * t * x1 + 3 * u * t * t * x2 + t * t * t * x3;
+  return { x, y: y0 + (y3 - y0) * t * t * (3 - 2 * t) };
+}
+
+/** The point at `t` (0..1) along cablePathD's own bend, its stubs left out:
+ *  one cubic, or the two halves of the detour under Power. A knot's rest
+ *  point. */
+function cablePointAt(
+  pt: { x: number; y: number },
+  port: { x: number; y: number },
+  avoidBand: { top: number; bottom: number } | null,
+  t: number,
+): { x: number; y: number } {
+  const dir = port.x >= pt.x ? 1 : -1;
+  const jackStubX = pt.x + dir * CABLE_STUB_PX;
+  const portStubX = port.x - dir * CABLE_STUB_PX;
+  if (avoidBand && port.y >= avoidBand.top && port.y <= avoidBand.bottom) {
+    const wpX = (jackStubX + portStubX) / 2;
+    const wpY = avoidBand.bottom;
+    if (t < 0.5) {
+      const dx1 = Math.max(30, Math.abs(wpX - jackStubX) * 0.6);
+      return flatCubicAt(jackStubX, pt.y, jackStubX + dir * dx1, wpX - dir * dx1, wpX, wpY, t * 2);
+    }
+    const dx2 = Math.max(30, Math.abs(portStubX - wpX) * 0.6);
+    return flatCubicAt(wpX, wpY, wpX + dir * dx2, portStubX - dir * dx2, portStubX, port.y, t * 2 - 1);
+  }
+  const dx = Math.max(40, Math.abs(portStubX - jackStubX) * 0.55);
+  return flatCubicAt(jackStubX, pt.y, jackStubX + dir * dx, portStubX - dir * dx, portStubX, port.y, t);
+}
+
+/** Which end a click on an unsplit cable unplugs (its retract runs from
+ *  there): the one nearer the click along the cable's run from jack to port. */
+export function nearerEnd(jack: { x: number }, port: { x: number }, x: number): CableEnd {
+  return Math.abs(x - jack.x) <= Math.abs(x - port.x) ? "jack" : "port";
+}
+
+/** How far apart, along their cables, one setting's knots rest. Its cables
+ *  all meet at one port, so at the same `t` the knots of neighbouring jacks
+ *  would stack; spread along the cables they sit apart. */
+const KNOT_SPREAD_T = 0.12;
+const KNOT_T_MIN = 0.25;
+const KNOT_T_MAX = 0.75;
+/** Room kept between a resting knot and the gap's edge. */
+const KNOT_GAP_INSET_PX = 16;
 
 function pathEl(cls: string, d: string, color: string): SVGPathElement {
   const p = document.createElementNS(NS, "path");
@@ -287,9 +414,8 @@ function pathEl(cls: string, d: string, color: string): SVGPathElement {
 
 /** One drawn cable's own wrapper group — see this file's header. Holds
  *  the glow/core/flow (or flat) paths and, for a pressable source, the
- *  hit stroke that answers the pointer; `.vc-cable-g:hover` (the hover
- *  lift) keys off the group being hovered, which the hit stroke's own
- *  hit-testing propagates to. The cable's own colour also rides the
+ *  hit stroke that answers the pointer; `.vc-cable-armed` on it
+ *  (arm) carries the hover lift. The cable's own colour also rides the
  *  group as CSS `color`, so the hover bloom's currentColor drop-shadow
  *  (controlsTheme.ts) resolves per cable without that rule ever naming
  *  a colour. */
@@ -309,7 +435,7 @@ function revealEnd(el: HTMLElement): void {
     target = el.closest<HTMLElement>(".vc-card")?.querySelector<HTMLElement>(".vc-card-head") ?? null;
     if (!target || target.getClientRects().length === 0) return;
   }
-  const scroller = target.closest<HTMLElement>(".vc-meters, .vc-shape-col, .vc-controls-col");
+  const scroller = target.closest<HTMLElement>(".vc-meters, .vc-controls-col");
   if (!scroller) return;
   const r = target.getBoundingClientRect();
   const sr = scroller.getBoundingClientRect();
@@ -331,27 +457,37 @@ interface RevealState {
   y: number;
 }
 
+/** What a pressable cable's hit stroke does (attachHit). */
+interface HitHandlers {
+  click(e: MouseEvent): void;
+  enter(): void;
+  leave(): void;
+}
+
 /** The transparent press target over one pressable cable — see this
  *  file's header. mousedown is dropped like jack.ts does its own, so a
  *  press never moves focus off whatever row was focused (focus opening/
  *  closing a row's hint would slide the port out from under the held
  *  button); Tab still never reaches the layer (aria-hidden). Resting on
  *  it scrolls the cable's ends into view (revealEnd). */
-function attachPress(
+function attachHit(
   g: SVGGElement,
-  onPress: (() => void) | undefined,
   d: string,
   ends: { jackEl: HTMLElement; portEl: HTMLElement },
   reveal: RevealState,
-  clipId: string | null,
-): void {
-  if (!onPress || clipId === null) return;
+  clipId: string,
+  on: HitHandlers,
+): SVGPathElement {
   const hit = pathEl("vc-cable-hit", d, "transparent");
+  hit.addEventListener("pointerenter", (e) => {
+    if (e.pointerType !== "touch") on.enter();
+  });
+  hit.addEventListener("pointerleave", () => on.leave());
   hit.addEventListener("mousedown", (e) => e.preventDefault());
   hit.setAttribute("clip-path", `url(#${clipId})`);
   hit.addEventListener("click", (e) => {
     e.stopPropagation();
-    onPress();
+    on.click(e);
   });
   const rest = (e: PointerEvent): void => {
     if (e.pointerType === "touch") return;
@@ -378,6 +514,34 @@ function attachPress(
     }
   });
   g.append(hit);
+  return hit;
+}
+
+/** A pinned cable drawn in two halves around its knot: the paths of each
+ *  half (strands and hit stroke) and the knot geometry they were last
+ *  written for. */
+interface Split {
+  key: string;
+  pt: { x: number; y: number };
+  portPt: { x: number; y: number };
+  avoidBand: { top: number; bottom: number } | null;
+  a: SVGPathElement[];
+  b: SVGPathElement[];
+  geom: CableKnotGeometry | null;
+}
+
+/** A pressable pinned cable: what arming and playUnplug need of it.
+ *  Its paths are `whole`'s, or `split`'s halves around a knot. */
+interface Wire {
+  key: string;
+  src: CableSourceSpec;
+  g: SVGGElement;
+  portEl: HTMLElement;
+  pt: { x: number; y: number };
+  portPt: { x: number; y: number };
+  avoidBand: { top: number; bottom: number } | null;
+  whole: SVGPathElement[];
+  split: Split | null;
 }
 
 interface Resolved {
@@ -410,7 +574,7 @@ function resolveGroup(group: CableGroupSpec): { portPt: { x: number; y: number }
   for (const src of group.sources) {
     const pt = endpointFor(src.jackEl);
     if (!pt) continue;
-    resolved.push({ src, pt, pressBand: src.onPress ? pressBandFor(src.jackEl, portEl) : null });
+    resolved.push({ src, pt, pressBand: src.onUnplug ? pressBandFor(src.jackEl, portEl) : null });
   }
   return { portPt, resolved };
 }
@@ -419,18 +583,134 @@ export function createCableLayer(): CableLayer {
   const svg = document.createElementNS(NS, "svg") as unknown as SVGSVGElement;
   svg.setAttribute("class", "vc-cable-layer");
   svg.setAttribute("aria-hidden", "true");
+  // recompute() rebuilds `cables` alone: an unplug's retract in `ghosts`
+  // outlives the rebuild that unplug causes (see this file's header).
+  const cables = document.createElementNS(NS, "g");
+  const ghosts = document.createElementNS(NS, "g");
+  svg.append(cables, ghosts);
 
   let flows: { el: SVGPathElement; key: string; getValue: () => number }[] = [];
-  // The jack drag's own cable (setDrag) — kept across recompute(), which
-  // clears every child of svg, so the path is re-appended after each rebuild.
+  // The jack drag's own cable (setDrag), kept on top of both groups.
   let dragPath: SVGPathElement | null = null;
-  let dragSpec: { from: HTMLElement; x: number; y: number; color: string } | null = null;
   // Keyed by source key (namespaced per group — see this file's header) so
   // a rebuild (a patch edit, a scroll) doesn't snap a still-connected
   // cable's flow back to 0 — only a cable that stops existing loses its
   // offset.
   const offsets = new Map<string, number>();
   const reveal: RevealState = { timer: 0, x: 0, y: 0 };
+  const knots = createCableKnotLayer((key, on) => {
+    const w = wires.get(key);
+    if (!w) return;
+    if (on) arm(w);
+    else disarmSoon(w);
+  });
+  let splits: Split[] = [];
+  /** The pinned group's pressable cables, by CableSourceSpec key. */
+  const wires = new Map<string, Wire>();
+  /** The cable under the pointer (see this file's header); `timer` is a pending disarm. */
+  let armed: { wire: Wire; timer: number } | null = null;
+  let lifted = false;
+  /** The jacks and ports syncLit marked last, to unmark on its next pass. */
+  let litEnds = new Set<HTMLElement>();
+
+  /** Lights the lit cables' jacks, ports and knots, and only theirs (see
+   *  this file's header). */
+  function syncLit(): void {
+    const lit = lifted ? [...wires.values()] : armed ? [armed.wire] : [];
+    const next = new Set<HTMLElement>();
+    for (const w of lit) {
+      for (const el of [w.src.jackEl, w.portEl]) {
+        // Under a lift every cable shares the port; it keeps the first's colour.
+        if (next.has(el)) continue;
+        next.add(el);
+        el.setAttribute("data-cable-lit", "");
+        el.style.setProperty("--vc-lit", w.src.color);
+      }
+    }
+    for (const el of litEnds) {
+      if (next.has(el)) continue;
+      el.removeAttribute("data-cable-lit");
+      el.style.removeProperty("--vc-lit");
+    }
+    litEnds = next;
+    knots.setLit(new Set(lit.map((w) => w.key)));
+  }
+
+  /** Rewrites a split cable's two halves to the knot's current sides, only
+   *  when they moved since the last write. Writes only. */
+  function writeSplit(sp: Split): void {
+    const g = knots.geometry(sp.key);
+    if (!g) return;
+    const last = sp.geom;
+    if (last && last.left === g.left && last.right === g.right && last.entryY === g.entryY) return;
+    sp.geom = g;
+    // The first half ends at the knot, which sits in the open gap, so only the
+    // second half can need the detour under Power.
+    const dA = cablePathD(sp.pt, { x: g.left, y: g.entryY }, null);
+    const dB = cablePathD({ x: g.right, y: g.entryY }, sp.portPt, sp.avoidBand);
+    for (const p of sp.a) p.setAttribute("d", dA);
+    for (const p of sp.b) p.setAttribute("d", dB);
+  }
+
+  function arm(w: Wire): void {
+    if (armed && armed.wire !== w) disarmNow();
+    if (armed) {
+      window.clearTimeout(armed.timer);
+      armed.timer = 0;
+      return;
+    }
+    armed = { wire: w, timer: 0 };
+    w.g.classList.add("vc-cable-armed");
+    svg.classList.add("vc-cable-has-armed");
+    syncLit();
+  }
+
+  function disarmSoon(w: Wire): void {
+    if (armed?.wire !== w) return;
+    window.clearTimeout(armed.timer);
+    armed.timer = window.setTimeout(() => {
+      if (armed?.wire === w) disarmNow();
+    }, ARM_GRACE_MS);
+  }
+
+  function disarmNow(): void {
+    if (!armed) return;
+    window.clearTimeout(armed.timer);
+    armed.wire.g.classList.remove("vc-cable-armed");
+    svg.classList.remove("vc-cable-has-armed");
+    armed = null;
+    syncLit();
+  }
+
+  /** A click on a cable: the retract from `end`, then the unplug. */
+  function unplug(w: Wire, end: CableEnd): void {
+    disarmNow();
+    playUnplug(w.key, end);
+    w.src.onUnplug?.();
+  }
+
+
+  function playUnplug(sourceKey: string, end: CableEnd): void {
+    const w = wires.get(sourceKey);
+    if (!w || reduceMotion()) return;
+    const ghost = document.createElementNS(NS, "g");
+    ghost.setAttribute("class", end === "jack" ? "vc-cable-ghost-g vc-cable-ghost-rev" : "vc-cable-ghost-g");
+    for (const p of w.g.querySelectorAll<SVGPathElement>(".vc-cable-core, .vc-cable-muted")) {
+      const copy = pathEl("vc-cable-ghost", p.getAttribute("d") ?? "", w.src.color);
+      copy.setAttribute("pathLength", "100");
+      ghost.append(copy);
+    }
+    const socket = end === "jack" ? w.pt : w.portPt;
+    const spark = document.createElementNS(NS, "circle");
+    spark.setAttribute("class", "vc-cable-spark");
+    spark.setAttribute("cx", socket.x.toFixed(1));
+    spark.setAttribute("cy", socket.y.toFixed(1));
+    spark.setAttribute("r", String(SPARK_R_PX));
+    spark.setAttribute("stroke", w.src.color);
+    ghost.append(spark);
+    ghosts.append(ghost);
+    window.setTimeout(() => ghost.remove(), GHOST_MAX_MS);
+  }
 
   function recompute(pinnedGroup: CableGroupSpec, previewGroup: CableGroupSpec, fanGroups: readonly CableGroupSpec[] = []): void {
     // Pass 1 — every getBoundingClientRect() read (resolveGroup,
@@ -441,15 +721,20 @@ export function createCableLayer(): CableLayer {
     const previewResolved = resolveGroup(previewGroup);
     const fanResolved = fanGroups.map(resolveGroup).filter((g) => g !== null);
     const avoidBand = pinnedResolved || previewResolved || fanResolved.length ? powerAvoidBand() : null;
+    const viewport = { w: window.innerWidth, h: window.innerHeight };
 
     // Pass 2 — every write: clear the old cables, build and append the new
     // ones, forget any carried flow offset nothing still uses.
-    svg.textContent = "";
+    // A rebuilt cable is an element the pointer hasn't entered.
+    disarmNow();
+    cables.textContent = "";
+    wires.clear();
     flows = [];
+    splits = [];
     const defs = document.createElementNS(NS, "defs");
-    svg.append(defs);
+    cables.append(defs);
     let clipCount = 0;
-    /** One cable's press band as a clip for its hit stroke (attachPress):
+    /** One cable's press band as a clip for its hit stroke (attachHit):
      *  the band's full height, so only x limits where it answers. */
     const pressClip = (band: { left: number; right: number }): string => {
       const id = `vc-cable-press-${clipCount++}`;
@@ -470,32 +755,30 @@ export function createCableLayer(): CableLayer {
     // The lit signal's fan first, so the pinned/preview cables it may
     // share a jack and port with draw over it — see this file's header.
     for (const { portPt, resolved } of fanResolved) {
-      for (const { src, pt } of resolved) svg.append(pathEl("vc-cable-fan", cablePathD(pt, portPt, avoidBand), src.color));
+      for (const { src, pt } of resolved) cables.append(pathEl("vc-cable-fan", cablePathD(pt, portPt, avoidBand), src.color));
     }
 
     // The pinned group dims once a preview is also on screen, so it never
     // competes with the cable that's actually being previewed right now —
     // see controlsTheme.ts's .vc-cable-dimmed.
     const dimmed = pinnedResolved !== null && previewResolved !== null;
+    const knotPlacements: CableKnotPlacement[] = [];
     if (pinnedResolved) {
       const { portPt, resolved } = pinnedResolved;
       // resolveGroup only resolves a group that has a port.
       const portEl = pinnedGroup.portEl!;
-      for (const { src, pt, pressBand } of resolved) {
-        const key = `pinned:${src.key}`;
-        liveKeys.add(key);
-        const d = cablePathD(pt, portPt, avoidBand);
-        const clipId = pressBand ? pressClip(pressBand) : null;
-        // A muted source draws once, flat — no glow/flow layer, no offset
-        // to carry — overriding cond/soft outright (this file's own
-        // CableSourceSpec.muted doc).
+      const ends = (src: CableSourceSpec) => ({ jackEl: src.jackEl, portEl });
+      /** One cable's (or one half's) strands into `g`: flat for a muted
+       *  source — no glow/flow layer, no offset to carry, overriding
+       *  cond/soft outright (CableSourceSpec.muted) — else glow/core/flow,
+       *  the flow carrying its offset under `key`. */
+      const strands = (g: SVGGElement, src: CableSourceSpec, d: string, key: string, getValue: () => number): SVGPathElement[] => {
         if (src.muted) {
-          const g = groupEl(src.color);
-          g.append(pathEl("vc-cable-muted", d, src.color));
-          attachPress(g, src.onPress, d, { jackEl: src.jackEl, portEl }, reveal, clipId);
-          svg.append(g);
-          continue;
+          const p = pathEl("vc-cable-muted", d, src.color);
+          g.append(p);
+          return [p];
         }
+        liveKeys.add(key);
         const soft = src.soft ? " vc-cable-soft" : "";
         const cond = src.cond ? " vc-cable-cond" : "";
         const dimCls = dimmed ? " vc-cable-dimmed" : "";
@@ -509,15 +792,65 @@ export function createCableLayer(): CableLayer {
           glow.style.setProperty("--o", "0.13");
           flow.style.setProperty("--o", src.soft ? "0.4" : "0.9");
         }
-        const off = offsets.get(key) ?? 0;
-        flow.setAttribute("stroke-dashoffset", off.toFixed(2));
-        const g = groupEl(src.color);
+        flow.setAttribute("stroke-dashoffset", (offsets.get(key) ?? 0).toFixed(2));
         g.append(glow, core, flow);
-        attachPress(g, src.onPress, d, { jackEl: src.jackEl, portEl }, reveal, clipId);
-        svg.append(g);
-        flows.push({ el: flow, key, getValue: src.getValue });
+        flows.push({ el: flow, key, getValue });
+        return [glow, core, flow];
+      };
+      // Top jack first, so the spread runs the same way down the meters.
+      const knotted = resolved.filter((r) => r.src.knot && r.src.onUnplug && r.pressBand).sort((a, b) => a.pt.y - b.pt.y);
+      const knotT = new Map(
+        knotted.map((r, i) => [r.src.key, Math.min(KNOT_T_MAX, Math.max(KNOT_T_MIN, 0.5 + (i - (knotted.length - 1) / 2) * KNOT_SPREAD_T))]),
+      );
+      for (const { src, pt, pressBand } of resolved) {
+        const key = `pinned:${src.key}`;
+        const g = groupEl(src.color);
+        if (!src.onUnplug || !pressBand) {
+          strands(g, src, cablePathD(pt, portPt, avoidBand), key, src.getValue);
+          cables.append(g);
+          continue;
+        }
+        const clipId = pressClip(pressBand);
+        const w: Wire = { key: src.key, src, g, portEl, pt, portPt, avoidBand, whole: [], split: null };
+        wires.set(src.key, w);
+        /** A split cable's half unplugs from its own end; an unsplit cable
+         *  from the end nearer the click. */
+        const on = (half: CableEnd | null): HitHandlers => ({
+          click: (e) => unplug(w, half ?? nearerEnd(pt, portPt, e.clientX)),
+          enter: () => {
+            arm(w);
+            if (w.split) knots.setPeek(w.key, true);
+          },
+          leave: () => {
+            disarmSoon(w);
+            if (w.split) knots.setPeek(w.key, false);
+          },
+        });
+        const knot = src.knot;
+        if (!knot) {
+          const d = cablePathD(pt, portPt, avoidBand);
+          w.whole = strands(g, src, d, key, src.getValue);
+          w.whole.push(attachHit(g, d, ends(src), reveal, clipId, on(null)));
+        } else {
+          const rest = cablePointAt(pt, portPt, avoidBand, knotT.get(src.key) ?? 0.5);
+          const restX = Math.min(pressBand.right - KNOT_GAP_INSET_PX, Math.max(pressBand.left + KNOT_GAP_INSET_PX, rest.x));
+          knotPlacements.push({ key: src.key, color: src.color, anchor: { x: restX, y: rest.y }, gap: pressBand, spec: knot });
+          // The halves' `d` waits for the knot's geometry, which sync() below
+          // settles; writeSplit fills it in.
+          const split: Split = { key: src.key, pt, portPt, avoidBand, a: [], b: [], geom: null };
+          splits.push(split);
+          w.split = split;
+          split.a = strands(g, src, "", `${key}:a`, () => knot.read()?.input ?? src.getValue());
+          split.b = strands(g, src, "", `${key}:b`, () => knot.read()?.output ?? src.getValue());
+          split.a.push(attachHit(g, "", ends(src), reveal, clipId, on("jack")));
+          split.b.push(attachHit(g, "", ends(src), reveal, clipId, on("port")));
+        }
+        cables.append(g);
       }
     }
+    // Runs even with nothing pinned, so a knot whose cable went away goes too.
+    knots.sync(knotPlacements, viewport);
+    for (const sp of splits) writeSplit(sp);
     // The preview group: one flat, static path per source — see this
     // file's header for why it carries no glow/flow layer of its own.
     if (previewResolved) {
@@ -525,27 +858,18 @@ export function createCableLayer(): CableLayer {
       for (const { src, pt } of resolved) {
         liveKeys.add(`preview:${src.key}`);
         const d = cablePathD(pt, portPt, avoidBand);
-        svg.append(pathEl("vc-cable-preview", d, src.color));
+        cables.append(pathEl("vc-cable-preview", d, src.color));
       }
     }
     // Forget any source's carried offset that no longer has a cable —
     // otherwise a long session leaks one Map entry per source ever shown.
     for (const k of [...offsets.keys()]) if (!liveKeys.has(k)) offsets.delete(k);
-    // recompute() cleared svg's children, drag cable included — put it back
-    // on top, where setDrag keeps it.
-    if (dragSpec && dragPath) svg.append(dragPath);
+    syncLit();
   }
 
   function setDrag(drag: { from: HTMLElement; x: number; y: number; color: string } | null): void {
-    if (!drag) {
-      dragPath?.remove();
-      dragPath = null;
-      dragSpec = null;
-      return;
-    }
-    dragSpec = drag;
-    const pt = endpointFor(drag.from);
-    if (!pt) {
+    const pt = drag ? endpointFor(drag.from) : null;
+    if (!drag || !pt) {
       dragPath?.remove();
       dragPath = null;
       return;
@@ -564,6 +888,8 @@ export function createCableLayer(): CableLayer {
     el: svg,
     recompute,
     tick(dtSec) {
+      knots.tick(dtSec);
+      for (const sp of splits) writeSplit(sp);
       if (!flows.length || reduceMotion()) return;
       for (const f of flows) {
         const v = Math.max(0, Math.min(1.5, f.getValue()));
@@ -572,9 +898,21 @@ export function createCableLayer(): CableLayer {
         f.el.setAttribute("stroke-dashoffset", next.toFixed(2));
       }
     },
+    setLift(on) {
+      svg.classList.toggle("vc-cables-lift", on);
+      lifted = on;
+      syncLit();
+    },
     setVisible(v) {
       svg.style.display = v ? "" : "none";
+      knots.setVisible(v);
+      if (!v) disarmNow();
     },
     setDrag,
+    knotEl: knots.el,
+    openKnot: (sourceKey) => knots.open(sourceKey),
+    closeKnot: () => knots.close(),
+    knotOpen: () => knots.openKey() !== null,
+    playUnplug,
   };
 }
