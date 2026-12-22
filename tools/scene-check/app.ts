@@ -26,7 +26,7 @@ import { createGL } from "../../src/render/gl.ts";
 import { getHitShape } from "../../src/audio/hitStrength.ts";
 import { loadScene } from "../../src/render/lazyScene.ts";
 import { getPalette } from "../../src/render/palette.ts";
-import { qualitySettings } from "../../src/render/quality.ts";
+import { qualitySettings, type QualityPreset } from "../../src/render/quality.ts";
 import { createRenderLatch } from "../../src/render/renderLatch.ts";
 import { FULL_VIEWPORT, listScenes } from "../../src/render/scene.ts";
 import { createSceneHost } from "../../src/render/sceneHost.ts";
@@ -42,6 +42,7 @@ interface OpenOptions {
   /** Drive settings whose wires are unplugged. */
   mute: string[];
   palette: string;
+  quality: QualityPreset;
   dt: number;
 }
 
@@ -52,7 +53,7 @@ async function open(gl: WebGL2RenderingContext, o: OpenOptions) {
   for (const [k, v] of Object.entries(o.set)) setOverride(scene.id, k, v);
   for (const k of o.mute) toggleDriveMute(scene.id, k);
   for (const spec of [getSensitivitySpec(), getExpansionSpec(), getSmoothingSpec()]) seedAuto(scene.id, spec.key, spec.default);
-  const host = createSceneHost(gl, qualitySettings("high"));
+  const host = createSceneHost(gl, qualitySettings(o.quality));
   const palette = getPalette(o.palette);
   const settings = scene.settings ?? [];
   const animClock = createAnimClock();

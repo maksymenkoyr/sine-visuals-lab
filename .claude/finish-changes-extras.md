@@ -5,6 +5,10 @@ names. Only what differs from that skill goes here. -->
   `npm run pr-shots -- before.png after.png`. Never for a paid scene. For a
   visualization change, also run `npm run dev` and give the scene link it
   prints, not the gallery root.
+- **A changed scene:** run `npm run scene-check -- <ids> --against origin/main`
+  with the checks and put its last table in the PR. A scene that got worse
+  than main on any figure the change didn't mean to move isn't ready. Its
+  sheets are for looking at; the ones in the PR go through `pr-shots`.
 - **Before the rebase:** if a coder agent made part of this change, run
   `node tools/workflow-stats.mjs handoff-ship` first: a rebase before it
   would count main's changes as yours in the handoff stats.

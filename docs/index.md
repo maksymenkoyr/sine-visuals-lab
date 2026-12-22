@@ -18,6 +18,10 @@ rules before adding a note here; this file doesn't restate them.
   auto-tune invariant that isn't owned by any single scene file.
 - [Tuning](tuning.md) — the live-tuning loop: param bus, mark, numeric probe,
   contact sheet, A/B.
+- [Scene factory](scene-factory.md) — how a scene is brought to a finished
+  state: the fast check that sweeps every control, the agents that read it, the
+  rules for controls, and the bar a finished scene holds. Run by
+  `/scene-factory`.
 - [Performance](performance.md) — `npm run perf`: the dated snapshots of what
   the app costs (download, GPU per scene, frame pacing and main thread), how
   far to trust each number, and what was found.

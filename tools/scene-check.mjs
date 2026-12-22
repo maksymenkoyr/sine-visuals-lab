@@ -63,7 +63,8 @@ const SWEEP_SEC = 5;
 /** A sweep draws at the rate of the app's low preset: it only compares its runs
  *  with each other, and there are hundreds of them. */
 const SWEEP_FPS = 30;
-/** A scene whose sweep run takes longer than this gets fewer values per slider. */
+/** A scene whose sweep run takes longer than this is swept on the app's mid
+ *  preset, and with fewer values per slider when that is still too slow. */
 const HEAVY_MS = 2500;
 /** The songs play at this size: the measuring grid is far coarser, and a full
  *  HD frame costs twice as much. SHAPES has that one, for errors. */
@@ -182,9 +183,14 @@ async function profileScene(pool, scene, feeds, warm) {
   if (grown.error) return { error: grown.error };
   const settleSec = settleOf(grown.looks, GROW_STEP);
   const sweepRun = { ...base, from: feed.sweepFrom, sec: SWEEP_SEC, settleSec };
-  const seeds = await pool.all([1, 2, 3].map((seed) => (p) => p.run({ ...sweepRun, seed })), warm);
-  const heavy = median(seeds.map((s) => s.ms)) > HEAVY_MS;
-  return { settleSec, sweepRun, heavy, songs: feeds.songs.map((f) => f.id), noise: lookNoise(seeds.map((s) => s.look)), base: seeds[0].metrics };
+  const threeSeeds = () => pool.all([1, 2, 3].map((seed) => (p) => p.run({ ...sweepRun, seed })), warm);
+  const isSlow = (runs) => median(runs.map((r) => r.ms)) > HEAVY_MS;
+  let seeds = await threeSeeds();
+  if (isSlow(seeds)) {
+    sweepRun.quality = "mid";
+    seeds = await threeSeeds();
+  }
+  return { settleSec, sweepRun, heavy: isSlow(seeds), songs: feeds.songs.map((f) => f.id), noise: lookNoise(seeds.map((s) => s.look)), base: seeds[0].metrics };
 }
 
 async function checkScene(pool, scene, feeds, profile, dir, warm) {
@@ -277,6 +283,21 @@ async function sweepControl(p, scene, spec, profile, own = null) {
   return { spec, rows, pairs, chaos, chaotic: floor !== null, wire, strip, own };
 }
 
+/** The most a control's two ends do once the scene has drawn for LATE_SEC. */
+async function effectLater(p, spec, profile, r) {
+  const run = { ...profile.sweepRun, ...r.own, settleSec: LATE_SEC };
+  const opts = { used: profile.base.used, chaotic: r.chaotic };
+  await p.run({ ...run, keep: "late" });
+  let most = 0;
+  for (const v of spec.options ? [0, spec.options.length - 1] : [spec.min, spec.max]) {
+    if (v === spec.default) continue;
+    await p.run({ ...run, set: { [spec.key]: v }, keep: "end" });
+    most = Math.max(most, effectOf(await p.compare("late", "end", r.chaotic ? profile.noise : undefined), opts));
+  }
+  await p.drop(["late", "end"]);
+  return most;
+}
+
 /** For a control that shows nothing: which other control has to be on first. */
 async function findWaker(p, scene, spec, profile) {
   const ends = spec.options ? [0, spec.options.length - 1] : [spec.min, spec.max];
@@ -324,9 +345,9 @@ async function checkControls(pool, scene, profile, dir, warm) {
     specs.map((spec) => async (p) => {
       const at = typeof where[spec.key] === "object" ? where[spec.key] : null;
       let r = await sweepControl(p, scene, spec, profile, at);
-      if (isUnseen(judge(spec, r).verdicts)) {
-        const later = await sweepControl(p, scene, spec, profile, { ...at, settleSec: LATE_SEC });
-        if (judge(spec, later).strength > judge(spec, r).strength * 1.5) r = later;
+      const seen = judge(spec, r);
+      if (isUnseen(seen.verdicts) && (await effectLater(p, spec, profile, r)) > Math.max(0.02, seen.strength * 1.5)) {
+        r = await sweepControl(p, scene, spec, profile, { ...at, settleSec: LATE_SEC });
       }
       process.stderr.write(`${scene.id} ${++done}/${specs.length} ${spec.key}\n`);
       return r;

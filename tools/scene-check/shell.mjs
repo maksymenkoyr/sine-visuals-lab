@@ -254,7 +254,7 @@ const breathe = () => new Promise((r) => setTimeout(r, 0));
 /** One run. `req`: scene, feed, from and sec (the measured window on the
  *  feed's clock), and optionally settleSec, fps (drawn frames; the music always
  *  ticks at the feed's own rate, and `hz` must divide it), hz, seed,
- *  set {key: value}, mute [keys], palette, size [w, h], shots [seconds into the window], shotWidth,
+ *  set {key: value}, mute [keys], palette, quality (a preset of the app's), size [w, h], shots [seconds into the window], shotWidth,
  *  keep (a name), mini (send a small copy out), lookEvery (seconds: also a look
  *  for each such stretch). */
 async function run(req) {
@@ -293,7 +293,7 @@ async function run(req) {
   clock.state = (req.seed ?? 1) * 7919;
   try {
     gl.viewport(0, 0, w, h);
-    player = await freshApp().open(gl, { scene: req.scene, set: req.set ?? {}, mute: req.mute ?? [], palette: req.palette ?? "neon", dt });
+    player = await freshApp().open(gl, { scene: req.scene, set: req.set ?? {}, mute: req.mute ?? [], palette: req.palette ?? "neon", quality: req.quality ?? "high", dt });
     player.mount();
     let slice = clock.realNow();
     let mark = spend("open", t0);

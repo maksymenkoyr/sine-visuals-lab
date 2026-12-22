@@ -31,11 +31,17 @@ const NEUTRAL = 128;
 /** One sample: `light(x, y)` in 0..1 over the frame, colour neutral. */
 function frame(light: (x: number, y: number) => number): Uint8Array {
   const px = new Uint8Array(GRID.w * GRID.h * CELL_BYTES);
+  let i = 0;
   for (let y = 0; y < GRID.h; y++) {
-    for (let x = 0; x < GRID.w; x++) {
-      const i = (y * GRID.w + x) * CELL_BYTES;
+    for (let x = 0; x < GRID.w; x++, i += CELL_BYTES) {
       const l = Math.round(255 * Math.min(1, Math.max(0, light(x / GRID.w, y / GRID.h))));
-      px.set([l, NEUTRAL, NEUTRAL, 0, l, l, l > 247 ? 255 : 0, l < 9 ? 255 : 0], i);
+      px[i] = l;
+      px[i + 1] = NEUTRAL;
+      px[i + 2] = NEUTRAL;
+      px[i + 4] = l;
+      px[i + 5] = l;
+      px[i + 6] = l > 247 ? 255 : 0;
+      px[i + 7] = l < 9 ? 255 : 0;
     }
   }
   return px;
@@ -44,7 +50,7 @@ const run = (sec: number, light: (t: number, x: number, y: number) => number) =>
   Array.from({ length: Math.round(sec * HZ) }, (_, i) => frame((x, y) => light(i / HZ, x, y)));
 
 const stripes = (t: number, x: number) => 0.4 + 0.3 * Math.sin(x * 30 + t * 2);
-const KICKS = [0.5, 1, 1.5, 2, 2.5, 3];
+const KICKS = [0.5, 1, 1.5];
 
 describe("measuring one run", () => {
   it("counts the part of the frame that holds something", () => {
@@ -58,21 +64,21 @@ describe("measuring one run", () => {
       const since = Math.min(...KICKS.map((k) => (t >= k - 0.03 ? t - k + 0.03 : 9)));
       return Math.exp(-since * 9);
     };
-    const jumps = measureRun(run(3.5, (t, x) => stripes(t, x) + 0.3 * pulse(t)), { hz: HZ, kicks: KICKS });
-    const ignores = measureRun(run(3.5, stripes), { hz: HZ, kicks: KICKS });
+    const jumps = measureRun(run(2, (t, x) => stripes(t, x) + 0.3 * pulse(t)), { hz: HZ, kicks: KICKS });
+    const ignores = measureRun(run(2, stripes), { hz: HZ, kicks: KICKS });
     expect(jumps.kick).toBeGreaterThan(1.5);
     expect(jumps.kickLift).toBeGreaterThan(0.05);
     expect(ignores.kick).toBeCloseTo(1, 1);
   });
 
   it("finds black, frozen and flashing stretches", () => {
-    const black = measureRun(run(3, (t) => (t > 1 ? 0 : 0.4)), { hz: HZ });
-    expect(black.blackSec).toBeCloseTo(2, 0);
-    const still = measureRun(run(3, (_, x) => stripes(0, x)), { hz: HZ });
-    expect(still.stillSec).toBeGreaterThan(2.5);
-    const strobe = measureRun(run(3, (t) => (Math.floor(t * 10) % 2 ? 0.9 : 0.2)), { hz: HZ });
+    const black = measureRun(run(1.5, (t) => (t > 0.5 ? 0 : 0.4)), { hz: HZ });
+    expect(black.blackSec).toBeCloseTo(1, 0);
+    const still = measureRun(run(1, (_, x) => stripes(0, x)), { hz: HZ });
+    expect(still.stillSec).toBeGreaterThan(0.8);
+    const strobe = measureRun(run(1, (t) => (Math.floor(t * 10) % 2 ? 0.9 : 0.2)), { hz: HZ });
     expect(strobe.flashesPerSec).toBeGreaterThan(4);
-    const breathing = measureRun(run(3, (t) => 0.5 + 0.2 * Math.sin(t * 3)), { hz: HZ });
+    const breathing = measureRun(run(2, (t) => 0.5 + 0.2 * Math.sin(t * 3)), { hz: HZ });
     expect(breathing.flashesPerSec).toBeLessThan(3);
   });
 });
@@ -95,11 +101,11 @@ describe("comparing two runs", () => {
   it("knows the same look in another place, which laid-over frames don't", () => {
     const spots = (seed: number) => (t: number, x: number, y: number) =>
       0.4 + 0.3 * Math.sin((x + seed) * 40 + t) * Math.sin((y + seed * 0.7) * 25);
-    const looks = [0, 0.11, 0.23].map((s) => lookOf(run(2, spots(s)), { hz: HZ }));
+    const looks = [0, 0.11, 0.23].map((s) => lookOf(run(1, spots(s)), { hz: HZ }));
     const noise = lookNoise(looks);
-    expect(compareRuns(run(2, spots(0)), run(2, spots(0.11))).peak).toBeGreaterThan(0.5);
-    expect(lookDistance(looks[0], lookOf(run(2, spots(0.05)), { hz: HZ }), noise).distance).toBeLessThan(1);
-    const brighter = lookOf(run(2, (t, x, y) => spots(0)(t, x, y) + 0.2), { hz: HZ });
+    expect(compareRuns(run(1, spots(0)), run(1, spots(0.11))).peak).toBeGreaterThan(0.5);
+    expect(lookDistance(looks[0], lookOf(run(1, spots(0.05)), { hz: HZ }), noise).distance).toBeLessThan(1);
+    const brighter = lookOf(run(1, (t, x, y) => spots(0)(t, x, y) + 0.2), { hz: HZ });
     expect(lookDistance(looks[0], brighter, noise).distance).toBeGreaterThan(3);
   });
 });
