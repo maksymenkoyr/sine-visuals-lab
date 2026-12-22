@@ -37,8 +37,6 @@ describe("signals registry", () => {
       "hitHats",
       "hitChord",
       "surge",
-      "wave",
-      "lock",
       "bar",
       "energy",
       "low",
