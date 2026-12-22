@@ -44,6 +44,8 @@ body.desk #desk > .desk-top, body.desk #desk > .desk-tag { pointer-events: none;
   pointer-events: none;
 }
 .desk-tag-next { position: fixed; left: 24px; top: 62px; }
+/* The desk's scene button already says it, and its corner is part of the page here. app.ts shows it inline. */
+body.desk #sceneTag { display: none !important; }
 .desk-slot.live .desk-tag { background: #ef4444; color: #fff; }
 .desk-top {
   position: fixed; left: 16px; right: 16px; top: 54px;
