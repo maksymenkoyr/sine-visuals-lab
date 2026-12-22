@@ -32,7 +32,9 @@ already under it: older directions still hold unless a newer one replaces them.
    Each scene gets a builder in its own worktree and branch (`scene-<id>`), which
    measures and looks after every change. Look at its sheet yourself.
 5. `npm run scene-check -- <id> --only scene --at scene-<id> --against origin/main`.
-   Nothing may get worse that the plan didn't mean to change. Then the real-song table of
+   Nothing may get worse that the plan didn't mean to change. A default you doubt
+   needs no edit to try: `--set <key>=<value>,<key>=<value>` draws the scene with
+   other values, on its own sheet. Then the real-song table of
    `tools/tune-real.mjs`, which CLAUDE.md asks for.
 6. Fill in `what` in the `pairs.json` that run wrote and pass it to the workflow
    `scene-judge`. A scene the judges refuse goes back to step 4 once, with their
