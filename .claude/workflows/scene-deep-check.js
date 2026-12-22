@@ -29,9 +29,10 @@ export const meta = {
 // memory index, which lists the owner's past picks.
 //
 // args: { scenes: ['caustics', 'sky'], reports: '<dir with one folder per scene>',
-//         repo: '<checkout to read>', steer: { sky: 'the owner\'s words, if any' } }
+//         repo: '<checkout to read>', steer: { sky: 'the owner\'s words, if any' },
+//         notes: { sky: 'ideas from whoever runs the line, for Weigh alone' } }
 
-const { scenes, reports, repo, steer = {} } = args
+const { scenes, reports, repo, steer = {}, notes = {} } = args
 const BAR = `${repo}/docs/scene-factory.md`
 
 const KEEP = {
@@ -196,6 +197,7 @@ const weigh = (id, kept, seen) =>
       `- Aim for a scene a person can learn in a minute: about eight controls in plain view, never more than twelve; what is worth keeping but rarely touched goes behind \`advanced\`.\n` +
       `- Every change names what it rests on and what the next scene-check run must show if it worked.\n` +
       `- leave: findings you don't act on, with the reason. ask: only what undoes something the owner asked for.\n\n` +
+      (notes[id] ? `NOTES FROM WHOEVER RUNS THE LINE, not the owner's words; weigh them like any finding: ${notes[id]}\n\n` : '') +
       `Edit nothing.\n\nWHAT MUST STAY AND WHAT THE CODE DOES:\n${JSON.stringify(kept)}\n\nWHAT THE PICTURES SHOW (written without knowing the record):\n${JSON.stringify(seen)}`,
     { label: `weigh ${id}`, phase: 'Weigh', agentType: 'worker', model: 'opus', effort: 'medium', schema: PLAN },
   )
