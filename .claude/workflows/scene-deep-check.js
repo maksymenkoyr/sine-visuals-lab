@@ -158,10 +158,18 @@ const keep = (id) =>
     { label: `keep ${id}`, phase: 'Keep', agentType: 'Explore', model: 'sonnet', effort: 'medium', schema: KEEP },
   )
 
-const look = (id) =>
+const look = async (id) => {
+  const first = await lookOnce(id, '')
+  if (!first || first.controls.length) return first
+  log(`${id}: the pictures were not found, looking again`)
+  return lookOnce(id, `An agent before you found no pictures because it looked in the checkout it was started in. They are in ${reports}/${id}/, which is another folder: begin with \`ls ${reports}/${id} ${reports}/${id}/controls\`.\n\n`)
+}
+
+const lookOnce = (id, again) =>
   agent(
     `Row 5 (Sonnet 5.6 · medium): looking at some thirty pictures and judging what a viewer sees; not row 7 because it needs taste and comparison, which a sweep does not.\n\n` +
-      `You judge one scene of a browser music visualizer from pictures. You have not seen its history and should not look for it: read only the files named here.\n\n` +
+      `You judge one scene of a browser music visualizer from pictures. You have not seen its history and should not look for it: read only the files named here, by the full paths as written (they are not in the folder you start in).\n\n` +
+      again +
       `1. ${BAR}: the section "The bar", sixteen numbered properties of a finished scene.\n` +
       `2. ${reports}/${id}/moments.jpg: the scene over half a minute of a song (rows are 10 s apart, columns a third of a second), and in silence in the last row. Look at it before anything else and write first_impression from it.\n` +
       `3. ${reports}/${id}/report.md: the measured numbers and what the fast check found.\n` +
@@ -170,7 +178,7 @@ const look = (id) =>
       `Then score the sixteen properties on the default picture, and name the three to five changes to the picture that would raise it most.\n\n` +
       `The fast check's numbers are right about size and blind to beauty. Where your eyes and a number disagree, say so in "why". Don't guess at code.` +
       (steer[id] ? `\n\nThe owner's direction for this scene, which outranks the bar: ${steer[id]}` : ''),
-    { label: `look ${id}`, phase: 'Look', agentType: 'Explore', model: 'sonnet', effort: 'medium', schema: LOOK },
+    { label: `look ${id}${again && ' again'}`, phase: 'Look', agentType: 'Explore', model: 'sonnet', effort: 'medium', schema: LOOK },
   )
 
 const weigh = (id, kept, seen) =>

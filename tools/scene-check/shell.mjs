@@ -57,6 +57,7 @@ precision highp float;
 precision highp sampler2D;
 uniform sampler2D uTex;
 uniform ivec2 uGrid;
+uniform int uBase;
 out vec4 o;
 vec3 lab(vec3 s) {
   vec3 c = mix(s / 12.92, pow((s + 0.055) / 1.055, vec3(2.4)), step(0.04045, s));
@@ -71,7 +72,7 @@ vec3 lab(vec3 s) {
 }
 void main() {
   ivec2 size = textureSize(uTex, 0);
-  ivec2 at = ivec2(gl_FragCoord.xy);
+  ivec2 at = ivec2(gl_FragCoord.xy) - ivec2(0, uBase);
   bool second = at.y >= uGrid.y;
   if (second) at.y -= uGrid.y;
   ivec2 lo = at * size / uGrid;
@@ -111,6 +112,7 @@ function makeProgram() {
 const reduce = makeProgram();
 const uGrid = gl.getUniformLocation(reduce, "uGrid");
 const uTex = gl.getUniformLocation(reduce, "uTex");
+const uBase = gl.getUniformLocation(reduce, "uBase");
 const vao = gl.createVertexArray();
 
 function target(w, h) {
@@ -123,10 +125,15 @@ function target(w, h) {
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
   return { tex, fbo, w, h };
 }
-const out = target(GRID.w, GRID.h * 2);
+/** Samples wait here, one above the other, until collect() reads them back in
+ *  one go: a read waits for the GPU, and one wait per sample was most of a run. */
+const PER_READ = 40;
+const out = target(GRID.w, GRID.h * 2 * PER_READ);
+let waiting = [];
 let grab = null;
 
-/** Leaves the GL state the way the compositor does (its header lists it). */
+/** Takes a sample of the drawing buffer. Its bytes arrive with collect().
+ *  Leaves the GL state the way the compositor does (its header lists it). */
 function sample() {
   const w = canvas.width;
   const h = canvas.height;
@@ -137,41 +144,57 @@ function sample() {
     }
     grab = target(w, h);
   }
+  if (waiting.length === PER_READ) collect();
+  const base = waiting.length * GRID.h * 2;
   for (const cap of [gl.SCISSOR_TEST, gl.BLEND, gl.DEPTH_TEST, gl.CULL_FACE]) gl.disable(cap);
   gl.colorMask(true, true, true, true);
   gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
   gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, grab.fbo);
   gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
   gl.bindFramebuffer(gl.FRAMEBUFFER, out.fbo);
-  gl.viewport(0, 0, out.w, out.h);
+  gl.viewport(0, base, GRID.w, GRID.h * 2);
   gl.useProgram(reduce);
   gl.activeTexture(gl.TEXTURE0);
   gl.bindTexture(gl.TEXTURE_2D, grab.tex);
   gl.bindSampler(0, null);
   gl.uniform1i(uTex, 0);
+  gl.uniform1i(uBase, base);
   gl.uniform2i(uGrid, GRID.w, GRID.h);
   gl.bindVertexArray(vao);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
-  const raw = new Uint8Array(out.w * out.h * 4);
-  gl.readPixels(0, 0, out.w, out.h, gl.RGBA, gl.UNSIGNED_BYTE, raw);
   gl.bindVertexArray(null);
   gl.bindTexture(gl.TEXTURE_2D, null);
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   gl.viewport(0, 0, w, h);
-  // GL's rows start at the bottom, and the two halves lie one above the other.
   const px = new Uint8Array(GRID.w * GRID.h * CELL_BYTES);
+  waiting.push(px);
+  return px;
+}
+
+/** Fills every sample still waiting. */
+function collect() {
+  if (!waiting.length) return;
+  const rows = GRID.h * 2 * waiting.length;
+  const raw = new Uint8Array(GRID.w * rows * 4);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, out.fbo);
+  gl.readPixels(0, 0, GRID.w, rows, gl.RGBA, gl.UNSIGNED_BYTE, raw);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  // GL's rows start at the bottom, and a sample's two halves lie one above the other.
   const half = GRID.w * GRID.h * 4;
-  for (let y = 0; y < GRID.h; y++) {
-    for (let x = 0; x < GRID.w; x++) {
-      const from = ((GRID.h - 1 - y) * GRID.w + x) * 4;
-      const to = (y * GRID.w + x) * CELL_BYTES;
-      for (let b = 0; b < 4; b++) {
-        px[to + b] = raw[from + b];
-        px[to + 4 + b] = raw[half + from + b];
+  waiting.forEach((px, n) => {
+    const o = n * half * 2;
+    for (let y = 0; y < GRID.h; y++) {
+      for (let x = 0; x < GRID.w; x++) {
+        const from = o + ((GRID.h - 1 - y) * GRID.w + x) * 4;
+        const to = (y * GRID.w + x) * CELL_BYTES;
+        for (let b = 0; b < 4; b++) {
+          px[to + b] = raw[from + b];
+          px[to + 4 + b] = raw[half + from + b];
+        }
       }
     }
-  }
-  return px;
+  });
+  waiting = [];
 }
 
 const feeds = new Map();
@@ -258,6 +281,12 @@ async function run(req) {
   const t0 = clock.realNow();
   let error = null;
   let player = null;
+  const cost = { open: 0, warm: 0, draw: 0, sample: 0, measure: 0 };
+  const spend = (what, since) => {
+    const now = clock.realNow();
+    cost[what] += now - since;
+    return now;
+  };
   clock.on = true;
   clock.ms = 1000;
   clock.calls = 0;
@@ -267,6 +296,7 @@ async function run(req) {
     player = await freshApp().open(gl, { scene: req.scene, set: req.set ?? {}, mute: req.mute ?? [], palette: req.palette ?? "neon", dt });
     player.mount();
     let slice = clock.realNow();
+    let mark = spend("open", t0);
     for (let i = warmFrom; i < end; i++) {
       clock.ms = 1000 + (i - warmFrom) * dt * 1000;
       clock.calls = 0;
@@ -274,6 +304,7 @@ async function run(req) {
       // samples and photographs wait for one.
       const draws = i >= drawFrom && (start - i) % drawEvery === 0;
       player.tick(frameAt(data, i, i * dt), clock.ms, draws ? "draw" : i >= drawFrom ? "hear" : "warm");
+      mark = spend(i >= drawFrom ? "draw" : "warm", mark);
       if (i >= start && data[i * FIELDS.length + KICK] > 0) kicks.push((i - start) * dt);
       if (i >= start && draws) {
         if ((i - start) % every === 0) {
@@ -284,6 +315,7 @@ async function run(req) {
           wanted.shift();
           photos.push(photograph(req.shotWidth ?? 256));
         }
+        mark = spend("sample", mark);
       }
       if (clock.realNow() - slice > 400) {
         await breathe();
@@ -294,6 +326,9 @@ async function run(req) {
     error = String(e?.message ?? e).slice(0, 600);
   } finally {
     clock.on = false;
+    const reading = clock.realNow();
+    collect();
+    spend("sample", reading);
     try {
       player?.unmount();
     } catch {
@@ -301,13 +336,17 @@ async function run(req) {
     }
   }
   const glError = gl.getError();
+  const measuring = clock.realNow();
   const look = samples.length ? lookOf(samples, { hz, kicks }) : [];
   if (req.keep) kept.set(req.keep, { samples, look, shots: photos });
+  const metrics = samples.length ? { ...measureRun(samples, { hz, kicks, level }), windowSec: samples.length / hz } : null;
+  spend("measure", measuring);
   return {
     error: error ?? (glError ? `GL error ${glError}` : null),
     ms: Math.round(clock.realNow() - t0),
+    cost,
     samples: samples.length,
-    metrics: samples.length ? { ...measureRun(samples, { hz, kicks, level }), windowSec: samples.length / hz } : null,
+    metrics,
     look,
     looks: req.lookEvery ? stretches(samples, hz, kicks, req.lookEvery) : null,
     mini: req.mini && samples.length ? btoa(String.fromCharCode(...miniOf(samples, hz))) : null,
