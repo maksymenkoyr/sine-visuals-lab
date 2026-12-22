@@ -5,8 +5,7 @@
 // it is unmounted, a slider store, the auto stages all begin at zero.
 //
 // Differences from the app: the extractor ran beforehand at its default
-// smoothing (feeds.ts), there is no compositor, which adds nothing when no
-// effect is on, and every frame is drawn, as on a display at FEED_FPS.
+// smoothing (feeds.ts), and every frame is drawn, as on a display at FEED_FPS.
 
 import { createAnimClock } from "../../src/render/animClock.ts";
 import {
@@ -26,6 +25,7 @@ import { createGL } from "../../src/render/gl.ts";
 import { getHitShape } from "../../src/audio/hitStrength.ts";
 import { loadScene } from "../../src/render/lazyScene.ts";
 import { getPalette } from "../../src/render/palette.ts";
+import { createCompositor } from "../../src/render/compositor.ts";
 import { qualitySettings, type QualityPreset } from "../../src/render/quality.ts";
 import { createRenderLatch } from "../../src/render/renderLatch.ts";
 import { FULL_VIEWPORT, listScenes } from "../../src/render/scene.ts";
@@ -59,11 +59,17 @@ async function open(gl: WebGL2RenderingContext, o: OpenOptions) {
   const animClock = createAnimClock();
   const latch = createRenderLatch();
   const engine = createDriveEngine();
+  // What the app itself draws with, so a finish or anything else laid over the
+  // scene is in the pictures too.
+  const compositor = createCompositor(gl, { onOutgoingDone: () => {} });
   const wired = settings.filter((s) => s.drive).map((s) => s.key);
   let drives = PASSTHROUGH_DRIVES;
   return {
     mount: () => host.mount(scene),
-    unmount: () => host.unmount(scene),
+    unmount: () => {
+      compositor.dispose();
+      host.unmount(scene);
+    },
     /** One tick of the app's loop. "hear": this tick isn't drawn, as under the
      *  app's own render cap; what it heard waits for the next drawn one.
      *  "warm": nor is it waited for. */
@@ -76,7 +82,7 @@ async function open(gl: WebGL2RenderingContext, o: OpenOptions) {
       if (mode === "hear") return;
       const latched = latch.consume(anim, ms);
       drives = engine.forScene(scene.id, settings, latched);
-      if (mode === "draw") scene.render(host.ctx, shown, FULL_VIEWPORT, palette, latched, drives);
+      if (mode === "draw") compositor.render({ ctx: host.ctx, scene, frame: shown, viewport: FULL_VIEWPORT, palette, anim: latched, drives, drivesFor: () => drives, nowMs: ms });
     },
     wired,
     /** What each wired setting reads now, in `wired`'s order; 0 for a scene's own mix. */
