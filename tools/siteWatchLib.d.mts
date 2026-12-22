@@ -16,10 +16,14 @@ export interface Line {
   ageDays: number | null;
   problem: string | null;
 }
-export interface OpenIssue {
+export interface Issue {
   number: number;
+  state: string;
+  body?: string | null;
   created_at: string;
   updated_at: string;
+  closed_at?: string | null;
+  closed_by?: { type: string } | null;
 }
 export type Step =
   | { do: "nothing" }
@@ -29,10 +33,12 @@ export type Step =
 export const VERSION_PATH: string;
 export const OLD_DAYS: number;
 export const COMMENT_EVERY_H: number;
+export const HUSH_DAYS: number;
+export const AGE: string;
 export function judge(address: Address, answer: Answer, now: number): Line;
 export function askTwice(addresses: Address[], ask: (address: Address) => Promise<Line>, wait: () => Promise<unknown>): Promise<Line[]>;
 export function span(ms: number): string;
-export function outageTitle(host: string): string;
-export function isAgeTitle(title: string): boolean;
-export function outageStep(host: string, lines: Line[], open: OpenIssue | undefined, now: number): Step;
-export function ageStep(line: Pick<Line, "version" | "ageDays">, open: OpenIssue | undefined): Step;
+export function mark(about: string): string;
+export function newest(issues: Issue[], about: string): Issue | undefined;
+export function outageStep(host: string, lines: Line[], last: Issue | undefined, now: number): Step;
+export function ageStep(line: Pick<Line, "version" | "ageDays">, last: Issue | undefined, now: number): Step;

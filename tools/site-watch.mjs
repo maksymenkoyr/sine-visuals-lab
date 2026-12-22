@@ -13,14 +13,14 @@
 // apart: on 22 December 2026 the page answered 429 all day, its server
 // requests used up, while the file, served without the server, answered 200.
 //
-// `--issues` needs `gh` signed in as the workflow's own bot. It only touches
-// issues that bot opened: the repo is public, and anyone may open one with
-// the same title.
+// `--issues` needs `gh` signed in as the workflow's own bot. It only looks at
+// issues that bot opened: the repo is public, and anyone may open one that
+// carries the same mark (siteWatchLib.mjs's `mark`).
 
 import { execFileSync } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
-import { ageStep, askTwice, isAgeTitle, judge, outageStep, outageTitle, VERSION_PATH } from "./siteWatchLib.mjs";
+import { AGE, ageStep, askTwice, judge, newest, outageStep, VERSION_PATH } from "./siteWatchLib.mjs";
 
 const PUBLIC = "www.sinevisualslab.com";
 const INSIDERS = "insiders.sinevisualslab.com";
@@ -43,11 +43,26 @@ async function ask(address) {
 
 const gh = (...args) => execFileSync("gh", args, { encoding: "utf8" });
 
+const COMMANDS = {
+  open: (s) => [["issue", "create", "--title", s.title, "--body", s.body, ...s.labels.flatMap((l) => ["--label", l])]],
+  comment: (s) => [["issue", "comment", String(s.number), "--body", s.body]],
+  // Not `close --comment`: a close that fails must not leave a comment that says it is over.
+  close: (s) => [["issue", "close", String(s.number)], ["issue", "comment", String(s.number), "--body", s.body]],
+};
+
+/** Carries a step out. One that fails turns the run red and never holds up the steps after it. */
 function act(step) {
-  if (step.do === "open") gh("issue", "create", "--title", step.title, "--body", step.body, ...step.labels.flatMap((l) => ["--label", l]));
-  else if (step.do === "comment") gh("issue", "comment", String(step.number), "--body", step.body);
-  else if (step.do === "close") gh("issue", "close", String(step.number), "--comment", step.body);
-  if (step.do !== "nothing") console.log(`${step.do}: ${step.title ?? `#${step.number}`}`);
+  if (step.do === "nothing") return;
+  const name = `${step.do} ${step.title ?? `#${step.number}`}`;
+  try {
+    for (const command of COMMANDS[step.do](step)) gh(...command);
+    console.log(name);
+  } catch (err) {
+    process.exitCode = 1;
+    console.error(`failed: ${name}`);
+    // A label someone renamed must not keep an alarm from going off.
+    if (step.do === "open" && step.labels.length) act({ ...step, labels: [] });
+  }
 }
 
 const addresses = [PUBLIC, INSIDERS].flatMap((host) => [opts.home, VERSION_PATH].map((path) => ({ host, path })));
@@ -55,10 +70,8 @@ const lines = await askTwice(addresses, ask, () => sleep(RETRY_MS));
 for (const line of lines) console.log(JSON.stringify(line));
 
 if (opts.issues) {
-  const open = JSON.parse(gh("api", "repos/{owner}/{repo}/issues?state=open&labels=area%3A%20online&per_page=100")).filter((i) => i.user.login === BOT);
+  const issues = JSON.parse(gh("api", `repos/{owner}/{repo}/issues?state=all&creator=${encodeURIComponent(BOT)}&per_page=100`));
   const now = Date.now();
-  for (const host of [PUBLIC, INSIDERS]) {
-    act(outageStep(host, lines.filter((l) => l.site === host), open.find((i) => i.title === outageTitle(host)), now));
-  }
-  act(ageStep(lines.find((l) => l.site === PUBLIC && l.path === VERSION_PATH), open.find((i) => isAgeTitle(i.title))));
+  for (const host of [PUBLIC, INSIDERS]) act(outageStep(host, lines.filter((l) => l.site === host), newest(issues, host), now));
+  act(ageStep(lines.find((l) => l.site === PUBLIC && l.path === VERSION_PATH), newest(issues, AGE), now));
 }

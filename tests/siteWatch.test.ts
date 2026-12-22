@@ -1,31 +1,36 @@
 import { describe, expect, it } from "vitest";
 import {
+  AGE,
   ageStep,
   askTwice,
   COMMENT_EVERY_H,
-  isAgeTitle,
+  HUSH_DAYS,
   judge,
+  mark,
+  newest,
   OLD_DAYS,
   outageStep,
-  outageTitle,
   span,
   VERSION_PATH,
   type Address,
   type Answer,
-  type OpenIssue,
+  type Issue,
 } from "../tools/siteWatchLib.mjs";
 
 const HOST = "www.example.com";
 const NOW = Date.parse("2026-12-22T12:00:00Z");
 const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
 const HOME: Address = { host: HOST, path: "/" };
 const VERSION: Address = { host: HOST, path: VERSION_PATH };
 const versionFile = (builtAt: string): Answer => ({ status: 200, body: JSON.stringify({ version: "0.2.0", builtAt }) });
-const issue = (created: number, updated = created): OpenIssue => ({
+const issue = (created: number, updated = created): Issue => ({
   number: 7,
+  state: "open",
   created_at: new Date(created).toISOString(),
   updated_at: new Date(updated).toISOString(),
 });
+const closed = (by: "User" | "Bot", at: number): Issue => ({ ...issue(at - HOUR), state: "closed", closed_at: new Date(at).toISOString(), closed_by: { type: by } });
 
 /** Asks through a list of answers per path, the last one repeating. */
 function site(answers: Record<string, Answer[]>) {
@@ -83,10 +88,16 @@ describe("an outage", () => {
     const s = site({ "/": [{ status: 429 }], [VERSION_PATH]: [versionFile("2026-12-20T00:00:00Z")] });
     const step = outageStep(HOST, await askTwice([HOME, VERSION], s.ask, s.wait), undefined, NOW);
     if (step.do !== "open") throw new Error(step.do);
-    expect(step.title).toBe(outageTitle(HOST));
-    expect(step.labels).toEqual(expect.arrayContaining(["bug", "high priority"]));
+    expect(step.title).toContain(HOST);
     expect(step.body).toContain(`\`https://${HOST}/\` answered 429`);
     expect(step.body).not.toContain(VERSION_PATH);
+  });
+
+  it("its issue never holds back the release that may end it", () => {
+    const step = outageStep(HOST, down, undefined, NOW);
+    if (step.do !== "open") throw new Error(step.do);
+    expect(step.labels).toContain("high priority");
+    expect(step.labels).not.toContain("bug");
   });
 
   it("the next bad run opens no second issue and stays quiet", () => {
@@ -106,22 +117,52 @@ describe("an outage", () => {
   it("recovery closes it and says how long it lasted", () => {
     expect(outageStep(HOST, up, issue(NOW - 40 * 60_000), NOW)).toEqual({ do: "close", number: 7, body: "It answers again, after about 40 min." });
     expect(outageStep(HOST, up, undefined, NOW).do).toBe("nothing");
+    expect(outageStep(HOST, up, closed("Bot", NOW - HOUR), NOW).do).toBe("nothing");
+  });
+
+  it("closed by a person, it stays quiet for a while; closed by a recovery, the next one opens at once", () => {
+    expect(outageStep(HOST, down, closed("User", NOW - HOUR), NOW).do).toBe("nothing");
+    expect(outageStep(HOST, down, closed("User", NOW - HUSH_DAYS * DAY), NOW).do).toBe("open");
+    expect(outageStep(HOST, down, closed("Bot", NOW - HOUR), NOW).do).toBe("open");
   });
 });
 
 describe("an old public build", () => {
+  const old = { version: "0.2.0", ageDays: OLD_DAYS + 1 };
+
   it("opens one issue past the limit, and not a bug", () => {
-    expect(ageStep({ version: "0.2.0", ageDays: OLD_DAYS }, undefined).do).toBe("nothing");
-    const step = ageStep({ version: "0.2.0", ageDays: OLD_DAYS + 1 }, undefined);
+    expect(ageStep({ version: "0.2.0", ageDays: OLD_DAYS }, undefined, NOW).do).toBe("nothing");
+    const step = ageStep(old, undefined, NOW);
     if (step.do !== "open") throw new Error(step.do);
-    expect(isAgeTitle(step.title)).toBe(true);
     expect(step.labels).not.toContain("bug");
-    expect(ageStep({ version: "0.2.0", ageDays: OLD_DAYS + 9 }, issue(NOW)).do).toBe("nothing");
+    expect(ageStep(old, issue(NOW), NOW).do).toBe("nothing");
+  });
+
+  it("closed by a person, it stays quiet until the build could have aged as much again", () => {
+    expect(ageStep(old, closed("User", NOW - 2 * DAY), NOW).do).toBe("nothing");
+    expect(ageStep(old, closed("User", NOW - OLD_DAYS * DAY), NOW).do).toBe("open");
+    expect(ageStep(old, closed("Bot", NOW - 2 * DAY), NOW).do).toBe("open");
   });
 
   it("a release closes it; a version file that didn't answer changes nothing", () => {
-    expect(ageStep({ version: "0.3.0", ageDays: 0 }, issue(NOW))).toMatchObject({ do: "close", number: 7, body: expect.stringContaining("0.3.0") });
-    expect(ageStep({ version: null, ageDays: null }, issue(NOW)).do).toBe("nothing");
+    expect(ageStep({ version: "0.3.0", ageDays: 0 }, issue(NOW), NOW)).toMatchObject({ do: "close", number: 7, body: expect.stringContaining("0.3.0") });
+    expect(ageStep({ version: null, ageDays: null }, issue(NOW), NOW).do).toBe("nothing");
+  });
+});
+
+describe("finding its own issue", () => {
+  it("goes by the hidden mark, whatever the title and labels say now, and takes the newest", () => {
+    const opened = [outageStep(HOST, [judge(HOME, { status: 429 }, NOW)], undefined, NOW), ageStep({ version: "0.2.0", ageDays: 80 }, undefined, NOW)];
+    const [outage, age] = opened.map((step, i) => {
+      if (step.do !== "open") throw new Error(step.do);
+      return { ...issue(NOW - i * HOUR), number: 20 - i, body: step.body };
+    });
+    const stranger = { ...issue(NOW), number: 30, body: "Site down?" };
+    const earlier = { ...closed("Bot", NOW - 9 * DAY), number: 3, body: mark(HOST) };
+    const issues = [stranger, outage!, age!, earlier];
+    expect(newest(issues, HOST)?.number).toBe(20);
+    expect(newest(issues, AGE)?.number).toBe(19);
+    expect(newest(issues, "other.example.com")).toBeUndefined();
   });
 });
 
