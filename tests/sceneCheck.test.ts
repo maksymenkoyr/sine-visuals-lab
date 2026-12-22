@@ -1,0 +1,223 @@
+// The scene check's measures and rules (tools/sceneCheckLib.mjs) on made-up
+// pictures with a known fault each: an empty frame, a scene that ignores the
+// kick, a slider that does nothing past its middle. What a real scene draws
+// needs a GPU, so that half is run by hand (tools/scene-check.mjs).
+
+import { describe, expect, it } from "vitest";
+import {
+  CELL_BYTES,
+  compareRuns,
+  controlVerdicts,
+  doubles,
+  effectOf,
+  GRID,
+  lookDistance,
+  lookNoise,
+  lookOf,
+  measureRun,
+  miniOf,
+  pickWindow,
+  sceneVerdict,
+  settleOf,
+  sweepValues,
+  usedShare,
+} from "../tools/sceneCheckLib.mjs";
+
+const HZ = 20;
+/** Middle grey-blue in the colour bytes: OKLab a and b at zero. */
+const NEUTRAL = 128;
+
+/** One sample: `light(x, y)` in 0..1 over the frame, colour neutral. */
+function frame(light: (x: number, y: number) => number): Uint8Array {
+  const px = new Uint8Array(GRID.w * GRID.h * CELL_BYTES);
+  for (let y = 0; y < GRID.h; y++) {
+    for (let x = 0; x < GRID.w; x++) {
+      const i = (y * GRID.w + x) * CELL_BYTES;
+      const l = Math.round(255 * Math.min(1, Math.max(0, light(x / GRID.w, y / GRID.h))));
+      px.set([l, NEUTRAL, NEUTRAL, 0, l, l, l > 247 ? 255 : 0, l < 9 ? 255 : 0], i);
+    }
+  }
+  return px;
+}
+const run = (sec: number, light: (t: number, x: number, y: number) => number) =>
+  Array.from({ length: Math.round(sec * HZ) }, (_, i) => frame((x, y) => light(i / HZ, x, y)));
+
+const stripes = (t: number, x: number) => 0.4 + 0.3 * Math.sin(x * 30 + t * 2);
+const KICKS = [0.5, 1, 1.5, 2, 2.5, 3];
+
+describe("measuring one run", () => {
+  it("counts the part of the frame that holds something", () => {
+    expect(usedShare(frame(() => 0.1))).toBe(0);
+    expect(usedShare(frame((x) => (x < 0.25 ? 0.8 : 0.1)))).toBeCloseTo(0.25, 1);
+    expect(usedShare(frame((x) => stripes(0, x)))).toBeGreaterThan(0.95);
+  });
+
+  it("tells a scene that jumps on the kick from one that doesn't", () => {
+    const pulse = (t: number) => {
+      const since = Math.min(...KICKS.map((k) => (t >= k - 0.03 ? t - k + 0.03 : 9)));
+      return Math.exp(-since * 9);
+    };
+    const jumps = measureRun(run(3.5, (t, x) => stripes(t, x) + 0.3 * pulse(t)), { hz: HZ, kicks: KICKS });
+    const ignores = measureRun(run(3.5, stripes), { hz: HZ, kicks: KICKS });
+    expect(jumps.kick).toBeGreaterThan(1.5);
+    expect(jumps.kickLift).toBeGreaterThan(0.05);
+    expect(ignores.kick).toBeCloseTo(1, 1);
+  });
+
+  it("finds black, frozen and flashing stretches", () => {
+    const black = measureRun(run(3, (t) => (t > 1 ? 0 : 0.4)), { hz: HZ });
+    expect(black.blackSec).toBeCloseTo(2, 0);
+    const still = measureRun(run(3, (_, x) => stripes(0, x)), { hz: HZ });
+    expect(still.stillSec).toBeGreaterThan(2.5);
+    const strobe = measureRun(run(3, (t) => (Math.floor(t * 10) % 2 ? 0.9 : 0.2)), { hz: HZ });
+    expect(strobe.flashesPerSec).toBeGreaterThan(4);
+    const breathing = measureRun(run(3, (t) => 0.5 + 0.2 * Math.sin(t * 3)), { hz: HZ });
+    expect(breathing.flashesPerSec).toBeLessThan(3);
+  });
+});
+
+describe("comparing two runs", () => {
+  it("sees nothing between a run and itself", () => {
+    const a = run(2, stripes);
+    expect(compareRuns(a, a)).toEqual({ share: 0, peak: 0, step: 0, stepPeak: 0 });
+    expect(lookDistance(lookOf(a, { hz: HZ }), lookOf(a, { hz: HZ })).distance).toBe(0);
+  });
+
+  it("counts a change that lasts a moment by its strongest moments", () => {
+    const a = run(3, stripes);
+    const b = run(3, (t, x) => stripes(t, x) + (t % 0.5 < 0.1 && x < 0.5 ? 0.3 : 0));
+    const c = compareRuns(a, b);
+    expect(c.share).toBeLessThan(0.2);
+    expect(c.peak).toBeGreaterThan(0.4);
+  });
+
+  it("knows the same look in another place, which laid-over frames don't", () => {
+    const spots = (seed: number) => (t: number, x: number, y: number) =>
+      0.4 + 0.3 * Math.sin((x + seed) * 40 + t) * Math.sin((y + seed * 0.7) * 25);
+    const looks = [0, 0.11, 0.23].map((s) => lookOf(run(2, spots(s)), { hz: HZ }));
+    const noise = lookNoise(looks);
+    expect(compareRuns(run(2, spots(0)), run(2, spots(0.11))).peak).toBeGreaterThan(0.5);
+    expect(lookDistance(looks[0], lookOf(run(2, spots(0.05)), { hz: HZ }), noise).distance).toBeLessThan(1);
+    const brighter = lookOf(run(2, (t, x, y) => spots(0)(t, x, y) + 0.2), { hz: HZ });
+    expect(lookDistance(looks[0], brighter, noise).distance).toBeGreaterThan(3);
+  });
+});
+
+describe("a scene's verdict", () => {
+  const good = {
+    used: 0.8, light: 0.4, dark: 0.1, clip: 0, chroma: 0.1, detail: 0.1, far: 5, motion: 6, kick: 1.4, kickLift: 0.1,
+    follows: 0.5, blackSec: 0, whiteSec: 0, stillSec: 0, flashesPerSec: 1,
+  };
+  const quiet = { ...good, motion: 1 };
+
+  it("passes on the middle song and names each fault", () => {
+    expect(sceneVerdict({ songs: [good, good, { ...good, used: 0.2 }], quiet }).pass).toBe(true);
+    const faults = (m: object, q = quiet) => sceneVerdict({ songs: [{ ...good, ...m }], quiet: q }).faults.join();
+    expect(faults({ used: 0.3 })).toContain("uses 30%");
+    expect(faults({ kick: 1.05 })).toContain("kick adds 5%");
+    expect(faults({ blackSec: 3 })).toContain("black for 3.0 s");
+    expect(faults({}, { ...quiet, motion: 5 })).toContain("1.2 times as much");
+  });
+
+  it("holds a scene that is calm on purpose to the loudness instead of the kick", () => {
+    expect(sceneVerdict({ songs: [{ ...good, kick: 1 }], quiet, calm: true }).pass).toBe(true);
+    expect(sceneVerdict({ songs: [{ ...good, kick: 1, follows: 0 }], quiet, calm: true }).pass).toBe(false);
+  });
+
+  it("notes flashing without failing the scene for it", () => {
+    const v = sceneVerdict({ songs: [{ ...good, flashesPerSec: 5 }], quiet });
+    expect(v.pass).toBe(true);
+    expect(v.notes.join()).toContain("5 times a second");
+  });
+});
+
+describe("a control's verdict", () => {
+  const spec = { key: "k", label: "K", min: 0, max: 1, step: 0.01, default: 0.5 };
+  const base = { used: 1, blackSec: 0, whiteSec: 0, clip: 0, stillSec: 0, flashesPerSec: 0 };
+  /** A control whose picture at value v is `shape(v)`, a number: two values
+   *  differ by as much of the frame as their numbers do. */
+  const judge = (s: typeof spec, shape: (v: number) => number, ctx = {}, metrics: (v: number) => object = () => base) => {
+    const cmp = (a: number, b: number) => {
+      const d = Math.abs(shape(a) - shape(b));
+      return { peak: Math.min(1, d), share: d, step: d / 4, distance: d * 8 };
+    };
+    const rows = sweepValues(s).map((r) => ({ ...r, metrics: metrics(r.v), fromDefault: cmp(s.default, r.v) }));
+    return controlVerdicts(s, rows, (i, j) => cmp(rows[i].v, rows[j].v), { base, chaotic: false, ...ctx });
+  };
+  const faults = (v: { verdicts: { fault: string }[] }) => v.verdicts.map((x) => x.fault);
+
+  it("has nothing to say about a slider that works evenly", () => {
+    expect(faults(judge(spec, (v) => v * 0.9))).toEqual([]);
+  });
+
+  it("finds a slider that does nothing, barely shows, or stops halfway", () => {
+    expect(faults(judge(spec, () => 0))).toEqual(["dead"]);
+    expect(faults(judge(spec, (v) => v * 0.05))).toContain("faint");
+    const half = judge(spec, (v) => Math.min(v, 0.4));
+    expect(half.verdicts.find((v: { fault: string }) => v.fault === "dead stretch")?.text).toContain("to 1, 50% of the slider");
+  });
+
+  it("finds a slider whose change is all in one place, and one that stops early", () => {
+    expect(faults(judge(spec, (v) => 0.9 / (1 + Math.exp(-(v - 0.4) * 60))))).toContain("steep");
+    expect(faults(judge(spec, (v) => v * 0.3))).toContain("stops early");
+  });
+
+  it("finds an end that breaks the picture", () => {
+    const white = judge(spec, (v) => v, {}, (v) => (v > 0.9 && v <= 1 ? { ...base, whiteSec: 5, windowSec: 5 } : base));
+    expect(white.verdicts.find((v: { fault: string }) => v.fault === "breaks")?.text).toBe("at 1 it goes white");
+  });
+
+  it("finds options that look the same", () => {
+    const choice = { ...spec, type: "enum", options: ["A", "B", "C"], min: 0, max: 2, step: 1, default: 0 };
+    const v = judge(choice, (o) => (o === 2 ? 1 : 0));
+    expect(v.verdicts.map((x: { text: string }) => x.text)).toEqual(["A and B look the same"]);
+  });
+
+  it("goes by the look, not the overlay, in a chaotic scene", () => {
+    const cmp = { peak: 0.95, share: 0.9, step: 0.2, distance: 0.1 };
+    expect(effectOf(cmp, { used: 1 })).toBeGreaterThan(0.9);
+    expect(effectOf(cmp, { used: 1, chaotic: true })).toBeLessThan(0.006);
+  });
+});
+
+describe("planning the runs", () => {
+  it("tries a slider over its range, at its default and past its ends", () => {
+    const values = sweepValues({ min: 0.5, max: 2, step: 0.05, default: 1 });
+    expect(values[0]).toEqual({ v: 0.25, kind: "past" });
+    expect(values.at(-1)).toEqual({ v: 2.75, kind: "past" });
+    expect(values.filter((r) => r.kind === "default")).toEqual([{ v: 1, kind: "default" }]);
+    expect(values.filter((r) => r.kind !== "past").map((r) => r.v)).toEqual([0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]);
+  });
+
+  it("never tries a slider below zero when zero is its end", () => {
+    expect(sweepValues({ min: 0, max: 1, step: 0.01, default: 0 }).every((r) => r.v >= 0)).toBe(true);
+  });
+
+  it("tries every option of a choice", () => {
+    expect(sweepValues({ type: "enum", options: ["A", "B", "C"], min: 0, max: 2, step: 1, default: 1 }).map((r) => r.v)).toEqual([0, 1, 2]);
+  });
+
+  it("picks the stretch of a song where the loudness moves", () => {
+    const loud = Array.from({ length: 120 }, (_, i) => (i >= 80 && i < 90 && i % 2 ? 0.9 : 0.5));
+    const at = pickWindow({ frames: 3600, loud, kicks: [] }, 5, 60);
+    expect(at).toBeGreaterThanOrEqual(39);
+    expect(at).toBeLessThanOrEqual(41);
+  });
+
+  it("waits for a scene that grows, not for one that keeps moving", () => {
+    const look = (v: number) => [["a", v], ["b", v], ["c", v]] as [string, number][];
+    expect(settleOf([0, 9, 14, 15, 15.4, 15.8].map(look), 2)).toBe(4);
+    expect(settleOf([0, 3, 6, 9, 12, 15].map(look), 2)).toBe(1);
+  });
+});
+
+it("pairs controls that do the same thing", () => {
+  const mini = (l: number) => miniOf(run(1, (_, x) => 0.2 + l * x), HZ);
+  const base = mini(0);
+  const a = { key: "a", minis: [0, 0.2, 0.4].map(mini), strongest: 2 };
+  const b = { key: "b", minis: [0, 0.19, 0.41].map(mini), strongest: 2 };
+  const c = { key: "c", minis: [0, 1].map((v) => miniOf(run(1, (_, x) => 0.2 + v * 0.4 * (1 - x)), HZ)), strongest: 1 };
+  const pairs = doubles([a, b, c], base);
+  expect(pairs).toHaveLength(1);
+  expect([pairs[0].a, pairs[0].b]).toEqual(["a", "b"]);
+});

@@ -1,0 +1,485 @@
+#!/usr/bin/env node
+// Finds what is plainly wrong with a scene, without anyone watching it: does
+// it fill the frame, follow the music and rest in silence, and does every
+// control change the picture over its whole range?
+//
+//   npm run scene-check -- caustics,sky          # the scene and every control
+//   npm run scene-check -- --all                 # every scene outside the drafts
+//   npm run scene-check -- caustics --only scene # just the scene measures (seconds)
+//   npm run scene-check -- caustics --controls grain,flare
+//   npm run scene-check -- caustics --against origin/main   # this checkout beside another version
+//
+// The scene plays six real songs and silence on a virtual clock
+// (tools/scene-check/shell.mjs), so a result does not depend on how busy the
+// machine is, and the same code gives the same numbers twice. Then each
+// control is moved through its range, and past its ends, over the same five
+// seconds of music, and the pictures are compared.
+//
+// What the faults mean, and every threshold, is in sceneCheckLib.mjs. It can
+// say that a control does nothing or that a scene is empty. It can't say that
+// a scene is good: docs/scene-factory.md has the part with eyes.
+//
+// Output, in the main checkout's tools/.cache/scene-check/now/<scene>/ (never
+// in the repo): report.json, report.md, moments.jpg (the scene over a song, then
+// in silence) and controls/<key>.jpg, one strip per control with a row per
+// value. The table on stdout names songs by their tempo only, so it can go in
+// a pull request. --against writes the other version beside it in against/, and
+// pairs/ for .claude/workflows/scene-judge.js: both sheets under names that
+// don't say which is new, and pairs.json, the workflow's `args`.
+//
+// More pages at once (--pages, default 2) finish sooner; pictures don't change,
+// but each holds a browser and a GPU context.
+
+import { spawnSync } from "node:child_process";
+import { randomInt } from "node:crypto";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { bundleApp, cacheRoot, loadFeeds, openPage, serve, startBrowser } from "./scene-check/driver.mjs";
+import {
+  CHAOS_SHARE,
+  controlVerdicts,
+  doubles,
+  effectOf,
+  lookNoise,
+  median,
+  nudged,
+  pickWindow,
+  sceneVerdict,
+  settleOf,
+  sweepValues,
+} from "./sceneCheckLib.mjs";
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const SONG_SEC = 8;
+const SWEEP_SEC = 5;
+/** The songs play at this size: the measuring grid is far coarser, and a full
+ *  HD frame costs twice as much. SHAPES has that one, for errors. */
+const SONG_SIZE = [1280, 720];
+const SHAPES = [
+  [1920, 1080],
+  [1440, 900],
+  [390, 844],
+];
+/** The first seconds after a scene starts, cut into stretches this long to see
+ *  when it stops growing. */
+const GROW_SEC = 12;
+const GROW_STEP = 2;
+/** A page is replaced after this many runs: each run evaluates the app again,
+ *  and what a scene doesn't free adds up on the GPU. */
+const RUNS_PER_PAGE = 90;
+
+const args = process.argv.slice(2);
+const flag = (n) => args.includes(n);
+const opt = (n, d) => {
+  const i = args.indexOf(n);
+  return i >= 0 ? args[i + 1] : d;
+};
+const VALUED = new Set(["--only", "--controls", "--against", "--pages", "--out"]);
+const idArg = args.find((a, i) => !a.startsWith("--") && !VALUED.has(args[i - 1]));
+const only = opt("--only", null);
+const onlyControls = opt("--controls", null)?.split(",") ?? null;
+const pages = Number(opt("--pages", "2"));
+const against = opt("--against", null);
+const outRoot = opt("--out", cacheRoot());
+
+const round = (v) => (typeof v === "number" ? Number(v.toPrecision(4)) : v);
+const pct = (v) => `${Math.round(v * 100)}%`;
+
+/** Pages that run jobs side by side, each replaced before it gets tired and
+ *  after it breaks. `setup` runs on every new page. */
+class Pool {
+  constructor(size, url) {
+    this.size = size;
+    this.url = url;
+    this.slots = Array.from({ length: size }, () => ({ browser: null, page: null, runs: 0, setupFor: null }));
+  }
+
+  async page(slot, setup) {
+    if (slot.page && slot.runs < RUNS_PER_PAGE && !(await slot.page.lost().catch(() => true))) {
+      if (slot.setupFor !== setup) {
+        await slot.page.drop();
+        await setup?.(slot.page);
+        slot.setupFor = setup;
+      }
+      return slot.page;
+    }
+    await slot.browser?.close().catch(() => {});
+    slot.browser = await startBrowser();
+    slot.page = await openPage(slot.browser, this.url);
+    slot.runs = 0;
+    const run = slot.page.run;
+    slot.page.run = (req) => {
+      slot.runs++;
+      return run(req);
+    };
+    await setup?.(slot.page);
+    slot.setupFor = setup;
+    return slot.page;
+  }
+
+  /** `jobs`: functions of a page. A job that breaks its page is tried once more on a new one. */
+  async all(jobs, setup) {
+    const results = new Array(jobs.length);
+    let next = 0;
+    await Promise.all(
+      this.slots.map(async (slot) => {
+        while (next < jobs.length) {
+          const i = next++;
+          for (let attempt = 0; ; attempt++) {
+            try {
+              results[i] = await jobs[i](await this.page(slot, setup));
+              break;
+            } catch (e) {
+              await slot.browser?.close().catch(() => {});
+              slot.page = null;
+              if (attempt) {
+                results[i] = { error: String(e.message ?? e).slice(0, 300) };
+                break;
+              }
+            }
+          }
+        }
+      }),
+    );
+    return results;
+  }
+
+  async close() {
+    await Promise.all(this.slots.map((s) => s.browser?.close().catch(() => {})));
+  }
+}
+
+const save = (file, dataUrl) => writeFileSync(file, Buffer.from(dataUrl.split(",")[1], "base64"));
+
+/** Whether the scene's record says it is calm on purpose. */
+function calmOnPurpose(id) {
+  try {
+    return /^Calm on purpose\b/m.test(readFileSync(join(ROOT, "docs/scenes", `${id}.md`), "utf8"));
+  } catch {
+    return false;
+  }
+}
+
+/** How long this scene must draw before it is measured, and how far apart two
+ *  seeds of the default settings are. */
+async function profileScene(pool, scene, feeds, warm) {
+  const feed = feeds.sweep;
+  const base = { scene: scene.id, feed: feed.id };
+  const [grown] = await pool.all([(p) => p.run({ ...base, from: feed.sweepFrom - 4, sec: GROW_SEC, settleSec: 0.1, lookEvery: GROW_STEP })], warm);
+  if (grown.error) return { error: grown.error };
+  const settleSec = settleOf(grown.looks, GROW_STEP);
+  const sweepRun = { ...base, from: feed.sweepFrom, sec: SWEEP_SEC, settleSec };
+  const seeds = await pool.all([1, 2, 3].map((seed) => (p) => p.run({ ...sweepRun, seed })), warm);
+  return { settleSec, sweepRun, noise: lookNoise(seeds.map((s) => s.look)), base: seeds[0].metrics };
+}
+
+async function checkScene(pool, scene, feeds, profile, dir, warm) {
+  const run = (o) => ({ scene: scene.id, settleSec: profile.settleSec, sec: SONG_SEC, hz: 20, size: SONG_SIZE, ...o });
+  const jobs = [
+    ...feeds.songs.map((f) => (p) => p.run(run({ feed: f.id, from: f.from }))),
+    (p) => p.run(run({ feed: "quiet", from: 12 })),
+    ...SHAPES.map((size) => (p) => p.run(run({ feed: feeds.sweep.id, from: feeds.sweep.sweepFrom, sec: 2, size }))),
+    async (p) => {
+      // One run on purpose: rows show whether the scene goes anywhere over a song.
+      const long = { scene: scene.id, feed: feeds.sweep.id, settleSec: profile.settleSec, hz: 2, size: SONG_SIZE, shotWidth: 480 };
+      const rows = [0, 10, 20, 30];
+      const shots = rows.flatMap((s) => [0.1, 0.35, 0.7, 1.05].map((d) => s + d));
+      await p.run({ ...long, from: 14, sec: 31.2, shots, keep: "song" });
+      await p.run({ ...long, feed: "quiet", from: 14, sec: 8.2, shots: [0.1, 2.7, 5.4, 8.1], keep: "quiet" });
+      return {
+        moments: await p.strip([
+          ...rows.map((s, i) => ({ run: "song", shots: [i * 4, i * 4 + 4], label: `${s} s later`, note: "four moments,\na third of a\nsecond apart" })),
+          { run: "quiet", label: "silence", note: "2.7 s apart" },
+        ]),
+      };
+    },
+  ];
+  const results = await pool.all(jobs, warm);
+  const songs = results.slice(0, feeds.songs.length);
+  const quiet = results[feeds.songs.length];
+  const shapes = results.slice(feeds.songs.length + 1, feeds.songs.length + 1 + SHAPES.length);
+  const sheets = results[results.length - 1];
+  if (sheets.moments) save(join(dir, "moments.jpg"), sheets.moments);
+  const errors = [...new Set(results.map((r) => r.error).filter(Boolean))];
+  const verdict = sceneVerdict({
+    songs: songs.map((r) => r.metrics).filter(Boolean),
+    quiet: quiet.metrics,
+    shapes: shapes.map((r, i) => ({ ...r.metrics, shape: SHAPES[i].join(" x ") })).filter((m) => m.light !== undefined),
+    calm: calmOnPurpose(scene.id),
+    errors,
+  });
+  return { ...verdict, perSong: Object.fromEntries(feeds.songs.map((f, i) => [f.id, songs[i].metrics])), quiet: quiet.metrics };
+}
+
+/** One control over its range, on one page: the runs, the strip and the raw rows. */
+async function sweepControl(p, scene, spec, profile, extra = {}) {
+  const run = { ...profile.sweepRun, ...extra, mini: true };
+  const rows = sweepValues(spec);
+  const name = (r) => `${spec.key}:${r.v}`;
+  const shots = [0.4, SWEEP_SEC / 2, SWEEP_SEC - 0.4];
+  for (const r of rows) {
+    const res = await p.run({ ...run, set: { [spec.key]: r.v }, shots, shotWidth: 288, keep: name(r) });
+    Object.assign(r, { metrics: res.metrics, error: res.error, look: res.look, mini: res.mini });
+  }
+  let chaos = 0;
+  let floor = null;
+  if (!spec.type) {
+    const n = await p.run({ ...run, set: { [spec.key]: nudged(spec) }, keep: "nudge" });
+    const c = n.metrics ? await p.compare("base", "nudge") : null;
+    chaos = c?.peak ?? 0;
+    if (chaos > CHAOS_SHARE) floor = profile.noise.map((v, i) => Math.max(v, Math.abs(n.look[i][1] - rows.find((r) => r.kind === "default").look[i][1])));
+  }
+  const drawn = rows.map((r, i) => ({ r, i })).filter(({ r }) => r.metrics);
+  const pairs = {};
+  for (const { r, i } of drawn) {
+    r.fromDefault = await p.compare("base", name(r), floor ?? undefined);
+    if (r.kind === "past") continue;
+    for (const o of drawn) if (o.i > i && o.r.kind !== "past") pairs[`${i}-${o.i}`] = await p.compare(name(r), name(o.r), floor ?? undefined);
+  }
+  let wire = null;
+  if (spec.drive) {
+    const opts = { used: profile.base.used, chaotic: floor !== null };
+    const top = drawn.filter(({ r }) => r.kind !== "past").at(-1).r;
+    await p.run({ ...run, mute: [spec.key], keep: "muted" });
+    const atDefault = effectOf(await p.compare("base", "muted", floor ?? undefined), opts);
+    await p.run({ ...run, set: { [spec.key]: top.v }, mute: [spec.key], keep: "muted" });
+    wire = { atDefault, atMost: effectOf(await p.compare(name(top), "muted", floor ?? undefined), opts) };
+  }
+  const strip = await p.strip(
+    rows
+      .filter((r) => r.metrics)
+      .map((r) => ({
+        run: name(r),
+        label: spec.options ? spec.options[r.v] : String(r.v),
+        note: r.kind === "default" ? "default" : r.kind === "past" ? "past the end" : `changes ${pct(r.fromDefault.peak)}`,
+        mark: r.kind === "default",
+      })),
+  );
+  await p.drop([...rows.map(name), "nudge", "muted"]);
+  return { spec, rows, pairs, chaos, chaotic: floor !== null, wire, strip };
+}
+
+/** For a control that shows nothing: which other control has to be on first. */
+async function findWaker(p, scene, spec, profile) {
+  const ends = spec.options ? [0, spec.options.length - 1] : [spec.min, spec.max];
+  const effect = async (set) => {
+    await p.run({ ...profile.sweepRun, set: { ...set, [spec.key]: ends[0] }, keep: "lo" });
+    await p.run({ ...profile.sweepRun, set: { ...set, [spec.key]: ends[1] }, keep: "hi" });
+    return effectOf(await p.compare("lo", "hi"), { used: profile.base.used });
+  };
+  const others = scene.settings.filter((s) => s.key !== spec.key && !s.item && !s.dev);
+  const contexts = [];
+  for (const s of others) {
+    if (s.type === "enum") s.options.forEach((o, v) => v !== s.default && contexts.push({ set: { [s.key]: v }, text: `${s.label} is ${o}` }));
+    else if (s.type === "boolean") contexts.push({ set: { [s.key]: 1 - s.default }, text: `${s.label} is ${s.default ? "off" : "on"}` });
+    else if (s.default === s.min && s.min >= 0) contexts.push({ set: { [s.key]: s.min + (s.max - s.min) * 0.6 }, text: `${s.label} is up` });
+  }
+  const found = [];
+  for (const c of contexts.slice(0, 24)) {
+    const e = await effect(c.set);
+    if (e > 0.05) found.push({ text: c.text, effect: e });
+  }
+  await p.drop(["lo", "hi"]);
+  return found.sort((a, b) => b.effect - a.effect).slice(0, 4);
+}
+
+/** Per-item settings (Physarum 2's strains) repeat for every item, so one item stands for all. */
+const isStandIn = (s, all) => !s.item || s.item.index === Math.min(...all.filter((x) => x.item?.family === s.item.family).map((x) => x.item.index));
+
+async function checkControls(pool, scene, profile, dir, warm) {
+  const specs = scene.settings.filter((s) => !s.dev && isStandIn(s, scene.settings) && (!onlyControls || onlyControls.includes(s.key)));
+  const setup = async (p) => {
+    await warm(p);
+    await p.run({ ...profile.sweepRun, mini: true, keep: "base" });
+  };
+  let done = 0;
+  const swept = await pool.all(
+    specs.map((spec) => async (p) => {
+      const r = await sweepControl(p, scene, spec, profile);
+      process.stderr.write(`${scene.id} ${++done}/${specs.length} ${spec.key}\n`);
+      return r;
+    }),
+    setup,
+  );
+  const base = await pool.all([(p) => p.run({ ...profile.sweepRun, mini: true })], setup);
+  mkdirSync(join(dir, "controls"), { recursive: true });
+  const controls = swept.map((r, i) => {
+    const spec = specs[i];
+    if (!r.rows) return { key: spec.key, label: spec.label, verdicts: [{ fault: "breaks", text: `the sweep failed: ${r.error}` }], strength: 0 };
+    save(join(dir, "controls", `${spec.key}.jpg`), r.strip);
+    const judged = controlVerdicts(spec, r.rows, (a, b) => r.pairs[`${a}-${b}`], { base: profile.base, chaotic: r.chaotic });
+    const opts = { used: profile.base.used, chaotic: r.chaotic };
+    if (r.wire && Math.max(r.wire.atDefault, r.wire.atMost) < 0.006) judged.verdicts.push({ fault: "dead wire", text: "its wire moves nothing, even with the slider all the way up" });
+    return {
+      key: spec.key,
+      label: spec.label,
+      group: spec.group,
+      kind: spec.type ?? "slider",
+      range: spec.options ?? [spec.min, spec.max],
+      default: spec.default,
+      chaotic: r.chaotic,
+      wire: r.wire && { atDefault: round(r.wire.atDefault), atMost: round(r.wire.atMost) },
+      ...judged,
+      rows: r.rows.map((row) => ({
+        v: row.v,
+        kind: row.kind,
+        error: row.error ?? undefined,
+        effect: row.fromDefault ? round(effectOf(row.fromDefault, opts)) : null,
+        moved: row.fromDefault?.moved,
+        metrics: row.metrics && Object.fromEntries(Object.entries(row.metrics).map(([k, v]) => [k, round(v)])),
+      })),
+    };
+  });
+  const quiet = controls.filter((c) => c.verdicts.some((v) => v.fault === "dead" || v.fault === "faint"));
+  const wakers = await pool.all(quiet.map((c) => (p) => findWaker(p, scene, specs.find((s) => s.key === c.key), profile)), setup);
+  quiet.forEach((c, i) => {
+    if (Array.isArray(wakers[i]) && wakers[i].length) {
+      c.wakesWith = wakers[i].map((w) => ({ text: w.text, effect: round(w.effect) }));
+      c.verdicts.push({ fault: "needs another", text: `works only when ${wakers[i].map((w) => w.text).join(", or ")}` });
+    }
+  });
+  const bytes = (b64) => Uint8Array.from(Buffer.from(b64, "base64"));
+  const comparable = swept
+    .map((r, i) => ({ r, spec: specs[i] }))
+    .filter(({ r, spec }) => r.rows && !r.chaotic && spec.type !== "enum")
+    .map(({ r, spec }) => {
+      const rows = r.rows.filter((x) => x.kind !== "past" && x.mini);
+      const strongest = rows.reduce((b, x, j) => ((x.fromDefault?.step ?? 0) > (rows[b].fromDefault?.step ?? 0) ? j : b), 0);
+      return { key: spec.key, minis: rows.map((x) => bytes(x.mini)), strongest };
+    });
+  for (const d of base[0].mini ? doubles(comparable, bytes(base[0].mini)) : []) {
+    const text = (other) => `does ${pct(d.overlap)} of what ${specs.find((s) => s.key === other).label} does`;
+    controls.find((c) => c.key === d.a).verdicts.push({ fault: "double", with: d.b, text: text(d.b) });
+    controls.find((c) => c.key === d.b).verdicts.push({ fault: "double", with: d.a, text: text(d.a) });
+  }
+  return controls;
+}
+
+function sceneLine(id, s) {
+  const n = s.numbers;
+  return `| ${id} | ${pct(n.used)} | ${n.songOverQuiet === null ? "" : `${n.songOverQuiet.toFixed(1)}x`} | ${n.kick === null ? "" : `${n.kick >= 1 ? "+" : ""}${Math.round((n.kick - 1) * 100)}%`} | ${pct(n.light)} | ${n.flashesPerSec} | ${[s.pass ? "pass" : s.faults.join("; "), ...s.notes].join("; ")} |`;
+}
+const SCENE_HEAD = "| Scene | Frame used | Song against silence | After a kick | Lightness | Flashes/s | Verdict |\n|---|---|---|---|---|---|---|";
+
+function controlsTable(controls) {
+  const rows = controls.map((c) => {
+    const range = Array.isArray(c.range) && typeof c.range[0] === "number" ? `${c.range[0]} to ${c.range[1]}` : `${c.range?.length ?? 2} options`;
+    return `| ${c.label} (\`${c.key}\`) | ${range} | ${c.default} | ${pct(c.strength)} | ${c.wire ? pct(c.wire.atDefault) : ""} | ${c.verdicts.map((v) => v.text).join("; ") || "fine"} |`;
+  });
+  return ["| Control | Range | Default | Changes at most | Its wire moves | Findings |", "|---|---|---|---|---|---|", ...rows].join("\n");
+}
+
+async function checkAll(checkout, label, wanted) {
+  const { index } = feedsInfo;
+  const songs = index.feeds.filter((f) => f.kind !== "quiet").map((f) => ({ ...f, from: pickWindow(f, SONG_SEC, index.fps), sweepFrom: pickWindow(f, SWEEP_SEC, index.fps, 16) }));
+  // The song nearest the middle tempo carries the sweep.
+  const mid = median(songs.map((s) => s.bpm));
+  const feeds = { songs, sweep: [...songs].sort((a, b) => Math.abs(a.bpm - mid) - Math.abs(b.bpm - mid))[0] };
+  const bundleDir = mkdtempSync(join(tmpdir(), "scene-check-"));
+  await bundleApp(bundleDir, checkout);
+  const server = await serve(bundleDir, feedsInfo.dir);
+  const pool = new Pool(pages, server.url);
+  const reports = [];
+  try {
+    const [all] = await pool.all([(p) => p.scenes()]);
+    if (all.error) throw new Error(all.error);
+    const scenes = wanted ? wanted.map((id) => all.find((s) => s.id === id) ?? fail(`no scene "${id}"`)) : all.filter((s) => s.stage !== "draft");
+    for (const scene of scenes) {
+      const t0 = Date.now();
+      const dir = join(outRoot, label, scene.id);
+      mkdirSync(dir, { recursive: true });
+      // Thrown away: a scene's first run in a page can hold a black frame while its shaders compile.
+      const warm = (p) => p.run({ scene: scene.id, feed: feeds.sweep.id, from: feeds.sweep.sweepFrom, sec: 0.6, settleSec: 0.2 });
+      const profile = await profileScene(pool, scene, feeds, warm);
+      if (profile.error) {
+        console.log(`${scene.id}: does not draw: ${profile.error}`);
+        reports.push({ id: scene.id, error: profile.error });
+        continue;
+      }
+      // A run of one half keeps the other half's last result; `at` says how old each is.
+      const last = existsSync(join(dir, "report.json")) ? JSON.parse(readFileSync(join(dir, "report.json"), "utf8")) : {};
+      const report = { id: scene.id, name: scene.name, stage: scene.stage, settleSec: profile.settleSec, scene: last.scene, controls: last.controls, at: last.at ?? {} };
+      const now = new Date().toISOString().slice(0, 16);
+      if (only !== "controls" && !onlyControls) {
+        report.scene = await checkScene(pool, scene, feeds, profile, dir, warm);
+        report.at.scene = now;
+      }
+      if (only !== "scene") {
+        const fresh = await checkControls(pool, scene, profile, dir, warm);
+        report.controls = onlyControls && last.controls ? last.controls.map((c) => fresh.find((f) => f.key === c.key) ?? c) : fresh;
+        report.at.controls = now;
+      }
+      const md = [`# ${scene.name} (${scene.id}, ${scene.stage})`, ""];
+      if (report.scene) md.push(`The scene, measured ${report.at.scene}:`, "", SCENE_HEAD, sceneLine(scene.id, report.scene), "");
+      if (report.controls) md.push(`Its ${report.controls.length} controls, measured ${report.at.controls}:`, "", controlsTable(report.controls), "");
+      writeFileSync(join(dir, "report.json"), JSON.stringify(report, null, 1));
+      writeFileSync(join(dir, "report.md"), md.join("\n"));
+      const shown = [];
+      if (report.at.scene === now) shown.push(SCENE_HEAD, sceneLine(scene.id, report.scene));
+      if (report.at.controls === now) shown.push(controlsTable(report.controls));
+      console.log(`\n# ${scene.name} (${scene.id}, ${scene.stage})\n${shown.join("\n\n")}\n(${Math.round((Date.now() - t0) / 1000)} s, drawn ${profile.settleSec} s before measuring, pictures in ${dir})`);
+      reports.push(report);
+    }
+  } finally {
+    await pool.close();
+    server.close();
+    rmSync(bundleDir, { recursive: true, force: true });
+  }
+  return reports;
+}
+
+/** The two sheets of each scene under names that don't give the new one away. */
+function writePairs(ids) {
+  const dir = join(outRoot, "pairs");
+  mkdirSync(dir, { recursive: true });
+  const pairs = [];
+  for (const id of ids) {
+    const [now, old] = ["now", "against"].map((l) => join(outRoot, l, id, "moments.jpg"));
+    if (!existsSync(now) || !existsSync(old)) continue;
+    const newIs = randomInt(2) ? "a" : "b";
+    const [a, b] = ["a", "b"].map((side) => join(dir, `${id}-${side}.jpg`));
+    copyFileSync(newIs === "a" ? now : old, a);
+    copyFileSync(newIs === "a" ? old : now, b);
+    pairs.push({ id, what: "", a, b, newIs });
+  }
+  writeFileSync(join(dir, "pairs.json"), JSON.stringify({ pairs }, null, 1));
+  console.log(`\npairs for the judges: ${join(dir, "pairs.json")}`);
+}
+
+function fail(text) {
+  console.error(`scene-check: ${text}`);
+  process.exit(2);
+}
+
+if (!idArg && !flag("--all")) fail("name scenes (caustics,sky) or pass --all");
+const feedsInfo = loadFeeds();
+const wanted = idArg ? idArg.split(",") : null;
+const reports = await checkAll(ROOT, "now", wanted);
+
+if (against) {
+  // A checkout of the other version, with this one's node_modules.
+  const other = mkdtempSync(join(tmpdir(), "scene-check-against-"));
+  const git = (...a) => spawnSync("git", a, { cwd: ROOT, encoding: "utf8" });
+  const added = git("worktree", "add", "--detach", other, against);
+  if (added.status !== 0) fail(`can't check out ${against}: ${added.stderr}`);
+  try {
+    symlinkSync(join(ROOT, "node_modules"), join(other, "node_modules"));
+    const before = await checkAll(other, "against", wanted);
+    console.log(`\n## ${against}, then this checkout\n${SCENE_HEAD}`);
+    reports.forEach((r, i) => {
+      if (before[i]?.scene) console.log(sceneLine(`${r.id} before`, before[i].scene));
+      if (r.scene) console.log(sceneLine(`${r.id} now`, r.scene));
+    });
+    writePairs(reports.map((r) => r.id));
+  } finally {
+    git("worktree", "remove", "--force", other);
+  }
+}
+
+if (reports.length > 1) {
+  const withScene = reports.filter((r) => r.scene);
+  if (withScene.length) console.log(`\n${SCENE_HEAD}\n${withScene.map((r) => sceneLine(r.id, r.scene)).join("\n")}`);
+}
+if (reports.some((r) => r.error || (r.scene && !r.scene.pass))) process.exitCode = 1;

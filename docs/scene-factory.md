@@ -1,0 +1,92 @@
+# Scene factory
+
+How a scene gets from an idea, or from "it draws something", to finished. Run it
+with `/scene-factory <id>` for a scene that exists, or `/scene-factory new <idea>`.
+
+## The line
+
+| Step | Who | What comes out |
+|---|---|---|
+| 1. Direction | the owner, or nobody | a line under "Direction" in the scene's record |
+| 2. Fast check | `npm run scene-check -- <id>`, no judgement | numbers for the scene, one verdict and one picture strip per control |
+| 3. Deep check | `.claude/workflows/scene-deep-check.js`, three agents | one list of changes, each with what it rests on and how to test it |
+| 4. Build | a builder, from that list | the scene, its card and its record changed |
+| 5. Fast check again | `npm run scene-check -- <id> --against origin/main` | the same table, before and after |
+| 6. Blind judges | `.claude/workflows/scene-judge.js`, two agents | yes or no to the new look |
+| 7. Pull request | `/finish-changes` | one draft per scene, with both tables and both pictures |
+
+The line runs to the end on its own. The owner can step in anywhere, by saying
+it: a direction before step 3, a change to the list after it, a no at the end.
+What they say goes under "Direction" in the record in their own words, dated, and
+outranks everything below: the list, the bar and the judges.
+
+A new scene starts at step 4 with one sketch of the idea, never a choice of
+several: judging a finished scene works, picking among rough ones doesn't. From
+there it goes round steps 2 to 6 like any other until it holds the bar.
+
+## What each check is for
+
+The fast check is right about size and blind to beauty. It plays real songs and
+silence to the real scene on a virtual clock, so the same code gives the same
+numbers twice, on any machine under any load. It finds an empty frame, a scene
+that ignores the kick, a control that changes nothing, a range that runs out, two
+controls that do one thing, an end that breaks the picture. The header of
+`tools/sceneCheckLib.mjs` defines every fault and holds every threshold.
+
+The deep check has eyes and the scene's history. It exists because each source
+alone is wrong in its own way: the numbers call a control strong that nobody
+would reach for, the eyes don't know the owner asked for it, and the record
+defends everything in it. So one agent reads the record and never sees a finding,
+one looks at the pictures and never sees the record, and a third weighs the two
+against the numbers.
+
+The judges see two unlabelled pictures of the same scene, old and new, sides
+shuffled, and may only refuse. They can't invent a change, and they can't overrule
+what the owner made or asked for.
+
+## Rules for controls
+
+- About eight controls in plain view, never more than twelve. What is worth
+  keeping but rarely touched is `advanced`.
+- Delete a control nobody can see working. Merge two that tell one story. A saved
+  look that still names a deleted control loads without it
+  (`src/render/sceneLooks.ts`).
+- Both ends of a slider are worth visiting, and every step on the way shows. If
+  the last third is ugly, the range is too wide; if the picture past the end is
+  better, it is too narrow.
+- A default is somewhere inside the range, so a person can turn it both ways.
+- A control that only works while another one is up is folded into that one, or
+  shown only with it.
+- The label says what the value does, not what it is hoped to look like.
+
+## The bar
+
+What finished scenes in commercial VJ software have in common, from studying
+public footage of fourteen of them. A scene that holds the bar misses no more
+than three of these, and never one in bold.
+
+1. A shape, axis or horizon the eye lands on, still there in a thumbnail.
+2. Depth: at least two planes, told apart by size, blur, haze or overlap.
+3. **Real darks.** The empty part is black or a graded tone, never mid-grey.
+4. **A highlight against them.** Something glows or glints.
+5. The frame is used on purpose: filled, or one subject in deliberate black.
+6. Surfaces are lit. A form has a gradient, a glint or a rim, so it reads as a
+   material and not as a flat fill.
+7. Detail at three sizes: a big shape, structure inside it, fine texture on that.
+8. A chosen palette: two or three families of hue and the dark.
+9. Any frozen frame could be a poster.
+10. **Two things that move on their own terms**, not one layer moving as a block.
+11. **A second later it is the same world, clearly moved**, not only brighter.
+12. The light swings widely over a few seconds of music.
+13. A hit lands on the shapes, and the dark stays dark.
+14. Half a minute later something has changed: colour, layout or form.
+15. More than one layout can be reached.
+16. The music moves two or more separate things, one fast and one slow.
+
+What a weak scene does instead: a flat empty backdrop, flat fills, one layer, a
+whole frame that only gets brighter, every hue at once, nothing new over a song,
+one size of detail, no focus, washed-out or muddy light, a bare diagram of the
+sound with no world around it.
+
+A scene that is calm on purpose says so in its record, on a line starting "Calm
+on purpose". It is then held to the loudness of the song instead of the kick.

@@ -1,0 +1,105 @@
+// The app's half of the scene check: one scene played the way src/app.ts's
+// loop() plays it once a frame has been heard. shell.mjs evaluates the bundle
+// of this file (driver.mjs builds it) again for every run, so each run starts
+// from modules nobody has touched: a scene that keeps its drift position when
+// it is unmounted, a slider store, the auto stages all begin at zero.
+//
+// Differences from the app: the extractor ran beforehand at its default
+// smoothing (feeds.ts), there is no compositor, which adds nothing when no
+// effect is on, and every frame is drawn, as on a display at FEED_FPS.
+
+import { createAnimClock } from "../../src/render/animClock.ts";
+import {
+  advanceAutoTune,
+  getExpansionSpec,
+  getSensitivitySpec,
+  getSmoothingSpec,
+  resolveExpansion,
+  resolveSensitivity,
+  resolveSmoothing,
+  seedAuto,
+} from "../../src/render/autoTune.ts";
+import { applySensitivity } from "../../src/audio/sensitivity.ts";
+import { toggleDriveMute } from "../../src/render/driveMute.ts";
+import { createDriveEngine } from "../../src/render/drives.ts";
+import { createGL } from "../../src/render/gl.ts";
+import { getHitShape } from "../../src/audio/hitStrength.ts";
+import { loadScene } from "../../src/render/lazyScene.ts";
+import { getPalette } from "../../src/render/palette.ts";
+import { qualitySettings } from "../../src/render/quality.ts";
+import { createRenderLatch } from "../../src/render/renderLatch.ts";
+import { FULL_VIEWPORT, listScenes } from "../../src/render/scene.ts";
+import { createSceneHost } from "../../src/render/sceneHost.ts";
+import { sceneStage } from "../../src/render/scenes/index.ts";
+import { SILENCE_GATE_OFF } from "../../src/audio/silenceGate.ts";
+import { setOverride } from "../../src/tuning/overrides.ts";
+import type { FeatureFrame } from "../../src/audio/types.ts";
+
+interface OpenOptions {
+  scene: string;
+  /** Slider values, not clamped: the check looks past a slider's ends too. */
+  set: Record<string, number>;
+  /** Drive settings whose wires are unplugged. */
+  mute: string[];
+  palette: string;
+  dt: number;
+}
+
+async function open(gl: WebGL2RenderingContext, o: OpenOptions) {
+  const scene = listScenes().find((s) => s.id === o.scene);
+  if (!scene) throw new Error(`no scene "${o.scene}"`);
+  await loadScene(scene);
+  for (const [k, v] of Object.entries(o.set)) setOverride(scene.id, k, v);
+  for (const k of o.mute) toggleDriveMute(scene.id, k);
+  for (const spec of [getSensitivitySpec(), getExpansionSpec(), getSmoothingSpec()]) seedAuto(scene.id, spec.key, spec.default);
+  const host = createSceneHost(gl, qualitySettings("high"));
+  const palette = getPalette(o.palette);
+  const settings = scene.settings ?? [];
+  const animClock = createAnimClock();
+  const latch = createRenderLatch();
+  const engine = createDriveEngine();
+  return {
+    mount: () => host.mount(scene),
+    unmount: () => host.unmount(scene),
+    tick(frame: FeatureFrame, ms: number, draw: boolean): void {
+      const anim = animClock.advance(o.dt, frame, resolveSmoothing(scene.id), SILENCE_GATE_OFF, { shape: getHitShape() }, ms);
+      advanceAutoTune(o.dt, anim.profile);
+      latch.accumulate(anim);
+      const shown = applySensitivity(frame, resolveSensitivity(scene.id), resolveExpansion(scene.id));
+      engine.accumulate(o.dt, frame, shown.energy, anim, scene.id, settings);
+      const latched = latch.consume(anim, ms);
+      const drives = engine.forScene(scene.id, settings, latched);
+      if (draw) scene.render(host.ctx, shown, FULL_VIEWPORT, palette, latched, drives);
+    },
+  };
+}
+
+function describe() {
+  return listScenes().map((s) => ({
+    id: s.id,
+    name: s.name,
+    stage: sceneStage(s.id),
+    settings: (s.settings ?? []).map((x) => ({
+      key: x.key,
+      label: x.label,
+      description: x.description,
+      group: x.group,
+      family: x.family,
+      min: x.min,
+      max: x.max,
+      step: x.step,
+      default: x.default,
+      type: x.type,
+      options: x.options,
+      advanced: x.advanced,
+      dev: x.dev,
+      item: x.item,
+      // Through JSON: a drive's default can hold frozen or shared objects.
+      drive: x.drive ? (JSON.parse(JSON.stringify(x.drive)) as unknown) : undefined,
+      macro: x.macro ? { driver: x.macro.driver.key, weight: x.macro.weight } : undefined,
+    })),
+  }));
+}
+
+export type SceneCheckApp = { createGL: typeof createGL; describe: typeof describe; open: typeof open };
+(globalThis as unknown as { __sceneCheckApp: SceneCheckApp }).__sceneCheckApp = { createGL, describe, open };

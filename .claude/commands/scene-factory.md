@@ -1,0 +1,53 @@
+---
+description: Bring a scene to a finished state — measure it, find what's wrong with it and its controls, fix it, prove it blind — or build a new one from an idea
+argument-hint: <sceneId>[,<sceneId>] [your direction in words] | new <idea>
+---
+
+Take $ARGUMENTS through the line in `docs/scene-factory.md`. Read that file
+first: it holds the steps, the rules for controls and the bar.
+
+**Direction.** Words after the scene id are the owner's direction. Write them,
+dated and in their own words, under "## Direction" in `docs/scenes/<id>.md` (add
+the section after "Decisions and pivots" if it isn't there) and read what is
+already under it: older directions still hold unless a newer one replaces them.
+
+**An existing scene**
+
+1. `npm run scene-check -- <ids>`: a scene takes a minute or two. Look at
+   `moments.jpg` and at the strip of every control with a finding, yourself,
+   before any agent does.
+2. Run the workflow `scene-deep-check` with
+   `{ scenes, reports: "<cache>/scene-check/now", repo: "<this checkout>", steer }`.
+   The script prints the folder; `steer` maps a scene id to its directions.
+   At most three scenes a run: each takes three agents.
+3. Check the plan against the strips. Drop a change you can see is wrong and say
+   so in the record. Show the owner the list in a few lines and go on; they can
+   stop you. Only what is under `ask` waits for them, and the rest doesn't wait
+   for that.
+4. Build it: the controls first (`fast check` again after them), then the picture
+   changes one at a time, each measured with `--only scene` and looked at. A
+   change that doesn't do what its `check` says comes out again.
+5. `npm run scene-check -- <ids> --against origin/main`. Nothing may get worse
+   that the plan didn't mean to change. Then the real-song table of
+   `tools/tune-real.mjs`, which CLAUDE.md asks for.
+6. Fill in `what` in the `pairs.json` that run wrote and pass it to the workflow
+   `scene-judge`. A scene the judges refuse goes back to step 4 once, with their
+   reasons. Refused twice, the picture goes back to what it was and the control
+   fixes stay.
+7. The record: what changed, what was cut and why, the numbers before and after,
+   what was refused. Then `/finish-changes`, one draft per scene, with the
+   before and after sheets in it.
+
+**A new scene** (`new <idea>`)
+
+1. The idea is the owner's, or the next open issue that has one. Say back in two
+   sentences what will be on screen and what moves it, with the drawing the bar
+   asks for: the subject, the plane behind it, where the light comes from, two or
+   three families of hue, what a kick does and what thirty seconds do.
+2. If it follows a video, `/ref` measures it first.
+3. `/new-scene <id>` for the wiring. One sketch, eight controls at most, drawn
+   well enough to pass the fast check; not several to choose from.
+4. Then steps 1 to 7 above, until it holds the bar. It starts In development.
+
+Agents: rows and prompts as `~/projects/agent-models.md` says. Two builders at
+once each need their own worktree.

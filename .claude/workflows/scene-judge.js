@@ -1,0 +1,67 @@
+export const meta = {
+  name: 'scene-judge',
+  description: 'Two judges per scene compare an old and a new picture without knowing which is which; both must prefer the new one',
+  whenToUse: 'Run through /scene-factory, after a changed scene has been measured again and `scene-check --against` has written the unlabelled pairs.',
+  phases: [{ title: 'Judge', detail: 'two judges per scene, sides mirrored' }],
+}
+
+// The last gate before a changed look is offered to the owner. A judge gets two
+// sheets, A and B, of the same scene over the same seconds of the same song, and
+// says which one they would rather watch. tools/scene-check.mjs decided which
+// side is new; that answer never enters a prompt and is applied here, after the
+// judges have spoken. The second judge gets the sides swapped, so a habit of
+// preferring "A" cancels out.
+//
+// Judges may only refuse. They are good at telling a finished look from a worse
+// one and useless at picking between new ideas, so they get no way to suggest
+// anything that is built. What the owner made or asked for is not put to them.
+//
+// They run as Explore, which loads neither CLAUDE.md nor the memory index (that
+// index names the owner's past picks), and are asked whether anything they saw
+// gave the answer away; a leaked verdict doesn't count.
+//
+// args: the pairs.json that run wrote, with `what` filled in for each scene (one
+// sentence on what it is meant to be):
+//   { pairs: [{ id, what, a: '<sheet>', b: '<sheet>', newIs: 'a' | 'b' }], need: 65 }
+
+const { pairs, need = 65 } = args
+
+const VERDICT = {
+  type: 'object',
+  required: ['prefer', 'sure', 'why', 'worse_in', 'leaked'],
+  properties: {
+    prefer: { type: 'string', enum: ['first', 'second', 'neither'] },
+    sure: { type: 'integer', minimum: 50, maximum: 100, description: '50 is a coin toss' },
+    why: { type: 'string', description: 'What decided it, two sentences, about the picture' },
+    worse_in: { type: 'string', description: 'The strongest point of the one you did not prefer' },
+    leaked: { type: 'boolean', description: 'true if a file name, a caption or anything else told you which one is the newer version' },
+  },
+}
+
+const judge = (pair, mirrored) => {
+  const [first, second] = mirrored ? [pair.b, pair.a] : [pair.a, pair.b]
+  return agent(
+    `Row 5 (Sonnet 5.6 · medium): comparing two pictures and saying which one a viewer would rather watch; not row 7 because it needs taste.\n\n` +
+      `Two versions of one scene from a music visualizer, shown on a big screen at a party or behind a performer. The scene is meant to be: ${pair.what}\n\n` +
+      `First: ${first}\nSecond: ${second}\n\n` +
+      `Open both with the Read tool. Each sheet shows the same seconds of the same song. Rows are ten seconds apart, columns a third of a second apart; the last row is the scene in silence.\n\n` +
+      `Which one would you rather have on that screen? Weigh, in this order: does a single frame look finished (light, depth, colour, a place for the eye to land); does it move with the music from column to column without losing the picture; does it go anywhere from row to row; does it rest in silence without dying. A busier or brighter sheet is not better for that alone.\n\n` +
+      `Say "neither" if you would not notice the swap. Open no other file. If anything told you which one is newer, set leaked.`,
+    { label: `${pair.id} ${mirrored ? 'B' : 'A'}`, phase: 'Judge', agentType: 'Explore', model: 'sonnet', effort: 'medium', schema: VERDICT },
+  ).then((v) => {
+    if (!v) return null
+    const side = v.prefer === 'neither' ? null : (v.prefer === 'first') !== mirrored ? 'a' : 'b'
+    return { ...v, choseNew: side === null ? null : side === pair.newIs }
+  })
+}
+
+const results = await pipeline(pairs, async (pair) => {
+  const votes = await parallel([() => judge(pair, false), () => judge(pair, true)])
+  const counted = votes.filter((v) => v && !v.leaked)
+  const yes = counted.length === 2 && counted.every((v) => v.choseNew === true && v.sure >= need)
+  const no = counted.some((v) => v.choseNew === false)
+  const verdict = yes ? 'new' : no ? 'old' : 'no clear difference'
+  log(`${pair.id}: ${verdict} (${votes.map((v) => (v ? `${v.choseNew === null ? 'neither' : v.choseNew ? 'new' : 'old'} ${v.sure}%` : 'no vote')).join(', ')})`)
+  return { id: pair.id, verdict, votes }
+})
+return results.filter(Boolean)

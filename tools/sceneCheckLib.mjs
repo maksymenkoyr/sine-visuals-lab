@@ -1,0 +1,671 @@
+// What tools/scene-check.mjs measures and how it decides, with no browser in
+// it: tests/sceneCheck.test.ts feeds it made-up pictures. The page
+// (tools/scene-check/shell.mjs) runs the measuring half on what the GPU drew,
+// the command runs the deciding half on the numbers that come back.
+//
+// A picture arrives as one sample: the frame cut into GRID cells, eight bytes
+// a cell, written by the page's reduce shader in this order:
+//   0 lightness, 1 and 2 colour (OKLab a and b), 3 fine detail,
+//   4 lightest pixel, 5 darkest pixel, 6 share of blown-out pixels,
+//   7 share of black pixels.
+// OKLab because equal steps in it look equally large, so one threshold for
+// "you can see this" holds from black to white and across hues.
+//
+// Two ways to say how different two runs are, because scenes come in two
+// kinds. `compareRuns` lays the runs over each other and counts the cells that
+// visibly differ: right for a scene that draws the same frame every time. A
+// simulation (Physarum, Oil Drops) lands somewhere else after the slightest
+// nudge, so there every control would look like a big change. `lookOf` turns a
+// run into a list of properties that don't care where things are (lightness,
+// hues, detail, scale, movement, reaction), each in units of "just noticeable",
+// and `lookDistance` compares those against how far apart two seeds of the
+// same settings already are. `controlEffect` picks by the scene's own nudge
+// test.
+//
+// The verdicts name faults only. A scene that passes everything here can
+// still be ugly: that is the deep check's job (docs/scene-factory.md).
+
+export const GRID = { w: 160, h: 90 };
+export const CELL_BYTES = 8;
+/** OKLab a and b are stored as 0.5 + v * AB_SCALE. */
+export const AB_SCALE = 1.25;
+const CELLS = GRID.w * GRID.h;
+
+/** A colour step this large in OKLab shows without a side-by-side: about three
+ *  times the smallest step a careful viewer finds on a flat patch. */
+const SEEN = 0.05;
+/** The same for the fine-detail channel, where 1 is a hard edge in every pixel. */
+const SEEN_DETAIL = 0.07;
+/** A lightest-pixel step this large shows even when the cell's mean barely
+ *  moves: sparks, stars, thin lines. */
+const SEEN_PEAK = 0.14;
+
+export const median = (a) => quantile(a, 0.5);
+
+export function quantile(a, p) {
+  if (a.length === 0) return 0;
+  const s = [...a].sort((x, y) => x - y);
+  return s[Math.min(s.length - 1, Math.max(0, Math.round(p * (s.length - 1))))];
+}
+
+export const mean = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0);
+
+/** Share of cells that visibly differ, and the mean colour step. */
+export function sampleDiff(p, q) {
+  let seen = 0;
+  let sum = 0;
+  for (let i = 0; i < p.length; i += CELL_BYTES) {
+    const dl = (p[i] - q[i]) / 255;
+    const da = (p[i + 1] - q[i + 1]) / 255 / AB_SCALE;
+    const db = (p[i + 2] - q[i + 2]) / 255 / AB_SCALE;
+    const d = Math.sqrt(dl * dl + da * da + db * db);
+    sum += d;
+    if (d > SEEN || Math.abs(p[i + 3] - q[i + 3]) / 255 > SEEN_DETAIL || Math.abs(p[i + 4] - q[i + 4]) / 255 > SEEN_PEAK) seen++;
+  }
+  const n = p.length / CELL_BYTES;
+  return { share: seen / n, step: sum / n };
+}
+
+/** Two runs of the same moments, laid over each other. `peak` is the share of
+ *  the picture that differs at the strongest moments, so a reaction that lasts
+ *  a tenth of a second after each kick still counts. */
+export function compareRuns(a, b) {
+  const n = Math.min(a.length, b.length);
+  const share = [];
+  const step = [];
+  for (let i = 0; i < n; i++) {
+    const d = sampleDiff(a[i], b[i]);
+    share.push(d.share);
+    step.push(d.step);
+  }
+  return { share: mean(share), peak: quantile(share, 0.92), step: mean(step), stepPeak: quantile(step, 0.92) };
+}
+
+const BG_BINS = 12;
+
+/** Which cells hold something: anything that leaves the commonest colour, or
+ *  carries detail or a bright point. The frame is judged in 16 x 9 blocks, one
+ *  block counting as used when any cell in it does. */
+export function usedShare(px) {
+  const bins = new Map();
+  const keyOf = (i) =>
+    (Math.floor((px[i] * BG_BINS) / 256) << 10) | (Math.floor((px[i + 1] * 24) / 256) << 5) | Math.floor((px[i + 2] * 24) / 256);
+  for (let i = 0; i < px.length; i += CELL_BYTES) {
+    const k = keyOf(i);
+    bins.set(k, (bins.get(k) ?? 0) + 1);
+  }
+  let top = 0;
+  let topN = -1;
+  for (const [k, n] of bins) if (n > topN) [top, topN] = [k, n];
+  let l = 0;
+  let a = 0;
+  let b = 0;
+  let n = 0;
+  for (let i = 0; i < px.length; i += CELL_BYTES) {
+    if (keyOf(i) !== top) continue;
+    l += px[i];
+    a += px[i + 1];
+    b += px[i + 2];
+    n++;
+  }
+  l /= n;
+  a /= n;
+  b /= n;
+  const used = new Uint8Array(16 * 9);
+  for (let y = 0; y < GRID.h; y++) {
+    for (let x = 0; x < GRID.w; x++) {
+      const i = (y * GRID.w + x) * CELL_BYTES;
+      const dl = (px[i] - l) / 255;
+      const da = (px[i + 1] - a) / 255 / AB_SCALE;
+      const db = (px[i + 2] - b) / 255 / AB_SCALE;
+      if (dl * dl + da * da + db * db > 0.09 * 0.09 || px[i + 3] > 38 || px[i + 4] - l > 90) {
+        used[Math.floor((y * 9) / GRID.h) * 16 + Math.floor((x * 16) / GRID.w)] = 1;
+      }
+    }
+  }
+  let sum = 0;
+  for (const u of used) sum += u;
+  return sum / used.length;
+}
+
+function sums(px) {
+  let l = 0;
+  let lum = 0;
+  let c = 0;
+  let d = 0;
+  let clip = 0;
+  let dark = 0;
+  for (let i = 0; i < px.length; i += CELL_BYTES) {
+    l += px[i];
+    lum += (px[i] / 255) ** 3; // OKLab lightness is the cube root of luminance
+    const a = (px[i + 1] / 255 - 0.5) / AB_SCALE;
+    const b = (px[i + 2] / 255 - 0.5) / AB_SCALE;
+    c += Math.sqrt(a * a + b * b);
+    d += px[i + 3];
+    clip += px[i + 6];
+    dark += px[i + 7];
+  }
+  const n = px.length / CELL_BYTES;
+  return { light: l / n / 255, lum: lum / n, chroma: c / n, detail: d / n / 255, clip: clip / n / 255, dark: dark / n / 255 };
+}
+
+/** Movement is the mean colour step over this long. */
+const MOTION_LAG_SEC = 0.1;
+/** The moment of a kick and the lull after it, in seconds from the engine's
+ *  own kick, which comes a little after the sound. A kick is compared with its
+ *  own lull, not with all the time between kicks: snares and hats land there,
+ *  and a scene that answers those too would look as if it ignored the kick. */
+const KICK_NOW = [-0.02, 0.12];
+const KICK_LULL = [0.2, 0.42];
+
+/** One run's numbers. `hz` is the sampling rate, `kicks` the seconds (on the
+ *  run's own clock) a kick was heard at, `level` the loudness at each sample. */
+export function measureRun(samples, { hz, kicks = [], level = [] }) {
+  const per = samples.map(sums);
+  const used = samples.filter((_, i) => i % Math.max(1, Math.round(hz / 4)) === 0).map(usedShare);
+  const lag = Math.max(1, Math.round(MOTION_LAG_SEC * hz));
+  const motion = [];
+  for (let i = lag; i < samples.length; i++) motion.push(sampleDiff(samples[i], samples[i - lag]).step * 100);
+  const light = per.map((p) => p.light);
+  const around = (series, offset, [a, b]) => {
+    const vals = [];
+    for (const k of kicks) for (let i = Math.ceil((k + a) * hz); i <= (k + b) * hz; i++) if (series[i - offset] !== undefined) vals.push(series[i - offset]);
+    return vals;
+  };
+  const punch = around(motion, lag, KICK_NOW);
+  const lull = around(motion, lag, KICK_LULL);
+  const gap = Math.round(hz * 4);
+  const far = [];
+  for (let i = 0; i + gap < samples.length; i += Math.max(1, Math.round(hz / 2))) far.push(sampleDiff(samples[i], samples[i + gap]).step * 100);
+  return {
+    used: mean(used),
+    usedLow: quantile(used, 0.1),
+    light: mean(light),
+    lightLow: quantile(light, 0.05),
+    lightHigh: quantile(light, 0.95),
+    chroma: mean(per.map((p) => p.chroma)),
+    detail: mean(per.map((p) => p.detail)),
+    clip: quantile(per.map((p) => p.clip), 0.95),
+    clipMean: mean(per.map((p) => p.clip)),
+    dark: mean(per.map((p) => p.dark)),
+    motion: median(motion),
+    motionHigh: quantile(motion, 0.95),
+    kick: punch.length >= 4 && lull.length >= 4 ? mean(punch) / Math.max(0.02, mean(lull)) : null,
+    kickLift: punch.length >= 4 ? mean(around(light, 0, KICK_NOW)) - mean(around(light, 0, KICK_LULL)) : null,
+    follows: level.length ? correlation(smooth(motion, hz * 0.4), smooth(level.slice(lag), hz * 0.4)) : null,
+    far: mean(far),
+    stillSec: longest(motion, (m) => m < 0.05) / hz,
+    blackSec: longest(light, (l) => l < 0.045) / hz,
+    whiteSec: longest(per, (p) => p.clip > 0.6) / hz,
+    flashesPerSec: flashRate(per.map((p) => p.lum), hz),
+  };
+}
+
+function smooth(a, n) {
+  const w = Math.max(1, Math.round(n));
+  const out = [];
+  let sum = 0;
+  a.forEach((v, i) => {
+    sum += v;
+    if (i >= w) sum -= a[i - w];
+    out.push(sum / Math.min(i + 1, w));
+  });
+  return out;
+}
+
+export function correlation(a, b) {
+  const n = Math.min(a.length, b.length);
+  if (n < 8) return null;
+  const ma = mean(a.slice(0, n));
+  const mb = mean(b.slice(0, n));
+  let ab = 0;
+  let aa = 0;
+  let bb = 0;
+  for (let i = 0; i < n; i++) {
+    ab += (a[i] - ma) * (b[i] - mb);
+    aa += (a[i] - ma) ** 2;
+    bb += (b[i] - mb) ** 2;
+  }
+  return aa > 0 && bb > 0 ? ab / Math.sqrt(aa * bb) : 0;
+}
+
+function longest(a, test) {
+  let best = 0;
+  let run = 0;
+  for (const v of a) {
+    run = test(v) ? run + 1 : 0;
+    best = Math.max(best, run);
+  }
+  return best;
+}
+
+/** Pairs of opposite whole-frame swings of a tenth of full luminance, per
+ *  second, at their densest second. WCAG 2.3.1 allows three. */
+function flashRate(lum, hz) {
+  const turns = [];
+  let from = lum[0] ?? 0;
+  let dir = 0;
+  lum.forEach((l, i) => {
+    if (dir >= 0 && l - from <= -0.1) {
+      turns.push(i / hz);
+      dir = -1;
+      from = l;
+    } else if (dir <= 0 && l - from >= 0.1) {
+      turns.push(i / hz);
+      dir = 1;
+      from = l;
+    } else if ((dir > 0 && l > from) || (dir < 0 && l < from)) from = l;
+  });
+  let best = 0;
+  for (let i = 0, j = 0; j < turns.length; j++) {
+    while (turns[j] - turns[i] > 1) i++;
+    best = Math.max(best, j - i + 1);
+  }
+  return best / 2;
+}
+
+const MINI = { w: 40, h: 22, perSec: 2 };
+
+/** A run small enough to send out of the page and compare with every other
+ *  run: a coarse picture twice a second, three bytes a cell. */
+export function miniOf(samples, hz) {
+  const every = Math.max(1, Math.round(hz / MINI.perSec));
+  const picked = samples.filter((_, i) => i % every === 0);
+  const out = new Uint8Array(picked.length * MINI.w * MINI.h * 3);
+  const bw = GRID.w / MINI.w;
+  const bh = Math.floor(GRID.h / MINI.h);
+  let o = 0;
+  for (const px of picked)
+    for (let y = 0; y < MINI.h; y++)
+      for (let x = 0; x < MINI.w; x++)
+        for (let c = 0; c < 3; c++) {
+          let sum = 0;
+          for (let j = 0; j < bh; j++) for (let i = 0; i < bw; i++) sum += px[((y * bh + j) * GRID.w + x * bw + i) * CELL_BYTES + c];
+          out[o++] = Math.round(sum / (bw * bh));
+        }
+  return out;
+}
+
+/** Mean colour step between two minis. */
+export function miniStep(a, b) {
+  const n = Math.min(a.length, b.length);
+  let sum = 0;
+  for (let i = 0; i < n; i += 3) {
+    const l = (a[i] - b[i]) / 255;
+    const u = (a[i + 1] - b[i + 1]) / 255 / AB_SCALE;
+    const v = (a[i + 2] - b[i + 2]) / 255 / AB_SCALE;
+    sum += Math.sqrt(l * l + u * u + v * v);
+  }
+  return sum / (n / 3);
+}
+
+const HUES = 8;
+
+/** The properties of LOOK_PARTS, in units where 1 is about the smallest
+ *  difference a viewer names without being told. */
+export function lookOf(samples, { hz, kicks = [] }) {
+  const m = measureRun(samples, { hz, kicks });
+  const lightBins = new Float64Array(6);
+  const hue = new Float64Array(HUES);
+  const rows = new Float64Array(3);
+  const cols = new Float64Array(3);
+  const scale = new Float64Array(4);
+  let ringIn = 0;
+  let ringOut = 0;
+  let peak = 0;
+  let meanA = 0;
+  let meanB = 0;
+  const every = Math.max(1, Math.round(hz / 5));
+  let count = 0;
+  for (let s = 0; s < samples.length; s += every) {
+    const px = samples[s];
+    count++;
+    let inN = 0;
+    let outN = 0;
+    let inS = 0;
+    let outS = 0;
+    for (let y = 0; y < GRID.h; y++) {
+      for (let x = 0; x < GRID.w; x++) {
+        const i = (y * GRID.w + x) * CELL_BYTES;
+        const l = px[i] / 255;
+        const a = (px[i + 1] / 255 - 0.5) / AB_SCALE;
+        const b = (px[i + 2] / 255 - 0.5) / AB_SCALE;
+        const c = Math.sqrt(a * a + b * b);
+        lightBins[Math.min(5, Math.floor(l * 6))] += 1 / CELLS;
+        hue[Math.floor(((Math.atan2(b, a) / (2 * Math.PI) + 1) % 1) * HUES)] += c / CELLS;
+        rows[Math.floor((y * 3) / GRID.h)] += l / CELLS;
+        cols[Math.floor((x * 3) / GRID.w)] += l / CELLS;
+        meanA += a / CELLS;
+        meanB += b / CELLS;
+        peak += px[i + 4] / 255 / CELLS;
+        const rx = (x + 0.5) / GRID.w - 0.5;
+        const ry = (y + 0.5) / GRID.h - 0.5;
+        if (rx * rx + ry * ry < 0.0625) {
+          inS += l;
+          inN++;
+        } else if (rx * rx + ry * ry > 0.2) {
+          outS += l;
+          outN++;
+        }
+      }
+    }
+    ringIn += inS / inN;
+    ringOut += outS / outN;
+    addScales(px, scale);
+  }
+  const per = (v) => v / count;
+  return [
+    ["lightness", per(sumOf(lightBins, (v, i) => v * (i + 0.5) / 6)) / 0.02],
+    ...[...lightBins].map((v, i) => [`light ${i}`, per(v) / 0.05]),
+    ["warm to cool", per(meanA) / 0.012],
+    ["yellow to blue", per(meanB) / 0.012],
+    ...[...hue].map((v, i) => [`hue ${i}`, per(v) / 0.006]),
+    ["colour", m.chroma / 0.012],
+    ["detail", m.detail / 0.015],
+    ["bright points", per(peak) / 0.03],
+    ["blown out", m.clipMean / 0.02],
+    ["black", m.dark / 0.06],
+    ["area", m.used / 0.07],
+    ["top", per(rows[0]) / 0.012],
+    ["bottom", per(rows[2]) / 0.012],
+    ["left", per(cols[0]) / 0.012],
+    ["right", per(cols[2]) / 0.012],
+    ["centre", per(ringIn) / 0.03],
+    ["edges", per(ringOut) / 0.03],
+    ...[...scale].map((v, i) => [`size ${i}`, Math.log2(per(v) + 1e-3) / 0.35]),
+    ["movement", Math.log2(m.motion + 0.05) / 0.4],
+    ["bursts", Math.log2(m.motionHigh + 0.05) / 0.45],
+    ["kick", (m.kick ?? 1) / 0.18],
+    ["kick light", (m.kickLift ?? 0) / 0.012],
+    ["change over time", Math.log2(m.far + 0.1) / 0.45],
+  ];
+}
+
+function sumOf(a, f) {
+  let s = 0;
+  a.forEach((v, i) => (s += f(v, i)));
+  return s;
+}
+
+/** Contrast at four sizes, small to large: the mean lightness difference
+ *  between neighbouring blocks of 1, 2, 4 and 8 cells. */
+function addScales(px, out) {
+  let w = GRID.w;
+  let h = GRID.h;
+  let a = new Float32Array(CELLS);
+  for (let i = 0; i < CELLS; i++) a[i] = px[i * CELL_BYTES] / 255;
+  for (let s = 0; s < out.length; s++) {
+    let d = 0;
+    let n = 0;
+    for (let y = 0; y < h; y++)
+      for (let x = 0; x + 1 < w; x++) {
+        d += Math.abs(a[y * w + x] - a[y * w + x + 1]);
+        n++;
+      }
+    out[s] += d / n;
+    const w2 = w >> 1;
+    const h2 = h >> 1;
+    const b = new Float32Array(w2 * h2);
+    for (let y = 0; y < h2; y++)
+      for (let x = 0; x < w2; x++)
+        b[y * w2 + x] = (a[2 * y * w + 2 * x] + a[2 * y * w + 2 * x + 1] + a[(2 * y + 1) * w + 2 * x] + a[(2 * y + 1) * w + 2 * x + 1]) / 4;
+    a = b;
+    w = w2;
+    h = h2;
+  }
+}
+
+/** How far apart two looks are, in "just noticeable" steps, and the properties
+ *  that moved most. `floor` is lookNoise()'s own spread per property. */
+export function lookDistance(a, b, floor) {
+  const parts = a.map(([name, v], i) => {
+    const d = Math.abs(v - b[i][1]) - (floor?.[i] ?? 0);
+    return { name, d: Math.max(0, d), sign: Math.sign(b[i][1] - v) };
+  });
+  const top = [...parts].sort((x, y) => y.d - x.d);
+  // The three largest, not the mean of all: a control that only changes hue
+  // moves a few of these a lot and most of them not at all.
+  const distance = Math.sqrt((top[0].d ** 2 + top[1].d ** 2 + top[2].d ** 2) / 3);
+  return { distance, moved: top.filter((p) => p.d >= 1).slice(0, 4).map((p) => `${p.sign > 0 ? "+" : "-"}${p.name}`) };
+}
+
+/** Per property, how far apart several seeds of the same settings are. */
+export function lookNoise(looks) {
+  return looks[0].map((_, i) => {
+    let d = 0;
+    for (let a = 0; a < looks.length; a++) for (let b = a + 1; b < looks.length; b++) d = Math.max(d, Math.abs(looks[a][i][1] - looks[b][i][1]));
+    return d;
+  });
+}
+
+// ---- deciding -------------------------------------------------------------
+
+/** The pass rule for a scene (#866). The values are the plan's of 22 December
+ *  2026; docs/scene-factory.md says what each one is for. */
+export const SCENE_RULES = {
+  used: 0.6,
+  songOverQuiet: 2,
+  kick: 1.2,
+  /** For a scene that is calm on purpose: how closely its movement follows the loudness. */
+  follows: 0.3,
+  /** Longest black, white or frozen stretch, in seconds. */
+  stuckSec: 1.5,
+  clip: 0.25,
+  flashesPerSec: 3,
+};
+
+/** `songs` and `quiet` are measureRun() results of the default settings. */
+export function sceneVerdict({ songs, quiet, shapes = [], calm = false, errors = [] }) {
+  const mid = (k) => median(songs.map((m) => m[k]).filter((v) => v !== null && v !== undefined));
+  const n = {
+    used: mid("used"),
+    songOverQuiet: quiet ? Math.min(99, mid("motion") / Math.max(0.05, quiet.motion)) : null,
+    kick: mid("kick"),
+    kickLift: mid("kickLift"),
+    follows: mid("follows"),
+    motion: mid("motion"),
+    quietMotion: quiet?.motion ?? null,
+    light: mid("light"),
+    dark: mid("dark"),
+    clip: mid("clip"),
+    chroma: mid("chroma"),
+    detail: mid("detail"),
+    far: mid("far"),
+    flashesPerSec: Math.max(...songs.map((m) => m.flashesPerSec)),
+  };
+  const R = SCENE_RULES;
+  const faults = [];
+  const pct = (v) => `${Math.round(v * 100)}%`;
+  for (const e of errors) faults.push(`error: ${e}`);
+  if (n.used < R.used) faults.push(`uses ${pct(n.used)} of the frame, wants ${pct(R.used)}`);
+  if (n.songOverQuiet !== null && n.songOverQuiet < R.songOverQuiet) faults.push(`moves ${n.songOverQuiet.toFixed(1)} times as much with a song as in silence, wants ${R.songOverQuiet}`);
+  if (calm) {
+    if (n.follows < R.follows) faults.push(`calm on purpose, but its movement doesn't follow the loudness (${n.follows.toFixed(2)}, wants ${R.follows})`);
+  } else if (n.kick < R.kick) faults.push(`a kick adds ${pct(n.kick - 1)} movement, wants ${pct(R.kick - 1)}`);
+  const worst = (k) => Math.max(...[...songs, ...shapes].map((m) => m[k]));
+  if (worst("blackSec") > R.stuckSec) faults.push(`black for ${worst("blackSec").toFixed(1)} s`);
+  if (worst("whiteSec") > R.stuckSec) faults.push(`white for ${worst("whiteSec").toFixed(1)} s`);
+  if (worst("stillSec") > R.stuckSec) faults.push(`frozen for ${worst("stillSec").toFixed(1)} s while music plays`);
+  if (n.clip > R.clip) faults.push(`${pct(n.clip)} of the picture is blown out at its brightest`);
+  shapes.forEach((m) => {
+    if (m.used < n.used * 0.6) faults.push(`uses only ${pct(m.used)} of a ${m.shape} frame`);
+  });
+  const notes = n.flashesPerSec > R.flashesPerSec ? [`flashes up to ${n.flashesPerSec} times a second; past ${R.flashesPerSec} can trigger seizures`] : [];
+  return { pass: faults.length === 0, faults, notes, numbers: n };
+}
+
+/** The `sec` seconds of a feed with the most going on: the loudness moves and
+ *  there are kicks. `from` 12 s in, when the tempo and the levels have settled. */
+export function pickWindow(entry, sec, fps, from = 12) {
+  const last = entry.frames / fps - sec;
+  let best = { at: Math.min(from, Math.max(0, last)), score: -1 };
+  for (let at = from; at <= last; at += 0.5) {
+    const loud = entry.loud.slice(at * 2, (at + sec) * 2);
+    const m = mean(loud);
+    const spread = Math.sqrt(mean(loud.map((v) => (v - m) ** 2)));
+    const kicks = entry.kicks.filter((k) => k >= at && k < at + sec).length;
+    const score = spread + 0.015 * Math.min(kicks, sec * 1.5);
+    if (score > best.score) best = { at, score };
+  }
+  return best.at;
+}
+
+/** Seconds a scene needs before it has stopped growing. `looks` are of
+ *  consecutive stretches of `step` seconds from its first frame. Any scene keeps
+ *  changing with the music, so a stretch counts as settled when the step to the
+ *  next one is no bigger than the steps at the end. */
+export function settleOf(looks, step) {
+  const jumps = looks.slice(1).map((l, i) => lookDistance(looks[i], l).distance);
+  const usual = median(jumps.slice(-3));
+  let n = 0;
+  while (n < jumps.length - 2 && jumps[n] > usual * 1.5 + 0.8) n++;
+  return Math.max(1, n * step);
+}
+
+/** Past this share of the picture, a slider moved by half a percent changed
+ *  too much for laying frames over each other to mean anything. */
+export const CHAOS_SHARE = 0.25;
+
+/** A slider moved too little to matter: what still changes is the scene's own
+ *  chaos. */
+export const nudged = (spec) => {
+  const by = (spec.max - spec.min) * 0.005;
+  return Number((spec.default + by <= spec.max ? spec.default + by : spec.default - by).toPrecision(8));
+};
+
+/** The values a control is tried at: seven even steps for a slider with its
+ *  default among them, every option of a choice, and for a slider two values
+ *  past its ends, to see whether the range stops too early. */
+export function sweepValues(spec) {
+  if (spec.type === "boolean") return [0, 1].map((v) => ({ v, kind: v === spec.default ? "default" : "in" }));
+  if (spec.type === "enum") return spec.options.map((_, v) => ({ v, kind: v === spec.default ? "default" : "in" }));
+  const span = spec.max - spec.min;
+  const snap = (v) => {
+    const s = spec.min + Math.round((v - spec.min) / spec.step) * spec.step;
+    return Number(Math.min(spec.max, Math.max(spec.min, s)).toPrecision(6));
+  };
+  const values = new Map();
+  const steps = Math.min(6, Math.max(1, Math.round(span / spec.step)));
+  for (let i = 0; i <= steps; i++) values.set(snap(spec.min + (span * i) / steps), "in");
+  // The default replaces its nearest step unless that step is an end.
+  const near = [...values.keys()].filter((v) => v !== spec.min && v !== spec.max).sort((a, b) => Math.abs(a - spec.default) - Math.abs(b - spec.default))[0];
+  if (!values.has(spec.default) && near !== undefined && Math.abs(near - spec.default) < span / steps / 2) values.delete(near);
+  values.set(spec.default, "default");
+  const out = [...values].map(([v, kind]) => ({ v, kind }));
+  const past = (v) => Number(v.toPrecision(6));
+  out.push({ v: past(spec.max + span * 0.5), kind: "past" });
+  if (spec.min > 0) out.push({ v: past(spec.min / 2), kind: "past" });
+  else if (spec.min < 0) out.push({ v: past(spec.min - span * 0.5), kind: "past" });
+  return out.sort((a, b) => a.v - b.v);
+}
+
+/** Below DEAD nobody sees a change; below FAINT only side by side. As shares
+ *  of the part of the frame the scene uses, and in lookDistance() steps. */
+const DEAD = { share: 0.006, look: 0.5 };
+const FAINT = { share: 0.05, look: 1.6 };
+
+/** How much a compare() result shows, 0..1 of what the scene draws. In a
+ *  chaotic scene laying frames over each other says nothing, so there the look
+ *  decides: FAINT.look maps to FAINT.share, and it grows from there. */
+export function effectOf(cmp, { used = 1, chaotic = false } = {}) {
+  const byLook = FAINT.share * (cmp.distance / FAINT.look) ** 1.5;
+  if (chaotic) return Math.min(1, byLook);
+  return Math.min(1, cmp.peak / Math.max(0.05, used));
+}
+
+/** What is wrong with a picture the default settings draw well, or null. */
+export function healthFault(m, base) {
+  if (!m) return "fails to draw";
+  const sec = m.windowSec ?? 5;
+  if (m.blackSec > sec * 0.4 && base.blackSec < sec * 0.1) return "goes black";
+  if (m.whiteSec > sec * 0.4 && base.whiteSec < sec * 0.1) return "goes white";
+  if (m.clip > 0.35 && m.clip > base.clip * 3 + 0.1) return `blows out ${Math.round(m.clip * 100)}% of the picture`;
+  if (m.flashesPerSec > SCENE_RULES.flashesPerSec && m.flashesPerSec > base.flashesPerSec * 1.6) return `flashes ${m.flashesPerSec} times a second`;
+  if (m.used < 0.25 && m.used < base.used * 0.45) return `empties the frame to ${Math.round(m.used * 100)}%`;
+  if (m.stillSec > sec * 0.6 && base.stillSec < sec * 0.2) return "freezes";
+  return null;
+}
+
+/** Below this share, a range that runs out while the change is still growing is
+ *  worth stretching; a control that already repaints the frame has reach enough. */
+const REACH = 0.4;
+
+/** Names what is wrong with one control.
+ *
+ *  `rows` in value order: { v, kind, metrics, error, fromDefault }, the last a
+ *  compare() result. `between(i, j)` is the compare() result of rows i and j.
+ *  `ctx` is { base: the default's metrics, chaotic }. Returns the control's
+ *  strength and its verdicts as { fault, text, at? }. */
+export function controlVerdicts(spec, rows, between, ctx) {
+  const opts = { used: ctx.base.used, chaotic: ctx.chaotic };
+  const eff = (c) => (c ? effectOf(c, opts) : 0);
+  const at = rows.map((r, i) => ({ ...r, i })).filter((r) => r.kind !== "past");
+  const strength = Math.max(0, ...at.map((r) => eff(r.fromDefault)));
+  const look = Math.max(0, ...at.map((r) => r.fromDefault?.distance ?? 0));
+  const verdicts = [];
+  const add = (fault, text, more = {}) => verdicts.push({ fault, text, ...more });
+  const done = () => ({ strength, look, verdicts });
+  const name = (r) => (spec.options ? spec.options[r.v] : String(r.v));
+  const unseen = (c) => c && eff(c) < DEAD.share * 2 && c.distance < DEAD.look;
+
+  for (const r of at) {
+    const f = r.error ? `fails: ${r.error}` : healthFault(r.metrics, ctx.base);
+    if (f && r.kind !== "default") add("breaks", `at ${name(r)} it ${f}`, { at: r.v });
+  }
+  if (strength < DEAD.share && look < DEAD.look) {
+    add("dead", "changes nothing you can see");
+    return done();
+  }
+  if (strength < FAINT.share && look < FAINT.look) add("faint", "barely shows, even at its ends");
+  if (spec.type === "boolean") return done();
+  if (spec.type === "enum") {
+    for (const a of at) for (const b of at) if (a.i < b.i && between(a.i, b.i) && eff(between(a.i, b.i)) < FAINT.share && between(a.i, b.i).distance < FAINT.look) add("twins", `${name(a)} and ${name(b)} look the same`);
+    return done();
+  }
+
+  const span = spec.max - spec.min;
+  const wide = (a, b) => (b.v - a.v) / span;
+  // The longest stretch whose two ends look the same.
+  let flat = null;
+  for (const a of at) for (const b of at) if (a.i < b.i && unseen(between(a.i, b.i)) && wide(a, b) > (flat?.wide ?? 0.27)) flat = { a, b, wide: wide(a, b) };
+  if (flat) add("dead stretch", `nothing changes from ${flat.a.v} to ${flat.b.v}, ${Math.round(flat.wide * 100)}% of the slider`);
+
+  // Where most of the change sits. In looks when there is enough of it, since
+  // laid-over frames stop counting once they share nothing.
+  const size = (c) => (c ? (look > 3 ? c.distance : c.step * 100) : 0);
+  const steps = at.slice(1).map((b, n) => ({ a: at[n], b, size: size(between(at[n].i, b.i)) }));
+  const total = steps.reduce((sum, x) => sum + x.size, 0);
+  const top = [...steps].sort((x, y) => y.size - x.size)[0];
+  if (steps.length >= 5 && total > 0 && top.size / total > 0.6 && wide(top.a, top.b) < 0.25) add("steep", `most of the change sits between ${top.a.v} and ${top.b.v}`);
+
+  const beyond = rows[rows.length - 1];
+  const end = at[at.length - 1];
+  if (beyond.v > spec.max && beyond.metrics && !beyond.error && !healthFault(beyond.metrics, ctx.base)) {
+    const now = eff(end.fromDefault);
+    const further = eff(beyond.fromDefault);
+    if (now === strength && strength < REACH && further > now * 1.35) add("stops early", `changes ${Math.round(now * 100)}% at ${spec.max} and ${Math.round(further * 100)}% at ${beyond.v}, which draws fine`);
+  }
+  if (spec.default === spec.min || spec.default === spec.max) add("default at the end", `starts at its ${spec.default === spec.min ? "lowest" : "highest"} value`);
+  return done();
+}
+
+/** Pairs of controls where each can do most of what the other does. For A's
+ *  strongest picture, how near does some value of B come, against how far that
+ *  picture is from the default? `controls`: [{ key, minis: [mini per in-range
+ *  row], strongest: index }], `base` the default's mini. */
+export function doubles(controls, base, atLeast = 0.6) {
+  const reach = (a, b) => {
+    const target = a.minis[a.strongest];
+    const own = miniStep(target, base);
+    if (own < 0.01) return 0;
+    return Math.max(0, 1 - Math.min(...b.minis.map((m) => miniStep(target, m))) / own);
+  };
+  const out = [];
+  controls.forEach((a, i) => {
+    for (const b of controls.slice(i + 1)) {
+      const both = Math.min(reach(a, b), reach(b, a));
+      if (both >= atLeast) out.push({ a: a.key, b: b.key, overlap: both });
+    }
+  });
+  return out.sort((x, y) => y.overlap - x.overlap);
+}
