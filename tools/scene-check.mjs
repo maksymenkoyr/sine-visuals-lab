@@ -417,9 +417,9 @@ async function checkControls(pool, scene, profile, dir, warm) {
 
 function sceneLine(id, s) {
   const n = s.numbers;
-  return `| ${id} | ${pct(n.used)} | ${n.songOverQuiet === null ? "" : `${n.songOverQuiet.toFixed(1)}x`} | ${n.kick === null ? "" : `${n.kick >= 1 ? "+" : ""}${Math.round((n.kick - 1) * 100)}%`} | ${pct(n.light)} | ${n.flashesPerSec} | ${[s.pass ? "pass" : s.faults.join("; "), ...s.notes].join("; ")} |`;
+  return `| ${id} | ${pct(n.used)} | ${n.songOverQuiet === null ? "" : `${n.songOverQuiet.toFixed(1)}x`} | ${n.kick === null ? "" : `${n.kick >= 1 ? "+" : ""}${Math.round((n.kick - 1) * 100)}%`} | ${pct(n.light)} | ${n.energy} | ${n.flashesPerSec} | ${[s.pass ? "pass" : s.faults.join("; "), ...s.notes].join("; ")} |`;
 }
-const SCENE_HEAD = "| Scene | Frame used | Song against silence | After a kick | Lightness | Flashes/s | Verdict |\n|---|---|---|---|---|---|---|";
+const SCENE_HEAD = "| Scene | Frame used | Song against silence | After a kick | Lightness | Energy | Flashes/s | Verdict |\n|---|---|---|---|---|---|---|---|";
 
 function controlsTable(controls) {
   const rows = controls.map((c) => {

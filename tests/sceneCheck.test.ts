@@ -10,6 +10,7 @@ import {
   controlVerdicts,
   doubles,
   effectOf,
+  energyOf,
   isPlugged,
   GRID,
   lookDistance,
@@ -130,6 +131,15 @@ describe("a scene's verdict", () => {
   it("holds a scene that is calm on purpose to the loudness instead of the kick", () => {
     expect(sceneVerdict({ songs: [{ ...good, kick: 1 }], quiet, calm: true }).pass).toBe(true);
     expect(sceneVerdict({ songs: [{ ...good, kick: 1, follows: 0 }], quiet, calm: true }).pass).toBe(false);
+  });
+
+  it("gives a calm scene a low energy and a busy one a high one", () => {
+    const of = (motion: number, light: number) => energyOf({ motion, light });
+    expect(of(0.1, 0)).toBe(0);
+    expect(of(40, 1)).toBe(1);
+    expect(of(1, 0.3)).toBeGreaterThan(of(0.5, 0.3));
+    expect(of(1, 0.6)).toBeGreaterThan(of(1, 0.3));
+    expect(sceneVerdict({ songs: [good], quiet }).numbers.energy).toBe(of(good.motion, good.light));
   });
 
   it("notes flashing without failing the scene for it", () => {

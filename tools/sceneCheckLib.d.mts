@@ -72,6 +72,7 @@ export function lookOf(samples: Sample[], o: { hz: number; kicks?: number[] }): 
 export function lookDistance(a: Look, b: Look, floor?: number[]): { distance: number; moved: string[] };
 export function lookNoise(looks: Look[]): number[];
 export function miniOf(samples: Sample[], hz: number): Uint8Array;
+export function energyOf(o: { motion: number; light: number }): number;
 export function sceneVerdict(o: {
   songs: object[];
   quiet: object | null;

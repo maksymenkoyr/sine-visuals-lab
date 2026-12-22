@@ -454,6 +454,17 @@ export const SCENE_RULES = {
   flashesPerSec: 3,
 };
 
+/** How calm (0) or intense (1) a scene looks while a song plays: what Autopilot
+ *  (#863) picks by. Movement on a scale of ratios, because twice as much looks
+ *  like one step wherever it starts, then brightness. The two ends of the
+ *  movement scale are the calmest and the busiest scene of 22 December 2026. */
+export function energyOf({ motion, light }) {
+  const [calmest, busiest] = [0.3, 12];
+  const unit = (v) => Math.min(1, Math.max(0, v));
+  const movement = unit(Math.log(Math.max(motion, 1e-3) / calmest) / Math.log(busiest / calmest));
+  return Math.round((0.7 * movement + 0.3 * unit(light / 0.6)) * 100) / 100;
+}
+
 /** `songs` and `quiet` are measureRun() results of the default settings. */
 export function sceneVerdict({ songs, quiet, shapes = [], calm = false, errors = [] }) {
   const mid = (k) => median(songs.map((m) => m[k]).filter((v) => v !== null && v !== undefined));
@@ -473,6 +484,7 @@ export function sceneVerdict({ songs, quiet, shapes = [], calm = false, errors =
     far: mid("far"),
     flashesPerSec: Math.max(...songs.map((m) => m.flashesPerSec)),
   };
+  n.energy = energyOf(n);
   const R = SCENE_RULES;
   const faults = [];
   const pct = (v) => `${Math.round(v * 100)}%`;
