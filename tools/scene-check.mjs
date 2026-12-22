@@ -248,6 +248,8 @@ async function sweepControl(p, scene, spec, profile, own = null) {
     const res = await p.run({ ...run, set: { [spec.key]: r.v }, shots, shotWidth: 288, keep: name(r) });
     Object.assign(r, { metrics: res.metrics, error: res.error, look: res.look, mini: res.mini });
   }
+  // Another stretch of music is judged against the default's own picture there.
+  const home = (own && rows.find((r) => r.kind === "default")?.metrics) || profile.base;
   let chaos = 0;
   let floor = null;
   if (!spec.type) {
@@ -265,7 +267,7 @@ async function sweepControl(p, scene, spec, profile, own = null) {
   }
   let wire = null;
   if (isPlugged(spec)) {
-    const opts = { used: profile.base.used, chaotic: floor !== null };
+    const opts = { used: home.used, chaotic: floor !== null };
     const top = drawn.filter(({ r }) => r.kind !== "past").at(-1).r;
     await p.run({ ...run, mute: [spec.key], keep: "muted" });
     const atDefault = effectOf(await p.compare(base, "muted", floor ?? undefined), opts);
@@ -283,13 +285,13 @@ async function sweepControl(p, scene, spec, profile, own = null) {
       })),
   );
   await p.drop([...rows.map(name), "nudge", "muted", "own"]);
-  return { spec, rows, pairs, chaos, chaotic: floor !== null, wire, strip, own };
+  return { spec, rows, pairs, chaos, chaotic: floor !== null, wire, strip, own, home };
 }
 
 /** The most a control's two ends do once the scene has drawn for LATE_SEC. */
 async function effectLater(p, spec, profile, r) {
   const run = { ...profile.sweepRun, ...r.own, settleSec: LATE_SEC };
-  const opts = { used: profile.base.used, chaotic: r.chaotic };
+  const opts = { used: r.home.used, chaotic: r.chaotic };
   await p.run({ ...run, keep: "late" });
   let most = 0;
   for (const v of spec.options ? [0, spec.options.length - 1] : [spec.min, spec.max]) {
@@ -342,7 +344,7 @@ async function checkControls(pool, scene, profile, dir, warm) {
   };
   const [heard] = await pool.all([(p) => p.listen({ scene: scene.id, feeds: profile.songs })]);
   const where = Object.fromEntries(Object.entries(heard).map(([key, bins]) => [key, wireWindow(bins, { feed: profile.sweepRun.feed, from: profile.sweepRun.from }, SWEEP_SEC)]));
-  const judge = (spec, r) => controlVerdicts(spec, r.rows, (a, b) => r.pairs[`${a}-${b}`], { base: profile.base, chaotic: r.chaotic });
+  const judge = (spec, r) => controlVerdicts(spec, r.rows, (a, b) => r.pairs[`${a}-${b}`], { base: r.home, chaotic: r.chaotic });
   let done = 0;
   const swept = await pool.all(
     specs.map((spec) => async (p) => {
@@ -366,7 +368,7 @@ async function checkControls(pool, scene, profile, dir, warm) {
     const judged = judge(spec, r);
     if (r.own?.settleSec) judged.verdicts.push({ fault: "slow", text: `takes some ${LATE_SEC} s to show` });
     if (where[spec.key] === "asleep") judged.verdicts.push({ fault: "asleep", text: "its signal hardly moves in any of the six songs" });
-    const opts = { used: profile.base.used, chaotic: r.chaotic };
+    const opts = { used: r.home.used, chaotic: r.chaotic };
     if (r.wire && Math.max(r.wire.atDefault, r.wire.atMost) < 0.006) judged.verdicts.push({ fault: "dead wire", text: "its wire moves nothing you can see, even with the slider all the way up" });
     return {
       key: spec.key,
