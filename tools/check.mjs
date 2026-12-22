@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // `npm run check`: every automatic check this repo has, in one command, so a
-// session finishing (the Stop hook, .claude/hooks/check-on-stop.sh), a push
+// session finishing (the global Stop hook, running .claude/project.json's
+// "check-short"), a push
 // (.githooks/pre-push) and a pull request (deploy.yml) all fail on exactly
 // the same things with the same messages.
 //

@@ -43,6 +43,7 @@ import {
   type SourceState,
 } from "./audio/sourcePref.ts";
 import { createGL, refreshCssSize, resizeCanvasToDisplaySize, watchContextLoss } from "./render/gl.ts";
+import { autoReloadDelayMs } from "./render/reloadFuse.ts";
 import {
   detectQuality,
   parseQualityPreset,
@@ -79,6 +80,8 @@ import {
   setDriveSmoothnessOn,
   setDriveThreshold,
   setDriveThresholdOn,
+  getDriveTrigger,
+  setDriveTrigger,
   setDriveWindowMax,
   resetDriveLine,
   resetDriveSetting,
@@ -207,7 +210,10 @@ import {
   resolveSilenceGate,
   feedSilenceGateMeasurement,
   silenceGateDimmer,
+  musicHoldsGate,
   hitPasses,
+  SILENCE_GATE_OFF,
+  type SilenceGateMarks,
   type SilenceGateReading,
 } from "./audio/silenceGate.ts";
 import { getHitShape } from "./audio/hitStrength.ts";
@@ -216,6 +222,7 @@ import { getPowerMode, setPowerMode, type PowerMode } from "./render/powerMode.t
 import { getQualityChoice, setQualityChoice, type QualityChoice } from "./render/qualityPref.ts";
 import {
   getOutputCastMode,
+  getOutputGrade,
   getOutputPowerMode,
   getOutputQualityChoice,
   getOutputResolution,
@@ -224,6 +231,7 @@ import {
   getPreviewSize,
   PREVIEW_SIZE_FRACTION,
   setOutputCastMode,
+  setOutputGrade,
   setOutputPowerMode,
   setOutputQualityChoice,
   setOutputResolution,
@@ -284,6 +292,7 @@ import { createImmersiveMode, type ImmersiveMode } from "./ui/fullscreen.ts";
 import { createScenePicker, type ScenePickEntry, type ScenePicker } from "./ui/scenePicker.ts";
 import { requestWakeLock } from "./ui/wakeLock.ts";
 import { noteKeyUse } from "./ui/keyHints.ts";
+import { handleSceneArrows } from "./ui/sceneArrows.ts";
 import { shouldTickInBackground, startBackgroundTick } from "./net/backgroundTick.ts";
 import { createBroadcastTransport, createOutputBridge, type OutputBridge } from "./net/outputBridge.ts";
 import { combineBridges, createRoomBridge, type RoomBridge } from "./net/roomBridge.ts";
@@ -291,6 +300,7 @@ import { thisDevice } from "./net/deviceKind.ts";
 import type { OutputPower, ToMain, ToOutput } from "./net/outputSync.ts";
 import { createOutputControls, labelPlayKey, type OutputControls } from "./ui/outputControls.ts";
 import { createEffectControls, effectShortcutId, type EffectControls } from "./ui/effectControls.ts";
+import { WALK_KEYS, wireFreeLook } from "./ui/freeLook.ts";
 import { createClipRecorder, type ClipRecorder } from "./ui/clipRecorder.ts";
 import { createRecordControls, type RecordControls } from "./ui/recordControls.ts";
 import {
@@ -370,6 +380,10 @@ let mainPlay: MainPlay | null = null;
 let laptopWaiting = false;
 
 let capture: CaptureHandle | null = null;
+/** Whether `capture` is a mic, the one source with a room's hiss for the
+ *  silence gate to hold back (src/audio/silenceGate.ts). Read once at attach:
+ *  a track's label never changes, and this runs every tick. */
+let captureIsMic = true;
 let bandAnalyser: BandAnalyser | null = null;
 /** Hats and Lead off the full FFT bins, computed only on ticks where stemsRead() says something reads them. */
 let stemGate: StemGate | null = null;
@@ -434,6 +448,7 @@ let outputPower: OutputPower = {
   mode: getOutputPowerMode(),
   resolution: getOutputResolution(),
   cast: getOutputCastMode(),
+  grade: getOutputGrade(),
 };
 /** An output window is open and a scene is showing; recomputed every tick. A
  *  remote controller previews whatever it shows; a screen (`fillsScreen`) never
@@ -527,6 +542,8 @@ let lastFluxRatio: number | null = null;
 // `fired` is the local frame's onset (not the jitter-buffered `lastVis`), so it
 // and `suppressed` describe the same tick's decision.
 let lastGate: SilenceGateReading | null = null;
+/** musicHoldsGate()'s last answer for the local capture (src/audio/silenceGate.ts). */
+let gateMusicHeld = false;
 /** Read by the Source row via the deviceMenu deps' getInputHealth, not
  *  DeviceMenu.update(): that row refreshes on its own slower timer. */
 let lastInputHealth: InputHealthReading | null = null;
@@ -1506,6 +1523,9 @@ function captureAudioSource(kind: CaptureSourceKind): AudioSource {
  *  not carry between inputs. */
 function attachCapture(handle: CaptureHandle): void {
   capture = handle;
+  // Same test as the stop button's kind tag, so what it calls a mic is gated.
+  const label = liveInputLabel();
+  captureIsMic = handle.kind === "mic" && (!label || inputKind(label) === "mic");
   // A fresh extractor, not a reset() (it has none): its clocks (lastPulseTime,
   // lastOnsetTime, peakHoldUntil, ...) are absolute AudioContext.currentTime
   // values and a new context restarts near 0, so the old one would sit "in the
@@ -1865,6 +1885,8 @@ function wireDeviceMenu(): void {
     currentPaletteId: () => palette.id,
     // A page that follows a feed reads the sender's levels: measured.
     stemsMeasured: () => stemGate?.measured() ?? true,
+    // Only the device that hears the music has the song layer's marks.
+    getSongMarks: () => engineSource?.marks ?? null,
     // The column head's audio-source status. A page that follows another device
     // has no local analyser.
     getAudioStatus: () => ({
@@ -2001,6 +2023,8 @@ function wireDeviceMenu(): void {
     onSetDriveSmoothness: (sceneId, spec, value) => setDriveSmoothness(sceneId, spec, value),
     getDriveSmoothnessOn: (sceneId, spec) => getDriveSmoothnessOn(sceneId, spec),
     onSetDriveSmoothnessOn: (sceneId, spec, on) => setDriveSmoothnessOn(sceneId, spec, on),
+    getDriveTrigger: (sceneId, spec) => getDriveTrigger(sceneId, spec),
+    onSetDriveTrigger: (sceneId, spec, part) => setDriveTrigger(sceneId, spec, part),
     getDriveReadout: (sceneId, spec) => getDriveReadout(sceneId, spec),
     onSetDriveReadout: (sceneId, spec, readout) => setDriveReadout(sceneId, spec, readout),
     setDriveLineStrength: (sceneId, spec, value) => setDriveLineStrength(sceneId, spec, value),
@@ -2018,7 +2042,7 @@ function wireDeviceMenu(): void {
     onSceneExpansionChange: (value) => setSceneExpansion(value),
     getSceneExpansionShape: () => EXPANSION_SHAPES.indexOf(getSceneExpansionShape()),
     onSceneExpansionShapeChange: (index) => setSceneExpansionShape(EXPANSION_SHAPES[index] ?? EXPANSION_SHAPE_DEFAULT),
-    resolveSilenceGate: () => resolveSilenceGate(),
+    resolveSilenceGate: () => gateFor(lastVis),
     getPowerMode: () => powerMode,
     onPowerModeChange: (mode) => {
       setPowerMode(mode);
@@ -2077,6 +2101,12 @@ function wireDeviceMenu(): void {
     onOutputCastModeChange: (cast) => {
       setOutputCastMode(cast);
       outputPower = { ...outputPower, cast };
+      outputBridge?.sendPower();
+    },
+    getOutputGrade,
+    onOutputGradeChange: (grade) => {
+      setOutputGrade(grade);
+      outputPower = { ...outputPower, grade: getOutputGrade() };
       outputBridge?.sendPower();
     },
     getPowerStatus: () => ({
@@ -2512,7 +2542,8 @@ async function enterViz(next: Scene): Promise<void> {
   updateSceneVersionLabel(next);
 
   if (!quietScreen()) {
-    showHud(`${isController ? "remote" : mode}${roomCode ? ` (${roomCode})` : ""}  quality: ${quality.preset}  scene: ${scene.name}  palette: ${palette.name}`);
+    const walk = import.meta.env.DEV && next.freeLook && !isController ? "\nclick the picture to walk" : "";
+    showHud(`${isController ? "remote" : mode}${roomCode ? ` (${roomCode})` : ""}  quality: ${quality.preset}  scene: ${scene.name}  palette: ${palette.name}${walk}`);
   }
   activeConn()?.sendHello(scene.id, palette.id, viewport);
 
@@ -2632,7 +2663,11 @@ async function boot(): Promise<void> {
       glLost = true;
       showHud("graphics reset — reloading", true);
     },
-    () => location.reload(),
+    () => {
+      const wait = autoReloadDelayMs(performance.now());
+      if (wait > 0) showHud(`graphics keep resetting — reloading in ${Math.round(wait / 1000)} s`, true);
+      window.setTimeout(() => location.reload(), wait);
+    },
   );
 
   const params = new URLSearchParams(location.search);
@@ -2832,6 +2867,18 @@ async function boot(): Promise<void> {
   // A phone or iPad screen shows nothing but the picture until it is tapped.
   if (handheldScreen) immersive.enterHidden();
 
+  // The walk is a dev build's alone, the owner's call (docs/scenes/coderain.md):
+  // a literal DEV check, so the deployed builds drop it. Ahead of
+  // wireOutputKeys: while walking, Space is the walk's, not the Cue's.
+  if (import.meta.env.DEV) {
+    wireFreeLook({
+      canvas,
+      enabled: () => inViz && !isController && scene.freeLook === true,
+      onStart: () => showHud(["Walking", ...WALK_KEYS].join("\n")),
+      onRefused: () => showHud("Click the picture again to walk"),
+    });
+  }
+
   // The bar (CUE / PLAY / state line). A laptop has the pop-out window with its
   // own Cue and Play; a keyed room's Main is one more output (net/roomBridge.ts);
   // a controller has only that one (POP OUT stays hidden, index.html). Everything
@@ -2966,6 +3013,21 @@ async function boot(): Promise<void> {
         e.preventDefault();
         noteKeyUse("pad");
         firePad(pad.id);
+      }
+    }
+    if (inViz && !typing) {
+      const moved = handleSceneArrows(e, scene, {
+        get: getSceneSetting,
+        set: (sceneId, spec, value) => {
+          setAutoEnabled(sceneId, spec.key, false);
+          setSceneSetting(sceneId, spec, value);
+        },
+      });
+      if (moved) {
+        deviceMenu?.settingChanged(scene.id, moved.spec.key);
+        noteKeyUse("arrows");
+        const places = Math.max(0, -Math.floor(Math.log10(moved.spec.step)));
+        showHud(`${moved.spec.label} ${moved.value.toFixed(places)}`);
       }
     }
     // Beat-trim keys (src/render/beatTrim.ts) use e.code (physical key), not
@@ -3245,13 +3307,16 @@ function readLocalCapture(
       ? inputHealth.advance(extractor.dtSec, buildInputMeasure(inputHealthTap, lastMono, capture.context.sampleRate))
       : null;
   lastDeepMono = measureAnalyser ? measureAnalyser.read() : null;
-  const gate = resolveSilenceGate();
+  const gate = captureIsMic ? resolveSilenceGate() : SILENCE_GATE_OFF;
   const f = extractor.update(dbBands, now, resolveAutoGain(), rateScale);
   const engine = engineSource ? engineSource.read(now) : null;
   f.engine = engine;
+  f.song = engineSource ? engineSource.song : null;
+  f.gateOff = !captureIsMic;
   f.bpm = engineSource ? engineSource.bpm : 0;
+  gateMusicHeld = musicHoldsGate(engine, gateMusicHeld);
   // Followers that predate the reading still react to these two flags.
-  const dimmer = silenceGateDimmer(f.level, gate);
+  const dimmer = silenceGateDimmer(f.level, gate, gateMusicHeld);
   const strongest = engine ? Math.max(engine.kick, engine.snare, engine.hat) : 0;
   f.onset = hitPasses(strongest, dimmer);
   f.pulseOnset = strongest > 0;
@@ -3279,7 +3344,7 @@ function readLocalCapture(
   // Feeds next tick's resolveAutoGain(); the one-tick lag is fine (see feedAutoGainMeasurement).
   feedAutoGainMeasurement(extractor.bandSpanDb, extractor.dtSec);
   // Same one-tick lag (see feedSilenceGateMeasurement).
-  feedSilenceGateMeasurement(f.level, extractor.dtSec);
+  if (captureIsMic) feedSilenceGateMeasurement(f.level, extractor.dtSec);
   return { f, now };
 }
 
@@ -3373,7 +3438,14 @@ function sampleToVisual(s: VisualSample | null): FeatureFrame | null {
     hats: s.hats,
     lead: s.lead,
     engine: s.engine,
+    song: s.song,
+    gateOff: s.gateOff,
   };
+}
+
+/** The marks a drawn frame's hits are gated with (src/audio/silenceGate.ts). */
+function gateFor(frame: FeatureFrame | null): SilenceGateMarks {
+  return frame?.gateOff ? SILENCE_GATE_OFF : resolveSilenceGate();
 }
 
 function loop(): void {
@@ -3462,7 +3534,7 @@ function tick(): void {
     applyRenderQuality(true);
     applyPowerMode(powerMode);
   }
-  if (outputBridge && lastVis) outputBridge.pushFrame(lastVis, { gate: resolveSilenceGate() }, { sens: outputSens, exp: outputExp, smoothing });
+  if (outputBridge && lastVis) outputBridge.pushFrame(lastVis, { gate: gateFor(lastVis) }, { sens: outputSens, exp: outputExp, smoothing });
 
   if (!inViz) {
     if (!document.hidden) gallery?.tick(nowRafMs);
@@ -3480,7 +3552,7 @@ function tick(): void {
         dtSec,
         lastVis,
         smoothing,
-        resolveSilenceGate(),
+        gateFor(lastVis),
         { shape: getHitShape() },
         nowRafMs,
       )

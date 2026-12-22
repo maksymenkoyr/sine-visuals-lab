@@ -139,8 +139,13 @@ Darker means more important.
     - ○○○ **Meters: Sound, Stems, Hits, Beat, Song** — live readouts of
       what the analysis hears; each row's jack is a signal you can wire.
       Sound is a thin spectrum over Level, Bass, Mid, Treble
-      and a row for each band you click on the spectrum (or wire);
-      Stems holds Lead, Hats and Kick ·
+      and a row for each band you click on the spectrum (or wire), then
+      the Hits roll: Any, an instrument track for each of the song layer's
+      hits with its level as the track's floor (two jacks, and a dashed
+      firing line on the device that hears the music), and Onset surge;
+      Stems holds Lead and Keys; Song holds Playing, Section, a Drop track
+      like an instrument's on the Hits roll (the drop level as its floor, two
+      jacks, a dashed firing line every device shows) and the dials ·
       `src/ui/audioMeters.ts`, the dials are `MUSIC_DIALS`
     - ○○○ **Heat history** — the last meter card, folded by default: one
       strip per wired setting and per signal, second by second · `src/ui/audioMeters.ts`
@@ -189,6 +194,9 @@ Darker means more important.
 
 - ●●○ **Pop-out output** — a chrome-free second window for a projector or a
   second monitor. For DJs · `src/output.ts`, `src/net/outputSync.ts`
+  - ●○○ **Projector grade** — Black floor, Midtones and Colour on the Output
+    card, for a cheap projector's grey blacks and washed-out colour ·
+    `src/render/pictureGrade.ts`, `src/ui/powerCard.ts`
   - ●●○ **Cue and Play** — hold Cue to try a change on the output, Play to
     send it; hold Play to glide · `src/ui/outputControls.ts`,
     `src/ui/outputKeys.ts`

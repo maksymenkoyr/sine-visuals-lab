@@ -9,7 +9,7 @@ treble hits riding on top. Ships from the initial commit and is on main
 
 The shifting lines of light on the floor of a sunlit pool, drawn live and moved by your music: free, in your browser, nothing to install.
 
-Each beat sends a ripple ring through the water that bends the light as it passes. High sounds, like hi-hats and cymbals, make the ridges sparkle, and the pool drifts faster as the music gets louder.
+Each beat sends a ripple ring through the water that bends the light as it passes. High sounds, like hi-hats and cymbals, make the ridges sparkle. Each snare or clap snaps the light into flat steps with a bright line along every edge, like a contour map, before it melts back into water. The pool drifts faster as the music gets louder.
 
 Put it on a big screen at a party or behind a DJ set and let it run: it keeps following the music with nobody at the controls.
 
@@ -907,6 +907,105 @@ reference-measurement workflow used by later scenes.
   Flare and Tighten at 0.5 lower the median, since Tighten thins the lines Fog
   pulse widens. Glint detail shows them reacting to hats: with Sparkle off and
   both at 1, the detail per treble flash goes from 0.73 to 3.1.
+- 2026-10-26 (#453) — Caustic density split in two, on the owner's ask: "rn
+  caustic density slider is unclear. on either its caustics level or how input
+  affects its. lets split into two". Caustic density is now a plain slider (no
+  jack), and the new Density reach (`densityReach`, Form group) carries the
+  wire, Section by default. `densityTargetFor` takes the reach in place of the
+  fixed `DENSITY_DRIVE_LIFT`, and Density reach's default is that old lift, so
+  existing looks are unchanged. At reach 0 the density holds still, which is
+  what #453 asked for. A custom wire saved on Caustic density isn't carried
+  over; Density reach starts on its default.
+
+  `tools/tune-real.mjs caustics` on Billie Jean, 30 s from 6 s:
+
+  | build | change med | change p95 | hits/min | Bass | Mid | Treble |
+  |---|---:|---:|---:|---:|---:|---:|
+  | Density reach default | 18.38 | 34.43 | 414 | 192 | 78 | 218 |
+  | Density reach 0 | 18.74 | 34.08 | 410 | 182 | 96 | 212 |
+  | Density reach 1 | 3.44 | 15.04 | 422 | 196 | 76 | 218 |
+  | silence, each run | 1.65–1.66 | 1.93–1.95 | 0 | 0 | 0 | 0 |
+
+  At reach 1 the song's sections push the mesh to its finest, where the
+  filaments are too thin for the 64×36 change thumbnails and, on the contact
+  sheet, the pool reads as a flat wash. The top of the slider is that extreme
+  on purpose for now; the owner hasn't judged it live yet.
+- 2026-10-27 — Contour added, on the owner's ask for "some distinct effect to
+  caustics". Two idea pages of six live prototypes each came first (Materials);
+  from the second the owner picked Contour alone: "lets add contour 5. just
+  this one rest meh". `contour` (Look group) is the slider, wired to Mid hit
+  by default. FRAG steps the Shades tone into `CONTOUR_STEPS` flat levels and
+  maps it back to light, so Rainbow, whose hue rides the light, steps its
+  colours too. A white line runs along every step's edge except the lowest,
+  which would outline every speck of dark water. The shape over time is the
+  Mid hit drive's own pulse. The prototype held each snap for 120 ms first;
+  the scene does not.
+
+  `tools/tune-real.mjs caustics`, 30 s from 6 s:
+
+  | song, Contour | change med | change p95 | hits/min | Bass | Mid | Treble |
+  |---|---:|---:|---:|---:|---:|---:|
+  | Billie Jean, 0 | 18.00 | 34.36 | 426 | 196 | 76 | 218 |
+  | Billie Jean, 0.6 | 19.30 | 33.97 | 408 | 194 | 80 | 218 |
+  | Billie Jean, 0.8 (default) | 18.56 | 32.58 | 404 | 192 | 82 | 214 |
+  | Levitating, 0.8 (default) | 18.01 | 36.63 | 336 | 114 | 168 | 70 |
+  | silence, each run | 1.66–1.67 | 1.94–1.97 | 0 | 0 | 0 | 0 |
+
+  The steps change tone in place, which the 64×36 change thumbnails barely
+  register. Stills taken 50 ms after a Mid hit on Billie Jean
+  (`caustics/scripts/contour-mid-shots.mjs`) show it plainly: flat terraces
+  with white edges at Contour 1, a smooth wash at 0. On a song as busy in the
+  mids as Levitating it fires about three times a second. On synthetic audio
+  (`?audio=synthetic`) 16 stills over 2.5 s showed no steps at all. Not timed with
+  `tools/gpu-bench.mjs`: the work is a few operations per pixel, and only
+  while a hit is sounding.
+- 2026-10-27 — Caustic density halved and Zoom added, on the owner's ask:
+  "make caustic density 50% less slider. add zoom". Read as half the
+  filaments at every slider position: `causticDensityScale` and FRAG's
+  `densScale` take the `DENSITY_FILAMENTS` factor. The span and the default
+  slider value are unchanged, so a saved look comes back sparser. The old
+  default's density now sits near 0.66 on the slider. Zoom (`zoom`, the card's first row, in Form
+  because `SETTING_GROUPS` renders Camera after Look) divides the pool coordinates before everything else, so ripples,
+  the bulge and Breathe's swing magnify with the pattern. It opts out of
+  Master Scale because it is framing, not an amount.
+
+  `tools/tune-real.mjs caustics` on Billie Jean, 30 s from 6 s, at the defaults:
+
+  | source | change med | change p95 | hits/min | Bass | Mid | Treble |
+  |---|---:|---:|---:|---:|---:|---:|
+  | song | 20.87 | 34.71 | 420 | 182 | 94 | 218 |
+  | silence | 0.73 | 0.99 | 0 | 0 | 0 | 0 |
+- 2026-10-30, #802: The reactions moved from the band hits to the
+  instruments: the Beat ripple, Speed pump and Bass swell wires from the
+  bass hit to the Kick, Contour from the mid hit to the Chord, and Sparkle
+  (with Tighten and Flare) from the treble hit to the Hats.
+  - tune-real on a real song (around-the-world) then silence, main → this
+    change: song change median 21.46 → 20.67, p95 35.32 → 36.51; silence
+    median 0.74 → 0.73, p95 0.98 → 0.98; hits a minute on the song 408 →
+    416, in silence 0 → 0; main's bass / mid / treble lanes 150 / 128 /
+    242 a minute against kick / clap / hats / chord 112 / 40 / 286 / 124.
+  - Sparkle's Adaptive mode (`ADAPT_*` in `causticsSparkle.ts`) was tuned
+    on the old treble stand-out and now reads the hats level at the edge,
+    so it wants the owner's look.
+- 2026-10-30, #803: the scene's drop reaction now fires when audio v6's
+  drop level crosses its mark (`DROP_MARK`, `src/render/animClock.ts`), not
+  on the Section trend's old drop detector.
+  - tune-real on a real song (around-the-world, 60 s) then silence, the
+    commit before → this change, one run each: song change median
+    19.49 → 19.74, p95 36.92 → 36.49; silence median
+    0.74 → 0.73, p95 0.96 → 0.97; hits a minute on the song
+    360 → 362, in silence 0 → 0; drops a minute on the song
+    0 → 2, in silence 0 → 0.
+- 2026-10-30, #804: Level glow's drive on the whole pool's brightness moves
+  with Level, which now reads audio v6's Loudness (the song's loudness on a
+  fixed decibel scale), not the band mean.
+  - tune-real on a real song (around-the-world) then silence, before →
+    after: at full level change median 19.7 → 19.02, p95 35.83 → 37.03 on
+    the song, median 0.63 → 0.72, p95 0.8 → 0.96 in silence; hits a minute
+    374 → 372 on the song, 0 → 0 in silence; with the song 20 dB down change
+    median 20.44 → 20.99, p95 36.2 → 38.71 on the song, median 0.73 → 0.74,
+    p95 0.99 → 1.01 in silence; hits a minute 400 → 392 on the song, 0 → 0
+    in silence.
 
 ## Tuning notes
 
@@ -997,7 +1096,7 @@ reference-measurement workflow used by later scenes.
   untuned first guesses, and its GPU cost hasn't been measured with
   `tools/gpu-bench.mjs` yet.
 - Caustic density's glide (`DENSITY_GLIDE_SEC`) was picked for slider drags;
-  nobody has yet watched a real source patched onto density with real music,
+  nobody has yet watched a hit source patched onto Density reach with real music,
   so whether a hit source reads as too soft under the glide is still open.
 - Only the synthetic audio feed has been used to check the sparkle/flash tuning
   above; there has been no measured real-music pass. The ring emitter's own
@@ -1034,6 +1133,7 @@ reference-measurement workflow used by later scenes.
 - Artifact: [Caustics Ripple Pool](https://claude.ai/artifact/XHPGPwgvy7RvTWuk3ihrnF). Source saved as `caustics/artifacts/caustics-ripple-pool.html`. Old vs new ring pool live under a hit-rate slider, why level/line sources used to silently ignore `fired()`, and a demo of the hysteresis signal→trigger converter shipped as `src/render/valueTrigger.ts` (this file's second 2026-09-26 entry above). Superseded as a picture of Beat ripple itself by the wave-tank rewrite and then the continuous ring emitter (both 2026-09-27 Decisions entries; every version it compares is now history) — the current emitter (`rippleEmitter.ts`) restores most of what that artifact's "old" side showed, now launched continuously off the driver's own rise instead of a yes/no trigger. `valueTrigger.ts` is unaffected and still used elsewhere.
 - Artifact: [Caustics Sparkle Shapes](https://claude.ai/artifact/FqAHd9xEBS8cYJzhwoXqUR). Source saved as `caustics/artifacts/caustics-sparkle-shapes.html` (its last version, v6). The prototype the 2026-10-13 sparkle rebuild was chosen in: a live pool with fake hats, the Effect and Shape picks, and the preview window. Its effects are a sketch in its own shader; the scene's are in FRAG.
 - Artifact: [Laconic Sparkle](https://claude.ai/artifact/QbuQ31QaQZDCXfHP63mkaC). Source saved as `caustics/artifacts/laconic-sparkle.html`. The idea the 2026-10-26 cleanup was built from: today's Sparkle section beside a slim one, each row tagged with its fate, and a live sketch of the scene picking a shape. Its sketch rule (Pluck sized by hat spacing, Bell on a ringing hit) predates the measurements in Decisions, which changed it.
+- Artifact: [Caustics Effects, Round Two](https://claude.ai/artifact/RHkiHYE9T9Wi4Bvcmz1bMA). Source saved as `caustics/artifacts/caustics-effects-round-two.html`. Six live effect prototypes over a copy of FRAG at its defaults, on a beat loop or a song file: Dive, Dye, Wake, Tide, Contour and Scratch. Contour was picked and built (2026-10-27 Decisions); its terraces there are drawn on the page's own copy of the tone. Round one (Standing wave, Whirlpool, Gust, Shatter, Tilt, Stop-motion) is [Caustics Effect Ideas](https://claude.ai/artifact/URQWmfUZnQvtBQBGMerXBC); none of it was built.
 - Artifact: [Sparkle: Basic vs Adaptive](https://claude.ai/artifact/PMqbtZJqw7oPqw4xFUk9uX). Page source saved as `caustics/artifacts/sparkle-basic-vs-adaptive.html`. The two clips it plays (Billie Jean through the mic, Sparkle 1, recorded headless) live only in the artifact.
 - `caustics/scripts/` — the session scripts used to screenshot, probe or measure the scene, rescued from working sessions; each header says what it's for and how to run it, and they may need adjusting to the current code.
 - `caustics/scripts/colour-shot.mjs` and `colour-sheet.py` — the 2026-10-15
@@ -1114,3 +1214,5 @@ reference-measurement workflow used by later scenes.
 - 2026-10-22 — Labels only (#656): the Beat flash and Level glow hints name the inputs as the panel now does (Level, Any hit); no setting, default or wire changed
 - 2026-10-24 (#682) — Bass and Treble hits also fire on the engine's band-level jumps; sparkles return on real songs (see Decisions)
 - #713 (2026-10-26) — Sparkle: one name, Grain/Prism/Run, Flare and Tighten as sliders, a Basic or Adaptive shape, the old dials dev-only (see Decisions)
+- #453 (2026-10-26) — Caustic density split into Caustic density (no jack) and Density reach (the wire) (see Decisions)
+- 2026-10-27 — Contour: snares and claps snap the light into steps (see Decisions)

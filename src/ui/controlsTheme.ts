@@ -55,6 +55,11 @@ export const STRIP_HIGH = "#f6b15b";
 export const STEM_LEAD = "#eb64f7";
 export const STEM_HATS = "#6464f7";
 export const KICK_GREEN = "#64f764";
+/** Clap and Chord, the Hits roll's other two instruments: the colours the
+ *  owner picked on the song-layer proposal page. Not yet measured against the
+ *  colours above, which a new colour near them has to be. */
+export const CLAP_CREAM = "#f4eeaf";
+export const CHORD_LILAC = "#c0a2f5";
 /** A picked band's row (audioMeters.ts), cycled by band number so neighbouring
  *  bands differ. Picked for the widest CIELAB distance from every card accent,
  *  FAMILY_ACCENTS entry and drive-source colour, the stem and Kick colours
@@ -639,7 +644,7 @@ body.vc-keys-reveal [data-keycap]::after {
  * the row grammar in this file's header for why a click expands the patch panel). */
 .vc-drive-port {
   position: absolute; left: 6px; top: 6px; width: 10px; height: 10px; border-radius: 50%;
-  padding: 0; cursor: pointer; transition: transform 0.15s ease, box-shadow 0.15s ease;
+  padding: 0; cursor: pointer; transition: transform 0.15s ease, box-shadow 0.15s ease, filter 0.15s ease;
 }
 .vc-drive-port:hover { transform: scale(1.25); }
 .vc-drive-port:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
@@ -647,6 +652,17 @@ body.vc-keys-reveal [data-keycap]::after {
 .vc-row.vc-drive-pinned {
   background-color: color-mix(in srgb, var(--vc-pin-color, ${SCENE_VIOLET}) 8%, transparent);
   box-shadow: 0 0 0 1.5px var(--vc-pin-color, ${SCENE_VIOLET});
+}
+/* Hovering the pinned row glows it; deviceMenu.ts lifts its cables too (cableLayer.ts setLift).
+ * Mostly an inset glow: the card's overflow: hidden clips an outer one to a sliver. */
+@media (hover: hover) {
+  .vc-row.vc-drive-pinned:hover {
+    background-color: color-mix(in srgb, var(--vc-pin-color, ${SCENE_VIOLET}) 11%, transparent);
+    box-shadow:
+      0 0 0 1.5px var(--vc-pin-color, ${SCENE_VIOLET}),
+      inset 0 0 22px color-mix(in srgb, var(--vc-pin-color, ${SCENE_VIOLET}) 35%, transparent),
+      0 0 12px color-mix(in srgb, var(--vc-pin-color, ${SCENE_VIOLET}) 50%, transparent);
+  }
 }
 /* Solo's eye (positionSoloEye): fixed on <body> just outside the pinned row's left
  * edge, in the pin's colour. The lids draw back (--open) while this setting is the
@@ -705,7 +721,7 @@ body.vc-keys-reveal [data-keycap]::after {
   position: relative; width: 13px; height: 13px; border-radius: 50%; padding: 0;
   border: 1.5px solid var(--c); flex-shrink: 0; cursor: pointer;
   background: radial-gradient(circle, rgba(5, 4, 8, 0.9) 0 34%, color-mix(in srgb, var(--c) 18%, transparent) 36%);
-  transition: transform 0.15s ease, box-shadow 0.2s ease;
+  transition: transform 0.15s ease, box-shadow 0.2s ease, filter 0.15s ease;
 }
 .vc-jack:hover { transform: scale(1.2); box-shadow: 0 0 0 4px color-mix(in srgb, var(--c) 22%, transparent); }
 .vc-jack-filled {
@@ -833,43 +849,71 @@ body.vc-keys-reveal [data-keycap]::after {
 /* A muted source's cable (DriveSource.off): one flat path, no glow/flow layer
  * (cableLayer.ts skips them), with a longer dash than the others. */
 .vc-cable-muted { fill: none; stroke-width: 1; stroke-dasharray: 14 8; opacity: 0.3; }
-/* Pressing a cable unplugs it (cableLayer.ts onPress, wired by deviceMenu.ts
- * cableGroupFor). The layer is pointer-events: none, so this transparent hit stroke is
- * the only part that answers; its width, not the core's, makes a thin cable easy to
- * press. The same stroke carries the hover lift: a drop-shadow in the group's CSS
- * color (via currentColor), a thicker core, a brighter glow, and flow beads lifted
- * toward white and wider (at resting width they'd sink into the thicker core and the
- * flow would vanish exactly while the cable is looked at). The bead lift is
- * motion-only: reduced motion draws the flow as a solid line, which whitening would
- * just recolour. Preview/scene-mix cables never grow a hit stroke, so they never
- * light up like this. */
+/* A pinned cable answers the pointer through its transparent hit stroke (the layer
+ * itself is pointer-events: none; cableLayer.ts header: a click on it unplugs). The
+ * stroke's width, not the core's, makes a thin cable easy to hit. Hovering arms the cable (.vc-cable-armed), which carries the lift: a
+ * drop-shadow in the group's CSS color (via currentColor), a thicker core, a brighter
+ * glow, and flow beads lifted toward white and wider (at resting width they'd sink
+ * into the thicker core and the flow would vanish exactly while the cable is looked
+ * at). The bead lift is motion-only: reduced motion draws the flow as a solid line,
+ * which whitening would just recolour.
+ * While one cable is armed the others' strokes stop answering (.vc-cable-has-armed),
+ * so the cable followed in keeps the pointer where a setting's cables meet at its
+ * port. Preview/scene-mix cables never grow a hit stroke, so they never arm.
+ * .vc-cables-lift (cableLayer.ts setLift) lifts every pinned cable at once, while the
+ * pointer is on the pinned row. */
 .vc-cable-hit { fill: none; stroke: transparent; stroke-width: 14; stroke-linecap: round; pointer-events: stroke; cursor: pointer; }
-.vc-cable-g { transition: filter 0.15s ease; }
+.vc-cable-has-armed .vc-cable-g:not(.vc-cable-armed) .vc-cable-hit { pointer-events: none; }
+.vc-cable-g { transition: filter 0.15s ease, opacity 0.12s ease; }
 .vc-cable-core { transition: stroke-width 0.12s ease, opacity 0.12s ease; }
 .vc-cable-glow { transition: opacity 0.12s ease, stroke-width 0.12s ease; }
 .vc-cable-flow { transition: opacity 0.12s ease, stroke-width 0.12s ease; }
 .vc-cable-muted { transition: opacity 0.12s ease; }
-.vc-cable-g:hover { filter: drop-shadow(0 0 3px currentColor) drop-shadow(0 0 9px currentColor); }
-.vc-cable-g:hover .vc-cable-core { stroke-width: 3; opacity: 1; }
-.vc-cable-g:hover .vc-cable-glow { opacity: 0.5; stroke-width: 9; }
-.vc-cable-g:hover .vc-cable-flow { opacity: 1; }
+.vc-cable-g.vc-cable-armed, .vc-cables-lift .vc-cable-g { filter: drop-shadow(0 0 3px currentColor) drop-shadow(0 0 9px currentColor); }
+.vc-cable-g.vc-cable-armed .vc-cable-core, .vc-cables-lift .vc-cable-g .vc-cable-core { stroke-width: 3; opacity: 1; }
+.vc-cable-g.vc-cable-armed .vc-cable-glow, .vc-cables-lift .vc-cable-g .vc-cable-glow { opacity: 0.5; stroke-width: 9; }
+.vc-cable-g.vc-cable-armed .vc-cable-flow, .vc-cables-lift .vc-cable-g .vc-cable-flow { opacity: 1; }
 @media (prefers-reduced-motion: no-preference) {
-  .vc-cable-g:hover .vc-cable-flow { stroke-width: 3.5; stroke: color-mix(in srgb, currentColor 25%, white); }
+  .vc-cable-g.vc-cable-armed .vc-cable-flow, .vc-cables-lift .vc-cable-g .vc-cable-flow { stroke-width: 3.5; stroke: color-mix(in srgb, currentColor 25%, white); }
 }
-.vc-cable-g:hover .vc-cable-muted { opacity: 0.8; }
+.vc-cable-g.vc-cable-armed .vc-cable-muted, .vc-cables-lift .vc-cable-g .vc-cable-muted { opacity: 0.8; }
+/* A lit cable's jack and port (cableLayer.ts syncLit) take its bloom in its colour, so
+ * the focus carries into what it plugs into. A filter, because the port's own
+ * box-shadow is written inline. */
+.vc-jack[data-cable-lit], .vc-drive-port[data-cable-lit] {
+  transform: scale(1.3);
+  filter: drop-shadow(0 0 2px var(--vc-lit)) drop-shadow(0 0 6px var(--vc-lit));
+}
+/* The unplug retract (cableLayer.ts playUnplug): the cable's core runs back from the
+ * unplugged end (the copy's pathLength makes one dash the whole path), and a spark
+ * rings the socket it left. Never played under reduced motion. */
+.vc-cable-ghost { fill: none; stroke-width: 2; stroke-linecap: round; stroke-dasharray: 100 100; animation: vc-cable-retract 0.26s ease-in forwards; }
+.vc-cable-ghost-rev .vc-cable-ghost { animation-name: vc-cable-retract-rev; }
+@keyframes vc-cable-retract { from { stroke-dashoffset: 0; opacity: 0.9; } to { stroke-dashoffset: 100; opacity: 0; } }
+@keyframes vc-cable-retract-rev { from { stroke-dashoffset: 0; opacity: 0.9; } to { stroke-dashoffset: -100; opacity: 0; } }
+.vc-cable-spark { fill: none; stroke-width: 1.5; transform-box: fill-box; transform-origin: center; animation: vc-cable-spark 0.3s ease-out forwards; }
+@keyframes vc-cable-spark { from { transform: scale(0.3); opacity: 1; } to { transform: scale(1.6); opacity: 0; } }
 /* A pinned wire's knot (cableKnots.ts): just over the cables, under tooltips. Its
  * place and size are springs written inline per frame; only the fades are CSS. */
 .vc-knot-layer { position: fixed; inset: 0; pointer-events: none; z-index: 32; }
 .vc-knot {
   position: fixed; box-sizing: border-box; pointer-events: auto; overflow: hidden; cursor: pointer;
   background: #17131c; border: 1.5px solid var(--c); border-radius: 12px; color: rgba(255,255,255,0.88);
-  font: 400 12px/1.3 ${FONT_LABEL}; transition: opacity 0.25s ease, background-color 0.2s ease, border-radius 0.3s ease;
+  font: 400 12px/1.3 ${FONT_LABEL}; transition: opacity 0.25s ease, background-color 0.2s ease, border-radius 0.3s ease, filter 0.15s ease;
 }
 .vc-knot.vc-knot-rest { border-radius: 9px; }
 .vc-knot.vc-knot-rest.vc-knot-mod { background: var(--c); }
 .vc-knot.vc-knot-peeking { z-index: 1; }
 .vc-knot.vc-knot-open { cursor: default; z-index: 2; }
 .vc-knot.vc-knot-dim { opacity: 0.3; }
+/* Its cable lit (cableKnots.ts setLit): the cable's bloom, as a filter since tick()
+ * writes the box-shadow, and a hollow bead tinted so it no longer reads as a hole in the
+ * lit cable. An open knot is a panel by then, and keeps its plain border. */
+.vc-knot.vc-knot-lit:not(.vc-knot-open) { filter: drop-shadow(0 0 3px var(--c)) drop-shadow(0 0 9px var(--c)); }
+.vc-knot.vc-knot-lit:not(.vc-knot-open):not(.vc-knot-mod) { background: color-mix(in srgb, var(--c) 30%, #17131c); }
+/* A switched-off wire's knot (deviceMenu.ts buildKnotBody) dims below its header, as a
+ * switched-off line does, so the switch reads as what brings it back. */
+.vc-knot-muted > :not(:first-child) { opacity: 0.45; }
 .vc-knot:focus-visible { outline: 2px solid ${SCENE_VIOLET}; outline-offset: 3px; }
 .vc-knot-glyph { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); pointer-events: none; transition: opacity 0.12s; }
 .vc-knot:not(.vc-knot-rest) .vc-knot-glyph { opacity: 0; }

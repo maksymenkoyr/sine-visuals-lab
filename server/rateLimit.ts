@@ -1,6 +1,7 @@
 /**
  * A best-effort sliding-window limiter, one per Worker route that needs one
- * (room creation, TV adopt and room connections in server/worker.ts), and
+ * (room creation, TV adopt, room connections and the usage beacon in
+ * server/worker.ts), and
  * `rateLimitKey`, the one place those routes turn a visitor's address into a
  * limiter key.
  *

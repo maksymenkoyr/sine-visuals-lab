@@ -7,7 +7,8 @@ import { createGridPulse, type GridPulse } from "./gridPulse.ts";
 import { beatGridBeats, type BeatGridIndex } from "../audio/beatGrid.ts";
 import { bandLineDrive } from "../audio/bandLine.ts";
 import { HIT_HEIGHT_DEFAULT, advanceGateTracker, createGateTracker, hasHitStrength, stepHeightEnv, windowReading, type GateTrackerState, type HitHeight } from "./gateWindow.ts";
-import { getDriveLine, getDriveLineStrength, getDriveReadout, getDriveSetting, getDriveSmoothness, getDriveSmoothnessOn, getDriveThresholdState, getDriveWindowMax } from "./driveStore.ts";
+import { getDriveLine, getDriveLineStrength, getDriveReadout, getDriveSetting, getDriveSmoothness, getDriveSmoothnessOn, getDriveThresholdState, getDriveTrigger, getDriveWindowMax } from "./driveStore.ts";
+import { lineTriggerSettings, type LineTriggerSettings } from "./lineTrigger.ts";
 import { getGateFormula, getWireGateFormula } from "./gateFormulas.ts";
 import { createValueTrigger, stepValueTrigger, VALUE_TRIGGER_UPPER_DEFAULT, type ValueTrigger } from "./valueTrigger.ts";
 import { advanceStandout, advanceStandoutAmount, advanceStandoutSized, createStandoutState, standoutLine, type HitReadout, type StandoutState } from "./standout.ts";
@@ -38,7 +39,7 @@ import { createWireModState, freshWireMod, clampWireMod, sameWireMod, stepWireMo
  *   - **add** — Σ weight·value. The everyday case: two hits reinforcing
  *     each other, or a hit layered under a sustained level.
  *   - **max** — the single largest weight·value. "Whichever is louder right
- *     now", for two sources that should never simply stack (Bass hit *or*
+ *     now", for two sources that should never simply stack (Kick *or*
  *     Any hit, say, rather than a double-height pulse when both land).
  *   - **gate** — each source has a *role*, `DriveSource.when` (absent means
  *     "plays"; `true` marks it a *condition*). `plays = Σ over non-condition,
@@ -122,18 +123,19 @@ import { createWireModState, freshWireMod, clampWireMod, sameWireMod, stepWireMo
  * `sourceValues()`'s per-source traces.
  *
  * **Heights.** A hit-kind source can read two ways, and only a catalogue
- * hit that measures how far it cleared its firing line (`hasHitStrength` in
- * gateWindow.ts: Bass/Mid/High hit and Any hit) has a choice; every other
- * source ignores `height`:
+ * hit that measures its own size (`GRADED_EDGES` in gateWindow.ts) has a
+ * choice; every other source ignores `height`:
  *
  *   - **Fixed** (the default, and the only height that existed before
  *     patches) — the catalogue's own decaying pulse, a flat 1 on every hit,
  *     or the grid's own pulse. "This hit is binary: it either lands or it
  *     doesn't", however hard it hit.
  *   - **Graded** — the engine's own size for that hit: how far it stood
- *     clear of its firing line (hitStrength.ts's `hitStandout`), decaying at
- *     the source's own pulse-decay rate. A whisper lands short, a slam lands
- *     tall. The envelope itself is stepHeightEnv in gateWindow.ts.
+ *     clear of its firing line (hitStrength.ts's `hitStandout`) for Any hit, or
+ *     for an instrument (Kick, Clap, Hats, Chord) how high its own level
+ *     stood at the edge, decaying at the source's own pulse-decay
+ *     rate. A whisper lands short, a slam lands tall. The envelope itself is
+ *     stepHeightEnv in gateWindow.ts.
  *
  *   Graded decays at *that source's own* existing pulse-decay rate —
  *   src/render/animClock.ts's BEAT_PULSE_DECAY_PER_SEC for Any hit,
@@ -143,7 +145,7 @@ import { createWireModState, freshWireMod, clampWireMod, sameWireMod, stepWireMo
  *   A saved wire that says "loud" (a retired height) loads as Graded.
  *
  * **Wire modifiers.** A catalogue source can carry a modifier
- * (`DriveSource.mod`, src/render/wireMod.ts): Window, Smoothness and Length
+ * (`DriveSource.mod`, src/render/wireMod.ts): Window, Smoothness, Length and Invert
  * on that one wire, after its Height. `accumulate()` steps every catalogue
  * wire's modifier state each tick, with or without a modifier, so the
  * panel can draw any wire's input before its Window is switched on; the
@@ -222,9 +224,10 @@ import { createWireModState, freshWireMod, clampWireMod, sameWireMod, stepWireMo
  * threshold` marks a setting scene-handled: the scene owns the whole idea of
  * "how far does this have to stand out before it counts" and reads the
  * user's own slider back with `drives.threshold(key)`, applying whatever
- * gate shape actually fits its signal — Physarum 2's Dose and Alien's Cut
- * read standout.ts's learned floor/peak trackers, not the generic one
- * below. (Caustics' Beat ripple takes both instead: the generic gate on its
+ * gate shape actually fits its signal — Physarum 2's Dose reads
+ * standout.ts's learned floor/peak trackers, and Alien's cuts read the
+ * threshold as their line (lineTrigger.ts), not the generic gate below.
+ * (Caustics' Beat ripple takes both instead: the generic gate on its
  * drive, then its own Ring threshold as a plain setting.) Declaring
  * `drive.threshold` is what opts a setting *out* of the engine's own gate;
  * every other patched setting (no `drive.threshold` on its spec) gets a
@@ -265,7 +268,7 @@ import { createWireModState, freshWireMod, clampWireMod, sameWireMod, stepWireMo
  * reset) declares `SceneSetting.drive.hit`, reads `fired()`, and scales its
  * reaction by `hitSize(key)`. Its threshold row is the standout detector
  * (src/render/standout.ts) instead of the generic gate, so a hit counts the
- * same way it does for Beat ripple, Dose and Cut. `fired()` runs that
+ * same way it does for Beat ripple and Dose. `fired()` runs that
  * detector itself, once per AnimFrame, on the setting's reading (or, on its
  * built-in reaction, on the `sceneSignal` the scene passes), and draws its
  * reach line and a dot per reaction on the setting's graph through
@@ -277,13 +280,23 @@ import { createWireModState, freshWireMod, clampWireMod, sameWireMod, stepWireMo
  * driver nobody has touched (Off, Flat) reads exactly what it did before hit
  * drivers existed. A `flatOnly` setting always reads Flat. A built-in
  * reaction whose scene passes no `sceneSignal` fires on the scene's own edge
- * at size 1, as before. A setting with `hit.ownDetector` (Beat ripple, Dose,
- * Cut) runs standout.ts itself and only reads `readout(key)`. The detector
+ * at size 1, as before. A setting with `hit.ownDetector` (Beat ripple, Dose)
+ * runs standout.ts itself and only reads `readout(key)`. The detector
  * learns from every frame it sees, so a scene calls `fired()` for a hit
  * driver every frame, never behind a check on its own amount. A setting
  * read with `fired()` that should stay out of all this declares
  * `drive.noStandout` (with its reason) instead of `drive.hit`, and its edges
  * pass through the generic gate as before hit drivers existed.
+ *
+ * **Trigger drivers.** A setting that does one thing each time its reading
+ * climbs through a line (Alien's cuts) declares `SceneSetting.drive.trigger`,
+ * beside the `threshold` that is its line. The wait's four values (Shortest,
+ * Longest, Sink, On the beat; lineTrigger.ts has the rule) live in its drive
+ * entry (driveStore.ts's getDriveTrigger) and show in the wire panel right
+ * under the line. The scene reads the line and the wait together with
+ * `lineTrigger(key)` and steps lineTrigger.ts itself. A trigger driver is
+ * scene-handled for its threshold, so the engine applies no generic gate to
+ * it.
  *
  * **Advancing.** Grid pulses, line peak-holds and Graded height
  * envelopes are per-tick state that has to see every rAF tick, not just the
@@ -314,7 +327,7 @@ import { createWireModState, freshWireMod, clampWireMod, sameWireMod, stepWireMo
  * scene's own render() gets one built from the render-latched AnimFrame
  * (renderLatch.ts's consume()
  * result, the same object passed to render() itself), so a plain-catalogue
- * edge choice (Beat, Bass hit, …) reads its per-source edge straight off
+ * edge choice (Beat, Kick, …) reads its per-source edge straight off
  * that already-latched boolean — no separate latch needed for those. Only a
  * grid source keeps its own pending-edge flag (set in accumulate(), since a
  * grid tick isn't an AnimFrame field at all), and only `.fired()` clears it,
@@ -384,7 +397,7 @@ export interface DriveSource {
    *  elsewhere. Absent or 1 is the plain reading; `sourceRawImpl` branches only
    *  above 1. */
   every?: DriveEvery;
-  /** Catalogue sources only: this wire's own Window, Smoothness and Length
+  /** Catalogue sources only: this wire's own Window, Smoothness, Length and Invert
    *  (wireMod.ts). Absent reads as `freshWireMod()`, the plain wire. */
   mod?: WireMod;
 }
@@ -419,6 +432,10 @@ export interface SceneDrives {
    *  (`hit.ownDetector`). Undefined for a non-hit-driver or under
    *  PASSTHROUGH_DRIVES. */
   readout(key: string): HitReadout | undefined;
+  /** A trigger driver's line (its threshold, null while Off) and wait, for the
+   *  scene to step lineTrigger.ts with. Undefined for any other setting or
+   *  under PASSTHROUGH_DRIVES. */
+  lineTrigger(key: string): LineTriggerSettings | undefined;
   /** Per-band excess behind the line source (bandLine.ts's
    *  BandLineDrive.excess), for the panel overlay; null without a line source. */
   excess(key: string): Float32Array | null;
@@ -461,6 +478,7 @@ export const PASSTHROUGH_DRIVES: SceneDrives = {
   fired: (_key, sceneDefaultFired) => sceneDefaultFired,
   hitSize: () => 1,
   readout: () => undefined,
+  lineTrigger: () => undefined,
   excess: () => null,
   uniformPair: () => ({ drive: 0, custom: 0 }),
   sourceValues: () => null,
@@ -921,6 +939,7 @@ const driveFrameScratch: FeatureFrame = {
   hats: 0,
   lead: 0,
   engine: null,
+  song: null,
 };
 
 // forScene()'s key -> spec lookup, built once per `settings` array (called
@@ -1051,6 +1070,7 @@ export function createDriveEngine(): DriveEngine {
     accumulate(dtSec, gainedFrame, driveEnergy, anim, sceneId, settings) {
       driveFrameScratch.energy = driveEnergy;
       driveFrameScratch.level = gainedFrame.level;
+      driveFrameScratch.song = gainedFrame.song;
       driveFrameScratch.bands.set(gainedFrame.bands);
       const expansion = getSceneExpansion();
       const shape = getSceneExpansionShape();
@@ -1330,6 +1350,14 @@ export function createDriveEngine(): DriveEngine {
         readout(key) {
           const spec = specByKey.get(key);
           return spec ? getDriveReadout(sceneId, spec) : undefined;
+        },
+
+        lineTrigger(key) {
+          const spec = specByKey.get(key);
+          const wait = spec && getDriveTrigger(sceneId, spec);
+          if (!spec || !wait) return undefined;
+          const state = getDriveThresholdState(sceneId, spec);
+          return lineTriggerSettings(state.on ? state.value : null, wait);
         },
 
         excess(key) {

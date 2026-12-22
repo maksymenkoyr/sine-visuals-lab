@@ -39,6 +39,29 @@
  * frame (net/outputSync.ts's `gate`), and a paired TV and the synthetic feed
  * hold SILENCE_GATE_SEED.
  *
+ * Music opens the gate too. Through a quiet laptop mic a song's `level` sits
+ * under the marks, so they read music and room alike as silence and drop
+ * most of its hits (#578). The engine's tempo tracker still hears that music:
+ * how periodic the onsets are (EngineReading.confidence) doesn't depend on
+ * level. So once the engine hears a steady pulse (EngineReading.music) with
+ * confidence at SILENCE_GATE_MUSIC_OPEN, every hit counts, until confidence
+ * falls under SILENCE_GATE_MUSIC_CLOSE or the pulse stops (musicHoldsGate;
+ * each device that draws keeps its own last answer, off the reading its
+ * frames carry, so a TV and the pop-out open with the laptop). The tracker
+ * hears the audio before any gate, so reading it closes no loop. Before the
+ * tracker finds the beat (seconds into a song, a beatless intro throughout),
+ * a quiet mic is still gated by level alone. Opening on loudness over the
+ * quietest room heard was measured too and dropped: a steady noise that
+ * starts later (a noise video, a fan) then fires as if there were no gate.
+ *
+ * Only a mic is gated. A tab share, a line in or a loopback carries no room
+ * hiss, and there the gate only ever dropped quiet music's hits: the floor
+ * tracker read a steady stretch of a clean source as the room's floor (#777).
+ * A frame off any other source carries FeatureFrame.gateOff, and every device
+ * that draws it gates it with SILENCE_GATE_OFF, a TV by the frame's gate-off
+ * bit (src/net/protocol.ts). The tracker hears only a mic, so a share in
+ * between leaves the room it learned as it was.
+ *
  * SILENCE_GATE_SEED is a placeholder, not measured against a real mic in a
  * real room: `closed` is low because the room that prompted this feature read
  * Level as zero, and `open` sits at or under the quietest level
@@ -68,9 +91,28 @@
  * above it, rather than telling silence from music by loudness alone.
  */
 
+import type { EngineReading } from "./types.ts";
+
 export interface SilenceGateMarks {
   closed: number;
   open: number;
+}
+
+// The music path (this file's header). Tuned 2026-10-28 on the mic-gap takes
+// (#578): an empty room's confidence peaks a little over tempo.ts's MUSIC_ON,
+// enough to set `music` now and then, but never reaches OPEN, while a song
+// with a clear beat holds over it for most of its length. CLOSE lets a song
+// whose confidence dips keep its hits, and shuts within a couple of seconds
+// of the music stopping, sooner than `music` itself drops. Any lower OPEN let
+// rooms or the end of a set fire.
+export const SILENCE_GATE_MUSIC_OPEN = 0.5;
+export const SILENCE_GATE_MUSIC_CLOSE = 0.22;
+
+/** Whether music holds the gate open this tick (this file's header). `held`
+ *  is what this returned for the caller's previous tick. */
+export function musicHoldsGate(engine: EngineReading | null | undefined, held: boolean): boolean {
+  if (!engine?.music) return false;
+  return engine.confidence >= (held ? SILENCE_GATE_MUSIC_CLOSE : SILENCE_GATE_MUSIC_OPEN);
 }
 
 /** In FeatureFrame.level units — see this file's header. */
@@ -79,6 +121,10 @@ export const SILENCE_GATE_MIN = 0;
 /** The marks before this room has been heard holding still, and for good on
  *  a device that never hears it (this file's header). */
 export const SILENCE_GATE_SEED: SilenceGateMarks = Object.freeze({ closed: 0.05, open: 0.15 });
+
+/** Marks that gate nothing (silenceGateDimmer's `closed` at SILENCE_GATE_MIN),
+ *  for a frame whose source isn't a mic. */
+export const SILENCE_GATE_OFF: SilenceGateMarks = Object.freeze({ closed: SILENCE_GATE_MIN, open: SILENCE_GATE_SEED.open });
 
 /** One tick's gate reading, off one device's own capture — not the marks
  *  (SilenceGateMarks), but what the gate actually did this tick.
@@ -238,6 +284,8 @@ function clamp01(x: number): number {
  * multiplier's own rate of change eases in and out at each mark instead of
  * kinking there.
  *
+ * `musicHeld` is musicHoldsGate()'s answer this tick: music holds it at 1.
+ *
  * Two special cases:
  * - `marks.closed <= SILENCE_GATE_MIN` gates nothing: always returns 1.
  *   Nothing is quieter than level zero. The tracker never puts `closed`
@@ -246,8 +294,8 @@ function clamp01(x: number): number {
  * - A non-finite `level` returns 1 (fail open). Bad data reaching this
  *   function must never be the reason the visuals go silent.
  */
-export function silenceGateDimmer(level: number, marks: SilenceGateMarks): number {
-  if (marks.closed <= SILENCE_GATE_MIN) return 1;
+export function silenceGateDimmer(level: number, marks: SilenceGateMarks, musicHeld = false): number {
+  if (musicHeld || marks.closed <= SILENCE_GATE_MIN) return 1;
   if (!Number.isFinite(level)) return 1;
   const span = marks.open - marks.closed;
   if (span <= 0) return 1;

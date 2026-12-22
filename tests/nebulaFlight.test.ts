@@ -6,12 +6,15 @@ import { describe, it, expect } from "vitest";
 import {
   advanceFlight,
   cameraUniforms,
+  churnOffset,
   createFlight,
+  gasDriftRate,
   hueWander,
   pathUniforms,
   PERIOD,
   PERIOD_Z,
 } from "../src/render/scenes/nebula/flight.ts";
+import { SETTINGS } from "../src/render/scenes/nebula/card.ts";
 import { buildStars, STAR_COUNT, STAR_STRIDE } from "../src/render/scenes/nebula/stars.ts";
 
 function camAt(travel: number, turn = 1) {
@@ -85,13 +88,42 @@ describe("Nebula flight", () => {
       advanceFlight(f, 0.25, 1, 50, 8);
       expect(Math.abs(hueWander(f))).toBeLessThanOrEqual(180);
     }
-    expect(f.churn).toBeGreaterThanOrEqual(0);
-    expect(f.churn).toBeLessThan(Math.PI * 2);
-    for (const v of [f.flowX, f.flowY]) {
-      expect(v).toBeGreaterThanOrEqual(0);
-      expect(v).toBeLessThan(PERIOD);
+    for (const v of churnOffset(f)) {
+      expect(Number.isFinite(v)).toBe(true);
+      expect(Math.abs(v)).toBeLessThan(PERIOD_Z);
     }
     expect(f.travel).toBeCloseTo(500, 6);
+  });
+});
+
+describe("Nebula Gas drift", () => {
+  it("reshapes the gas without moving where the camera reads it", () => {
+    const still = createFlight();
+    const fast = createFlight();
+    for (let i = 0; i < 400; i++) {
+      advanceFlight(still, 1 / 60, 0.3, 1, 0);
+      advanceFlight(fast, 1 / 60, 0.3, 1, 8);
+    }
+    expect(Array.from(cameraUniforms(fast, 1))).toEqual(Array.from(cameraUniforms(still, 1)));
+    expect(Array.from(churnOffset(still))).toEqual([0, 0, 0]);
+    expect(churnOffset(fast).some((v) => Math.abs(v) > 0.1)).toBe(true);
+  });
+});
+
+describe("Nebula Gas drift's wire", () => {
+  it("keeps the slider's pace at a reading of 0 and runs faster above it", () => {
+    expect(gasDriftRate(1.5, 0)).toBe(1.5);
+    expect(gasDriftRate(1.5, 0.5)).toBeGreaterThan(1.5);
+    expect(gasDriftRate(1.5, 1)).toBeGreaterThan(gasDriftRate(1.5, 0.5));
+  });
+
+  it("holds the gas still at a slider of 0 whatever the wire reads", () => {
+    expect(gasDriftRate(0, 1)).toBe(0);
+  });
+
+  it("starts with no wire plugged in", () => {
+    const spec = SETTINGS.find((s) => s.key === "gasDrift");
+    expect(spec?.drive?.default).toEqual({ mix: "add", sources: [] });
   });
 });
 
