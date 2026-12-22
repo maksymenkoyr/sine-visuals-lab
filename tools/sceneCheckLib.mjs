@@ -590,6 +590,10 @@ export function healthFault(m, base) {
  *  worth stretching; a control that already repaints the frame has reach enough. */
 const REACH = 0.4;
 
+/** Whether a setting starts with something plugged into it. A default patch
+ *  without sources is only a jack: muting it proves nothing. */
+export const isPlugged = (spec) => !!spec.drive && spec.drive.default !== "off" && spec.drive.default?.sources?.length !== 0;
+
 /** A wire that moves less than this over a stretch can't show what its control does. */
 const WIRE_MOVES = 0.25;
 

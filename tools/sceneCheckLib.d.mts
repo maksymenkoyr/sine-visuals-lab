@@ -82,6 +82,7 @@ export function sceneVerdict(o: {
 export function pickWindow(entry: { frames: number; loud: number[]; kicks: number[] }, sec: number, fps: number, from?: number): number;
 export function settleOf(looks: Look[], step: number): number;
 export function sweepValues(spec: SweptSetting, count?: number): SweepRow[];
+export function isPlugged(spec: { drive?: { default: unknown } }): boolean;
 export function effectOf(cmp: Compared, o?: { used?: number; chaotic?: boolean }): number;
 export function wireWindow(
   heard: Record<string, number[][]>,

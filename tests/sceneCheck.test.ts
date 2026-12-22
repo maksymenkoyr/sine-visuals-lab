@@ -10,6 +10,7 @@ import {
   controlVerdicts,
   doubles,
   effectOf,
+  isPlugged,
   GRID,
   lookDistance,
   lookNoise,
@@ -219,6 +220,13 @@ describe("planning the runs", () => {
     expect(35 - far.from).toBeLessThan(3);
     expect(wireWindow({ a: still, b: still }, shared, 5)).toBe("asleep");
     expect(wireWindow({ a: still.map(() => [0, 0]) }, shared, 5)).toBe("unread");
+  });
+
+  it("asks nothing of a jack nobody plugged in", () => {
+    expect(isPlugged({ drive: { default: "anim.low" } })).toBe(true);
+    expect(isPlugged({ drive: { default: { mix: "add", sources: [{ choice: "anim.low" }] } } })).toBe(true);
+    expect(isPlugged({ drive: { default: { mix: "add", sources: [] } } })).toBe(false);
+    expect(isPlugged({})).toBe(false);
   });
 
   it("picks the stretch of a song where the loudness moves", () => {

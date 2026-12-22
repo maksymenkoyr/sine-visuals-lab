@@ -45,6 +45,7 @@ import {
   controlVerdicts,
   doubles,
   effectOf,
+  isPlugged,
   isUnseen,
   LATE_SEC,
   lookNoise,
@@ -261,7 +262,7 @@ async function sweepControl(p, scene, spec, profile, own = null) {
     for (const o of drawn) if (o.i > i && o.r.kind !== "past") pairs[`${i}-${o.i}`] = await p.compare(name(r), name(o.r), floor ?? undefined);
   }
   let wire = null;
-  if (spec.drive) {
+  if (isPlugged(spec)) {
     const opts = { used: profile.base.used, chaotic: floor !== null };
     const top = drawn.filter(({ r }) => r.kind !== "past").at(-1).r;
     await p.run({ ...run, mute: [spec.key], keep: "muted" });
