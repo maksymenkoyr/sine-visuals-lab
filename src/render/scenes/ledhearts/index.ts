@@ -18,12 +18,21 @@ import { card, LEVEL_LIGHT_MAX } from "./card.ts";
 import { FRAG } from "./glsl.ts";
 import {
   advanceRings,
+  advanceTravel,
   createRings,
+  createTravel,
   decay,
+  denseOf,
   farthestLayer,
+  growOf,
   LAYERS,
+  LAYER_STEP,
   layerAt,
+  LIGHT_TAU_SEC,
   levelOff,
+  MIN_SCALE,
+  nearOf,
+  pointOf,
   RINGS,
   startRing,
   wrapSpin,
@@ -46,9 +55,13 @@ const RUSH_ROOM = 0.5;
 /** The LEDs' brightness in silence and what a full level adds to it. A pivot
  *  at the songs' own level was tried: the slider then did nothing on a steady
  *  song. With no wire the wall sits where a middling level would put it. */
-const LEVEL_QUIET = 0.48;
-const LEVEL_SWING = 1.2;
+const LEVEL_QUIET = 0.2;
+const LEVEL_SWING = 0.2;
 const LEVEL_UNPLUGGED = 0.6;
+/** What a full kick adds to it for a moment: in the nearest hearts, and the
+ *  share of that the farthest get. */
+const KICK_LIGHT = 1.9;
+const KICK_LIGHT_FAR = 0.25;
 /** How far past LEVEL_LIGHT_MAX times a full level the light can still go. */
 const LEVEL_ROOM = 0.3;
 /** Spin rate a full hit adds, and how fast it dies away. */
@@ -74,12 +87,26 @@ let swing = 0;
 let waveAge = WAVE_LIFE_SEC;
 let waveLvl = 0;
 let beat = 0;
+let kickLight = 0;
+let lastGrow = 0;
+let travel = createTravel();
 const rings = createRings();
 
 const layerScale = new Float32Array(LAYERS);
 const layerSeed = new Float32Array(LAYERS);
 const layerFade = new Float32Array(LAYERS);
 const layerNear = new Float32Array(LAYERS);
+const layerDense = new Float32Array(LAYERS);
+const layerLit = new Float32Array(LAYERS);
+/** Where each layer's middle is, in half-frames from the wall's, by layerAt()'s own
+ *  index, since the far-to-near order turns with every wrap. A layer starts
+ *  at the point the zoom comes out of then and streams away from where the point is
+ *  now: moving whole layers with it would slide the wall sideways. */
+const middleX = new Float32Array(LAYERS);
+const middleY = new Float32Array(LAYERS);
+const middleSeed = new Float32Array(LAYERS);
+const layerX = new Float32Array(LAYERS);
+const layerY = new Float32Array(LAYERS);
 
 export const ledheartsScene = createFullscreenScene(card.id, card.name, FRAG, {
   settings: card.settings,
@@ -88,6 +115,13 @@ export const ledheartsScene = createFullscreenScene(card.id, card.name, FRAG, {
     `uniform float uLayerSeed[${LAYERS}];`,
     `uniform float uLayerFade[${LAYERS}];`,
     `uniform float uLayerNear[${LAYERS}];`,
+    `uniform float uLayerDense[${LAYERS}];`,
+    `uniform float uLayerLit[${LAYERS}];`,
+    `uniform float uLayerX[${LAYERS}];`,
+    `uniform float uLayerY[${LAYERS}];`,
+    "uniform float uPointX;",
+    "uniform float uPointY;",
+    "uniform float uNear;",
     "uniform float uSpinPhase;",
     "uniform float uSwing;",
     "uniform float uWaveAge;",
@@ -95,6 +129,7 @@ export const ledheartsScene = createFullscreenScene(card.id, card.name, FRAG, {
     `uniform float uRingAge[${RINGS}];`,
     `uniform float uRingLight[${RINGS}];`,
     "uniform float uBeat;",
+    "uniform float uKickLight;",
     "uniform float uLevel;",
   ].join("\n"),
   onInit: () => {
@@ -107,6 +142,10 @@ export const ledheartsScene = createFullscreenScene(card.id, card.name, FRAG, {
     waveLvl = 0;
     beat = 0;
     rings.light.fill(0);
+    kickLight = 0;
+    travel = createTravel();
+    lastGrow = growOf(nearOf(travel));
+    middleSeed.fill(-1);
   },
   extraUniforms: (frame, anim, getSetting, drives) => {
     const dt = Math.min(Math.max(anim.dtSec, 0), MAX_DT_SEC);
@@ -117,11 +156,13 @@ export const ledheartsScene = createFullscreenScene(card.id, card.name, FRAG, {
 
     pushVel = decay(pushVel, dt, PUSH_TAU_SEC);
     beat = decay(beat, dt, BEAT_TAU_SEC);
+    kickLight = decay(kickLight, dt, LIGHT_TAU_SEC);
     advanceRings(rings, dt);
     if (kick) {
       const kickLvl = drives.hitSize("push") * getSetting("push");
       pushVel += PUSH_KICK * kickLvl;
       beat = Math.max(beat, Math.min(1, kickLvl));
+      kickLight = Math.max(kickLight, levelOff(kickLvl, 1, 0.4));
       startRing(rings, kickLvl);
     }
     spinVel = decay(spinVel, dt, SPIN_TAU_SEC);
@@ -134,7 +175,8 @@ export const ledheartsScene = createFullscreenScene(card.id, card.name, FRAG, {
     }
 
     const rush = getSetting("levelRush") * levelOff(Math.max(0, drives.value("levelRush", levelOf(frame))), 1, RUSH_ROOM);
-    zoomLog += dt * (BASE_ZOOM * (getSetting("zoom") + rush) + pushVel);
+    const zoomed = dt * (BASE_ZOOM * (getSetting("zoom") + rush) + pushVel);
+    zoomLog += zoomed;
     spinPhase = wrapSpin(spinPhase + dt * (BASE_SPIN * getSetting("turning") + spinVel));
     swing += (Math.min(1, (SWING_SHARE * spinVel) / SPIN_KICK) - swing) * (1 - Math.exp(-dt / SWING_TAU_SEC));
 
@@ -143,23 +185,48 @@ export const ledheartsScene = createFullscreenScene(card.id, card.name, FRAG, {
     const light = levelOff(getSetting("levelLight") * Math.max(0, loud), LEVEL_LIGHT_MAX, LEVEL_ROOM);
     const level = LEVEL_QUIET + LEVEL_SWING * light;
 
+    advanceTravel(travel, dt, { bpm: anim.tempoBpm, lock: anim.tempoLock, level: levelOf(frame), section: anim.sectionIntensity });
+    const near = nearOf(travel);
+    const grow = growOf(near);
+    const away = Math.exp(zoomed + grow - lastGrow);
+    lastGrow = grow;
+    const [x, y] = pointOf(travel);
+
     for (let k = 0; k < LAYERS; k++) {
-      const l = layerAt(zoomLog, (far + k) % LAYERS);
-      layerScale[k] = l.scale;
+      const i = (far + k) % LAYERS;
+      const l = layerAt(zoomLog, i);
+      const isNew = middleSeed[i] !== l.seed;
+      middleSeed[i] = l.seed;
+      middleX[i] = isNew ? x : x + (middleX[i] - x) * away;
+      middleY[i] = isNew ? y : y + (middleY[i] - y) * away;
+      layerScale[k] = l.scale * Math.exp(grow);
       layerSeed[k] = l.seed;
       layerFade[k] = l.fade;
       layerNear[k] = l.near;
+      layerX[k] = middleX[i];
+      layerY[k] = middleY[i];
+      const depth = Math.min(1, Math.max(0, Math.log(layerScale[k] / MIN_SCALE) / (LAYERS * LAYER_STEP)));
+      layerDense[k] = denseOf(getSetting("hearts"), near, depth);
+      layerLit[k] = level + KICK_LIGHT * kickLight * (KICK_LIGHT_FAR + (1 - KICK_LIGHT_FAR) * depth);
     }
     return {
       uLayerScale: layerScale,
       uLayerSeed: layerSeed,
       uLayerFade: layerFade,
       uLayerNear: layerNear,
+      uLayerDense: layerDense,
+      uLayerLit: layerLit,
+      uLayerX: layerX,
+      uLayerY: layerY,
+      uPointX: x,
+      uPointY: y,
+      uNear: near,
       uSpinPhase: spinPhase,
       uSwing: swing,
       uRingAge: rings.age,
       uRingLight: rings.light,
       uBeat: beat,
+      uKickLight: kickLight,
       uLevel: level,
       uWaveAge: waveAge,
       uWaveLvl: waveLvl * (1 - waveAge / WAVE_LIFE_SEC),

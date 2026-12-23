@@ -117,3 +117,79 @@ const SPIN_WRAP = (2 * Math.PI) / SPIN_RATE_UNIT;
 export function wrapSpin(phase: number): number {
   return phase - Math.floor(phase / SPIN_WRAP) * SPIN_WRAP;
 }
+
+/** Beats a round of each slow path takes. Out of step, so a song never comes
+ *  back to the same picture on the same side. */
+const NEAR_BEATS = 88;
+const POINT_BEATS = 60;
+/** Beats a second the paths move by while no tempo is held. */
+const FREE_BEATS = 1.8;
+/** Tempo lock past which a beat or a bar can be counted. */
+const LOCK_HELD = 0.35;
+/** Loudness past which the music counts as playing, and how fast the paths
+ *  start and stop. */
+const PLAYING_LEVEL = 0.12;
+const PACE_TAU_SEC = 0.8;
+/** How far a break draws the field to its deep end, and how gradually. */
+const BREAK_LEAN = 0.6;
+const LEAN_TAU_SEC = 2.5;
+/** How far the point the zoom comes out of wanders, as a share of the half-frame. */
+const POINT_REACH = [0.36, 0.34] as const;
+
+export interface Travel {
+  /** Beats travelled. It stands still without music. */
+  beats: number;
+  /** 0 standing still, 1 moving with the music. */
+  pace: number;
+  lean: number;
+}
+
+export function createTravel(): Travel {
+  return { beats: 0, pace: 0, lean: 0 };
+}
+
+export function advanceTravel(st: Travel, dtSec: number, music: { bpm: number; lock: number; level: number; section: number }): void {
+  const playing = Math.min(1, Math.max(0, music.level) / PLAYING_LEVEL);
+  st.pace += (playing - st.pace) * (1 - Math.exp(-dtSec / PACE_TAU_SEC));
+  const held = music.lock > LOCK_HELD && music.bpm > 0;
+  st.beats += dtSec * st.pace * (held ? music.bpm / 60 : FREE_BEATS);
+  const lean = BREAK_LEAN * (1 - Math.min(1, Math.max(0, music.section)));
+  st.lean += (lean - st.lean) * (1 - Math.exp(-dtSec / LEAN_TAU_SEC));
+}
+
+/** Where the field stands: 1 is a few giant hearts close by, 0 the reference's
+ *  field, -1 a deep field of many small ones. Opens near. */
+export function nearOf(st: Travel): number {
+  const s = 1.25 * Math.cos((2 * Math.PI * st.beats) / NEAR_BEATS);
+  // Eased into its ends, where it stays a while.
+  const held = s / Math.sqrt(1 + 0.5 * s * s);
+  return Math.max(-1, Math.min(1, held - st.lean));
+}
+
+/** The point the zoom comes out of, in half-frames from the middle. */
+export function pointOf(st: Travel): [number, number] {
+  const a = (2 * Math.PI * st.beats) / POINT_BEATS;
+  return [-POINT_REACH[0] * Math.cos(a), POINT_REACH[1] * Math.sin(0.62 * a + 0.5)];
+}
+
+/** How much bigger, in log-scale, the hearts are at the near end, and smaller at the
+ *  deep end: any smaller and the farthest are single LEDs. */
+const NEAR_GROW = 0.6;
+const DEEP_SHRINK = 0.22;
+
+export function growOf(near: number): number {
+  return near > 0 ? NEAR_GROW * near * near * (2 - near) : -DEEP_SHRINK * near * near * (2 + near);
+}
+
+/** The most places in a lattice that hold a heart: any fuller and they read as rows. */
+const DENSE_MAX = 0.75;
+
+/** The share of a layer's places that hold a heart, for `share` at the reference's
+ *  field and the layer's own nearness `grow` (0 to 1). The near end empties the
+ *  far layers for giants, the deep end the other way round. */
+export function denseOf(share: number, near: number, grow: number): number {
+  return Math.min(DENSE_MAX, share * Math.exp(near * (-1.1 + 2.1 * grow)));
+}
+
+/** A kick's light falls by e in this long. */
+export const LIGHT_TAU_SEC = 0.28;
