@@ -17,26 +17,36 @@
 // issues that bot opened: the repo is public, and anyone may open one that
 // carries the same mark (siteWatchLib.mjs's `mark`).
 
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
-import { parseArgs } from "node:util";
-import { AGE, ageStep, askTwice, judge, newest, outageStep, VERSION_PATH } from "./siteWatchLib.mjs";
+import { parseArgs, promisify } from "node:util";
+import { AGE, ageStep, askTwice, BLIND, blindStep, judge, newest, outageStep, VERSION_PATH } from "./siteWatchLib.mjs";
 
 const PUBLIC = "www.sinevisualslab.com";
 const INSIDERS = "insiders.sinevisualslab.com";
 const BOT = "github-actions[bot]";
-const LIMIT_MS = 10_000;
+const NAME = "sine-visuals-lab-uptime (+https://github.com/maksymenkoyr/sine-visuals-lab)";
+const LIMIT_S = 10;
+const CURL_TIMED_OUT = 28;
 const RETRY_MS = 60_000;
 
 const { values: opts } = parseArgs({ options: { issues: { type: "boolean" }, home: { type: "string", default: "/" } } });
 
+// With curl, because Cloudflare's bot check answers Node's own fetch from GitHub's machines with a
+// 403 on every address, whatever name it gives.
 async function ask(address) {
+  const url = new URL(address.path, `https://${address.host}`).href;
   let answer;
   try {
-    const res = await fetch(new URL(address.path, `https://${address.host}`), { signal: AbortSignal.timeout(LIMIT_MS) });
-    answer = { status: res.status, body: await res.text() };
+    const { stdout } = await promisify(execFile)("curl", [
+      ...["--silent", "--show-error", "--location", "--user-agent", NAME, "--max-time", String(LIMIT_S)],
+      ...["--write-out", "\n%{http_code} %header{cf-mitigated}", url],
+    ]);
+    const end = stdout.lastIndexOf("\n");
+    const [status, mitigated] = stdout.slice(end + 1).split(" ");
+    answer = { status: Number(status), body: stdout.slice(0, end), refused: mitigated === "challenge" };
   } catch (err) {
-    answer = { error: err.name === "TimeoutError" ? `gave no answer in ${LIMIT_MS / 1000} seconds` : `didn't connect (${err.cause?.code ?? err.message})` };
+    answer = { error: err.code === CURL_TIMED_OUT ? `gave no answer in ${LIMIT_S} seconds` : `didn't connect (${(err.stderr || err.message).trim()})` };
   }
   return judge(address, answer, Date.now());
 }
@@ -73,5 +83,6 @@ if (opts.issues) {
   const issues = JSON.parse(gh("api", `repos/{owner}/{repo}/issues?state=all&creator=${encodeURIComponent(BOT)}&per_page=100`));
   const now = Date.now();
   for (const host of [PUBLIC, INSIDERS]) act(outageStep(host, lines.filter((l) => l.site === host), newest(issues, host), now));
+  act(blindStep(lines, newest(issues, BLIND), now));
   act(ageStep(lines.find((l) => l.site === PUBLIC && l.path === VERSION_PATH), newest(issues, AGE), now));
 }

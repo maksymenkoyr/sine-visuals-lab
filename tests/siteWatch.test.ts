@@ -3,6 +3,8 @@ import {
   AGE,
   ageStep,
   askTwice,
+  BLIND_DAYS,
+  blindStep,
   COMMENT_EVERY_H,
   HUSH_DAYS,
   judge,
@@ -124,6 +126,31 @@ describe("an outage", () => {
     expect(outageStep(HOST, down, closed("User", NOW - HOUR), NOW).do).toBe("nothing");
     expect(outageStep(HOST, down, closed("User", NOW - HUSH_DAYS * DAY), NOW).do).toBe("open");
     expect(outageStep(HOST, down, closed("Bot", NOW - HOUR), NOW).do).toBe("open");
+  });
+});
+
+describe("a bot check that stops the watcher", () => {
+  const refused = [HOME, VERSION].map((address) => judge(address, { status: 403, refused: true }, NOW));
+  const seen = [judge(HOME, { status: 200 }, NOW), judge(VERSION, versionFile("2026-12-20T00:00:00Z"), NOW)];
+
+  it("says nothing about the site: no outage opens, and an open one stays open", () => {
+    expect(outageStep(HOST, refused, undefined, NOW).do).toBe("nothing");
+    expect(outageStep(HOST, refused, issue(NOW - HOUR), NOW).do).toBe("nothing");
+    expect(outageStep(HOST, [refused[0]!, judge(VERSION, { status: 503 }, NOW)], undefined, NOW).do).toBe("open");
+  });
+
+  it("opens one issue of its own, and closes it once the watcher gets in", () => {
+    const step = blindStep(refused, undefined, NOW);
+    if (step.do !== "open") throw new Error(step.do);
+    expect(step.body).toContain(`https://${HOST}/`);
+    expect(blindStep(refused, issue(NOW - HOUR), NOW).do).toBe("nothing");
+    expect(blindStep(seen, issue(NOW - HOUR), NOW)).toMatchObject({ do: "close", number: 7 });
+    expect(blindStep(seen, undefined, NOW).do).toBe("nothing");
+  });
+
+  it("stays quiet for a week after that, since the check may come and go", () => {
+    expect(blindStep(refused, closed("Bot", NOW - DAY), NOW).do).toBe("nothing");
+    expect(blindStep(refused, closed("Bot", NOW - BLIND_DAYS * DAY), NOW).do).toBe("open");
   });
 });
 
