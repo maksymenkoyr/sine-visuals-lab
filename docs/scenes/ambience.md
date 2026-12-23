@@ -16,8 +16,9 @@ a thin ring of light and lift out across the sheet. Released.
 explains how it is built. Dots are instanced quads drawn from an empty VAO
 (`gl_VertexID` for the corner, `gl_InstanceID` for the lattice cell). They
 composite with premultiplied "over" blending, so crowded dots don't bloom white.
-There is no depth test: dots differ in colour by height, so `latticeOrder`
-has them drawn far to near.
+There is no depth test: dots differ in colour by height, so `drawOrder` has
+them drawn far to near, in an order per formation (close, not exact, for the
+tesseract).
 
 `formation(id)` blends two formations by a transition progress with a
 per-dot stagger, then `flip4` turns the sheet's plane into a fourth axis and
@@ -149,22 +150,23 @@ frames were pulled directly with `yt-dlp` and `ffmpeg` rather than through a
     are constants in the shader), Swell speed (the hit is a ring now) and Camera
     drift (folded into Camera range, now Camera movement). 14 controls became
     10, two of them advanced.
-  - Beat swell became Kick ring, on the kick alone. The key stays `swell`, but
-    its value means something new, so a saved look keeps the number and not the
-    picture. The range ends at 1.7 because at 2 a fast song made it flash 3.5
+  - Beat swell became Kick ring, on the kick alone, under a new key, `kickRing`.
+    Old looks are not converted and open as a different picture. The range ends
+    at 1.7 because at 2 a fast song made it flash 3.5
     times a second.
   - Colour goes by height, so the music heats the picture by raising the waves.
     Wave height is wired to Level instead of a bass-and-mid mix of its own:
     on the bass, the whole sheet pumped with the kick and hid the ring.
   - The sheet is larger than the frame and has about sixteen times the dots.
-    Sheet density still multiplies the same base lattice, so an old value draws
-    the old number of dots, now over a larger sheet. Its square root also sets
+    Sheet density still multiplies the same base lattice, and a value under the
+    slider's low end draws as the low end. Its square root also sets
     the dots' share of the gap, or the middle of the slider looks all alike.
   - The light behind the far edge stands in for the row of far hills that was
     planned: the scene keeps to one sheet and one idea.
   - Flip counts instead of rolling dice; Transitions at 0 means never; no pose
     rests closer than `MIN_FACING` to edge-on; the cube and the tesseract fit in
-    the frame. In silence no flip and no journey begins, and the view wanders at
+    the frame, on a phone too, at the default Camera movement. In silence no
+    flip and no journey begins, and the view wanders at
     half speed. The first view comes with the opened sheet, and the opening is
     twice as quick, so the first second is already a picture.
   - Auto weights were rescaled wherever a range changed.
@@ -178,6 +180,11 @@ frames were pulled directly with `yt-dlp` and `ffmpeg` rather than through a
     |---|---:|---:|---:|---:|---:|
     | before | 9.10 | 15.66 | 3.77 | 8.96 | 0 |
     | after | 9.79 | 17.06 | 3.23 | 4.82 | 0 |
+  - After a review: the sheet is pressed down around the camera, so a loud wave
+    can't swallow it; a drop is one flash and two weak echoes (it was four bright
+    peaks in 0.65 s at Kick ring 1.7, now two); a shut silence gate counts as
+    silence; the tube and the solids are drawn far to near; a ring's lift blends
+    with the shape. `npm run scene-check` reads the same as the "after" row.
 
 ## Tuning notes
 

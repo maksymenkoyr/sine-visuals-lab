@@ -47,7 +47,7 @@ export const SETTINGS: SceneSetting[] = [
     auto: { tempo: 0.19 },
   },
   {
-    key: "swell",
+    key: "kickRing",
     label: "Kick ring",
     description: "How strongly a kick sends a ring of light and lift out across the sheet",
     group: "Motion",

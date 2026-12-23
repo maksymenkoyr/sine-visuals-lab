@@ -4,6 +4,7 @@ import type { SceneSetting } from "../sceneSettings.ts";
 import { resolveSceneSetting } from "../autoTune.ts";
 import { createScaledPhase } from "../flowClock.ts";
 import type { Scene, SceneContext } from "../scene.ts";
+import { SONG_EDGE_MIN_DIMMER } from "../animClock.ts";
 import { levelOf } from "../signals.ts";
 import { COMMON_UNIFORMS_GLSL, DRIVE_GLSL, ROOM_UV_GLSL, SAMPLE_BANDS_GLSL, settingUniformName, uploadCommonUniforms } from "../sceneCommon.ts";
 import { PASSTHROUGH_DRIVES } from "../drives.ts";
@@ -30,10 +31,14 @@ import { card, SETTINGS } from "./ambience.card.ts";
 //    and the pixel floor scale the whole premultiplied vec4; scaling alpha
 //    alone leaves dark rings.
 //  - No depth test, because the soft edges blend. Dots differ in colour, so
-//    they are drawn far to near instead (latticeOrder).
+//    they are drawn far to near instead, in an order per formation
+//    (drawOrder); while two formations blend it is the nearer one's.
 //  - A dot's colour is its **height** before any turn: the palette's ramp
 //    from the troughs up. The music raises the waves, so it also heats them;
 //    silence leaves a low, cool sea without a rule of its own.
+//  - The sheet reaches past the camera, and loud waves can be taller than the
+//    camera is high. `underEye` presses the sheet down around the camera, so
+//    the view stays above the sea; a crest keeps its colour.
 //  - A dot's position is `formation(id)` for two formations blended by a
 //    transition progress, with a per-dot stagger (by row, column or radius)
 //    so a change sweeps across the lattice. Then a 4D turn (`flip4`: rotate
@@ -73,8 +78,14 @@ export const RING_LIFE_SEC = 1.0;
 const RING_REACH = 1.9;
 const RING_TRAVEL_SEC = 0.2;
 const RING_FADE_SEC = 0.18;
-/** Seconds between the three rings of a drop. */
-const DROP_RING_GAP_SEC = 0.15;
+/** A drop's rings: seconds after the drop, and strength. The first is the
+ *  flash. The others are weak and close behind it, so they lengthen its fade
+ *  and don't count as flashes of their own on top of the kicks. */
+const DROP_RINGS: readonly (readonly [number, number])[] = [
+  [0, 1],
+  [0.15, 0.45],
+  [0.3, 0.2],
+];
 const FREE_RUN_SEC_SLOW = 8; // seconds per pose with no tempo lock, Camera movement 0
 const FREE_RUN_SEC_FAST = 2.5; // ...and at Camera movement 1
 const BARS_PER_POSE_SLOW = 4;
@@ -426,7 +437,7 @@ interface ChoreoOptions {
 interface ChoreoEvents {
   /** A section drop: start a journey now if nothing is running. */
   drop?: boolean;
-  /** No music: the view wanders at half speed, and no flip or journey begins. */
+  /** Nobody plays: the view wanders at half speed, and no flip or journey begins. */
   silent?: boolean;
 }
 
@@ -622,24 +633,78 @@ export function createChoreographer(rng: Rng = Math.random): Choreographer {
   };
 }
 
-/** Whether the lattice's columns (0) and rows (1) run away from the camera, into
- *  `out` as 1 or 0: the dot pass draws far to near. */
-function latticeOrder(anim: Float32Array, out: Float32Array): void {
-  const cyaw = Math.cos(anim[0]);
-  const syaw = Math.sin(anim[0]);
-  const ce = Math.cos(anim[1]);
-  const se = Math.sin(anim[1]);
-  const sx = Math.sin(anim[11]);
-  const cx = Math.cos(anim[11]);
-  const sy = Math.sin(anim[12]);
-  const cy = Math.cos(anim[12]);
-  const sz = Math.sin(anim[13]);
+/** The camera from the look target, in the sheet's own frame (after flip4(),
+ *  before tumble()), into `out`. `out[1]` is its height over the sheet's plane,
+ *  below 0 while the sheet shows its underside. */
+export function eyeOverSheet(anim: Float32Array, out: Float32Array): void {
+  const [yaw, el, , dist] = anim;
+  const x = Math.sin(yaw) * Math.cos(el) * dist;
+  const y = Math.sin(el) * dist;
+  const z = -Math.cos(yaw) * Math.cos(el) * dist;
   const cz = Math.cos(anim[13]);
-  // The sheet's two axes after tumble(), along project()'s view direction.
-  const across = Math.cos(anim[ANIM.ROT_XW]) * (-cy * cz * syaw * ce - cy * sz * se - sy * cyaw * ce);
-  const into = Math.cos(anim[ANIM.ROT_ZW]) * (-(cx * sy * cz + sx * sz) * syaw * ce - (cx * sy * sz - sx * cz) * se + cx * cy * cyaw * ce);
-  out[0] = across > 0 ? 1 : 0;
-  out[1] = into > 0 ? 1 : 0;
+  const sz = Math.sin(anim[13]);
+  const x1 = x * cz + y * sz;
+  const y1 = -x * sz + y * cz;
+  const cy = Math.cos(anim[12]);
+  const sy = Math.sin(anim[12]);
+  const z1 = x1 * sy + z * cy;
+  const cx = Math.cos(anim[11]);
+  const sx = Math.sin(anim[11]);
+  out[0] = x1 * cy - z * sy;
+  out[1] = y1 * cx + z1 * sx;
+  out[2] = -y1 * sx + z1 * cx;
+}
+
+export interface DrawOrder {
+  /** The lattice's sides as the dot pass walks them, the first one fastest. */
+  sides: Float32Array;
+  /** 1 for each side whose far end is its last index. */
+  back: Float32Array;
+  /** The tube's far row, from which the pass works round to the near one on both
+   *  sides; -1 elsewhere. */
+  farRow: number;
+}
+
+export function createDrawOrder(): DrawOrder {
+  return { sides: new Float32Array([1, 1, 1, 1]), back: new Float32Array(4), farRow: -1 };
+}
+
+/** The order that draws formation `form` far to near, seen from `eye`
+ *  (eyeOverSheet). The tesseract's is close and not exact: its four axes share
+ *  three dimensions. */
+export function drawOrder(form: number, anim: Float32Array, eye: Float32Array, cols: number, rows: number, dims3: readonly number[], dims4: readonly number[], out: DrawOrder): void {
+  // Away from the camera, along the lattice's axes before flip4().
+  const ax = -eye[0] * Math.cos(anim[ANIM.ROT_XW]);
+  const ay = -eye[1];
+  const az = -eye[2] * Math.cos(anim[ANIM.ROT_ZW]);
+  let sides = [cols, rows, 1, 1];
+  let away = [ax, az, 0, 0];
+  out.farRow = -1;
+  if (form === FORM.TUBE) {
+    const v = Math.atan2(ay, az) / Math.PI;
+    out.farRow = Math.round((v * 0.5 + 0.5) * (rows - 1));
+  } else if (form === FORM.CUBE || form === FORM.TESSERACT) {
+    const solid = form === FORM.CUBE ? [...dims3, 1] : dims4;
+    // Walked backwards, a lattice with an unfilled layer would skip dots.
+    if (solid.reduce((a, b) => a * b, 1) === cols * rows) {
+      sides = [...solid];
+      const spin = anim[ANIM.SPIN];
+      const half = spin * 0.5;
+      away =
+        form === FORM.CUBE
+          ? [ax, ay, az, 0]
+          : [
+              ax * Math.cos(half),
+              ay * Math.cos(spin) - ax * Math.sin(spin) * Math.sin(half),
+              az,
+              -ay * Math.sin(spin) - ax * Math.cos(spin) * Math.sin(half),
+            ];
+    }
+  }
+  for (let i = 0; i < 4; i++) {
+    out.sides[i] = sides[i];
+    out.back[i] = away[i] > 0 ? 1 : 0;
+  }
 }
 
 const settingByKey = new Map(SETTINGS.map((s) => [s.key, s]));
@@ -737,7 +802,10 @@ out float vCore;    // radius of the disc's core as a fraction of the quad's hal
 out float vAa;      // one pixel, in quad-local units
 flat out vec3 vCol; // the dot's colour, from its height and the ring on it
 flat out float vLit; // 0..1, how much light it gives off: crests and rings
-uniform vec2 uOrder; // 1 where the lattice's far end is the last column (x) or row (y)
+uniform vec4 uOrderSides; // the order the dots are drawn in, see DrawOrder
+uniform vec4 uOrderBack;
+uniform float uFarRow;
+uniform vec3 uEye;       // see eyeOverSheet
 
 #define S ${SOLID_HALF.toFixed(1)}
 #define SHEET_X ${SHEET_X.toFixed(1)}
@@ -750,6 +818,12 @@ uniform vec2 uOrder; // 1 where the lattice's far end is the last column (x) or 
 #define STAG 0.6             // how much of the transition the sweep spreads over
 #define RING_SIGMA 0.08
 #define RING_LIFT 2.2
+#define EYE_GAP 2.0          // how far under the camera the sheet stays, straight below it
+#define EYE_SLOPE 0.35       // ...and how much higher it may rise per unit away from there
+// Held at the slider's top: past it a custom value walls the camera in, or flashes
+// more often than the ring's max allows.
+#define WAVE_HEIGHT min(uWaveHeight, ${settingFor("waveHeight").max.toFixed(2)})
+#define KICK_RING min(uKickRing, ${settingFor("kickRing").max.toFixed(2)})
 
 // The animation state the position functions read; main() points it at
 // uAnim and then at uAnimPrev so the same code yields this frame's and the
@@ -765,11 +839,17 @@ float sheetHeight(float u, float v) {
   // Clamped: several wires at double weight add up to four times a full one.
   float music = clamp(waveHeightDrive(uEnergy), 0.0, 1.5);
   float x = u * SHEET_X / S, z = v * SHEET_Z / S;
-  float h = uWaveHeight * S * 0.16 * (
+  float h = WAVE_HEIGHT * S * 0.16 * (
       (0.4 + 0.9 * music) * sin(x * 2.4 + t * 1.3)
     + (0.3 + 0.7 * music) * sin(z * 3.1 - t * 1.1 + x * 0.7) * 0.8
     + 1.2 * (vnoise(vec2(x * 1.3 + t * 0.15, z * 1.3 - t * 0.11)) - 0.5));
   return h + S * 0.35 * (A[6] * u * u + A[7] * v * v + A[8] * u * v);
+}
+
+// A solid is a thing to see whole: on a screen too narrow for it, it shrinks,
+// dots and all, and moves to the look target by as much.
+float fitOf(int id) {
+  return id < 4 ? 1.0 : min(1.0, 0.17 + 0.6 * roomAspect());
 }
 
 // Where a dot sits in each formation. The dot and the line sit on the look
@@ -787,6 +867,8 @@ vec3 formation(int id, int cell, float u, float v) {
     float h = sheetHeight(u, v) * 0.3;
     return vec3(u * SHEET_X * 0.8 * sx, (R + h) * sin(th), (R + h) * cos(th));
   }
+  float fit = fitOf(id);
+  vec3 middle = lookTarget() * (1.0 - fit);
   if (id == 4) {
     int nx = int(uDims3.x), ny = int(uDims3.y);
     int a = cell - (cell / nx) * nx;
@@ -794,7 +876,7 @@ vec3 formation(int id, int cell, float u, float v) {
     int b = q - (q / ny) * ny;
     int c = q / ny;
     vec3 f = vec3(float(a), float(b), float(c)) / max(uDims3 - 1.0, vec3(1.0)) * 2.0 - 1.0;
-    return f * S * vec3(0.42 * sx, 0.36, 0.42 * sz);
+    return middle + fit * f * S * vec3(0.42 * min(sx, 1.0), 0.36, 0.42 * min(sz, 1.0));
   }
   // 5: a 4D lattice, spun in two planes and projected with w-perspective —
   // cells swell as they come toward the 4D eye and shrink as they go away,
@@ -817,7 +899,7 @@ vec3 formation(int id, int cell, float u, float v) {
   w = p4.x * s2 + p4.w * c2;
   p4.x = x; p4.w = w;
   float k = D4 / max(D4 - p4.w, 0.2 * S);
-  return p4.xyz * k;
+  return middle + fit * p4.xyz * k;
 }
 
 // The 4D turn: the sheet's plane rotated into the w axis about the look
@@ -860,31 +942,53 @@ float ringAt(vec3 q) {
   return min(r, 1.2);
 }
 
+// How far a ring lifts a formation's dots, against the sheet's: a solid keeps its shape.
+float liftOf(int id) {
+  return id == 2 ? 1.0 : id == 3 ? 0.3 : 0.0;
+}
+
+// Presses the sheet down where it would reach the camera (file header). Fades
+// out while the sheet stands on edge in a turn and has no upper side.
+vec3 underEye(vec3 p, float amount) {
+  vec3 l = p - lookTarget();
+  float side = uEye.y < 0.0 ? -1.0 : 1.0;
+  float high = uEye.y * side;
+  float room = high - EYE_GAP + EYE_SLOPE * length(l.xz - uEye.xz) - l.y * side;
+  float down = 0.5 * (sqrt(room * room + 0.5) - room);
+  p.y -= side * down * amount * smoothstep(1.5, 3.5, high);
+  return p;
+}
+
 // Set by worldPos for the dot it placed: the ring on it, and its height above
 // the middle of its shape before any turn. Last frame's position keeps this
 // frame's ring (fresh = false): a streak shows the dot travelling, not the lift.
 float gRing;
 float gHeight;
+float gSheet; // 0..1, how much of the dot's shape is the sheet
+float gFit;   // the size its shape is drawn at, see fitOf
 
 vec3 worldPos(int cell, float u, float v, float sweep, bool fresh) {
   vec3 pa = formation(uFormA, cell, u, v);
   vec3 p = pa;
+  float lift = liftOf(uFormA);
+  gSheet = float(uFormA == 2);
+  gFit = fitOf(uFormA);
   if (uFormB != uFormA) {
     vec3 pb = formation(uFormB, cell, u, v);
     float tl = clamp(A[${ANIM.PROGRESS}] * (1.0 + STAG) - sweep * STAG, 0.0, 1.0);
     float e = tl * tl * (3.0 - 2.0 * tl);
     p = mix(pa, pb, e);
+    lift = mix(lift, liftOf(uFormB), e);
+    gSheet = mix(gSheet, float(uFormB == 2), e);
+    gFit = mix(gFit, fitOf(uFormB), e);
     // A little lift mid-way, so a dot swings to its new place rather than
     // sliding along a straight line.
     p.y += sin(PI * e) * 0.12 * length(pb - pa);
   }
   gHeight = p.y;
   if (fresh) gRing = ringAt(p - lookTarget());
-  float lift = 0.0;
-  if (uFormA == 2 && uFormB == 2) lift = 1.0;
-  else if (uFormA == 3 || uFormB == 3) lift = 0.3;
-  p.y += uSwell * RING_LIFT * gRing * lift;
-  return tumble(flip4(p));
+  p.y += KICK_RING * RING_LIFT * gRing * lift;
+  return tumble(underEye(flip4(p), gSheet));
 }
 
 // Camera on an orbit about the look target, rolled about its own axis.
@@ -916,11 +1020,24 @@ void main() {
   int cols = max(int(uGridDims.x), 2);
   int rows = max(int(uGridDims.y), 2);
   // Far to near: dots of different colours lie over each other in a fold.
-  int i = gl_InstanceID - (gl_InstanceID / cols) * cols;
-  int j = gl_InstanceID / cols;
-  if (uOrder.x > 0.5) i = cols - 1 - i;
-  if (uOrder.y > 0.5) j = rows - 1 - j;
-  int cell = j * cols + i;
+  ivec4 side = ivec4(uOrderSides);
+  int rest = gl_InstanceID;
+  ivec4 at;
+  at.x = rest % side.x; rest /= side.x;
+  at.y = rest % side.y; rest /= side.y;
+  at.z = rest % side.z;
+  at.w = rest / side.z;
+  if (uFarRow >= 0.0) {
+    // From the far row, one to this side and one to that, round to the near one.
+    int step2 = (at.y + 1) / 2;
+    at.y = (int(uFarRow) + ((at.y & 1) == 1 ? step2 : rows - step2)) % rows;
+    if (uOrderBack.x > 0.5) at.x = side.x - 1 - at.x;
+  } else {
+    at = ivec4(mix(vec4(at), vec4(side - 1 - at), uOrderBack));
+  }
+  int cell = at.x + side.x * (at.y + side.y * (at.z + side.z * at.w));
+  int i = cell % cols;
+  int j = cell / cols;
   float u = float(i) / float(cols - 1) * 2.0 - 1.0;
   float v = float(j) / float(rows - 1) * 2.0 - 1.0;
 
@@ -933,6 +1050,8 @@ void main() {
   A = uAnim;
   vec3 world = worldPos(cell, u, v, sweep, true);
   float ringNow = gRing;
+  float sheet = gSheet;
+  float fit = gFit;
   // Turned right over, the sheet shows its underside: the crests stay the top.
   float height = gHeight * cos(A[11]) * cos(A[13]);
   vec4 pr = project(world);
@@ -945,14 +1064,14 @@ void main() {
   // band, a little larger on a ring.
   float band = sampleBands(abs(u));
   float breathe = 0.85 + 0.4 * band;
-  float ring = uSwell * ringNow;
+  float ring = KICK_RING * ringNow;
   float grow = 1.0 + 0.6 * ring;
   float spacing = 2.0 * SHEET_X / float(cols - 1);
   // A denser sheet is also a fuller one: with the same share of the gap at
   // every density, the steps in the middle of the slider all look alike.
-  float share = sqrt(uSheetDensity / 4.0);
+  float share = sqrt(max(uSheetDensity, ${settingFor("sheetDensity").min.toFixed(2)}) / 4.0);
   // Never past touching its neighbours: merged dots hide the wave.
-  float rWorld = min(spacing * 0.2 * share * uDotSize * breathe * grow, spacing * 0.48);
+  float rWorld = min(spacing * 0.2 * share * uDotSize * breathe * grow, spacing * 0.48) * fit;
   float rNdc = rWorld * FOCAL_Y / viewZ;
   // Everything on screen is a fraction of this slice's height (gallery tiles
   // are tiny); the pixel floor keeps the far rows from dissolving.
@@ -965,8 +1084,7 @@ void main() {
   vAa = 1.5 / max(Rpx, 1.0);
 
   float fog = exp(-pow(viewZ * uFog / 32.0, 2.0));
-  bool sheetOnly = uFormA == 2 && uFormB == 2;
-  float win = (!sheetOnly || A[10] >= WINDOW_OPEN) ? 1.0 : smoothstep(A[10], A[10] - 0.3, abs(v - A[9]));
+  float win = A[10] >= WINDOW_OPEN ? 1.0 : mix(1.0, smoothstep(A[10], A[10] - 0.3, abs(v - A[9])), sheet);
   float ahead = smoothstep(NEAR, NEAR + 2.0, pr.w);
   // A dot held up by the pixel floor gives off no more light than its true
   // size would: without this the far rows fuse into a bright solid band.
@@ -1054,7 +1172,8 @@ export const ambienceScene: Scene = (() => {
   // The ripple clock at Wave speed, accumulated rather than multiplied (see
   // flowClock.ts's createScaledPhase).
   const wavePhase = createScaledPhase();
-  const order = new Float32Array(2);
+  const order = createDrawOrder();
+  const eye = new Float32Array(3);
   let dimsFor = -1;
   let dims3: number[] = [1, 1, 1];
   let dims4: number[] = [1, 1, 1, 1];
@@ -1099,7 +1218,9 @@ export const ambienceScene: Scene = (() => {
       // resolveSceneSetting (not getSceneSetting) for every read below —
       // reading the raw manual value would re-stomp an auto-tuned slider
       // back to manual every frame (see autoTune.ts).
-      const density = resolveSceneSetting(ID, settingFor("sheetDensity"));
+      const densitySpec = settingFor("sheetDensity");
+      // A custom value under the slider's low end would leave a bare frame.
+      const density = Math.max(densitySpec.min, resolveSceneSetting(ID, densitySpec));
       const cols = Math.max(2, Math.round(baseCols * density));
       const rows = Math.max(2, Math.round(baseRows * density));
       if (cols * rows !== dimsFor) {
@@ -1108,11 +1229,11 @@ export const ambienceScene: Scene = (() => {
         dims4 = latticeDims(dimsFor, 4);
       }
 
-      const fired = drives.fired("swell", anim.song.kickOnset, undefined, anim.song.kickPulse);
+      const fired = drives.fired("kickRing", anim.song.kickOnset, undefined, anim.song.kickPulse);
       if (anim.dropOnset) {
-        for (let n = 0; n < 3; n++) pool.trigger(1, true, n * DROP_RING_GAP_SEC);
+        for (const [delay, strength] of DROP_RINGS) pool.trigger(strength, true, delay);
       } else if (fired) {
-        pool.trigger((0.7 + 0.3 * anim.low) * drives.hitSize("swell"));
+        pool.trigger((0.7 + 0.3 * anim.low) * drives.hitSize("kickRing"));
       }
       pool.tick(dt);
 
@@ -1130,7 +1251,9 @@ export const ambienceScene: Scene = (() => {
           flip: resolveSceneSetting(ID, settingFor("flip")),
           transitions: resolveSceneSetting(ID, settingFor("transitions")),
         },
-        { drop: anim.dropOnset, silent: levelOf(frame) < 0.02 },
+        // Level isn't dimmed by the silence gate, so on a microphone a quiet
+        // room reads well above nothing; a file or a feed has no gate.
+        { drop: anim.dropOnset, silent: anim.gateDimmer < SONG_EDGE_MIN_DIMMER || levelOf(frame) < 0.02 },
       );
       // A journey just moved on to its next leg: last frame's progress
       // belongs to the old leg's forms, and the streak pass would read it
@@ -1161,8 +1284,12 @@ export const ambienceScene: Scene = (() => {
       dotProg.use();
       uploadCommonUniforms(dotProg, ctx, frame, viewport, palette, anim, ID, SETTINGS, bandsBuf, drives);
       dotProg.setV2("uGridDims", cols, rows);
-      latticeOrder(choreo.anim, order);
-      dotProg.setV2("uOrder", order[0], order[1]);
+      eyeOverSheet(choreo.anim, eye);
+      dotProg.setV3v("uEye", eye);
+      drawOrder(choreo.anim[ANIM.PROGRESS] < 0.5 ? choreo.formA() : choreo.formB(), choreo.anim, eye, cols, rows, dims3, dims4, order);
+      dotProg.setV4v("uOrderSides", order.sides);
+      dotProg.setV4v("uOrderBack", order.back);
+      dotProg.setF("uFarRow", order.farRow);
       dotProg.setV3v("uDims3", dims3);
       dotProg.setV4("uDims4", dims4[0], dims4[1], dims4[2], dims4[3]);
       gl.uniform1i(formALoc, choreo.formA());

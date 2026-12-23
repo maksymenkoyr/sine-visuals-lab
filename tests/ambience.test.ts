@@ -15,8 +15,11 @@ import {
   WINDOW_OPEN,
   barsPerPose,
   createChoreographer,
+  createDrawOrder,
   createRingPool,
   createRng,
+  drawOrder,
+  eyeOverSheet,
   facingAngle,
   freeRunSec,
   gridDimsForQuality,
@@ -161,6 +164,54 @@ describe("ambience poses", () => {
     expect(barsPerPose(1)).toBeGreaterThanOrEqual(1);
     expect(freeRunSec(0)).toBeGreaterThan(freeRunSec(1));
     expect(freeRunSec(1)).toBeGreaterThan(0);
+  });
+});
+
+describe("ambience draw order", () => {
+  /** A choreographer's animation array at a random view, mid-flip included. */
+  function view(seed: number) {
+    const rng = createRng(seed);
+    const anim = new Float32Array(ANIM_N);
+    const pose = randomPose(rng, 1);
+    pose.rx += rng() < 0.5 ? Math.PI : 0;
+    poseToArray(pose, anim);
+    anim[ANIM.ROT_XW] = rng() < 0.5 ? Math.PI : 0;
+    const eye = new Float32Array(3);
+    eyeOverSheet(anim, eye);
+    return { pose, anim, eye };
+  }
+
+  it("knows how far the camera stands over the sheet's plane", () => {
+    for (let seed = 1; seed <= 50; seed++) {
+      const { pose, eye } = view(seed);
+      expect(Math.hypot(...eye)).toBeCloseTo(pose.dist, 3);
+      expect(Math.abs(eye[1])).toBeCloseTo(pose.dist * Math.sin(facingAngle(pose)), 3);
+    }
+  });
+
+  it("draws the rolled-up sheet from its far row to its near one", () => {
+    const rows = 112;
+    const order = createDrawOrder();
+    for (let seed = 1; seed <= 50; seed++) {
+      const { anim, eye } = view(seed);
+      drawOrder(FORM.TUBE, anim, eye, 160, rows, [20, 28, 32], [8, 10, 14, 16], order);
+      // How far away a row of the tube lies, up to a constant.
+      const depth = (row: number) => {
+        const th = ((row / (rows - 1)) * 2 - 1) * Math.PI;
+        return -eye[1] * Math.sin(th) - eye[2] * Math.cos(th);
+      };
+      const farthest = Math.max(...Array.from({ length: rows }, (_, row) => depth(row)));
+      expect(depth(order.farRow)).toBeGreaterThan(farthest - 0.05 * Math.hypot(eye[1], eye[2]));
+    }
+  });
+
+  it("walks the cube's own sides, unless a layer is unfilled", () => {
+    const { anim, eye } = view(1);
+    const order = createDrawOrder();
+    drawOrder(FORM.CUBE, anim, eye, 160, 112, [20, 28, 32], [8, 10, 14, 16], order);
+    expect(Array.from(order.sides)).toEqual([20, 28, 32, 1]);
+    drawOrder(FORM.CUBE, anim, eye, 135, 94, [24, 24, 24], [11, 11, 11, 11], order);
+    expect(Array.from(order.sides)).toEqual([135, 94, 1, 1]);
   });
 });
 
