@@ -59,6 +59,7 @@ import {
   controlVerdicts,
   doubles,
   effectOf,
+  FAST_KICK_SEC,
   isPlugged,
   isUnseen,
   LATE_SEC,
@@ -267,6 +268,7 @@ async function checkScene(pool, scene, feeds, profile, dir, warm, calm, set) {
     ...feeds.songs.map((f) => (p) => p.run(run({ feed: f.id, from: f.from }))),
     (p) => p.run(run({ feed: "quiet", from: 12 })),
     ...SHAPES.map((size) => (p) => p.run(run({ feed: feeds.sweep.id, from: feeds.sweep.sweepFrom, sec: 2, size }))),
+    (p) => p.run(run({ feed: feeds.loudest.id, from: feeds.loudest.from, sec: 6, kickEvery: FAST_KICK_SEC })),
     async (p) => {
       // One run on purpose: rows show whether the scene goes anywhere over a song.
       const long = { scene: scene.id, feed: feeds.sweep.id, settleSec: profile.settleSec, hz: 4, size: SONG_SIZE, shotWidth: 480, set };
@@ -288,7 +290,7 @@ async function checkScene(pool, scene, feeds, profile, dir, warm, calm, set) {
   const songs = results.slice(0, feeds.songs.length);
   const quiet = results[feeds.songs.length];
   const shapes = results.slice(feeds.songs.length + 1, feeds.songs.length + 1 + SHAPES.length);
-  const sheets = results[results.length - 1];
+  const [fast, sheets] = results.slice(-2);
   if (sheets.moments) {
     save(join(dir, "moments.jpg"), sheets.moments);
     sheetsDrawn.add(dir);
@@ -298,6 +300,7 @@ async function checkScene(pool, scene, feeds, profile, dir, warm, calm, set) {
     songs: songs.map((r) => r.metrics).filter(Boolean),
     quiet: quiet.metrics,
     shapes: shapes.map((r, i) => ({ ...r.metrics, shape: SHAPES[i].join(" x ") })).filter((m) => m.light !== undefined),
+    fast: fast.metrics,
     calm,
     errors,
     later: sheets.later ?? null,
@@ -573,13 +576,15 @@ function controlsTable(controls) {
   return ["| Control | Range | Default | Changes at most | Its wire moves | Findings |", "|---|---|---|---|---|---|", ...rows].join("\n");
 }
 
-/** The songs, each with the stretches the check plays, and the one that carries
- *  the sweep: nearest the middle tempo. */
+/** The songs, each with the stretches the check plays, the one that carries the
+ *  sweep (nearest the middle tempo), and the loudest, which carries fast kicks. */
 function pickSongs({ dir, index }) {
   const songs = index.feeds.filter((f) => f.kind !== "quiet").map((f) => ({ ...f, from: pickWindow(f, SONG_SEC, index.fps), sweepFrom: pickWindow(f, SWEEP_SEC, index.fps, 16) }));
   const mid = median(songs.map((s) => s.bpm));
   const sweep = [...songs].sort((a, b) => Math.abs(a.bpm - mid) - Math.abs(b.bpm - mid))[0];
-  return { dir, songs, sweep, synthetic: songs.some((s) => s.kind === "synthetic") };
+  const loud = (s) => s.loud.reduce((a, b) => a + b, 0) / s.loud.length;
+  const loudest = songs.reduce((a, b) => (loud(b) > loud(a) ? b : a));
+  return { dir, songs, sweep, loudest, synthetic: songs.some((s) => s.kind === "synthetic") };
 }
 
 function lastReport(label, id) {

@@ -80,6 +80,7 @@ export function sceneVerdict(o: {
   songs: object[];
   quiet: object | null;
   shapes?: object[];
+  fast?: object | null;
   calm?: boolean;
   errors?: string[];
   later?: number | null;

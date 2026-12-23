@@ -31,9 +31,11 @@ silence to the real scene on a virtual clock, so the same code gives the same
 numbers twice, on any machine under any load. It finds an empty frame, a scene
 that ignores the kick, a control that changes nothing, a range that runs out,
 two controls that do one thing, an end or a second wire that breaks the picture.
-It also measures how far the light swings and how different the scene looks ten
-seconds later, and notes a scene that is below every finished one it was measured
-beside.
+It also plays the scene with a kick every 0.3 seconds, faster than any of its
+songs, and fails one that then flashes a quarter of the frame more than three
+times a second. It measures how far the light swings and how different the scene
+looks ten seconds later, and notes a scene that is below every finished one it was
+measured beside.
 The header of `tools/sceneCheckLib.mjs` defines every fault and holds every
 threshold. It also gives each scene an energy from 0 (calm) to 1 (intense), so
 something that picks scenes for the music can sort them without anyone's
@@ -103,7 +105,15 @@ Chrome went round again with that place kept. Both judges preferred the new
 picture and its mark rose by one point: the light still stood still and the
 arrangement still never changed. The plan had named no value for either, and had
 wired the change to a signal that doesn't change. Since then the fast check
-measures both and a plan names the value to reach.
+measures both, and a plan names the value to reach.
+
+What it measured on the 22 scenes after their first round follows the blind marks,
+and says where the gap is widest: in the light.
+
+| Fast check | The 22 scenes, middle one | Finished scenes, middle and least |
+|---|---|---|
+| Light swings | 1.35x; one scene reaches the least | 2.5x and 1.8x |
+| Change in 10 s | 3.5; eight are under the least | 4.1 and 2.4 |
 
 ## Where light and change come from
 
@@ -117,3 +127,8 @@ Six songs, 14 to 45 seconds in, on 2026-12-23:
   the liveliest moves a quarter of its range, and Section stays near the top until
   a break. Another arrangement needs the scene's own slow path through its
   arrangements, moved on by the beats, and a signal only leans on it.
+- Light the kick carries goes back to loudness when no kick comes. With the
+  control at 0, its wire out or a song without kicks, a scene that keeps the light
+  for the kick sits in the dark. Two flares stay a third of a second apart.
+- An arrangement is whole at every setting. Half of one over half of another is
+  neither, so a slider moves things and doesn't blend two kinds of picture.

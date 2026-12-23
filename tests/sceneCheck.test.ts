@@ -103,6 +103,16 @@ describe("measuring one run", () => {
     const breathing = measureRun(run(2, (t) => 0.5 + 0.2 * Math.sin(t * 3)), { hz: HZ });
     expect(breathing.flashesPerSec).toBeLessThan(3);
   });
+
+  it("counts a flash by the part of the frame that takes part in it", () => {
+    const flashes = (f: (t: number, x: number) => number) => measureRun(run(2, f), { hz: HZ }).flashesPerSec;
+    const strobeUpTo = (edge: number) => flashes((t, x) => (x < edge && Math.floor(t * 8) % 2 ? 0.9 : 0.2));
+    expect(strobeUpTo(0.3)).toBeGreaterThan(3); // hardly moves the frame's mean
+    expect(strobeUpTo(0.1)).toBe(0);
+    expect(flashes((t, x) => 0.5 + 0.4 * Math.sin(x * 60 + t * 25))).toBe(0); // texture running past
+    const flares = (t: number, x: number) => 0.2 + 0.7 * Math.exp((-(t % 0.25)) / (0.05 + 0.1 * x)); // each spot fades at its own pace
+    expect(flashes(flares)).toBeGreaterThan(3);
+  });
 });
 
 describe("comparing two runs", () => {
@@ -219,10 +229,11 @@ describe("a scene's verdict", () => {
     expect(sceneVerdict({ songs: [good], quiet }).numbers.energy).toBe(of(good.motion, good.light));
   });
 
-  it("notes flashing without failing the scene for it", () => {
-    const v = sceneVerdict({ songs: [{ ...good, flashesPerSec: 5 }], quiet });
-    expect(v.pass).toBe(true);
-    expect(v.notes.join()).toContain("5 times a second");
+  it("fails a scene that flashes, with a song or only with faster kicks than any song here", () => {
+    const flashes = (n: number) => ({ ...good, flashesPerSec: n });
+    expect(sceneVerdict({ songs: [flashes(5)], quiet }).faults.join()).toContain("5 times a second; past");
+    expect(sceneVerdict({ songs: [good], quiet, fast: flashes(4) }).faults.join()).toContain("4 times a second when kicks come every 0.3 s");
+    expect(sceneVerdict({ songs: [good], quiet, fast: flashes(3) }).pass).toBe(true);
   });
 
   it("notes a light and a look that hardly change, without failing the scene for them", () => {

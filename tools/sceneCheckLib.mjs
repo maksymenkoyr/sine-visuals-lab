@@ -130,14 +130,12 @@ export function usedShare(px) {
 
 function sums(px) {
   let l = 0;
-  let lum = 0;
   let c = 0;
   let d = 0;
   let clip = 0;
   let dark = 0;
   for (let i = 0; i < px.length; i += CELL_BYTES) {
     l += px[i];
-    lum += (px[i] / 255) ** 3; // OKLab lightness is the cube root of luminance
     const a = (px[i + 1] / 255 - 0.5) / AB_SCALE;
     const b = (px[i + 2] / 255 - 0.5) / AB_SCALE;
     c += Math.sqrt(a * a + b * b);
@@ -146,7 +144,7 @@ function sums(px) {
     dark += px[i + 7];
   }
   const n = px.length / CELL_BYTES;
-  return { light: l / n / 255, lum: lum / n, chroma: c / n, detail: d / n / 255, clip: clip / n / 255, dark: dark / n / 255 };
+  return { light: l / n / 255, chroma: c / n, detail: d / n / 255, clip: clip / n / 255, dark: dark / n / 255 };
 }
 
 /** Movement is the mean colour step over this long. */
@@ -197,7 +195,7 @@ export function measureRun(samples, { hz, kicks = [], level = [] }) {
     stillSec: longest(motion, (m) => m < 0.05) / hz,
     blackSec: longest(light, (l) => l < 0.045) / hz,
     whiteSec: longest(per, (p) => p.clip > 0.6) / hz,
-    flashesPerSec: flashRate(per.map((p) => p.lum), hz),
+    flashesPerSec: flashRate(samples, hz),
   };
 }
 
@@ -239,22 +237,56 @@ function longest(a, test) {
   return best;
 }
 
-/** Pairs of opposite whole-frame swings of a tenth of full luminance, per
- *  second, at their densest second. WCAG 2.3.1 allows three. */
-function flashRate(lum, hz) {
+/** A flash is a rise and a fall by FLASH_STEP of full luminance, from below
+ *  FLASH_BRIGHT, that FLASH_AREA of the frame takes part in at once. WCAG 2.3.1
+ *  and the broadcast rules draw it there, and both allow three a second. */
+const FLASH_STEP = 0.1;
+const FLASH_BRIGHT = 0.8;
+const FLASH_AREA = 0.25;
+
+/** Flashes a second, at the densest second: how often the share of the frame
+ *  that is lit swings by FLASH_AREA. A cell is lit from a rise to its next fall,
+ *  so a flare that fades spot by spot still counts, and moving texture, which
+ *  lights here what it darkens there, doesn't. */
+function flashRate(samples, hz) {
+  if (!samples.length) return 0;
+  const cells = samples[0].length / CELL_BYTES;
+  // Each cell's extremes since it last turned.
+  const low = new Float32Array(cells).fill(2);
+  const high = new Float32Array(cells).fill(-1);
+  const lit = new Int8Array(cells); // 1 since a rise, -1 since a fall, 0 before either
+  const share = samples.map((px) => {
+    let sum = 0;
+    for (let c = 0; c < cells; c++) {
+      const l = (px[c * CELL_BYTES] / 255) ** 3; // OKLab lightness is the cube root of luminance
+      if (lit[c] >= 0 && l > high[c]) high[c] = l;
+      if (lit[c] <= 0 && l < low[c]) low[c] = l;
+      if (lit[c] >= 0 && high[c] - l >= FLASH_STEP && l < FLASH_BRIGHT) {
+        lit[c] = -1;
+        low[c] = l;
+      } else if (lit[c] <= 0 && l - low[c] >= FLASH_STEP && low[c] < FLASH_BRIGHT) {
+        lit[c] = 1;
+        high[c] = l;
+      }
+      sum += (lit[c] + 1) / 2;
+    }
+    return sum / cells;
+  });
   const turns = [];
-  let from = lum[0] ?? 0;
+  let bottom = share[0];
+  let top = share[0];
   let dir = 0;
-  lum.forEach((l, i) => {
-    if (dir >= 0 && l - from <= -0.1) {
-      turns.push(i / hz);
+  share.forEach((s, i) => {
+    if (dir >= 0) top = Math.max(top, s);
+    if (dir <= 0) bottom = Math.min(bottom, s);
+    if (dir >= 0 && top - s >= FLASH_AREA) {
       dir = -1;
-      from = l;
-    } else if (dir <= 0 && l - from >= 0.1) {
-      turns.push(i / hz);
+      bottom = s;
+    } else if (dir <= 0 && s - bottom >= FLASH_AREA) {
       dir = 1;
-      from = l;
-    } else if ((dir > 0 && l > from) || (dir < 0 && l < from)) from = l;
+      top = s;
+    } else return;
+    turns.push(i / hz);
   });
   let best = 0;
   for (let i = 0, j = 0; j < turns.length; j++) {
@@ -561,6 +593,10 @@ const SCENE_RULES = {
   flashesPerSec: 3,
 };
 
+/** The recorded songs stop short of three kicks a second and hard techno doesn't:
+ *  the scene also plays with a kick this often, in seconds, for its flashes alone. */
+export const FAST_KICK_SEC = 0.3;
+
 /** How calm (0) or intense (1) a scene looks while a song plays: what Autopilot
  *  (#863) picks by. Movement on a scale of ratios, because twice as much looks
  *  like one step wherever it starts, then brightness. The two ends of the
@@ -572,9 +608,9 @@ export function energyOf({ motion, light }) {
   return Math.round((0.7 * movement + 0.3 * unit(light / 0.6)) * 100) / 100;
 }
 
-/** `songs` and `quiet` are measureRun() results of the default settings, `later`
- *  is changeOver() of one long run. */
-export function sceneVerdict({ songs, quiet, shapes = [], calm = false, errors = [], later = null }) {
+/** `songs`, `quiet` and `fast` (FAST_KICK_SEC) are measureRun() results of the
+ *  default settings, `later` is changeOver() of one long run. */
+export function sceneVerdict({ songs, quiet, shapes = [], fast = null, calm = false, errors = [], later = null }) {
   const mid = (k) => median(songs.map((m) => m[k]).filter((v) => v !== null && v !== undefined));
   const n = {
     used: mid("used"),
@@ -590,7 +626,7 @@ export function sceneVerdict({ songs, quiet, shapes = [], calm = false, errors =
     chroma: mid("chroma"),
     detail: mid("detail"),
     far: mid("far"),
-    flashesPerSec: Math.max(...songs.map((m) => m.flashesPerSec)),
+    flashesPerSec: Math.max(fast?.flashesPerSec ?? 0, ...songs.map((m) => m.flashesPerSec)),
     swing: median(songs.map((m) => m.lightHigh / Math.max(0.03, m.lightLow))),
     later,
   };
@@ -612,8 +648,11 @@ export function sceneVerdict({ songs, quiet, shapes = [], calm = false, errors =
   shapes.forEach((m) => {
     if (m.used < n.used * 0.6) faults.push(`uses only ${pct(m.used)} of a ${m.shape} frame`);
   });
+  if (n.flashesPerSec > R.flashesPerSec) {
+    const when = songs.some((m) => m.flashesPerSec > R.flashesPerSec) ? "" : ` when kicks come every ${FAST_KICK_SEC} s`;
+    faults.push(`flashes a quarter of the frame ${n.flashesPerSec} times a second${when}; past ${R.flashesPerSec} can trigger seizures`);
+  }
   const notes = [];
-  if (n.flashesPerSec > R.flashesPerSec) notes.push(`flashes up to ${n.flashesPerSec} times a second; past ${R.flashesPerSec} can trigger seizures`);
   if (n.swing < FINISHED.swing.least) notes.push(`its light swings less than in any finished scene (the middle one ${FINISHED.swing.middle}x)`);
   if (later !== null && later < FINISHED.later.least) notes.push(`looks more alike ten seconds later than any finished scene (the middle one changes by ${FINISHED.later.middle})`);
   return { pass: faults.length === 0, faults, notes, numbers: n };
