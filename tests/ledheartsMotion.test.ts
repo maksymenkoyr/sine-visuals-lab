@@ -8,28 +8,31 @@
 import { describe, it, expect } from "vitest";
 import { A_MAX, BEAT_SWELL, HEART_REACH, LOOKUP_REACH, RING_FILL, RING_HEART, RING_LEAST, RING_MORE } from "../src/render/scenes/ledhearts/glsl.ts";
 import {
-  LAYER_STEP,
-  LAYERS,
-  MIN_SCALE,
-  RINGED,
-  RINGS,
-  SCATTER,
-  SPIN_RATE_UNIT,
+  advanceCarry,
   advanceLayout,
   advanceRings,
   advanceTravel,
   changeLayout,
+  createCarry,
   createLayout,
   createRings,
   createTravel,
   denseOf,
   farthestLayer,
   growOf,
+  KICKS_GONE_SEC,
+  LAYER_STEP,
   layerAt,
+  LAYERS,
   layoutIsOver,
   levelOff,
+  MIN_SCALE,
   nearOf,
   pointOf,
+  RINGED,
+  RINGS,
+  SCATTER,
+  SPIN_RATE_UNIT,
   startRing,
   wrapSpin,
 } from "../src/render/scenes/ledhearts/motion.ts";
@@ -190,6 +193,25 @@ describe("LED Hearts travel over a song", () => {
     expect(denseOf(0.2, 0, 0.9)).toBe(0.2);
     expect(denseOf(0.2, -1, 0.1)).toBeGreaterThan(0.4);
     expect(denseOf(0.2, 1, 0.9)).toBeGreaterThan(0.4);
+  });
+});
+
+describe("LED Hearts light without kicks", () => {
+  /** The kicks' share of the light after `sec` seconds with one every `gap`. */
+  const share = (gap: number, sec: number, amount = 1, st = createCarry()): number => {
+    for (let i = 1, next = 0; i <= sec * 60; i++) {
+      const landed = i / 60 >= next;
+      if (landed) next += gap;
+      advanceCarry(st, 1 / 60, landed, amount);
+    }
+    return st.share;
+  };
+
+  it("is the kicks' while they come, however slow the song, and the level's when they stop", () => {
+    expect(share(0.5, 8)).toBeGreaterThan(0.99);
+    expect(share(KICKS_GONE_SEC - 0.4, 12)).toBeGreaterThan(0.95);
+    expect(share(Infinity, 8, 1, { since: 0, share: 1 })).toBeLessThan(0.05);
+    expect(share(0.5, 8, 0)).toBe(0); // Kick at 0
   });
 });
 

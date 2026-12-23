@@ -10,7 +10,8 @@
  * own: the level speeds the zoom and lifts the light, a kick pushes the zoom,
  * lights the hearts for a moment, makes the near ones beat and runs a
  * heart-shaped ring of light outward, a chord hit swings the hearts, and a drop
- * sends a bigger wave of light out. Between two kicks the wall is nearly dark.
+ * sends a bigger wave of light out. Between two kicks the wall is nearly dark;
+ * when none come, the level lights it alone.
  *
  * Over a song the field travels between a few giant hearts and a deep field of
  * small ones, and the point it zooms out of wanders (motion.ts, `Travel`).
@@ -23,10 +24,12 @@ import type { Scene } from "../../scene.ts";
 import { card, LAYOUT_SONG, LEVEL_LIGHT_MAX } from "./card.ts";
 import { FRAG } from "./glsl.ts";
 import {
+  advanceCarry,
   advanceLayout,
   advanceRings,
   advanceTravel,
   changeLayout,
+  createCarry,
   createLayout,
   createRings,
   createTravel,
@@ -66,11 +69,13 @@ const PUSH_TAU_SEC = 0.12;
 const BEAT_TAU_SEC = 0.09;
 /** How far above a full level a strong wire can still take Level rush. */
 const RUSH_ROOM = 0.5;
-/** The LEDs' brightness in silence and what a full level adds to it. A pivot
- *  at the songs' own level was tried: the slider then did nothing on a steady
- *  song. With no wire the wall sits where a middling level would put it. */
+/** The LEDs' brightness in silence, and what a full level adds to it while kicks
+ *  carry the light and while none do. A pivot at the songs' own level was
+ *  tried: the slider then did nothing on a steady song. With no wire the wall
+ *  sits where a middling level would put it. */
 const LEVEL_QUIET = 0.22;
 const LEVEL_SWING = 0.09;
+const LEVEL_SWING_ALONE = 1.2;
 const LEVEL_UNPLUGGED = 0.6;
 /** What a full kick adds to it for a moment: in the nearest hearts, and the
  *  share of that the farthest get. */
@@ -113,6 +118,7 @@ let waveAge = WAVE_LIFE_SEC;
 let waveLvl = 0;
 let beat = 0;
 let kickLight = 0;
+let carry = createCarry();
 let lastGrow = 0;
 let travel = createTravel();
 /** null until the first frame, which opens on the setting without a change. */
@@ -175,6 +181,7 @@ const scene = createFullscreenScene(card.id, card.name, FRAG, {
     beat = 0;
     rings.light.fill(0);
     kickLight = 0;
+    carry = createCarry();
     travel = createTravel();
     layout = null;
     roll = 0;
@@ -192,6 +199,7 @@ const scene = createFullscreenScene(card.id, card.name, FRAG, {
     beat = decay(beat, dt, BEAT_TAU_SEC);
     kickLight = decay(kickLight, dt, LIGHT_TAU_SEC);
     advanceRings(rings, dt);
+    advanceCarry(carry, dt, kick, getSetting("push"));
     if (kick) {
       const kickLvl = drives.hitSize("push") * getSetting("push");
       pushVel += PUSH_KICK * kickLvl;
@@ -217,7 +225,7 @@ const scene = createFullscreenScene(card.id, card.name, FRAG, {
     const far = farthestLayer(zoomLog);
     const loud = drives.value("levelLight", levelOf(frame), LEVEL_UNPLUGGED);
     const light = levelOff(getSetting("levelLight") * Math.max(0, loud), LEVEL_LIGHT_MAX, LEVEL_ROOM);
-    const level = LEVEL_QUIET + LEVEL_SWING * light;
+    const level = LEVEL_QUIET + (LEVEL_SWING_ALONE + (LEVEL_SWING - LEVEL_SWING_ALONE) * carry.share) * light;
     const flash = KICK_LIGHT * kickLight * (1 - KICK_LIGHT_LOUD + KICK_LIGHT_LOUD * light);
 
     advanceTravel(travel, dt, { bpm: anim.tempoBpm, lock: anim.tempoLock, level: levelOf(frame), section: anim.sectionIntensity });

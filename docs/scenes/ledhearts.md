@@ -285,7 +285,8 @@ has by design.
     a break draws the field deeper. No control of its own.
   - Light: a kick lights the hearts and their glow at once and falls within
     `LIGHT_TAU_SEC`, near hearts most, and the rest went down to make room. It is on
-    the Kick wire; Level brightness sets how strong it is on a loud song.
+    the Kick wire; Level brightness sets how strong it is on a loud song. Without
+    kicks, with Kick at 0 or its wire out, the level lights the wall alone.
   - Near hearts are lit from the upper left, with a glint that slides as they turn.
   - The kick's ring and the drop's wave are hearts (`heartR`).
   - Layout: Scatter, Rings, or Song, which takes turns by bars and on a drop. Scatter
