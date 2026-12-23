@@ -1,30 +1,27 @@
 // Swarm ("Entropic Collapse") -- a few hundred particles, each with a position
 // and a phase, drawn as a graph of thin additive lines between near
-// neighbours on black. They fall from a scattered net into one body: a dense
-// white core of in-sync particles breathing on the beat, inside a thin, fixed
-// ring of out-of-sync drifters. Colour follows crowding (collectEdges): the
-// packed core is white, the rim rose, its loosest tips orange and lime. The physics is swarmSim.ts (pure, tested in tests/swarmSim.test.ts);
-// glsl.ts draws it; this file is the wiring: settings, drives, the fixed-step
-// loop, framing, and the two instanced draws. docs/scenes/swarm.md is the
-// record (what it was built from, what was tried).
+// neighbours on black. Quiet music leaves them an open net across the frame;
+// loud music pulls them into one body: a bright mesh of in-step particles
+// inside a coloured rim of out-of-step ones, with a few free particles webbing
+// the space around it. Colour follows crowding (collectEdges). The physics is
+// swarmSim.ts (pure, tested in tests/swarmSim.test.ts); glsl.ts draws it; this
+// file is the wiring: settings, drives, the fixed-step loop, framing, and the
+// two instanced draws. docs/scenes/swarm.md is the record (what it was built
+// from, what was tried).
 //
 // Sync mapping (drives, not fixed couplings -- see drives.ts's header). Two
 // speeds, because the physics is slow: the core's attraction takes most of a
 // beat to move it, so anything that must land *on* a hit is drawn, not
 // simulated.
-// - Simulated, slow: Breath is the core's attraction swinging with the beat
-//   wave, once every two beats by default (a Scene source:
-//   DriveSource.every can't be set from a setting's own default, and one
-//   swing a beat is too fast for the swarm to follow). Scatter knocks a small
-//   share of the particles out of step on a kick; they fly out to the rim
-//   and fall back in as they re-sync, which also keeps the core loose enough
-//   to breathe (with no hits it packs tight and still, the reference's
-//   settled state). Heat is the phase noise, riding the overall level.
-//   Re-collapse throws the swarm back out to the scattered start on a drop;
-//   the scene also collapses once on start.
+// - Simulated, slow: Gather sizes the body by the music's level (GATHER_TAU),
+//   from an ellipse that fills the frame down to TIGHT_RADIUS. Drop burst
+//   throws the net out on a drop and lets it fall back over COLLAPSE_SECONDS,
+//   as it also does once on start. Scatter knocks a small share of the
+//   particles out of step on a kick; they fly out past the rim and fall back
+//   in as they re-sync.
 // - Drawn, on the hit: Thump swells the whole swarm on screen (THUMP_SCALE)
-//   and Beat flash lifts the lines and dots (FLASH_GAIN), both riding the
-//   hit's own decaying pulse. Kick hits by default for all three hit
+//   and Beat flash lifts the lines and dots (FLASH_GAIN) in a wave that runs
+//   out from the centre (FLASH_SPEED), both riding the hit's own pulse. Kick hits by default for all three hit
 //   settings: a DJ track fires onsets several times a beat, which dissolved
 //   the core (Scatter) and blurred the flash into flicker.
 //
@@ -42,7 +39,7 @@ import { resolveSceneSetting } from "../../autoTune.ts";
 import type { Scene, SceneContext } from "../../scene.ts";
 import { PASSTHROUGH_DRIVES } from "../../drives.ts";
 import type { QualityPreset } from "../../quality.ts";
-import { EDGE_VERT, EDGE_FRAG, NODE_VERT, NODE_FRAG } from "./glsl.ts";
+import { EDGE_VERT, EDGE_FRAG, NODE_VERT, NODE_FRAG, PULSE_STEPS } from "./glsl.ts";
 import {
   createSwarm,
   stepSwarm,
@@ -50,9 +47,13 @@ import {
   rescatter,
   collapseTrap,
   collectEdges,
+  project,
+  trapForEllipse,
+  freeCount,
   createRng,
   DEFAULT_SWARM_PARAMS,
   EDGE_STRIDE,
+  EDGES_PER_PARTICLE,
   WORLD_HALF_HEIGHT,
   type Swarm,
   type SwarmParams,
@@ -64,36 +65,68 @@ const ID = card.id;
 
 const STEP_DT = 1 / 60;
 const MAX_STEPS_PER_FRAME = 4;
-/** Edge-buffer room per particle -- every near pair past this is dropped. */
-const EDGES_PER_PARTICLE = 48;
+/** Floats per dot: where it is drawn, its colour coordinate, its depth. */
+const NODE_STRIDE = 4;
 const SEED = 20260903;
 
 /** Particle count by quality preset, used while the Particles setting sits
  *  at its default; moving the slider overrides it. */
-const TIER_PARTICLES: Record<QualityPreset, number> = { high: 320, mid: 256, low: 160, floor: 128 };
+const TIER_PARTICLES: Record<QualityPreset, number> = { high: 480, mid: 400, low: 224, floor: 160 };
 
 /** The reference frame's height in world units, the stroke and node sizes'
  *  pixel basis: stroke and node radius are in pixels at this canvas height. */
 const REF_PX_HEIGHT = 720;
 const STROKE_PX = 1.6;
-const NODE_RADIUS_PX = 1.4;
-/** Edge brightness at Lines = 1 (the prototype's own value, then tuned). */
-const EDGE_ALPHA = 0.22;
+const NODE_RADIUS_PX = 2.5;
+/** Edge brightness at Lines = 1. */
+const EDGE_ALPHA = 0.6;
 const NODE_ALPHA = 0.8;
 /** How far Beat flash lifts the lines and dots at full: × (1 + this). */
-const FLASH_GAIN = 3.5;
+const FLASH_GAIN = 2;
+/** How fast the flash runs out from the centre, world units a second: the edge
+ *  of the frame lights about a third of a second after the kick. */
+const FLASH_SPEED = 1400;
+/** The light a full drop sends out with the burst, and the seconds it fades
+ *  over. */
+const BURST_GAIN = 3;
+const BURST_LIGHT_TAU = 0.9;
 /** How far Thump swells the swarm on screen at full: × (1 + this). The
  *  physics is too slow to answer a single hit (its attraction takes most of
  *  a beat to move the core), so the per-hit snap is drawn, not simulated. */
-const THUMP_SCALE = 0.22;
+const THUMP_SCALE = 0.28;
 const EDGE_REACH_WORLD = 90;
 /** World-to-screen zoom at Size 1: the sim's rim settles at 0.41
  *  half-heights (measured on our frames, 2026-10-03) and the reference's at
  *  0.46, so Size 1 frames it the same. */
 const FRAME_SCALE = 1.12;
 const CENTROID_TAU = 0.3;
-const COLLAPSE_SECONDS_SLOW = 16;
-const COLLAPSE_SECONDS_FAST = 6;
+/** Seconds the net takes to fall in, at the start and after a full burst. */
+const COLLAPSE_SECONDS = 6;
+/** Seconds the body's size takes to follow the level: phrases, not beats. */
+const GATHER_TAU = 0.8;
+/** The body's rim when fully gathered, world units. */
+const TIGHT_RADIUS = 166;
+/** How fast the body widens as Sync goes below its default. */
+const LOOSE_SPREAD = 0.6;
+/** How far the open net reaches past or short of the frame's edges, at the
+ *  Size setting's own default. */
+const OPEN_X = 1.1;
+const OPEN_Y = 1.08;
+/** The core's attraction. Lower is a wider core: its radius goes as
+ *  repulsion / attraction. Sync scales it: coupling the phases harder on its
+ *  own hardly shows, since crowding already sorts core from rim. */
+const ATTRACT = 500;
+/** The gap the core's particles keep, world units: enough for the dark to
+ *  show between their lines. */
+const CORE_SPACING = 14;
+/** Of the core's attraction, what is left in the open net. */
+const OPEN_ATTRACT = 0.3;
+/** Depth: how far near particles spread out against far ones, and the slow
+ *  sideways drift of the view (world units, seconds a swing). */
+const DEPTH_SPREAD = 0.4;
+const SWAY = 90;
+const SWAY_SEC_X = 23;
+const SWAY_SEC_Y = 31;
 
 function settingFor(key: string): SceneSetting {
   const s = SETTINGS.find((x) => x.key === key);
@@ -119,16 +152,20 @@ function createSwarmScene(): Scene {
   let swarm: Swarm | null = null;
   let swarmCount = 0;
   const rng = createRng(SEED ^ 0x9e3779b9);
-  const params: SwarmParams = { ...DEFAULT_SWARM_PARAMS };
+  const params: SwarmParams = { ...DEFAULT_SWARM_PARAMS, coreSpacing: CORE_SPACING };
   let lastTime: number | null = null;
+  /** The flash's lift over the last steps, newest first. */
+  const pulse = new Float32Array(PULSE_STEPS);
   let accumulator = 0;
   let simTime = 0;
   let collapseStart = 0;
-  let collapseSeconds = COLLAPSE_SECONDS_SLOW;
+  /** How much of the net's hold the last burst took (1: all, as at the start). */
+  let collapseDepth = 1;
+  let gathered = 0;
+  let burstLight = 0;
   let centreX = 0;
   let centreY = 0;
   let centreSet = false;
-  let lastWave = 0.5;
 
   function freeBuffers(gl: WebGL2RenderingContext): void {
     if (edgeVao) gl.deleteVertexArray(edgeVao);
@@ -142,7 +179,7 @@ function createSwarmScene(): Scene {
   function buildBuffers(gl: WebGL2RenderingContext, count: number): void {
     freeBuffers(gl);
     edgeData = new Float32Array(count * EDGES_PER_PARTICLE * EDGE_STRIDE);
-    nodeData = new Float32Array(count * 3);
+    nodeData = new Float32Array(count * NODE_STRIDE);
     offsets = new Float64Array(count);
 
     edgeVao = gl.createVertexArray();
@@ -156,7 +193,7 @@ function createSwarmScene(): Scene {
     gl.vertexAttribPointer(0, 4, gl.FLOAT, false, stride, 0);
     gl.vertexAttribDivisor(0, 1);
     gl.enableVertexAttribArray(1);
-    gl.vertexAttribPointer(1, 3, gl.FLOAT, false, stride, 16);
+    gl.vertexAttribPointer(1, 4, gl.FLOAT, false, stride, 16);
     gl.vertexAttribDivisor(1, 1);
 
     nodeVao = gl.createVertexArray();
@@ -166,17 +203,11 @@ function createSwarmScene(): Scene {
     gl.bindBuffer(gl.ARRAY_BUFFER, nodeBuf);
     gl.bufferData(gl.ARRAY_BUFFER, nodeData.byteLength, gl.DYNAMIC_DRAW);
     gl.enableVertexAttribArray(0);
-    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 12, 0);
+    gl.vertexAttribPointer(0, 4, gl.FLOAT, false, NODE_STRIDE * 4, 0);
     gl.vertexAttribDivisor(0, 1);
 
     gl.bindVertexArray(null);
     gl.bindBuffer(gl.ARRAY_BUFFER, null);
-  }
-
-  function startCollapse(collapseAmount: number): void {
-    collapseStart = simTime;
-    const k = clamp01(Math.max(collapseAmount, 0));
-    collapseSeconds = COLLAPSE_SECONDS_SLOW + (COLLAPSE_SECONDS_FAST - COLLAPSE_SECONDS_SLOW) * k;
   }
 
   return {
@@ -192,6 +223,8 @@ function createSwarmScene(): Scene {
       lastTime = null;
       accumulator = 0;
       simTime = 0;
+      pulse.fill(0);
+      burstLight = 0;
       centreSet = false;
     },
 
@@ -215,7 +248,9 @@ function createSwarmScene(): Scene {
         swarmCount = wanted;
         buildBuffers(gl, wanted);
         simTime = 0;
-        startCollapse(resolveSceneSetting(ID, settingFor("collapse")));
+        collapseStart = 0;
+        collapseDepth = 1;
+        gathered = 0;
         centreSet = false;
         accumulator = 0;
       }
@@ -226,9 +261,8 @@ function createSwarmScene(): Scene {
 
       const sync = resolveSceneSetting(ID, settingFor("sync"));
       const drifters = resolveSceneSetting(ID, settingFor("drifters"));
-      const breath = resolveSceneSetting(ID, settingFor("breath"));
+      const gather = resolveSceneSetting(ID, settingFor("gather"));
       const scatter = resolveSceneSetting(ID, settingFor("scatter"));
-      const heat = resolveSceneSetting(ID, settingFor("heat"));
       const damping = resolveSceneSetting(ID, settingFor("damping"));
       const collapse = resolveSceneSetting(ID, settingFor("collapse"));
       const lines = resolveSceneSetting(ID, settingFor("lines"));
@@ -240,53 +274,59 @@ function createSwarmScene(): Scene {
       const flashPulse = flash > 0.02 ? clamp01(drives.value("flash", anim.song.kickPulse)) : 0;
       const thumpPulse = thump > 0.02 ? clamp01(drives.value("thump", anim.song.kickPulse)) : 0;
 
-      // The Scene breath: the Beat wave slowed to one swing every two beats --
-      // 1 on every other beat, 0 on the ones between, fading with the
-      // metronome. A swing a beat (0.47 s at 128 bpm) is too fast for the
-      // swarm's inertia to follow: measured, the core didn't move. The
-      // reference breathes every 0.70-1.0 s, about two beats. Unplugged, it
-      // rests at 0.5 -- the attraction's own mean -- so the core stops.
-      const beats = Math.floor(anim.metronomeBeats) + anim.metronomePhase;
-      const halfWave = anim.metronomeLevel * (0.5 + 0.5 * Math.cos(Math.PI * beats));
-      lastWave = clamp01(drives.value("breath", halfWave, 0.5));
-
       // Edges (a hit, a drop) are consumed once a render, not once a step.
       const scatterFired = drives.fired("scatter", anim.song.kickOnset);
       const collapseFired = drives.fired("collapse", anim.dropOnset);
+      const free = freeCount(s.count, drifters);
       if (scatter > 0.02 && scatterFired) {
-        scatterPhases(s, Math.min(1, scatter * drives.value("scatter", anim.song.kickPulse) * drives.hitSize("scatter")));
+        scatterPhases(s, Math.min(1, scatter * drives.value("scatter", anim.song.kickPulse) * drives.hitSize("scatter")), s.rng, free);
       }
       if (collapse > 0.02 && collapseFired) {
-        rescatter(s, rng, spawnHalfW);
-        startCollapse(collapse);
+        rescatter(s, Math.min(1, collapse), rng, spawnHalfW);
+        collapseStart = simTime;
+        collapseDepth = Math.min(1, collapse);
+        burstLight = BURST_GAIN * Math.min(1, collapse);
       }
 
-      const heatLevel = clamp01(drives.value("heat", levelOf(frame), 0.5));
+      const level = clamp01(drives.value("gather", levelOf(frame), 0.5));
+      gathered += (Math.min(1, gather * level) - gathered) * (1 - Math.exp(-dt / GATHER_TAU));
+      const openHalfH = WORLD_HALF_HEIGHT / (FRAME_SCALE * settingFor("size").default);
+      const openX = openHalfH * (roomW / roomH) * OPEN_X;
+      const openY = openHalfH * OPEN_Y;
       params.phaseCoupling = DEFAULT_SWARM_PARAMS.phaseCoupling * sync;
-      params.omegaSpread = DEFAULT_SWARM_PARAMS.omegaSpread * drifters;
-      params.breath = DEFAULT_SWARM_PARAMS.breath * breath;
-      params.noise = (DEFAULT_SWARM_PARAMS.noise * heat * (0.4 + 1.2 * heatLevel)) / 0.5;
+      const overSync = sync / settingFor("sync").default;
+      const pull = overSync ** 2;
+      const tight = TIGHT_RADIUS * Math.max(1, overSync ** -LOOSE_SPREAD);
       params.drag = damping;
+      params.freeShare = drifters;
+      [params.freeTrapX, params.freeTrapY] = trapForEllipse(params, openX, openY);
 
       accumulator += dt;
       let steps = 0;
       while (accumulator >= STEP_DT && steps < MAX_STEPS_PER_FRAME) {
-        stepSwarm(s, params, STEP_DT, lastWave, collapseTrap(simTime - collapseStart, collapseSeconds));
+        const g = gathered * (1 - collapseDepth * (1 - collapseTrap(simTime - collapseStart, COLLAPSE_SECONDS)));
+        [params.trapX, params.trapY] = trapForEllipse(params, openX + (tight - openX) * g, openY + (tight - openY) * g);
+        params.attract = ATTRACT * pull * (OPEN_ATTRACT + (1 - OPEN_ATTRACT) * g);
+        stepSwarm(s, params, STEP_DT);
+        pulse.copyWithin(1, 0);
+        pulse[0] = FLASH_GAIN * flash * flashPulse + burstLight;
+        burstLight *= Math.exp(-STEP_DT / BURST_LIGHT_TAU);
         simTime += STEP_DT;
         accumulator -= STEP_DT;
         steps++;
       }
       if (accumulator >= STEP_DT) accumulator = 0; // a stall: drop the remainder
 
-      // Framing: the swarm's centroid (smoothed) at the centre of the room.
+      // Framing: the body's centroid (smoothed) at the centre of the
+      // room; the free particles would pull it off centre.
       let cx = 0;
       let cy = 0;
-      for (let i = 0; i < s.count; i++) {
+      for (let i = free; i < s.count; i++) {
         cx += s.x[i];
         cy += s.y[i];
       }
-      cx /= s.count;
-      cy /= s.count;
+      cx /= s.count - free;
+      cy /= s.count - free;
       if (!centreSet) {
         centreX = cx;
         centreY = cy;
@@ -297,19 +337,23 @@ function createSwarmScene(): Scene {
         centreY += (cy - centreY) * k;
       }
 
+      const swayX = SWAY * Math.sin((simTime * 2 * Math.PI) / SWAY_SEC_X);
+      const swayY = SWAY * 0.6 * Math.cos((simTime * 2 * Math.PI) / SWAY_SEC_Y);
+      project(s, DEPTH_SPREAD, swayX, swayY, centreX, centreY);
       const nEdges = collectEdges(s, EDGE_REACH_WORLD * reach, edgeData, offsets);
       for (let i = 0; i < s.count; i++) {
-        nodeData[i * 3] = s.x[i];
-        nodeData[i * 3 + 1] = s.y[i];
-        nodeData[i * 3 + 2] = offsets[i];
+        const b = i * NODE_STRIDE;
+        nodeData[b] = s.sx[i];
+        nodeData[b + 1] = s.sy[i];
+        nodeData[b + 2] = offsets[i];
+        nodeData[b + 3] = s.depth[i];
       }
 
       const pxScale = roomH / REF_PX_HEIGHT;
-      const halfW = Math.max(0.5, (STROKE_PX * pxScale) / 2);
-      const radius = Math.max(1, NODE_RADIUS_PX * pxScale);
+      const halfW = (STROKE_PX * pxScale) / 2;
+      const radius = NODE_RADIUS_PX * pxScale;
       const worldScale = (FRAME_SCALE * size * (1 + THUMP_SCALE * thump * thumpPulse) * roomH * 0.5) / WORLD_HALF_HEIGHT;
-      const flashLift = 1 + FLASH_GAIN * flash * flashPulse;
-
+    
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.viewport(0, 0, resW, resH);
       gl.disable(gl.DEPTH_TEST);
@@ -326,13 +370,15 @@ function createSwarmScene(): Scene {
         prog.setV2("uCentre", centreX, centreY);
         prog.setF("uScale", worldScale);
         prog.setF("uColours", colours);
+        prog.setF("uWaveStep", FLASH_SPEED * STEP_DT);
+        prog.setFv("uPulse", pulse);
       };
 
       if (nEdges > 0 && edgeVao && edgeBuf) {
         edgeProg.use();
         common(edgeProg);
         edgeProg.setF("uHalfW", halfW);
-        edgeProg.setF("uGain", EDGE_ALPHA * lines * flashLift);
+        edgeProg.setF("uGain", EDGE_ALPHA * lines);
         gl.bindVertexArray(edgeVao);
         gl.bindBuffer(gl.ARRAY_BUFFER, edgeBuf);
         gl.bufferSubData(gl.ARRAY_BUFFER, 0, edgeData, 0, nEdges * EDGE_STRIDE);
@@ -343,10 +389,10 @@ function createSwarmScene(): Scene {
         nodeProg.use();
         common(nodeProg);
         nodeProg.setF("uRadius", radius);
-        nodeProg.setF("uNodeGain", NODE_ALPHA * flashLift);
+        nodeProg.setF("uNodeGain", NODE_ALPHA);
         gl.bindVertexArray(nodeVao);
         gl.bindBuffer(gl.ARRAY_BUFFER, nodeBuf);
-        gl.bufferSubData(gl.ARRAY_BUFFER, 0, nodeData, 0, s.count * 3);
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, nodeData, 0, s.count * NODE_STRIDE);
         gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, s.count);
       }
 

@@ -16,8 +16,8 @@
 //    zero and never pull in, while in-step particles pull together -- first
 //    as local clumps, then as one dense core. A core packed tighter than its
 //    share of the trap expels the drifters into a thin annulus: the dark gap
-//    and the rim. The attraction strength `attract` breathes with the
-//    caller's `breathWave`.
+//    and the rim. The attraction strength `attract` can swing with
+//    the caller's `breathWave`; the scene holds it at the middle.
 // 3. Phases pull toward neighbours (a Kuramoto coupling weighted by
 //    closeness, `phaseLength`) with a little noise (`noise`, the "heat").
 //
@@ -26,14 +26,19 @@
 // falls into one body as the ramp rises, which is what makes the collapse
 // take seconds instead of one.
 //
+// Some particles are free (`freeShare`): the core never pulls them, and each has
+// its own loose trap and its own slow wandering, so they web the space around
+// the body. Every particle also has a fixed depth; `project` turns it into
+// parallax and the draw into size and brightness. Neither feeds the physics.
+//
 // World units are the prototype's pixels: the reference frame was 720 px
 // tall, so a world length L is L / WORLD_HALF_HEIGHT half-heights on screen.
 // The origin is (0, 0). Equal and opposite pair forces make the swarm's total
 // momentum a constant (tests/swarmSim.test.ts checks it with the trap off).
 //
 // Inputs the scene supplies each step, not state kept here: `breathWave`
-// (0..1, from the Breath drive) and `trapScale` (the collapse ramp). A hit is
-// `scatterPhases`; a drop is `rescatter`.
+// (0..1) and `trapScale` (a factor on the trap). A hit is `scatterPhases`; a
+// drop is `rescatter`.
 
 /** Half the reference frame's height, in world units. */
 export const WORLD_HALF_HEIGHT = 360;
@@ -48,6 +53,9 @@ export interface SwarmParams {
   repulsionFloor: number;
   /** Core: peak attraction between two fully locked particles. */
   attract: number;
+  /** Locked particles closer than this push apart hard, so the core packs into
+   *  a mesh and never into a dot; 0 turns it off. */
+  coreSpacing: number;
   /** How much `breathWave` swings the attraction (1 = 0..2x at the extremes). */
   breath: number;
   /** Attraction reaches this far (world units), fading to 0 at the edge. */
@@ -68,6 +76,17 @@ export interface SwarmParams {
   trap: number;
   /** Velocity drag (per second is drag * 4). */
   drag: number;
+  /** The body trap's own factor along each axis, on top of trapScale. */
+  trapX: number;
+  trapY: number;
+  /** Share of the particles that stay free: never pulled into the core, held
+   *  only by a loose trap of their own, wandering at their own pace. */
+  freeShare: number;
+  /** The free particles' trap along each axis, before their own factor. */
+  freeTrapX: number;
+  freeTrapY: number;
+  /** Strength of a free particle's wandering push. */
+  wander: number;
 }
 
 /** The tuned values from the prototype (its MODE 3 settings). */
@@ -75,6 +94,7 @@ export const DEFAULT_SWARM_PARAMS: SwarmParams = {
   repulsion: 27556,
   repulsionFloor: 6,
   attract: 600,
+  coreSpacing: 0,
   breath: 0.5,
   mind: 150,
   sharp: 2,
@@ -85,7 +105,39 @@ export const DEFAULT_SWARM_PARAMS: SwarmParams = {
   noise: 0.3,
   trap: 1,
   drag: 0.3,
+  trapX: 1,
+  trapY: 1,
+  freeShare: 0,
+  freeTrapX: 0.15,
+  freeTrapY: 0.15,
+  wander: 14,
 };
+
+/** Each free particle's trap is freeTrapX/Y times its own factor between these:
+ *  the loosest pass the frame's edge, the tightest cross the body's rim. */
+const FREE_TRAP_MIN = 0.75;
+const FREE_TRAP_MAX = 2;
+/** How much of the repulsion acts between a free particle and the body. At 1
+ *  the body sweeps them all to the two ends of a wide frame. */
+const FREE_PUSH = 0.3;
+/** The push at zero distance under coreSpacing. It has to carry the pull of the
+ *  whole core on a few neighbours, hence its size. */
+const CORE_PUSH = 150000;
+/** A drop's throw covers about two thirds of its distance in this time. */
+const BURST_TAU = 0.35;
+
+/** The trap along each axis that holds the whole swarm, spread evenly, in an
+ *  ellipse with these half-axes: the uniform charged disc's own field, so the
+ *  net can be told how large to open instead of how hard to be pulled. */
+export function trapForEllipse(p: SwarmParams, halfX: number, halfY: number): [number, number] {
+  const k = (2 * p.repulsion) / (halfX + halfY);
+  return [k / halfX, k / halfY];
+}
+
+/** How many particles, from the front of the arrays, are free. */
+export function freeCount(count: number, share: number): number {
+  return Math.round(count * share);
+}
 
 export interface Swarm {
   count: number;
@@ -98,6 +150,16 @@ export interface Swarm {
    *  spread can change live: omega_i = omegaSpread * cauchy_i. */
   cauchy: Float64Array;
   lock: Float64Array;
+  /** What is left of a drop's throw, world units per second. */
+  bx: Float64Array;
+  by: Float64Array;
+  /** 0 far .. 1 near, most of them far; fixed for a particle's life. */
+  depth: Float64Array;
+  /** Where each particle is drawn: its place, spread by depth (`project`). */
+  sx: Float64Array;
+  sy: Float64Array;
+  /** Seconds stepped so far: the clock of the free particles' wandering. */
+  time: number;
   /** The swarm's mean phase as of the last step. */
   psi: number;
   /** Scratch for the per-step phase deltas and forces. */
@@ -135,6 +197,8 @@ function gauss(rng: () => number): number {
 }
 
 const TWO_PI = Math.PI * 2;
+/** Steps of this, modulo 1, spread any number of particles evenly. */
+const GOLDEN = 0.6180339887;
 
 function wrapPi(a: number): number {
   a = (a + Math.PI) % TWO_PI;
@@ -149,6 +213,8 @@ function scatterPositions(s: Swarm, spawnHalfW: number): void {
     s.vx[i] = 0;
     s.vy[i] = 0;
     s.lock[i] = 0;
+    s.bx[i] = 0;
+    s.by[i] = 0;
   }
 }
 
@@ -163,6 +229,12 @@ export function createSwarm(count: number, seed: number, spawnHalfW = DEFAULT_SP
     theta: new Float64Array(count),
     cauchy: new Float64Array(count),
     lock: new Float64Array(count),
+    bx: new Float64Array(count),
+    by: new Float64Array(count),
+    depth: new Float64Array(count),
+    sx: new Float64Array(count),
+    sy: new Float64Array(count),
+    time: 0,
     psi: 0,
     fx: new Float64Array(count),
     fy: new Float64Array(count),
@@ -179,8 +251,26 @@ export function createSwarm(count: number, seed: number, spawnHalfW = DEFAULT_SP
     s.theta[i] = wrapPi(rng() * TWO_PI);
     const c = Math.tan(Math.PI * (rng() - 0.5));
     s.cauchy[i] = Math.max(-20, Math.min(20, c));
+    s.depth[i] = Math.pow(rng(), DEPTH_BIAS);
   }
+  project(s);
   return s;
+}
+
+/** Above 1 leaves most particles far away and a few near. */
+const DEPTH_BIAS = 2.2;
+/** The depth that doesn't move when the view does. */
+const DEPTH_PIVOT = 0.3;
+
+/** Places every particle on screen (world units): `spread` moves near ones out
+ *  from the centre and far ones in, `swayX`/`swayY` shift near ones against far
+ *  ones, as a camera that drifts sideways would. */
+export function project(s: Swarm, spread = 0, swayX = 0, swayY = 0, centreX = 0, centreY = 0): void {
+  for (let i = 0; i < s.count; i++) {
+    const d = s.depth[i] - DEPTH_PIVOT;
+    s.sx[i] = s.x[i] + d * (spread * (s.x[i] - centreX) + swayX);
+    s.sy[i] = s.y[i] + d * (spread * (s.y[i] - centreY) + swayY);
+  }
 }
 
 /** Mean phase of the swarm. */
@@ -204,6 +294,11 @@ export function collapseTrap(tSinceStart: number, seconds: number): number {
   return 0.04 + 0.96 * u * u * u;
 }
 
+/** exp(-x) in steps fine enough for the phase pull, up to where it is nothing:
+ *  Math.exp was the dearest part of the pair loop. */
+const FALLOFF_PER_UNIT = 128;
+const FALLOFF = Float64Array.from({ length: 6 * FALLOFF_PER_UNIT }, (_, i) => Math.exp(-(i + 0.5) / FALLOFF_PER_UNIT));
+
 /** One fixed step of dt seconds. `breathWave` is 0..1 (a beat wave: 1 on the
  *  beat), `trapScale` the collapse ramp (collapseTrap). */
 export function stepSwarm(s: Swarm, p: SwarmParams, dt: number, breathWave = 0.5, trapScale = 1): void {
@@ -217,9 +312,10 @@ export function stepSwarm(s: Swarm, p: SwarmParams, dt: number, breathWave = 0.5
   // had synced; locally, in-step clumps form first and merge -- the way the
   // reference's scattered net gathers.
   s.psi = meanPhase(s);
+  const free = freeCount(n, p.freeShare);
   const lockRate = Math.min(1, dt / p.lockTau);
   for (let i = 0; i < n; i++) {
-    const l = lock[i] > 0 ? lock[i] : 0;
+    const l = i >= free && lock[i] > 0 ? lock[i] : 0;
     lk[i] = p.sharp === 2 ? l * l : Math.pow(l, p.sharp);
     fx[i] = 0;
     fy[i] = 0;
@@ -232,6 +328,9 @@ export function stepSwarm(s: Swarm, p: SwarmParams, dt: number, breathWave = 0.5
 
   const a = p.attract * (1 + p.breath * (2 * breathWave - 1));
   const invN = 1 / n;
+  const push = p.repulsion * FREE_PUSH;
+  /** The share of the whole swarm's repulsion a free particle feels. */
+  const felt = (free + (n - free) * FREE_PUSH) * invN;
   const mind = p.mind;
   const invMind2 = 1 / (mind * mind);
   const invPl = 1 / p.phaseLength;
@@ -239,17 +338,16 @@ export function stepSwarm(s: Swarm, p: SwarmParams, dt: number, breathWave = 0.5
 
   let cx = 0;
   let cy = 0;
-  for (let i = 0; i < n; i++) {
+  for (let i = free; i < n; i++) {
     cx += x[i];
     cy += y[i];
   }
-  cx *= invN;
-  cy *= invN;
+  cx /= Math.max(1, n - free);
+  cy /= Math.max(1, n - free);
 
   for (let i = 0; i < n; i++) {
     const xi = x[i];
     const yi = y[i];
-    const thi = theta[i];
     const lki = lk[i];
     let fxi = fx[i];
     let fyi = fy[i];
@@ -262,11 +360,11 @@ export function stepSwarm(s: Swarm, p: SwarmParams, dt: number, breathWave = 0.5
       const ddx = x[j] - xi;
       const ddy = y[j] - yi;
       const r = Math.max(Math.sqrt(ddx * ddx + ddy * ddy), 1e-6);
-      let f = -p.repulsion / (r > p.repulsionFloor ? r : p.repulsionFloor);
-      const dTh = theta[j] - thi;
+      let f = -(i < free && j >= free ? push : p.repulsion) / (r > p.repulsionFloor ? r : p.repulsionFloor);
       if (r < mind) {
         const q = 1 - r * r * invMind2;
         f += a * lki * lk[j] * q;
+        if (r < p.coreSpacing) f -= CORE_PUSH * lki * lk[j] * (1 - r / p.coreSpacing);
         // The local mean phase, over the neighbours this pair force reaches.
         si += q * sinTh[j];
         ci += q * cosTh[j];
@@ -280,10 +378,12 @@ export function stepSwarm(s: Swarm, p: SwarmParams, dt: number, breathWave = 0.5
       fyi += gy;
       fx[j] -= gx;
       fy[j] -= gy;
-      const w = Math.exp(-r * invPl);
-      const t = k * w * Math.sin(dTh);
-      di += t;
-      dth[j] -= t;
+      const at = (r * invPl * FALLOFF_PER_UNIT) | 0;
+      if (at < FALLOFF.length) {
+        const t = k * FALLOFF[at] * (sinTh[j] * cThi - cosTh[j] * sThi);
+        di += t;
+        dth[j] -= t;
+      }
     }
     fx[i] = fxi;
     fy[i] = fyi;
@@ -302,11 +402,27 @@ export function stepSwarm(s: Swarm, p: SwarmParams, dt: number, breathWave = 0.5
   const damp = Math.exp(-p.drag * 4 * dt);
   const noiseAmp = p.noise * Math.sqrt(dt);
   const rng = s.rng;
+  const burstLeft = Math.exp(-dt / BURST_TAU);
+  s.time += dt;
   for (let i = 0; i < n; i++) {
-    vx[i] = (vx[i] + (fx[i] + trap * (cx - x[i])) * dt) * damp;
-    vy[i] = (vy[i] + (fy[i] + trap * (cy - y[i])) * dt) * damp;
-    x[i] += vx[i] * dt;
-    y[i] += vy[i] * dt;
+    let tx = trap * p.trapX;
+    let ty = trap * p.trapY;
+    let ax = fx[i];
+    let ay = fy[i];
+    if (i < free) {
+      const own = FREE_TRAP_MIN + (FREE_TRAP_MAX - FREE_TRAP_MIN) * ((i * GOLDEN) % 1);
+      tx = p.freeTrapX * felt * own;
+      ty = p.freeTrapY * felt * own;
+      const pace = 0.25 + 0.35 * ((i * GOLDEN * 7) % 1);
+      ax += p.wander * Math.sin(s.time * pace + i * 2.4);
+      ay += p.wander * Math.cos(s.time * pace * 0.83 + i * 4.1);
+    }
+    vx[i] = (vx[i] + (ax + tx * (cx - x[i])) * dt) * damp;
+    vy[i] = (vy[i] + (ay + ty * (cy - y[i])) * dt) * damp;
+    x[i] += (vx[i] + s.bx[i]) * dt;
+    y[i] += (vy[i] + s.by[i]) * dt;
+    s.bx[i] *= burstLeft;
+    s.by[i] *= burstLeft;
     let th = theta[i] + (p.omegaSpread * s.cauchy[i] + dth[i]) * dt;
     if (noiseAmp > 0) th += noiseAmp * gauss(rng);
     theta[i] = wrapPi(th);
@@ -315,42 +431,64 @@ export function stepSwarm(s: Swarm, p: SwarmParams, dt: number, breathWave = 0.5
 
 /** The most of the swarm one full-strength hit flings out of step. */
 export const SCATTER_MAX_SHARE = 0.1;
+/** About how far a hit throws a particle, world units: from inside the body
+ *  to clear of its rim. */
+const SCATTER_THROW = 170;
 
 /** A hit: a random share of the particles (`amount` * SCATTER_MAX_SHARE,
  *  amount 0..1) each get a phase kick of half to a whole turn, the rest are
- *  untouched. A flung particle loses its lock, drifts out to the rim and
- *  rejoins the core when it re-syncs -- the "trying to escape" look -- while
+ *  untouched. A flung particle loses its lock, is thrown outwards
+ *  (SCATTER_THROW) and rejoins the core when it re-syncs -- the "trying to escape" look -- while
  *  the core itself stays whole. (Kicking every phase a little dissolved the
- *  core outright at one hit per beat.) Locks are left alone: they decay
- *  through their own average. */
-export function scatterPhases(s: Swarm, amount: number, rng: () => number = s.rng): void {
+ *  core outright at one hit per beat.) The first `free` particles are left out. */
+export function scatterPhases(s: Swarm, amount: number, rng: () => number = s.rng, free = 0): void {
   if (amount <= 0) return;
   const share = Math.min(1, amount) * SCATTER_MAX_SHARE;
-  for (let i = 0; i < s.count; i++) {
+  let cx = 0;
+  let cy = 0;
+  for (let i = free; i < s.count; i++) {
+    cx += s.x[i];
+    cy += s.y[i];
+  }
+  cx /= Math.max(1, s.count - free);
+  cy /= Math.max(1, s.count - free);
+  for (let i = free; i < s.count; i++) {
     if (rng() >= share) continue;
     const kick = Math.PI * (0.5 + 0.5 * rng()) * (rng() < 0.5 ? -1 : 1);
     s.theta[i] = wrapPi(s.theta[i] + kick);
+    s.lock[i] = 0;
+    const dx = s.x[i] - cx;
+    const dy = s.y[i] - cy;
+    const r = Math.max(1, Math.hypot(dx, dy));
+    const v = (SCATTER_THROW * (0.6 + 0.8 * rng())) / BURST_TAU;
+    s.bx[i] += (dx / r) * v;
+    s.by[i] += (dy / r) * v;
   }
 }
 
-/** The re-collapse: back to the scattered box, at rest, phases re-rolled,
- *  locks cleared. The scene restarts the collapse ramp alongside. */
-export function rescatter(s: Swarm, rng: () => number = s.rng, spawnHalfW = DEFAULT_SPAWN_HALF_W): void {
-  const keep = s.rng;
-  s.rng = rng;
-  scatterPositions(s, spawnHalfW);
-  s.rng = keep;
-  for (let i = 0; i < s.count; i++) s.theta[i] = wrapPi(rng() * TWO_PI);
+/** A drop: every particle is thrown from where it is towards its own random
+ *  place in the start box, `amount` (0..1) of the way there, and that share of
+ *  them lose their phase and lock. The scene lets the net fall back in. */
+export function rescatter(s: Swarm, amount: number, rng: () => number = s.rng, spawnHalfW = DEFAULT_SPAWN_HALF_W): void {
+  for (let i = 0; i < s.count; i++) {
+    s.bx[i] = ((rng() * 2 - 1) * spawnHalfW - s.x[i]) * (amount / BURST_TAU);
+    s.by[i] = ((rng() * 2 - 1) * SPAWN_HALF_H - s.y[i]) * (amount / BURST_TAU);
+    if (rng() >= amount) continue;
+    s.theta[i] = wrapPi(rng() * TWO_PI);
+    s.lock[i] = 0;
+  }
 }
 
-/** Floats per edge written by collectEdges: x0, y0, x1, y1, c0, c1, alpha. */
-export const EDGE_STRIDE = 7;
+/** Floats per edge written by collectEdges: x0, y0, x1, y1, c0, c1,
+ *  alpha, depth. */
+export const EDGE_STRIDE = 8;
 
-/** Neighbour counts (within the edge reach) at which a particle's colour
- *  coordinate reaches 0 (white) and 1 (the far end of the ramp). Dense =
- *  white, sparse = coloured: the reference's core is white, its rim rose,
- *  its loosest tips orange and yellow-green, and its spread-out sheet magenta
- *  in the middle and green at the edge -- colour follows crowding, not phase.
+/** Neighbour counts (within the edge reach) between which a particle's colour
+ *  coordinate runs in a straight line from 0 to 1 (the far end of the ramp).
+ *  Dense = white, sparse = coloured: the reference's core is white, its rim
+ *  rose, its loosest tips orange and yellow-green, and its spread-out sheet
+ *  magenta in the middle and green at the edge -- colour follows crowding, not
+ *  phase.
  *  Counted as if the swarm had NEIGHBOUR_REF_COUNT particles and the reach
  *  were NEIGHBOUR_REF_REACH (counts scale with both), so the Particles and
  *  Reach settings don't repaint it. At those, the settled core counts well
@@ -360,63 +498,102 @@ const SPARSE_NEIGHBOURS = 0;
 const NEIGHBOUR_REF_COUNT = 256;
 const NEIGHBOUR_REF_REACH = 90;
 
-/** How much an edge dims for each end that is more crowded than
- *  DENSE_NEIGHBOURS: (DENSE / count)^this per end. Without it the packed core
- *  piles up into flat white; the reference's core stays white but shows its
- *  lines. */
-const CROWD_DIMMING = 0.6;
+/** Below MAGENTA_AT, where phaseRamp (glsl.ts) turns from magenta to white, the
+ *  line is stretched and reaches 0 only here. Every particle of a gathered body
+ *  has more than DENSE_NEIGHBOURS, so unstretched all of it is one flat white;
+ *  this leaves a white heart in a magenta body. */
+const WHITE_NEIGHBOURS = 120;
+const MAGENTA_AT = 0.25;
 
-/** Writes every pair closer than `reach` into `out` (EDGE_STRIDE floats each;
- *  endpoints, each end's colour coordinate -- 0 crowded, 1 nearly alone, from
- *  its neighbour count -- and alpha, fading to 0 at `reach` and dimmed by
- *  CROWD_DIMMING at crowded ends). Returns the edge
- *  count, dropping the rest past the buffer's capacity. `colourOut`, when
- *  given, receives every particle's colour coordinate (for the node dots). */
+/** A particle's colour coordinate from its neighbour count: 0 crowded, 1 nearly alone. */
+export function crowdColour(neighbours: number): number {
+  const at = (DENSE_NEIGHBOURS - neighbours) / (DENSE_NEIGHBOURS - SPARSE_NEIGHBOURS);
+  if (at >= MAGENTA_AT) return Math.min(1, at);
+  const magenta = DENSE_NEIGHBOURS - MAGENTA_AT * (DENSE_NEIGHBOURS - SPARSE_NEIGHBOURS);
+  return MAGENTA_AT * Math.max(0, (WHITE_NEIGHBOURS - neighbours) / (WHITE_NEIGHBOURS - magenta));
+}
+
+/** About how many neighbours a particle keeps lines to. A crowded one reaches
+ *  less far, so that the packed core stays a mesh with holes in it: with every
+ *  pair in reach drawn, it is a flat white ball. */
+const LINK_NEIGHBOURS = 14;
+/** How much further than the net's reach a lonely particle's lines may go, so
+ *  that the loose web stays joined up. */
+const LONELY_REACH = 1.5;
+
+/** Edge-buffer room per particle -- every near pair past this is dropped. The
+ *  net's own limit (LINK_NEIGHBOURS) stays well under it. */
+export const EDGES_PER_PARTICLE = 24;
+
+/** Lines dimmer than this aren't drawn: nobody sees them, and they cost as much
+ *  as a bright one. */
+const UNSEEN = 0.08;
+
+/** Lines whose reach is shorter than this (world units) dim with it: they lie
+ *  so close that at full light a tight knot is flat white. */
+const PACKED_REACH = 26;
+
+/** Below 1 keeps a long line brighter before it lets go. */
+const LINE_FADE = 0.75;
+
+/** Writes the lines of the net into `out` (EDGE_STRIDE floats each: where both
+ *  ends are drawn, each end's colour coordinate -- 0 crowded, 1 nearly alone,
+ *  from its neighbour count -- alpha, fading to 0 at the pair's own reach, and
+ *  the pair's mean depth). A particle with more than LINK_NEIGHBOURS neighbours
+ *  within `reach` has its own shorter reach, one with fewer a longer one, and a pair uses the shorter of its
+ *  two. Returns the edge count, dropping the rest past the buffer's capacity.
+ *  `colourOut`, when given, receives every particle's colour coordinate. */
 export function collectEdges(s: Swarm, reach: number, out: Float32Array, colourOut?: Float64Array): number {
   const cap = Math.floor(out.length / EDGE_STRIDE);
   const n = s.count;
+  const { sx, sy } = s;
   const o = s.dth; // scratch reused: neighbour counts, then colour coordinates
+  const own = s.fy; // scratch (free between steps): each particle's own reach
   const reach2 = reach * reach;
   o.fill(0, 0, n);
   for (let i = 0; i < n; i++) {
-    const xi = s.x[i];
-    const yi = s.y[i];
+    const xi = sx[i];
+    const yi = sy[i];
     for (let j = i + 1; j < n; j++) {
-      const dx = s.x[j] - xi;
-      const dy = s.y[j] - yi;
+      const dx = sx[j] - xi;
+      const dy = sy[j] - yi;
       if (dx * dx + dy * dy < reach2) {
         o[i] += 1;
         o[j] += 1;
       }
     }
   }
-  const span = DENSE_NEIGHBOURS - SPARSE_NEIGHBOURS;
   const rr = NEIGHBOUR_REF_REACH / reach;
   const norm = (NEIGHBOUR_REF_COUNT / Math.max(1, n - 1)) * rr * rr;
-  const crowd = s.fy; // scratch (free between steps): each end's crowd dimming
   for (let i = 0; i < n; i++) {
-    const d = o[i] * norm;
-    crowd[i] = d > DENSE_NEIGHBOURS ? Math.pow(DENSE_NEIGHBOURS / d, CROWD_DIMMING) : 1;
-    o[i] = Math.min(1, Math.max(0, (DENSE_NEIGHBOURS - d) / span));
+    own[i] = reach * Math.min(LONELY_REACH, Math.sqrt(LINK_NEIGHBOURS / Math.max(1, o[i])));
+    o[i] = crowdColour(o[i] * norm);
   }
   if (colourOut) colourOut.set(o.subarray(0, n));
   let m = 0;
   for (let i = 0; i < n && m < cap; i++) {
-    const xi = s.x[i];
-    const yi = s.y[i];
+    const xi = sx[i];
+    const yi = sy[i];
+    const ri = own[i];
+    const ri2 = ri * ri;
     for (let j = i + 1; j < n; j++) {
-      const dx = s.x[j] - xi;
-      const dy = s.y[j] - yi;
+      const dx = sx[j] - xi;
+      const dy = sy[j] - yi;
       const d2 = dx * dx + dy * dy;
-      if (d2 >= reach2) continue;
+      if (d2 >= ri2) continue;
+      const r = Math.min(ri, own[j]);
+      if (d2 >= r * r) continue;
+      const light = Math.pow(1 - Math.sqrt(d2) / r, LINE_FADE) * Math.min(1, (r / PACKED_REACH) ** 1.5);
+      if (light < UNSEEN) continue;
       const b = m * EDGE_STRIDE;
       out[b] = xi;
       out[b + 1] = yi;
-      out[b + 2] = s.x[j];
-      out[b + 3] = s.y[j];
+      out[b + 2] = sx[j];
+      out[b + 3] = sy[j];
       out[b + 4] = o[i];
       out[b + 5] = o[j];
-      out[b + 6] = (1 - Math.sqrt(d2) / reach) * crowd[i] * crowd[j];
+      out[b + 6] = light;
+      out[b + 7] = 0.5 * (s.depth[i] + s.depth[j]);
       if (++m >= cap) break;
     }
   }

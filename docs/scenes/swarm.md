@@ -1,42 +1,40 @@
 # Entropic Collapse (`swarm`)
 
 A few hundred particles, each with a position and a phase, drawn as a graph of
-thin additive lines between near neighbours on pure black. They fall from a
-scattered net into one body: a white core of in-step particles that breathes
-with the tempo, inside a thin, fixed ring of out-of-step "drifters". Colour
-follows crowding: the packed core is white, the rim magenta to rose, its
-loosest tips orange-red and lime. A hit knocks a few particles out of step
-(they fly out to the rim and fall back in as they re-sync), loudness adds
-phase jitter, and a drop throws the whole swarm back out so it collapses
-again. On every bass hit the whole swarm thumps (swells on screen) and its
-lines flash. In development, on main.
+thin additive lines between near neighbours on pure black. Quiet music leaves
+them an open orange and lime net across the whole frame; loud music pulls them
+into one body, a magenta mesh of in-step particles with a white heart, while a
+few free particles web the space around it out to the edges. Colour follows
+crowding. Each particle has a depth: near ones are larger, brighter and drift
+against the far ones. A kick swells the swarm, sends a wave of light out from
+the centre and throws a few particles clear of the rim; a drop throws the whole
+net apart, and it falls together again. Released.
 
 ## Where the code is
 
 - `src/render/scenes/swarm/swarmSim.ts` is the whole simulation, pure (no GL,
   no DOM): `createSwarm`, `stepSwarm`, `scatterPhases` (a hit), `rescatter` (a
-  drop), `collapseTrap` (the collapse ramp), `collectEdges` (what the draw
-  reads: edges plus each particle's crowd colour coordinate) and
+  drop), `collapseTrap` (the collapse ramp), `trapForEllipse` (the trap that
+  holds the net at a given size), `project` (depth), `collectEdges` (what the
+  draw reads: edges plus each particle's crowd colour coordinate) and
   `swarmMetrics`. Its header says the model; `DEFAULT_SWARM_PARAMS` holds the
-  tuned constants, `SCATTER_MAX_SHARE`, `DENSE_NEIGHBOURS` and
-  `CROWD_DIMMING` the hit and colour rules.
+  tuned constants, `SCATTER_MAX_SHARE` and `SCATTER_THROW` the
+  hit rules, `LINK_NEIGHBOURS`, `PACKED_REACH` and `CORE_PUSH` what keeps the
+  core a mesh.
 - `src/render/scenes/swarm/card.ts` — the scene's card, loaded with the page: id,
   name, `SETTINGS` (exported for the body), the `gallery` record and `loadBody`.
   The body spreads the card, so the registered settings are the body's own objects.
 - `src/render/scenes/swarm/index.ts` is the body, loaded after first paint: the
-  scene, the drive reads
-  (`drives.value` for Breath, Heat, Thump and Beat flash, `drives.fired`
-  for Scatter and Re-collapse), the Scene breath wave, the drawn hit
-  reactions (`THUMP_SCALE`, `FLASH_GAIN`), the fixed-step loop, framing
-  (`FRAME_SCALE`), `TIER_PARTICLES`.
+  scene, the drive reads, the body's size (`TIGHT_RADIUS`, `GATHER_TAU`), the
+  drawn hit reactions (`THUMP_SCALE`, `FLASH_GAIN`, `FLASH_SPEED`), the
+  fixed-step loop, framing (`FRAME_SCALE`), `TIER_PARTICLES`.
 - `src/render/scenes/swarm/glsl.ts` is the two programs (instanced edge quads,
   instanced node sprites) and the crowd ramp (`RAMP_GLSL`).
 - `tests/swarmSim.test.ts` pins the look's invariants (a locked share, the rim
   radius, the core contracting on the beat) and the determinism, momentum and
   hit behaviour.
-- Plugs into: drives (`src/render/drives.ts`), the metronome
-  (`AnimFrame.metronomeBeats`/`metronomeLevel`) for the Scene breath, the
-  quality preset for the default particle count (`src/render/quality.ts`). No
+- Plugs into: drives (`src/render/drives.ts`), the shared Finish
+  (`src/render/pictureStage.ts`, resting at the card's `finish`), the quality preset for the default particle count (`src/render/quality.ts`). No
   float target, no bloom: the tone curve lives in the blend (glsl.ts header).
 
 ## References
@@ -208,36 +206,79 @@ onsets (106 in the window, ≈6.6/s):
     1.75 → 1.74 in silence; hits a minute 414 → 416 on the song, 0 → 0 in
     silence.
 
+- 2026-12-23, finishing pass. The owner, 2026-12-22, about all their scenes:
+  "even thos i 'release' they are quite unfinished. some controls are unneded.
+  some have bad range either to narrow or to wide and default setup is behind".
+  Before, every song and silence alike ended in one small white ball.
+  - Picture: each particle keeps lines to about `LINK_NEIGHBOURS` others, so
+    the core is a mesh and not a pile (it used to overflow the edge buffer);
+    locked particles keep a smallest distance (`CORE_SPACING`), and packed lines
+    dim (`PACKED_REACH`). The level sets the body's size, down from an ellipse
+    that fills the frame. Free particles feel only part of the body's push
+    (`FREE_PUSH`); at full push it swept them into two clumps at the sides.
+    Depth, the light wave on a kick, thrown particles and the light of a drop
+    are new. Lines and dots are brighter and `finish` is on; a lower finish
+    than first tried looked the same.
+  - Controls, 14 to 13, 3 of them advanced. Cut: Breath (0 % visible, slider and
+    wire) and Heat (one story with Scatter). New: Gather, in their place.
+    Re-collapse became Drop burst: how far a drop throws the net, not how fast
+    it resets. Drifters now counts the free particles. Sync also sets the
+    core's pull and, at its low end, the body's width, because phase coupling
+    alone changed nothing visible. Scatter throws its particles, because
+    knocking their phase alone changed nothing visible. Ranges of Particles,
+    Size, Reach, Lines, Damping and Sync were cut to where every part shows.
+  - Fast check, before then after:
+
+    | Scene | Frame used | Song against silence | After a kick | Lightness | Verdict |
+    |---|---|---|---|---|---|
+    | swarm | 64% | 2.3x | +35% | 6% | black for 2.4 s |
+    | swarm | 93% | 5.7x | +21% | 19% | pass |
+  - tune-real, a 121 bpm song then silence, 20 s each, run just before the last
+    speed-up of the pair loop: change median 7.67 against
+    1.83, p95 11.27 against 2.26; hits a minute 453 against 0, kicks 117
+    against 0; no drop fell in that stretch.
+  - The gathered body was one flat white from edge to edge at full size, because
+    every particle in it has more neighbours than the ramp's dense end. The
+    ramp's white end is stretched (`WHITE_NEIGHBOURS`), so white is a heart that
+    melts into magenta, nearer the reference's 83 to 94 % rose and magenta.
+  - Cost, gpu-bench at 1920x1080 over 900 frames, two runs each: 1.14 and 1.03 ms
+    before, 0.61 and 0.66 ms after. A simulation step at the high tier's count:
+    1.65 ms at 320 particles before, 1.23 ms at 480 now.
+  - Tried and taken out: a flash wave with no part landing at once (the kick
+    read as late and fell to +18 %); Sync up to 2 (the core clogs white);
+    stronger pull without a smallest distance (a white blob).
+  - Two blind judges, shown both versions unlabelled, chose the new look (97 %
+    and 93 % sure); a third scored it 25 of 32 on the bar in
+    `docs/scene-factory.md`, against 19. What the old one did better: from net to
+    ball it was a bigger event. Still missing: it reads as one flat plane.
+
 ## Tuning notes
 
-- The settings that shape the picture: Sync (phase coupling — how much of the
-  swarm locks), Drifters (spread of natural rates — the rim's fullness),
-  Breath, Scatter, Heat, Damping.
-- Scatter and Sync trade off: more Scatter wants more Sync, or the core
-  dissolves into a uniform disc — and the hit rate matters as much: wire
-  Scatter to Any hit on busy music and the core never forms.
-- Thump and Beat flash are the settings that make it read as "reacting";
-  the physics settings (Breath, Scatter, Heat) move it more slowly.
+- The settings that shape the picture: Gather (how small loud music makes the
+  body), Sync (how tight the core sits in its ring), Drifters (how much webs
+  the rest of the frame), Reach and Size.
+- Thump, Beat flash and Scatter answer the single kick; Gather answers phrases.
+- The hit rate matters for Scatter: wired to Any hit on busy music, the core
+  never forms.
+- If the core goes flat white again, look at `WHITE_NEIGHBOURS`, `CORE_SPACING`
+  and `PACKED_REACH` before the line brightness.
 - Judge reactions on real music, not the synthetic feed (it fires about one
   hit a beat, far fewer than a real track).
 - Particles follows the quality preset until moved (`TIER_PARTICLES`); the
-  sim cost grows with the square of the count (about 1.2 ms a step at the mid
-  tier's count, measured 2026-10-03 in node).
-- Judge the collapse from a fresh load. Judge Breath and Scatter on a steady
+  sim cost grows with the square of the count (0.87 ms a step at the mid
+  tier's count, measured 2026-12-23 in node).
+- Judge the collapse from a fresh load. Judge Sync and Scatter on a steady
   beat after 12 s, on Metal (SwiftShader runs too slow for the sim's
   steps-per-frame cap and shows a slow-motion collapse).
 
 ## Known issues and next steps
 
-- The contracted core sits in a grey haze of rim→core edges; the reference's
-  contracted frames show a cleaner dark gap.
-- The opening still goes from a loose net to one body faster between 4 and
-  8 s than the reference, and that body reads white where the reference's
-  spread sheet is magenta in the middle.
-- The edge buffer holds a capped number of edges per particle; a very dense
-  core at high Reach drops the rest silently.
-- Re-collapse on a drop has not been seen on a real track yet; the hit
-  reactions were measured on one track only.
+- At the right end of Sync the core still has solid white patches.
+- Drop burst has been seen in the fast check's songs, not on a long real track.
+- The open net is close to one hue, orange with lime at the edges; named
+  palettes were left for later.
+- In a gathered body the kick reads mostly as light and swell; the thrown
+  particles are few at the default Scatter.
 
 ## Materials
 
@@ -268,6 +309,8 @@ onsets (106 in the window, ≈6.6/s):
 
 ## Resume here
 
+- Next: the owner's look at the 2026-12-23 version, then the points above.
+  `npm run scene-check -- swarm --only scene` gives a picture in under a minute.
 - `npm run dev`, then `https://localhost:<port>/#/v/swarm` (headless checks:
   `/?audio=synthetic&bpm=128#/v/swarm`).
 - Fetching the reference again: reddit blocks scripts, but the post's
