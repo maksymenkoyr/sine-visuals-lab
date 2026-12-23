@@ -230,7 +230,8 @@ float dropWave(float r) {
 // One layer's light at p (half-heights from the centre). halo = false gives
 // the field an LED samples; true gives the haze, which glows past the edge.
 // Alpha is how much of the farther layers it covers.
-vec4 layerLight(vec2 p, int k, bool halo) {
+// rings is a constant at both calls, so the scatter never pays for Rings.
+vec4 layerLight(vec2 p, int k, bool halo, bool rings) {
   float fade = uLayerFade[k];
   if (fade <= 0.001) return vec4(0.0);
   float scale = uLayerScale[k];
@@ -240,7 +241,7 @@ vec4 layerLight(vec2 p, int k, bool halo) {
   float depth = smoothstep(0.1, 0.7, grow);
   vec2 mid = vec2(uLayerX[k] * uResolution.x / uResolution.y, uLayerY[k]);
   vec2 q = (p - mid) / scale;
-  bool ringed = uLayerForm[k] > 0.5;
+  bool ringed = rings && uLayerForm[k] > 0.5;
   // Every place in a ring has its heart.
   float dense = ringed ? 2.0 : uLayerDense[k];
   float around = ${RING_LEAST.toFixed(1)} + floor(${RING_MORE.toFixed(1)} * clamp((uHearts - 0.05) / 0.5, 0.0, 1.0) + 0.5);
@@ -350,6 +351,15 @@ float kickRing(float r) {
   return sum;
 }
 
+// All layers at p and, on a dot, at the dot's centre. Near to far, so that
+// nothing is worked out behind a heart that covers it.
+void field(vec2 p, vec2 dotCentre, bool onDot, bool rings, inout vec4 dots, inout vec4 glow) {
+  for (int k = ${LAYERS - 1}; k >= 0; k--) {
+    if (onDot && dots.a < 0.995) dots += (1.0 - dots.a) * layerLight(dotCentre, k, false, rings);
+    if (glow.a < 0.995) glow += (1.0 - glow.a) * layerLight(p, k, true, rings);
+  }
+}
+
 void main() {
   vec2 p = (roomUv(vUv) - 0.5) * 2.0;
   p.x *= uResolution.x / uResolution.y;
@@ -371,20 +381,10 @@ void main() {
   gBlur = blur / ${BLUR_MAX.toFixed(3)};
   gNearBlur = ${NEAR_BLUR.toFixed(3)} * blur;
 
-  // Near to far, so that nothing is worked out behind a heart that covers it.
   vec4 dots = vec4(0.0);
   vec4 glow = vec4(0.0);
-  for (int k = ${LAYERS - 1}; k >= 0; k--) {
-    // Two thirds of the wall is gaps, where no dot shows.
-    if (dotMask > 0.0 && dots.a < 0.995) {
-      vec4 l = layerLight(dotCentre, k, false);
-      dots += (1.0 - dots.a) * l;
-    }
-    if (glow.a < 0.995) {
-      vec4 l = layerLight(p, k, true);
-      glow += (1.0 - glow.a) * l;
-    }
-  }
+  if (uRings > 0.5) field(p, dotCentre, dotMask > 0.0, true, dots, glow);
+  else field(p, dotCentre, dotMask > 0.0, false, dots, glow);
   vec3 core = dots.rgb;
   vec3 haze = glow.rgb;
   // Divided by the light already there, so a far heart jumps and a near one
