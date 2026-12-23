@@ -16,6 +16,10 @@ describe("parseUsageEvent", () => {
     expect(parseUsageEvent({ e: "start", s: "mesh", src: "mic", me: 0 })).toEqual({ e: "start", s: "mesh", src: "mic", me: 0 });
   });
 
+  it("tells a song file from the other sources, and takes no name with it", () => {
+    expect(parseUsageEvent({ e: "start", s: "mesh", src: "file", me: 0, name: "My song" })).toEqual({ e: "start", s: "mesh", src: "file", me: 0 });
+  });
+
   it("drops unknown kinds, sources and me values", () => {
     expect(parseUsageEvent({ e: "load", s: "mesh", src: "mic", me: 0 })).toBeNull();
     expect(parseUsageEvent({ e: "start", s: "mesh", src: "synthetic", me: 0 })).toBeNull();

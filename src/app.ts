@@ -1692,8 +1692,7 @@ function attachCapture(handle: CaptureHandle): void {
 function reportUsage(): void {
   if (!inViz) return;
   if (!ownInput()) reportSceneRunning(scene.id, "remote");
-  // PRIVACY.md names every source that is counted, and a song file isn't one of them.
-  else if (capture && capture.kind !== "file") reportSceneRunning(scene.id, capture.kind);
+  else if (capture) reportSceneRunning(scene.id, capture.kind);
 }
 
 /** The live capture's track ended on its own (Chrome's "Stop sharing", a revoked
