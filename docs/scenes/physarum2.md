@@ -57,6 +57,10 @@ header is the source: key pass, bitonic network, gather), called from
 `render()` just ahead of the step loop; its pure twins are tested in
 `tests/physarum2Sort.test.ts`.
 
+The slow path, the lit region, the light and the rings (2026-12-23):
+`src/render/scenes/physarum2Path.ts` (pure, `tests/physarum2Path.test.ts`),
+drawn by `COMPOSITE_FRAG`.
+
 Reuses `packUnit` and `SEED_RISE_REFRACTORY_SEC` from `physarumPack.ts` (the same 16-bit
 packing round trip and the same beat-rise refractory, shared with Physarum),
 and `grainTextureSide` from `grainTexture.ts` for the agent-state texture sizing.
@@ -64,12 +68,12 @@ The GLSL packing/hash/room-mapping helpers are copied into this file's own
 `PHYSARUM2_GLSL` shared block rather than exported from `physarum.ts`, so
 that file's behaviour is untouched. Exported pure helpers —
 `physarum2TrailSide`, `stepAccumulator`, `hueRotateRGB`, the
-sensor/turn/stride slider<->physical mapping pairs — are covered by
+sensor/turn slider<->physical mapping pairs — are covered by
 `tests/physarum2.test.ts` without a GL context, along with structural checks
 on `STRAINS`/`ATTRACT_ROWS` and the NEUTRAL auto-tune invariant.
 
 `STRAINS` is the per-strain identity table (code, base colour, fixed sensor
-angle); `excite<k>`/`sensor<k>`/`turn<k>`/`stride<k>`/`stain<k>`
+angle and step length); `excite<k>`/`sensor<k>`/`turn<k>`/`stain<k>`
 (`src/render/sceneItems.ts`'s `defineItems`, family `"strain"`) and the two
 pair tables, `att<i><j>` (Smell, `defineItemPairs`'s default `diagonal: true`
 — the own-trail weight is a real setting) and `touch<i><j>` (Touch,
@@ -83,7 +87,7 @@ scale it. `scene.panel` (one `PanelSection` naming the `itemBoxes` widget —
 `src/ui/widgets/itemBoxes.ts`) renders them as specimen boxes + the selected
 strain's rows inside the device menu's Scene card, ahead of the remaining
 flat rows (Line scale, Cross-smell — the `rivalry` key, once labelled Rivalry,
-then Hostility — Wander, Crawl speed and its boost and pump, Dose, Brightness,
+then Hostility — Crawl speed and its boost and pump, Dose, Slow change, Brightness,
 Beat flash, and the folded rows), each of the latter still carrying its own `auto` weights as before;
 and the Pairs block (`src/ui/widgets/pairPads.ts`'s `buildPairPads`: a
 Smell/Touch switch, an own-trail fader strip, one two-strain-culture pad per
@@ -1215,13 +1219,57 @@ configs are used.
     pass. tune-real, a 121 BPM song then silence: change median 5.48 and p95
     9.99 against 2.24 and 2.94; hits a minute 429 against 0.
 
+- 2026-12-23 — Second round: a net that travels, one lit place, light on the
+  beat (scene factory). Blind judges had called the last version an even maze
+  with no focus, its light still and its silence as busy as the song.
+  - **Slow change** (`travel`, new; it takes the place of the four per-strain
+    Speed sliders). The net goes round by itself, about once a minute, between
+    the knotted maze and long roads (Wander) and between threads and ribbons
+    (Line scale), out of step. Both sliders still say where it starts from, and
+    0 gives them back. Beats move it on, plain time while there is no tempo, and
+    in silence it nearly stops. The tempo is folded into one doubling, or a song
+    heard at half speed travels at half pace. Section leans on it and does no
+    more: it sits near its top until a break.
+  - **A lit region** with the rest of the net thin and dim behind it: one wide
+    place that parts into two small ones and wanders. Ten seconds later it is
+    somewhere else, which the net alone, slow to regrow, could not do.
+  - **The light rests low and rises on a hit**, within a frame, and is down again
+    in under half a second, on the lines only; a ring runs out from the lit
+    place with it. The light stops where a strain's first channel is full, taken
+    before the relief: taken after it, every road came out flat. Brightness
+    dims below its default now and is wired to Level.
+  - **Controls:** per-strain Speed is gone (1% at its ends, its wire nothing; the
+    steps are fixed in `STRAINS`, and old looks that name it still load).
+    Cross-smell ends at 0.5, today's default. Wander is folded. Palette tint goes
+    round the colour wheel, where a plain mix went beige. Excitability starts
+    at 0.55 for PP-A1, which joins into one bold net, and its slider reaches
+    further past that. Line scale 0.5 to 0.65.
+  - **Tried and taken out:** Line scale wired to Section (stands at one end for a
+    whole song); Section on the pace of the path (nobody could see it); Wander
+    travelling by a share (its slider did nothing on the long roads);
+    loudness on the light up to full at 0.75 (the wire did nothing inside a
+    song); a darker surround (0.16, half the frame looked switched off).
+  - Fast check before: 2.2x, +30%, light swings 1.4x, change in 10 s 2.7,
+    lightness 47%, 1.5 flashes a second. After: 5.5x, +22%, light
+    swings 2.0x, change in 10 s 4.3, lightness 23%, 1 flash a second.
+  - tune-real, a 117 BPM song then silence: change median 5.04 and p95 8.79
+    against 0.36 and 0.46; hits a minute 410 against 0.
+  - GPU, `tools/gpu-bench.mjs` at 1920x1080, interleaved, 300 frames a round: median
+    3.88 ms before (three rounds, a fourth gave no figure) and 3.28 after (four).
+    The rounds spread by 1.4 ms on a busy machine, so read it as no dearer.
+
 ## Tuning notes
 
 Judge the look by whether black background still dominates and the four
 strains read as distinct, interlocking territories rather than one washed-out
 mass, and judge it 20 to 40 s in as well as at the start: a net that combs into
 parallel diagonals has lost its forks and closed cells (Wander is what keeps
-them). A kick has to show on the lines, so they need room at rest: `FEED_REST`,
+them, and Slow change takes it away for a part of every round on purpose). Two
+numbers of the fast check say whether the light and the arrangement still move:
+keep "Light swings" at 2.0x and "Change in 10 s" at 4.0. Two runs of one version
+differ by a tenth or two, because the net never grows the same twice. The light
+between hits (`LINE_REST`) is what the swing is made of. A kick has to show on the
+lines, so they need room at rest: `FEED_REST`,
 Brightness and Crawl speed are low for that reason, and raising any of them
 takes from the kick before it adds to the picture. A road's trail is a full
 channel by the time it is busy, so more exposure can only widen it.
@@ -1232,6 +1280,20 @@ strain jumps at a time; both are what keep it from being a white disc. The
 pipette reads the same setting.
 
 ## Known issues and next steps
+
+- The motion presets lost their per-strain Speed on 2026-12-23. The six still
+  differ in Sensor range, Sensor angle and Turn angle; looked at
+  12 s into a song, all six are plainly different nets.
+- Waiting for the owner: whether Auto level, Start ink and Switching may lose
+  their sliders and keep their behaviour.
+- With the net travelling and half the frame dim, the fast check calls ten controls
+  faint that change the kind of net: Excitability, the four sensor and trail
+  lanes, three Smell cells, Start ink and Switching. The strips of Excitability,
+  Trail life, Sensor angle and a Smell cell show them working.
+- A kick adds 22%, down from 30%, because the beat now lights the lines between
+  kicks too; on three of the six songs it is under 20%.
+- Next round: a blurred second plane behind the crisp lines, and a calmer resting
+  palette.
 
 - The motion presets (2026-10-02) were judged only headlessly on SwiftShader
   with the synthetic feed, and with the older, brighter defaults; they want a
@@ -1316,7 +1378,7 @@ pipette reads the same setting.
   inject still means selecting it alone first.
 - Switching strains with a row pinned for patching: `mountRows`' dispose
   (deviceMenu.ts) unpins the removed row and hands the pin to the same
-  control on the newly shown strain (pinned PP-A1 Speed → PP-B2 Speed),
+  control on the newly shown strain (pinned PP-A1 Turn angle → PP-B2 Turn angle),
   so the patch bay never stays aimed at a hidden row. A hover preview on a
   removed row is cleared the same way. (The first no-redraw build left the
   pin on the hidden row; fixed in review, 2026-09-27.)
@@ -1544,18 +1606,19 @@ sent", Beat ripple's word, for every scene.
 and why), and Fogleman's extras are in (2026-10-02: Auto level, Wander,
 Start ink and Fresh dish, the one Random (2026-10-03), presets and
 Shuffle/New palette). The defaults were tuned on six real songs and silence on
-2026-12-22 (Decisions): kicks land on the lines and the net keeps its cells.
+2026-12-22 (Decisions): kicks land on the lines. Since 2026-12-23 the net travels by itself, one
+place is lit and the light follows the beat (`physarum2Path.ts`).
 What's left is Known issues, the motion presets first. Every lane and every row has a port since 2026-10-04.
 The console's
 rows are the existing per-strain settings (`excite`/`sensor`/
-`angle`/`turn`/`stride`/`life`/`stain` `<k>`), so a change there reads,
+`angle`/`turn`/`life`/`stain` `<k>`), so a change there reads,
 resets and shares through Looks like any slider. The user reviews panel UX
 in a prototype first and prefers plain - / + and numbers to outcome words.
 
 `npm run dev`, then `#/v/physarum2` (headless checks add
 `?audio=synthetic&bpm=120` before the hash). Pure logic
 (`physarum2TrailSide`, `stepAccumulator`, `hueRotateRGB`,
-`resolveStrainEffective`, the sensor/turn/stride slider<->physical
+`resolveStrainEffective`, the sensor/turn slider<->physical
 mappings, `doseRadius`, `equalPopulation`/`applyInjection`, `classifyTerritory`,
 `roomAspectJs`/`coverUvJs`/`uncoverUvJs`/`screenToFieldUv`, Auto level's
 `levelPeaks`/`levelGainsFull`/`levelGain`, `fillStartInk`, the
