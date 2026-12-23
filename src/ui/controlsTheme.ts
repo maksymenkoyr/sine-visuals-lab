@@ -315,12 +315,40 @@ const stylesheet = `
  * opens the panel too, but below all of these. */
 @media (max-width: 1250px) { body:not(.desk):has(.vc-root.vc-open) #audioPrompt { display: none !important; } }
 @media (max-width: 920px) { body:not(.desk):has(.vc-root.vc-open) #sceneNav { max-width: calc(100vw - 368px); } }
-@media (max-width: 520px) { body:not(.desk):has(.vc-root.vc-open) #sceneNav { visibility: hidden; } }
+@media (max-width: 600px) { body:not(.desk):has(.vc-root.vc-open) #sceneNav { visibility: hidden; } }
 @media (min-width: ${STACK_BELOW_PX + 1}px) {
   body:not(.desk):has(.vc-root.vc-open) #sceneTag { visibility: hidden; }
 }
 @media (min-width: ${STACK_BELOW_PX + 1}px) and (max-width: 1140px) {
   body:not(.desk):has(.vc-root.vc-open) #fxBar { left: calc(50% + 75px); }
+}
+/* What this device plays with (PLAY, CUE and their line, #outBar while .up) stays in reach beside the
+ * open panel, since tuning and playing go together: in a row above it at a phone's width, in the
+ * column left of it, or in the gap between two columns. A remote's room badge goes with it. */
+body:not(.desk):has(.vc-root.vc-open) #outState { white-space: normal; }
+@media (max-width: 600px) {
+  body:not(.desk):has(#outBar.up) .vc-root.vc-open { top: 76px; max-height: calc(var(--vc-vh) - 76px - var(--bottom-rows)); }
+  body:not(.desk):has(.vc-root.vc-open) #outBar {
+    top: 16px; left: 16px; right: 16px; transform: none;
+    display: grid; grid-template-columns: auto 1fr; align-items: center; justify-items: start; gap: 4px 12px;
+  }
+  body:not(.desk):has(.vc-root.vc-open) #outKeys { grid-row: 1 / span 2; }
+  body:not(.desk):has(.vc-root.vc-open) .outKey small { display: none; }
+  body:not(.desk):has(.vc-root.vc-open) #deskBtn { display: none !important; }
+  body.controller:has(.vc-root.vc-open) #outBar { right: 146px; }
+  body.controller:has(.vc-root.vc-open) #roomCode { top: 24px; }
+}
+@media (min-width: 601px) and (max-width: ${STACK_BELOW_PX}px) {
+  body:not(.desk):has(.vc-root.vc-open) #outBar {
+    top: 140px; left: 16px; transform: none; align-items: flex-start; max-width: calc(100vw - 368px);
+  }
+  body.controller:has(.vc-root.vc-open) #roomCode { top: 100px; left: 16px; right: auto; }
+}
+@media (min-width: ${STACK_BELOW_PX + 1}px) and (max-width: 1300px) {
+  body:not(.desk):has(.vc-root.vc-open) #outBar { left: calc(50% + 32px); max-width: calc(100vw - 750px); }
+}
+@media (min-width: ${STACK_BELOW_PX + 1}px) {
+  body.controller:has(.vc-root.vc-open) #roomCode { left: calc(50% + 32px); right: auto; transform: translateX(-50%); }
 }
 
 /* Header margin and pad padding live here, not inline (controlsKit.ts createCard):

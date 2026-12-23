@@ -1,0 +1,211 @@
+#!/usr/bin/env node
+// Finds the buttons, cards and labels that lie on one another over a scene, at window sizes from a
+// small phone to a laptop, with the panel closed and open. Run it for a change to where something
+// stands on the screen, and before a release: it lists each pair it finds and exits non-zero.
+//
+//   npm run overlaps -- [--only 390x664,1024x768] [--shots <folder>]
+//
+// It looks as five visitors, because each has something of its own to fit: one who hasn't picked a
+// sound source (the card that asks for it), one with music on, a phone paired as a remote (PLAY and
+// the room badge), the room's owner, and one with a pop-out (CUE beside PLAY). The remote is looked at
+// before the owner lets it play, with a look it hasn't played yet, and after someone else played: that
+// is when the line under PLAY says most.
+//
+// It starts the app and, unless one runs already, the pairing Worker, on this machine only, and stops
+// both. The Worker gets an empty site and forgets its rooms.
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { chromium, devices } from "playwright";
+import { createServer } from "vite";
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const WORKER = "https://localhost:8787"; // where vite.config.ts sends /api
+const PAGES_AT_ONCE = 4;
+const SETTLE_MS = 800;
+const SCENE = "swarm"; // one of the longest names, so the top row is at its widest
+
+// The last three sizes of a phone on its side are where the panel leaves the least room.
+const SIZES =
+  "360x640,390x664,390x844,430x932,520x900,600x900,610x900,768x1024,820x1180,1024x768,1180x820,1280x800,640x360,667x375,844x390";
+
+const args = process.argv.slice(2);
+const opt = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
+const sizes = (opt("--only") ?? SIZES).split(",").map((s) => s.split("x").map(Number));
+const shots = opt("--shots");
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+
+/** Runs in the page: what lies on what, and what sticks out of the window. */
+function findOverlaps() {
+  // One column scrolls inside the panel's own box; two stand apart in a box as wide as both, so there
+  // each column counts, not the box.
+  const root = document.querySelector(".vc-root.vc-open");
+  const oneColumn = root && getComputedStyle(root).flexDirection === "column";
+  const PANEL = oneColumn
+    ? ".vc-root.vc-open"
+    : ".vc-root.vc-open .vc-power-col, .vc-root.vc-open .vc-spectrum-col, .vc-root.vc-open .vc-controls-col";
+  const CHROME =
+    "#sceneNav > *, #sceneTag, #roomCode, .outKey, #outState, #takeBtn, #deskBtn, .fxKey, #recRow > *, #fsBtn, #menuBtn, #audioPrompt, .vc-power-square";
+  const seen = (selector, panel) =>
+    [...document.querySelectorAll(selector)]
+      .filter((el) => el.checkVisibility({ checkVisibilityCSS: true }))
+      .map((el) => ({ el, panel, box: el.getBoundingClientRect() }))
+      .filter(({ box }) => box.width > 3 && box.height > 3);
+  const nameOf = ({ el, panel }) =>
+    panel ? "the panel" : (el.innerText || el.getAttribute("aria-label") || `#${el.id}`).trim().split("\n")[0].slice(0, 24);
+  const items = [...seen(CHROME, false), ...seen(PANEL, true)];
+  const found = new Set();
+  items.forEach((a, i) => {
+    for (const b of items.slice(i + 1)) {
+      if ((a.panel && b.panel) || a.el.contains(b.el) || b.el.contains(a.el)) continue;
+      const wide = Math.min(a.box.right, b.box.right) - Math.max(a.box.left, b.box.left);
+      const high = Math.min(a.box.bottom, b.box.bottom) - Math.max(a.box.top, b.box.top);
+      if (wide > 1 && high > 1) found.add(`${nameOf(a)} on ${nameOf(b)}, ${Math.round(wide)} by ${Math.round(high)} px`);
+    }
+    if (!a.panel && (a.box.left < -1 || a.box.top < -1 || a.box.right > innerWidth + 1 || a.box.bottom > innerHeight + 1))
+      found.add(`${nameOf(a)} sticks out of the window`);
+  });
+  return [...found];
+}
+
+let faults = 0;
+
+async function look(page, who, [width, height]) {
+  for (const open of [false, true]) {
+    await page.evaluate((want) => {
+      if (!!document.querySelector(".vc-root.vc-open") !== want) document.getElementById("menuBtn")?.click();
+    }, open);
+    await sleep(150);
+    const found = await page.evaluate(findOverlaps);
+    faults += found.length;
+    const where = `${width}x${height}, ${who}, panel ${open ? "open" : "closed"}`;
+    for (const line of found) console.log(`${where}: ${line}`);
+    if (shots) await page.screenshot({ path: join(shots, `${where.replaceAll(/[ ,]+/g, "-")}.png`) });
+  }
+}
+
+const isSmall = ([width, height]) => Math.min(width, height) < 800;
+
+async function alone(browser, origin, size) {
+  const [width, height] = size;
+  const context = await browser.newContext({
+    ignoreHTTPSErrors: true,
+    viewport: { width, height },
+    hasTouch: isSmall(size),
+    isMobile: isSmall(size),
+  });
+  const page = await context.newPage();
+  await page.goto(`${origin}/#/v/${SCENE}`);
+  await page.locator("#audioPrompt").waitFor();
+  await sleep(SETTLE_MS);
+  await look(page, "no source yet", size);
+  await page.goto(`${origin}/?audio=synthetic#/v/${SCENE}`);
+  await page.locator("#menuBtn").waitFor();
+  await sleep(SETTLE_MS);
+  await look(page, "music on", size);
+  await context.close();
+}
+
+const pressPalette = (page, nth) =>
+  page.evaluate((n) => {
+    const swatches = [...document.querySelectorAll(".vc-root button")].filter((b) => b.querySelector("span[style*='linear-gradient']"));
+    swatches[n].click();
+  }, nth);
+
+async function asRemote(browser, origin) {
+  const laptop = await (await browser.newContext({ ignoreHTTPSErrors: true, permissions: ["microphone"] })).newPage();
+  await laptop.goto(`${origin}/#/v/${SCENE}`, { waitUntil: "load" });
+  const room = await laptop.waitForFunction(() => JSON.parse(localStorage.getItem("svl.hostRoom") ?? "null"));
+  const { room: code, roomKey } = await room.jsonValue();
+  const phone = await (await browser.newContext({ ...devices["iPhone 13"], deviceScaleFactor: 1, defaultBrowserType: undefined, ignoreHTTPSErrors: true })).newPage();
+  // A phone goes full screen on its first tap, and a full-screen window can't be resized.
+  await phone.addInitScript(() => {
+    Element.prototype.requestFullscreen = () => Promise.reject(new Error("not while it is measured"));
+  });
+  await phone.goto(`${origin}/?room=${code}&role=controller&k=${roomKey}#/v/${SCENE}`, { waitUntil: "load" });
+  await phone.locator("#menuBtn").waitFor();
+  await sleep(SETTLE_MS);
+
+  const everySize = async (who, page = phone) => {
+    for (const size of sizes) {
+      await page.setViewportSize({ width: size[0], height: size[1] });
+      await look(page, who, size);
+    }
+  };
+  await everySize("a remote that may not play");
+
+  await laptop.locator("#roomCode, #panelBtn").first().click();
+  await laptop.getByRole("button", { name: /iPhone/ }).first().click();
+  await laptop.getByRole("button", { name: "Can play" }).click();
+  await phone.locator("#goBtn").waitFor();
+  await pressPalette(phone, 4);
+  await everySize("a remote with a look to play");
+
+  await laptop.keyboard.press("Escape");
+  await laptop.locator("#menuBtn").click();
+  await pressPalette(laptop, 9);
+  await laptop.locator("#goBtn").click();
+  await phone.locator("#takeBtn").waitFor();
+  await everySize("a remote after someone else played");
+
+  await pressPalette(laptop, 2);
+  await phone.locator("#goBtn").click();
+  await laptop.locator("#takeBtn").waitFor();
+  await everySize("the owner of a room", laptop);
+
+  const popOut = laptop.waitForEvent("popup");
+  await laptop.locator("#outBtn").click();
+  await popOut;
+  await laptop.getByRole("button", { name: "CLASSIC" }).click();
+  await pressPalette(laptop, 5);
+  await everySize("with a pop-out", laptop);
+}
+
+/** The pairing Worker, for as long as this runs. Returns what stops it. */
+async function startWorker() {
+  const answers = () => fetch(`${WORKER}/api/none`).then(() => true, () => false);
+  if (await answers()) return () => {};
+  const scratch = mkdtempSync(join(tmpdir(), "overlaps-"));
+  mkdirSync(join(scratch, "site"));
+  writeFileSync(join(scratch, "site", "index.html"), "");
+  const worker = spawn(
+    join(ROOT, "node_modules/.bin/wrangler"),
+    ["dev", "--local", "--port", "8787", "--local-protocol", "https", "--local-upstream", "localhost:8787", "--assets", join(scratch, "site"), "--persist-to", join(scratch, "state")],
+    { cwd: ROOT, env: { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false" }, stdio: "ignore" },
+  );
+  const stop = () => {
+    worker.kill();
+    rmSync(scratch, { recursive: true, force: true });
+  };
+  for (let tries = 0; tries < 60; tries++) {
+    if (await answers()) return stop;
+    await sleep(500);
+  }
+  stop();
+  throw new Error("the pairing Worker did not start");
+}
+
+process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0"; // the Worker's own certificate
+if (shots && !existsSync(shots)) mkdirSync(shots, { recursive: true });
+const stopWorker = await startWorker();
+const server = await createServer({ root: ROOT, logLevel: "silent", server: { port: 5291 } });
+await server.listen();
+const origin = server.resolvedUrls.local[0].replace(/\/$/, "");
+const browser = await chromium.launch({
+  args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--enable-gpu", "--ignore-gpu-blocklist"],
+});
+try {
+  const waiting = [...sizes];
+  const worker = async () => {
+    for (let size = waiting.shift(); size; size = waiting.shift()) await alone(browser, origin, size);
+  };
+  await Promise.all([asRemote(browser, origin), ...Array.from({ length: PAGES_AT_ONCE }, worker)]);
+} finally {
+  await browser.close();
+  await server.close();
+  stopWorker();
+}
+console.log(faults === 0 ? `Nothing lies on anything else at ${sizes.length} window sizes.` : `${faults} overlaps.`);
+process.exit(faults === 0 ? 0 : 1);

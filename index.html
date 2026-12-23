@@ -518,6 +518,34 @@
       body.controller #outBar {
         top: 100px;
       }
+      /* Elsewhere it stands beside the scene row while the row leaves it the
+       * middle, else under the row. The build's version, last in the row and
+       * only read, gives way first. */
+      @media (max-width: 1780px) {
+        body:has(#outBar.up) #sceneVersion {
+          display: none !important;
+        }
+      }
+      @media (max-width: 1300px) {
+        body:not(.controller) #outBar {
+          top: 60px;
+        }
+      }
+      /* A phone's row wraps to two lines, or three with the version: the room
+       * badge stands beside the third and the bar under it, and the version is
+       * the build's only, without the scene's own before it. */
+      @media (max-width: 600px) {
+        #sceneVersion .svScene,
+        #sceneVersion .svScene + span {
+          display: none;
+        }
+        body:not(.controller, .in-gallery) #roomCode {
+          top: 100px;
+        }
+        body:not(.controller) #outBar {
+          top: 140px;
+        }
+      }
       /* Record (src/ui/recordControls.ts), bottom right, left of the fullscreen
        * button (#fsBtn's right offset plus its width and a gap): the shape chip
        * and the RECORD button, squared like the scene row's. A red dot and the elapsed time while
