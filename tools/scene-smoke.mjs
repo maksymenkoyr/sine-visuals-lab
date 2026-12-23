@@ -37,6 +37,9 @@ import { createServer, preview } from "vite";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
+/** One of the cheapest scenes to draw without a GPU, and never dark. */
+const FILTER_SCENE = "sweep";
+
 // Measured on a GitHub runner (2026-10-24): Tangle, Sky and Physarum 2 took
 // 29–33 s each on software WebGL. The cap is only spent on a failing scene,
 // so it is set well clear of them to keep a slow runner from failing a deploy.
@@ -47,8 +50,6 @@ const SETTLE_MS = 2_000;
 const SETTLE_FRAMES = 10;
 const MAX_BLANK_SPREAD = 2;
 const MAX_TEXT = 600;
-/** One of the cheapest scenes to draw without a GPU, and never dark. */
-const FILTER_SCENE = "sweep";
 const VIEWPORT = { width: 640, height: 360 };
 
 // Matched on the message's own source URL and text, never on the text alone.
