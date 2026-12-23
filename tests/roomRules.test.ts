@@ -7,6 +7,7 @@ import {
   canSend,
   decideJoin,
   hashKey,
+  newRoomCode,
   parseRole,
   safeEqualHex,
   validDeviceId,
@@ -26,6 +27,14 @@ const OTHER = "cc".repeat(32);
 function req(role: RoomRole, hostKeyHash: string | null, roomKeyHash: string | null): JoinRequest {
   return { role, hostKeyHash, roomKeyHash };
 }
+
+it("newRoomCode makes codes a room address takes, without look-alikes", () => {
+  for (let i = 0; i < 500; i++) {
+    const code = newRoomCode();
+    expect(code).toMatch(ROOM_CODE_RE);
+    expect(code).not.toMatch(/[ILO]/);
+  }
+});
 
 describe("decideJoin on an unclaimed room", () => {
   it("lets a keyless host in as a legacy room", () => {
