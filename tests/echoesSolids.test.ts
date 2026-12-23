@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildTrail, MAX_TRAIL_SEGMENTS, rowCourse, rowRoom, SEGMENT_FLOATS, SOLIDS, type SolidId, type TrailParams, trailEchoes } from "../src/render/scenes/echoes/solids.ts";
+import { buildTrail, heldReading, MAX_TRAIL_SEGMENTS, poppedRadius, rowCourse, rowFront, rowRoom, SEGMENT_FLOATS, SOLIDS, type SolidId, type TrailParams, trailEchoes } from "../src/render/scenes/echoes/solids.ts";
 
 // Vertex and edge counts of the figures, by their standard counts —
 // the edges are derived (nearest pairs), so this is what checks them.
@@ -28,6 +28,8 @@ function params({ echoes = 8, ...over }: Partial<Omit<TrailParams, "echoes">> & 
     radius: 0.35,
     course: { push: [-0.94, 0.34], sink: 0 },
     room: 1.3,
+    front: 0,
+    aspect: 16 / 9,
     phaseAt: () => 0.9,
     radiusAt: () => 0.35,
     ...over,
@@ -132,7 +134,7 @@ describe("echoes solids", () => {
     for (let phase = 0; phase < 14; phase += 0.02) {
       const course = rowCourse(phase, aspect);
       const row = { ...params({ step: 0.3, freq: 0, time: 0, radius: 0.6, radiusAt: () => 0.6 }), echoes: { row: 6, deep: 1 } };
-      buildTrail(SOLIDS.cube, { ...row, course, room: rowRoom(0.6, aspect) }, out);
+      buildTrail(SOLIDS.cube, { ...row, course, room: rowRoom(0.6, aspect), front: rowFront(course.sink, 0.84, aspect) }, out);
       const [x, y] = centreOf(echo(out, edges, 0));
       expect(Math.abs(x)).toBeLessThan(aspect - 0.5);
       expect(Math.abs(y)).toBeLessThan(0.5);
@@ -231,6 +233,47 @@ describe("echoes solids", () => {
     const now = spreadOf(echo(out, edges, 0));
     expect(spreadOf(echo(out, edges, 1))).toBeCloseTo(now * (0.35 / 0.5), 1);
     expect(spreadOf(echo(out, edges, 3))).toBeCloseTo(now * (0.35 / 0.5), 1);
+  });
+
+  it("a kick shows on the figure now in every course of the row, and the figure stays in the frame however strong the kick", () => {
+    const [size, kick, echoes] = [0.6, 0.4, 6];
+    for (const aspect of [16 / 9, 9 / 19.5]) {
+      const fitted = size * Math.min(1, aspect);
+      for (const id of ["tesseract", "cube"] as const) {
+        const s = SOLIDS[id];
+        const edges = s.edges.length;
+        const out = new Float32Array(edges * SEGMENT_FLOATS * echoes);
+        for (let phase = 0; phase < 7; phase += 0.1) {
+          const course = rowCourse(phase, aspect);
+          const spread = (reading: number) => {
+            const radius = poppedRadius(fitted, kick * heldReading(reading), aspect);
+            const front = rowFront(course.sink, poppedRadius(fitted, kick, aspect), aspect);
+            const still = { phaseAt: () => phase, radiusAt: () => radius, radius };
+            const trail = { ...params({ ...still, step: 0.4, course, room: rowRoom(fitted, aspect), front, aspect }), echoes: { row: echoes, deep: 1 } };
+            buildTrail(s, trail, out);
+            const now = echo(out, edges, 0);
+            for (const [x1, y1, x2, y2] of now) {
+              expect(Math.max(Math.abs(x1), Math.abs(x2)), `${id} ${phase}`).toBeLessThan(aspect);
+              expect(Math.max(Math.abs(y1), Math.abs(y2)), `${id} ${phase}`).toBeLessThan(1);
+            }
+            return spreadOf(now);
+          };
+          const rest = spread(0);
+          expect(spread(1) / rest, `${id} ${phase}`).toBeGreaterThan(1.2);
+          spread(4);
+        }
+      }
+    }
+  });
+
+  it("holds a reading and a pop as they are at the defaults, and never lets a stronger one run away or backwards", () => {
+    for (const x of [0, 0.4, 1]) expect(heldReading(x)).toBe(x);
+    expect(heldReading(4)).toBeGreaterThan(heldReading(2));
+    expect(heldReading(4)).toBeLessThanOrEqual(1.5);
+    expect(poppedRadius(0.6, 0.4, 16 / 9)).toBeCloseTo(0.84, 9);
+    expect(poppedRadius(0.8, 1.5, 16 / 9)).toBeLessThan(1);
+    expect(poppedRadius(1.5, 0.4, 16 / 9)).toBe(1.5);
+    expect(poppedRadius(0.6, -3, 16 / 9)).toBe(0.6);
   });
 
   it("turns with the phase", () => {

@@ -44,7 +44,7 @@ import { PASSTHROUGH_DRIVES } from "../../drives.ts";
 import { wrapFlow } from "../../noiseHash.ts";
 import type { QualityPreset } from "../../quality.ts";
 import { buildStepFrag, buildDisplayFrag, MAX_LINE_SCALE, MAX_RINGS, SEGMENT_FRAG, SEGMENT_VERT } from "./glsl.ts";
-import { buildTrail, keepWedge, MAX_TRAIL_SEGMENTS, orbitYaw, rowCourse, rowRoom, SEGMENT_FLOATS, SOLIDS, trailEchoes } from "./solids.ts";
+import { buildTrail, heldReading, keepWedge, MAX_TRAIL_SEGMENTS, orbitYaw, poppedRadius, rowCourse, rowFront, rowRoom, SEGMENT_FLOATS, SOLIDS, trailEchoes } from "./solids.ts";
 import { card, SETTINGS, SHAPES } from "./card.ts";
 
 const ID = card.id;
@@ -87,10 +87,6 @@ const DEG2RAD = Math.PI / 180;
 const RING_SECONDS = 0.6;
 const RING_WIDTH_ECHOES = 1.5;
 const MIN_RING_WIDTH = 0.06;
-
-/** Below this width over height the shape shrinks with the frame's width: Size is
- *  in half-heights, and on an upright phone the default would run off both sides. */
-const FULL_SIZE_ASPECT = 0.7;
 
 /** How much farther than Size a polygon's corners reach. Its sides sit nearer
  *  the centre than a circle's outline, so at one Size a triangle looked far
@@ -287,8 +283,8 @@ function createEchoesScene(): Scene {
 
       // Nothing plugged in reads as the wire's own resting value: no pop, and
       // Flow as if the mids sat at their middle.
-      const pop = drives.value("kick", 0, 0);
-      const flowReading = drives.value("flow", 0.5, 0.5);
+      const pop = heldReading(drives.value("kick", 0, 0));
+      const flowReading = heldReading(drives.value("flow", 0.5, 0.5));
 
       const shock = resolveSceneSetting(ID, settingFor("shock"));
       let kept = 0;
@@ -320,9 +316,13 @@ function createEchoesScene(): Scene {
         ringAmp[i] = ringPeak[i];
       }
 
-      const aspect = targetW / targetH;
-      const fitted = size * Math.min(1, aspect / FULL_SIZE_ASPECT);
-      const radius = fitted * (1 + kick * pop);
+      // The whole room's frame, of which this device may draw a slice.
+      const roomH = targetH / viewport.h;
+      const aspect = targetW / viewport.w / roomH;
+      // Size is a share of the shorter side, or a kick would push the shape off
+      // both sides of an upright phone.
+      const fitted = size * Math.min(1, aspect);
+      const radius = poppedRadius(fitted, kick * pop, aspect);
       angleDeg = (angleDeg + spin * dt) % 360;
       solidPhase += spin * DEG2RAD * dt;
       fieldPhase += drift * DRIFT_PER_SEC * dt;
@@ -334,7 +334,7 @@ function createEchoesScene(): Scene {
       phaseHistory[historyHead] = solidPhase;
       radiusHistory[historyHead] = radius;
 
-      const pxHH = 2 / targetH;
+      const pxHH = 2 / roomH;
       const uploadRings = (prog: GLProgram) => {
         prog.setFv("uRingPos", ringPos);
         prog.setFv("uRingAmp", ringAmp);
@@ -367,6 +367,8 @@ function createEchoesScene(): Scene {
             radius,
             course,
             room: rowRoom(fitted, aspect),
+            front: rowFront(course.sink, poppedRadius(fitted, kick, aspect), aspect),
+            aspect,
             phaseAt: (k) => historyAt(phaseHistory, k),
             radiusAt: (k) => historyAt(radiusHistory, k),
           },
@@ -412,7 +414,7 @@ function createEchoesScene(): Scene {
       } else {
         stepProg.use();
         uploadCommonUniforms(stepProg, ctx, frame, viewport, palette, anim, ID, SETTINGS, bandsBuf, drives);
-        stepProg.setV2("uResolution", targetW, targetH);
+        stepProg.setF("uRoomAspect", aspect);
         stepProg.setF("uRadius", radius * cornerReach(shapeSpec.corners));
         stepProg.setF("uAngle", angleDeg * DEG2RAD);
         stepProg.setF("uCorners", shapeSpec.corners);

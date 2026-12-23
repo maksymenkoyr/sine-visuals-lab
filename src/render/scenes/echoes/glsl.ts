@@ -173,6 +173,7 @@ ${settingUniformsGlsl(settings)}
 ${DRIVE_GLSL(settings)}
 ${ROOM_UV_GLSL}
 uniform sampler2D uPrev;
+uniform float uRoomAspect;
 uniform float uRadius;
 uniform float uAngle;
 uniform float uCorners;
@@ -189,14 +190,13 @@ ${TURNED_FLOW_GLSL}
 ${OUTLINE_GLSL}
 
 void main() {
-  float aspect = uResolution.x / max(uResolution.y, 1.0);
   vec2 roomP = roomUv(vUv);
   vec2 p = (roomP - 0.5) * 2.0;
-  p.x *= aspect;
+  p.x *= uRoomAspect;
 
   // One step back along the flow: what sits there now moves here.
   vec2 src = p - uStep * turnedFlow(p);
-  vec2 srcRoom = vec2(src.x / aspect, src.y) * 0.5 + 0.5;
+  vec2 srcRoom = vec2(src.x / uRoomAspect, src.y) * 0.5 + 0.5;
   vec2 srcUv = (srcRoom - uViewport.xy) / uViewport.zw;
   vec2 prev = vec2(0.0);
   if (all(greaterThanEqual(srcUv, vec2(0.0))) && all(lessThanEqual(srcUv, vec2(1.0)))) {

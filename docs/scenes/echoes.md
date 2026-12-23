@@ -36,8 +36,9 @@ Released.
 - `src/render/scenes/echoes/solids.ts` — the 3D and 4D figures in `SOLIDS`
   (vertices only; edges are derived as nearest pairs), `trailEchoes` (how many
   copies along the row and along each deeper direction, from the Echoes
-  setting), `rowCourse` and `rowRoom` (which way the row runs and how far it may
-  spread), `keepWedge` (the part Mirror repeats) and `buildTrail`,
+  setting), `rowCourse`, `rowRoom` and `rowFront` (which way the row runs, how far
+  it may spread and how near its figure stands), `poppedRadius` and `heldReading`
+  (what a kick or a strong wire may do), `keepWedge` (the part Mirror repeats) and `buildTrail`,
   which multiplies a figure's echoes along its directions in its own space and
   projects them to 2D segments carrying each end's magnification. Its header
   owns the turning, the trail, the flow and the projection. `index.ts` maps the Shape
@@ -49,7 +50,8 @@ Released.
   (`NOISE_HASH_GLSL` for the field, `wrapFlow` for the drift phase).
 - Tests: `tests/echoesSolids.test.ts` (each figure's vertex and edge counts,
   equal edges, projected size, that copies multiply along each direction, that
-  they really recede, and that the row across the screen stays level); the
+  they really recede, that the row across the screen stays level, and that a kick
+  shows and keeps the figure in the frame); the
   cross-scene tests (`tests/drives.test.ts`,
   `tests/settingGroups.test.ts`, …) cover the rest through `listScenes()`.
 
@@ -329,7 +331,7 @@ finished scene in commercial VJ software (`docs/scene-factory.md`):
   more and each deeper direction fewer, and the deeper ones dim faster. Every
   direction still multiplies.
 - **The row uses the wide side.** It runs along the frame's longer side, stops
-  spreading before the figure now would leave the frame (`rowRoom`), and its
+  spreading before the resting figure would leave the frame (`rowRoom`), and its
   slope swings with Spin, so half a minute later the layout is another one.
 - **Shockwave is light.** It used to dim the rest of the trail as much as it lit
   its ring, so a kick added no light. Now it only adds: the row's echo brightens
@@ -343,13 +345,13 @@ finished scene in commercial VJ software (`docs/scene-factory.md`):
 - **Colours and Age tint have a job each**: the newest line and the ground, and
   how far echoes move along the palette. Age tint's fixed olive-and-rust cycle is
   gone. Both at 0 is still the measured warm white on black.
-- **Echoes, Size, Flow and Detail lost the ends that emptied or broke the
-  picture.** The Echoes slider maps to each figure's own range and its last copy
-  fades in, so no step is wasted. A saved look past an end lands on the end.
+- **Echoes, Size and Detail lost the ends that emptied or broke the picture.**
+  The Echoes slider maps to each figure's own range and its last copy fades in, so
+  no step is wasted. An old saved look may open as a different picture.
 - **Polygons reach a little further than Size** (`cornerReach`): a triangle
   covered far less of the frame than a circle at the same Size.
-- **On an upright phone the shape shrinks with the frame's width**
-  (`FULL_SIZE_ASPECT`), since the new Size would run off both sides.
+- **On an upright phone Size counts from the frame's width**, its shorter side, or
+  the shape would run off both sides on a kick.
 - **Breathe deleted.** It could hardly be seen, followed the bar wave even when
   the tempo was wrong, and weakened the answer to a kick. Detail and Drift moved
   behind advanced.
@@ -390,11 +392,15 @@ finished scene in commercial VJ software (`docs/scene-factory.md`):
   cut it off at the top with an empty frame beside it. With Mirror on the row
   stays across the frame, since its arms need a figure off the centre. Judged
   again: both chose the new look, 80% and 92% sure, 25 of 32 against 18.
+- 2026-12-23, after a review: a kick now grows the figure as much in the tunnel as
+  across the frame, about 40% (it was 8%), so at rest the tunnel's mouth is smaller.
+  At the frame's edge the figure grows inward, and strong wires level off
+  (`heldReading`, `poppedRadius`). Flow goes down to 0 again, the Master's Scale
+  leaves Mirror alone, and a room's slices share one frame. Fast check unchanged.
 
 ## Tuning notes
 
-- The reference's bare circle (17–20 s) was Flow 0, which the slider no longer
-  reaches; its busy square stretch (37–46 s) is about Shape Square, Flow 0.9,
+- The reference's bare circle (17–20 s) is Flow 0; its busy square stretch (37–46 s) is about Shape Square, Flow 0.9,
   Echoes 14, Colours 0 and Age tint 0.
 - Detail is the reference's `noise.scale`: right gives busier, smaller bends.
 - The palette sets how colourful the trail is: Age tint walks its ramp from
@@ -413,7 +419,10 @@ finished scene in commercial VJ software (`docs/scene-factory.md`):
 - The reference's dense sheet fills (10–12 s) are rare at the defaults.
 - In a room, each device runs its own loop: an echo that crosses a tile edge
   isn't carried to the neighbouring device (it's sampled as black), the same
-  limit Coil has. Figures don't use the loop, so their trail does cross.
+  limit Coil has. A figure's trail has no loop and is laid out in the whole room's
+  frame, so it crosses. But each device counts Spin and Drift from when it opened
+  the scene: devices that opened it at different times show the figure at another
+  turn and the row on another course, and the slices don't meet.
 - No `auto` weight tables yet.
 
 ## Materials

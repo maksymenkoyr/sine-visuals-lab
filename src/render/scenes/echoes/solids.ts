@@ -203,7 +203,8 @@ const COURSE_START = -0.75;
 const COURSE_DWELL = 0.45;
 /** Pointing away from the viewer the row is a tunnel in mid-frame, so the figure
  *  now comes nearer, to fill the frame as its mouth: by how much, in circumradii,
- *  and the size, in half-heights, it isn't brought past. */
+ *  and the size a kick may take it to there, as a share of half the frame's
+ *  shorter side. */
 const TUNNEL_FRONT = 1.7;
 const TUNNEL_MAX_RADIUS = 1.1;
 /** How much of the row's slope goes there, so the mouth isn't cut by the frame. */
@@ -221,6 +222,44 @@ const MIN_ROW_ROOM = 0.35;
 /** How far from the frame's centre a figure of `radius` may sit (TrailParams.room). */
 export function rowRoom(radius: number, aspect: number): number {
   return Math.max(MIN_ROW_ROOM, Math.max(aspect, 1) - radius * FIGURE_REACH);
+}
+/** How much nearer than the frame's plane the figure now stands (TrailParams.front).
+ *  `largest` is the size a full kick gives it, not its size now: measured from
+ *  that, a kick would push the figure back as far as it grows it. */
+export function rowFront(sink: number, largest: number, aspect: number): number {
+  const most = TUNNEL_MAX_RADIUS * Math.min(1, aspect);
+  return sink * Math.min(TUNNEL_FRONT, VIEW_3D * (1 - Math.min(1, largest / most)));
+}
+
+/** Where a drive reading stops, however strong its wires: two at double weight
+ *  read 4, which would throw the copies out of the frame. Up to 1 it is kept. */
+const READING_LIMIT = 1.5;
+export function heldReading(reading: number): number {
+  const past = READING_LIMIT - 1;
+  return reading <= 1 ? Math.max(0, reading) : 1 + past * (1 - Math.exp((1 - reading) / past));
+}
+
+/** A kick's pop is kept as it is up to POP_KNEE and eased toward POP_LIMIT past it,
+ *  both as shares of half the frame's shorter side, so a big shape with Kick up
+ *  still pops without leaving the frame. */
+const POP_KNEE = 0.85;
+const POP_LIMIT = 0.97;
+export function poppedRadius(rest: number, growth: number, aspect: number): number {
+  const short = Math.min(1, aspect);
+  const wanted = rest * (1 + Math.max(0, growth));
+  const over = wanted / short - POP_KNEE;
+  if (over <= 0) return wanted;
+  const past = POP_LIMIT - POP_KNEE;
+  return Math.max(rest, short * (POP_KNEE + past * (1 - Math.exp(-over / past))));
+}
+
+/** Kept free between the figure now and the frame's edge, for its line's width. */
+const EDGE_MARGIN = 0.02;
+
+/** How far to move a span, no longer than twice `half`, so it lies within `half`
+ *  either side of 0. */
+function intoFrame(lo: number, hi: number, half: number): number {
+  return Math.min(0, half - hi) + Math.max(0, -half - lo);
 }
 /** How far apart in the flow's time each direction reads it, so the rows of
  *  one direction don't bend the same way as the rows of another. */
@@ -419,10 +458,15 @@ export interface TrailParams {
   /** The figure's size now, in half-heights. */
   radius: number;
   /** The way the row across the screen runs (rowCourse), and how far the figure
-   *  now may sit from the frame's centre, in half-heights (rowRoom): the row
-   *  stops spreading there, or loud mids would push the figure off the frame. */
+   *  now may sit from the frame's centre at rest, in half-heights (rowRoom): the
+   *  row stops spreading there, or loud mids would push the figure off the frame. */
   course: Readonly<RowCourse>;
   room: number;
+  /** How much nearer than the frame's plane the figure now stands, in circumradii
+   *  (rowFront). */
+  front: number;
+  /** The frame's width over its height. */
+  aspect: number;
   /** A copy's turn phase and size, k steps from the figure now: k = 0 is now,
    *  k frames ago after that. */
   phaseAt(k: number): number;
@@ -464,10 +508,8 @@ export function buildTrail(solid: Solid, p: TrailParams, out: Float32Array): num
   const wanted = reach * p.step * DIRECTION_STEP[0];
   const planeStep = wanted > 0 ? (wanted / (1 + (wanted / room) ** 4) ** 0.25) / reach : 0;
   const pushZ = -p.course.sink * p.step * DIRECTION_STEP[0];
-  const nearest = VIEW_3D * (1 - Math.min(1, p.radius / TUNNEL_MAX_RADIUS));
-  const front = p.course.sink * Math.min(TUNNEL_FRONT, nearest);
   // Perspective would carry a figure that comes nearer off to the side as well.
-  const level = 1 - front / VIEW_3D;
+  const level = 1 - p.front / VIEW_3D;
   const pushX = p.course.push[0] * planeStep * level;
   const pushY = p.course.push[1] * planeStep * level;
 
@@ -479,6 +521,13 @@ export function buildTrail(solid: Solid, p: TrailParams, out: Float32Array): num
       posed.set(v, (k * n + i) * 4);
     }
   }
+
+  // `room` is for the figure at rest. Where a kick would still carry its edge out
+  // of the frame it grows inward instead, and it stops growing where it fills the
+  // frame; the row gives way less with each copy.
+  let holdScale = 1;
+  let holdX = 0;
+  let holdY = 0;
 
   let count = 0;
   for (let copy = 0; copy < copies; copy++) {
@@ -508,7 +557,7 @@ export function buildTrail(solid: Solid, p: TrailParams, out: Float32Array): num
     const across = copy % row;
     const planeX = (across - reach) * pushX;
     const planeY = (across - reach) * pushY;
-    const planeZ = front + across * pushZ;
+    const planeZ = p.front + across * pushZ;
     for (let i = 0; i < n; i++) {
       const base = (lag * n + i) * 4;
       const mine = (copy * n + i) * 4;
@@ -529,6 +578,26 @@ export function buildTrail(solid: Solid, p: TrailParams, out: Float32Array): num
       proj[i * 3] = pr[0];
       proj[i * 3 + 1] = pr[1];
       proj[i * 3 + 2] = pr[2];
+    }
+    if (copy === 0) {
+      let [loX, hiX, loY, hiY] = [Infinity, -Infinity, Infinity, -Infinity];
+      for (let i = 0; i < n; i++) {
+        loX = Math.min(loX, proj[i * 3]);
+        hiX = Math.max(hiX, proj[i * 3]);
+        loY = Math.min(loY, proj[i * 3 + 1]);
+        hiY = Math.max(hiY, proj[i * 3 + 1]);
+      }
+      const halfW = p.aspect - EDGE_MARGIN;
+      const halfH = 1 - EDGE_MARGIN;
+      holdScale = Math.min(1, (2 * halfW) / (hiX - loX), (2 * halfH) / (hiY - loY));
+      holdX = intoFrame(loX * holdScale, hiX * holdScale, halfW);
+      holdY = intoFrame(loY * holdScale, hiY * holdScale, halfH);
+    }
+    const held = 1 - across / p.echoes.row;
+    const scale = 1 + (holdScale - 1) * held;
+    for (let i = 0; i < n; i++) {
+      proj[i * 3] = proj[i * 3] * scale + holdX * held;
+      proj[i * 3 + 1] = proj[i * 3 + 1] * scale + holdY * held;
     }
     for (const [a, b] of solid.edges) {
       if (count >= maxSegments) return count;

@@ -52,6 +52,8 @@ export const SETTINGS: SceneSetting[] = [
     max: 8,
     step: 1,
     default: 0,
+    // A count of arms: scaled, the Master would fold the picture another way.
+    masterScale: false,
   },
   {
     key: "size",
@@ -92,7 +94,7 @@ export const SETTINGS: SceneSetting[] = [
     description:
       "How far each echo is pushed from the one before — right spreads them further apart, along every direction a 3D or 4D shape's echoes multiply in",
     group: "Motion",
-    min: 0.15,
+    min: 0,
     max: 1,
     step: 0.05,
     default: 0.6,
