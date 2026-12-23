@@ -7,7 +7,7 @@
  * The list is rebuilt only when the rows themselves change, so a button under
  * the pointer is not replaced between its press and its release.
  */
-import { diffLooks, dropRowText, takeRow, type LookRow } from "../../net/lookDiff.ts";
+import { diffLooks, dropRowText, dropSceneRow, takeRow, type EntryReading, type LookRow } from "../../net/lookDiff.ts";
 import type { OutputState } from "../../net/outputSync.ts";
 import { SCENE_SETTINGS_KEY } from "../../render/sceneSettings.ts";
 
@@ -16,6 +16,8 @@ export interface PlayListDeps {
   countEl: HTMLElement;
   /** bridge.looks(); both null while no output is open. */
   looks(): { next: OutputState | null; live: OutputState | null };
+  /** What a stored entry draws, as the bridge compares looks by it. */
+  reading: EntryReading;
   /** bridge.sendState(state, glideMs). */
   send(state: OutputState, glideMs?: number): void;
   /** How long a sent change takes to land, from the PLAY LANDS chips; 0 for Cut. */
@@ -25,8 +27,8 @@ export interface PlayListDeps {
   /** Puts LIVE's value back into NEXT for a storage row: text null removes the key. */
   dropStorage(key: string, text: string | null): void;
   dropPalette(paletteId: string): void;
-  /** A scene row: NEXT takes LIVE's whole look. */
-  dropScene(live: OutputState): void;
+  /** A scene row: NEXT becomes `look` (lookDiff.ts's dropSceneRow). */
+  dropScene(look: OutputState): void;
   /** A setting row under the pointer (null when it leaves): the desk lights that setting's strip. */
   onHover?(key: string | null): void;
 }
@@ -62,7 +64,7 @@ export function createPlayList(deps: PlayListDeps): { tick(nowMs: number): void;
   function drop(row: LookRow): void {
     const { next, live } = looks;
     if (!next || !live) return;
-    if (row.kind === "scene") deps.dropScene(live);
+    if (row.kind === "scene") deps.dropScene(dropSceneRow(next, live));
     else if (row.kind === "palette") deps.dropPalette(live.palette);
     else deps.dropStorage(row.storageKey, dropRowText(next, live, row) ?? null);
     forceRead();
@@ -111,7 +113,7 @@ export function createPlayList(deps: PlayListDeps): { tick(nowMs: number): void;
       if (nowMs - lastReadMs < READ_MS) return;
       lastReadMs = nowMs;
       looks = deps.looks();
-      rows = looks.next && looks.live ? diffLooks(looks.next, looks.live) : [];
+      rows = looks.next && looks.live ? diffLooks(looks.next, looks.live, deps.reading) : [];
       const key = JSON.stringify(rows);
       if (key === shownKey) return;
       shownKey = key;

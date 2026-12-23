@@ -164,7 +164,8 @@ const HOST_TABLES = { "60fps": metricsH60, "30fps": metricsH30 };
 // first lock's speed as its own column and target (timeToLockSec). Lock is
 // split by whether the tracker is right: a confidence worth having reads high
 // when it is right and lower when it is wrong.
-// dnb reads at half its tempo: the engine's tracker (engine/tempo.ts) settles
+// dnb reads at half its tempo: its bare beat leaves every other half-beat
+// empty, as hip-hop does (OFFBEAT_ON in engine/tempo.ts), so the tracker settles
 // on 86.9 from its first reading (measured at about 4 s) to the end, on every
 // path. So the targets that score its tempo against 174 (tempoOkSteady,
 // timeToLockSec, lockWhenRight) have no right frames to hold it to, and leave

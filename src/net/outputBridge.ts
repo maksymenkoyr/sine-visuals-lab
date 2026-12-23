@@ -162,6 +162,8 @@ export interface OutputBridgeOptions {
   now?: () => number;
   /** The output's Quality and Energy saving choice (render/outputPower.ts). */
   power: () => OutputPower;
+  /** What makes two looks the same picture (createCueController's `keyOf`). */
+  keyOf?: (state: OutputState) => string;
 }
 
 export function createOutputBridge(opts: OutputBridgeOptions): OutputBridge {
@@ -176,7 +178,7 @@ export function createOutputBridge(opts: OutputBridgeOptions): OutputBridge {
     if (!outputOpen) return false;
     transport.post(glideMs && glideMs > 0 ? { t: "state", state, glideMs } : { t: "state", state });
     return true;
-  });
+  }, opts.keyOf);
   const listeners: Array<(s: OutputStatus) => void> = [];
   /** Until when a press of POP OUT still counts the window open() last asked
    *  for as on its way (OUTPUT_OPEN_GRACE_MS); a bye clears it. */

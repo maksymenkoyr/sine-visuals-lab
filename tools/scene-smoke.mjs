@@ -42,7 +42,9 @@ const SETTLE_MS = 2_000;
 const SETTLE_FRAMES = 10;
 const MAX_BLANK_SPREAD = 2;
 const MAX_TEXT = 600;
-const VIEWPORT = { width: 640, height: 360 };
+// Small on purpose: a runner draws without a GPU, so each pixel costs time, and a scene that doesn't
+// compile, throws or stays blank does so at any size.
+const VIEWPORT = { width: 320, height: 180 };
 
 // Each names the address the page couldn't reach, so nothing else gets past: for
 // a request it is the message's own source URL, for a socket it is in the text.
