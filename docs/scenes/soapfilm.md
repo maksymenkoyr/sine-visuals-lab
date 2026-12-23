@@ -39,8 +39,7 @@ development, added 2026-12-23; not on main yet (issue #836).
 
 ## Measurements
 
-Second round, 2026-12-23, `npm run scene-check -- soapfilm` (the last row: the
-scene line only; the other tables here are from before the review):
+Second round, 2026-12-23, `npm run scene-check -- soapfilm`:
 
 | Scene | Frame used | Song against silence | After a kick | Lightness | Energy | Flashes/s | Verdict |
 |---|---|---|---|---|---|---|---|
@@ -48,26 +47,37 @@ scene line only; the other tables here are from before the review):
 | now | 92% | 11.7x | +22% | 40% | 0.72 | 0 | pass |
 | after the review | 92% | 12.7x | +28% | 38% | 0.71 | 0 | pass |
 
-Every control "fine". Two blind judges, shown the first round and this one without
-being told which was which, both chose this one, 66% and 57% sure, which doesn't
-count as a clear difference. A third scored them 25 and 26 of 32 on the bar, with
-none of its sixteen points missing in either.
+After the review every control is "fine" again: they change between 23% (Finish) and
+97% (Lamp) of the picture, and each wire moves what it is on. At the lower quality a
+busy machine is swept at, Finish asks for a longer range; it is the slider all scenes
+share, so its end stays.
 
-`tools/tune-real.mjs soapfilm`, 20 s from 4 s, song
-against silence, change in % of full scale per 100 ms:
+The pattern of the noise moves the kick figure by itself: over four of them (`LATTICE`
+0, 5, 9 and 14) the median of the songs lies between +18 and +31%, the average between
++23 and +27%. 14 was taken because it shows kicks best.
+
+Two blind judges, shown the first round and this one without being told which was which,
+both chose this one, 66% and 57% sure, which doesn't count as a clear difference. A
+third scored them 25 and 26 of 32 on the bar, with none of its sixteen points missing in
+either.
+
+`tools/tune-real.mjs soapfilm` after the review, 20 s from 4 s, song against silence,
+change in % of full scale per 100 ms:
 
 | source | change med | change p95 | hits/min | kick/min | hats/min | drops/min |
 |---|---:|---:|---:|---:|---:|---:|
-| song, 121 BPM | 5.95 | 10.08 | 402 | 114 | 294 | 0 |
-| silence | 0.46 | 0.66 | 0 | 0 | 0 | 0 |
-| song, 103 BPM | 5.64 | 10.58 | 333 | 114 | 165 | 0 |
-| silence | 0.48 | 0.71 | 0 | 0 | 0 | 0 |
-| song, 93 BPM | 5.20 | 9.54 | 393 | 78 | 288 | 0 |
-| silence | 0.44 | 0.67 | 0 | 0 | 0 | 0 |
+| song, 121 BPM | 5.60 | 10.18 | 417 | 105 | 297 | 0 |
+| silence | 0.41 | 0.61 | 0 | 0 | 0 | 0 |
+| song, 103 BPM | 5.15 | 10.96 | 315 | 90 | 258 | 0 |
+| silence | 0.43 | 0.64 | 0 | 0 | 0 | 0 |
+| song, 93 BPM | 5.29 | 9.99 | 387 | 81 | 315 | 0 |
+| silence | 0.45 | 0.75 | 0 | 0 | 0 | 0 |
 
 Cost against the first round, `tools/gpu-bench.mjs`, 1920x1080, ten alternating
 pairs: in the five pairs the machine left undisturbed the median ratio is 1.02
-(about 2.5 ms each); under load single pairs went from 0.2 to 4.3.
+(about 2.5 ms each); under load single pairs went from 0.2 to 4.3. The review's fixes
+cost nothing: 2.67 ms before and 2.66 after, in the one of four pairs that ran
+undisturbed.
 
 First round:
 
