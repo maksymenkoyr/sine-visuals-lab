@@ -2195,6 +2195,7 @@ function wireRoomControls(conn: AnyConn, invite: () => RoomInvite | null, owner:
   // ignores `deviceSet` without a reply, so its controls would do nothing.
   if (conn.keyed) {
     panelBtn.style.display = "block";
+    document.body.classList.add("has-room-button"); // index.html: where the badge may give way
     panelBtn.addEventListener("click", () => view.toggle());
   }
 
@@ -2352,7 +2353,7 @@ const SCREEN_JOIN_WAIT_MS = 10_000;
 function showScanLaptopNotice(): void {
   showPairingNotice(
     "Now scan the QR on the laptop",
-    "The screen is waiting. On the laptop, click the room code at the top right to show the QR.",
+    "The screen is waiting. On the laptop, click ROOM (or the room code) to show the QR.",
   );
 }
 
@@ -2413,7 +2414,11 @@ async function adoptScreen(
   if (wait.kind !== "ready") {
     writeSession("pending", { slot, nonce, ts: Date.now() }, realStorage);
     // A refused join has already stopped the page with its own notice (startController).
-    if (wait.kind === "no-host") showScanLaptopNotice();
+    if (wait.kind === "no-host") {
+      // On a used-up day the laptop has no QR to scan either.
+      if (conn.offUntil === null) showScanLaptopNotice();
+      else showHud(serverOffText(conn.offUntil), true);
+    }
     return;
   }
   const known = rendererIds(wait.roster);
@@ -2517,14 +2522,14 @@ function startController(
 /** The badge of every member but a phone controller: the room's code, then what
  *  is wrong with its connection. Only a keyed one dials again after a drop. */
 function paintRoomBadge(code: string, conn: AnyConn): void {
-  let lost = false;
+  let wrong = "";
   const paint = (): void => {
-    if (conn.offUntil !== null) roomCodeEl.textContent = `pairing is back at ${clockTime(conn.offUntil)}`;
-    else roomCodeEl.textContent = lost && conn.keyed ? `room: ${code} · reconnecting` : `room: ${code}`;
+    roomCodeEl.textContent = conn.offUntil === null ? `room: ${code}${wrong}` : `pairing is back at ${clockTime(conn.offUntil)}`;
   };
   conn.onState((s) => {
-    if (s === "open") lost = false;
-    else if (s === "closed") lost = true;
+    if (s === "open") wrong = "";
+    else if (s === "closed" && conn.keyed) wrong = " · reconnecting";
+    else if (s === "denied" && conn.keyed) wrong = " · closed";
     paint();
   });
   paint();
@@ -2732,7 +2737,7 @@ async function boot(): Promise<void> {
   }
   if (plan.kind === "need-pairing") {
     // Never quietly become a second host and ask for the mic.
-    showPairingNotice("Scan the QR on the laptop again", "On the laptop, click the room code at the top right to show it.");
+    showPairingNotice("Scan the QR on the laptop again", "On the laptop, click ROOM (or the room code) to show it.");
     return;
   }
   let controllerTarget: { room: string; key: string; keyFromUrl: boolean } | null = null;

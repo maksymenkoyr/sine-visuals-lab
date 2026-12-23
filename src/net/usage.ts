@@ -24,14 +24,15 @@
  * stays well under the limit, and someone flipping scenes by hand only loses
  * the changes past it; a loop runs through the refusals at once.
  *
- * A 429 is never this counter's own answer (it says 204 to everything), so it
- * means the day's requests are used up (allowance.ts) and the page stops too.
+ * Once the day's requests are used up (allowance.ts) the page sends nothing
+ * until they start again. Any other refusal only costs that one count.
  *
  * Each event also carries where this page load came from, as one coarse
  * word (server/usage.ts's `visitFrom`); the referrer itself stays here.
  */
 import { createRateLimiter } from "../../server/rateLimit.ts";
 import { type UsageEvent, type UsageSource, visitFrom } from "../../server/usage.ts";
+import { usedUpUntil } from "./allowance.ts";
 import { isLocalHost } from "./config.ts";
 
 const ME_KEY = "svl.usageMe";
@@ -53,6 +54,7 @@ const BEACON_WINDOW_MS = 60_000;
 const beaconLimiter = createRateLimiter({ limit: BEACON_LIMIT, windowMs: BEACON_WINDOW_MS });
 let refused = 0;
 let fuseBlown = false;
+let offUntil = 0;
 const from = visitFrom(document.referrer, new URLSearchParams(location.search).get("utm_source"));
 
 let lastSceneId: string | null = null;
@@ -60,7 +62,7 @@ let lastSceneId: string | null = null;
 /** A scene is on screen and live audio (or the phone's stream) is feeding it.
  *  Safe to call repeatedly — only a change of scene sends anything. */
 export function reportSceneRunning(sceneId: string, src: UsageSource): void {
-  if (!enabled || fuseBlown || sceneId === lastSceneId) return;
+  if (!enabled || fuseBlown || sceneId === lastSceneId || Date.now() < offUntil) return;
   const event: UsageEvent = { e: lastSceneId === null ? "start" : "scene", s: sceneId, src, me: isMe ? 1 : 0, from };
   lastSceneId = sceneId;
   if (!beaconLimiter.allow("page")) {
@@ -74,8 +76,8 @@ export function reportSceneRunning(sceneId: string, src: UsageSource): void {
   refused = 0;
   // Not sendBeacon, which can't be told the answer.
   fetch("/api/usage", { method: "POST", keepalive: true, headers: { "Content-Type": "application/json" }, body: JSON.stringify(event) }).then(
-    (res) => {
-      if (res.status === 429) fuseBlown = true;
+    async (res) => {
+      offUntil = (await usedUpUntil(res)) ?? 0;
     },
     () => {
       // A lost count is fine; never let it disturb the visuals.

@@ -752,8 +752,8 @@ export function createRoomView(deps: RoomViewDeps): RoomView {
   qrBox.append(qrCanvas, qrCaption, watchBtn);
 
   const footRight = box("flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; gap: 14px;");
+  const addBox = box("display: flex; flex-direction: column; gap: 6px; align-items: flex-start;");
   if (deps.adoptTv) {
-    const addBox = box("display: flex; flex-direction: column; gap: 6px; align-items: flex-start;");
     const addLabel = box(monoCaps);
     addLabel.textContent = "Add a TV by its code";
     const entry = createRoomCodeEntry({ compact: true, adoptTv: deps.adoptTv, onEscape: hide });
@@ -956,11 +956,14 @@ export function createRoomView(deps: RoomViewDeps): RoomView {
     }
     setText(headTitle, `ROOM · ${deps.roomCode() ?? "—"}`);
     setText(headCount, deviceCountText(roster));
-    // While the server is off nothing here can reach a device: only the reason stays.
+    // While the server is off nothing here can reach a device. What stays is the
+    // reason and the way out of someone else's room; an owner's Reset would end
+    // theirs with no server to give them a new one.
     const off = deps.offText();
     setText(offNote, off ?? "");
     offNote.style.display = off === null ? "none" : "block";
-    body.style.display = footer.style.display = off === null ? "flex" : "none";
+    body.style.display = addBox.style.display = off === null ? "flex" : "none";
+    footer.style.display = off !== null && deps.isOwner ? "none" : "flex";
 
     const seen = new Set<string>();
     for (const d of orderedRoster()) {
