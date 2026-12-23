@@ -21,8 +21,9 @@ sends a bright ripple out from it. Released.
   Every slope is analytic; `vnoise` says why.
 - The JS side, tested in `tests/chrome.test.ts`: `chromeFlows` and
   `chromeSwells` (wrapped drift), `advanceChromePhase` (Flow times its
-  loudness drive), `advanceLamps` and `chromeLampTurns` (the light and its
-  swing), `chromeDomes` and `advanceSplit` (where the domes are),
+  loudness drive), `advanceLoud`, `lampLight` and `advanceBeat` (the light, and
+  how much of it is the kicks'), `chromeLampTurns` (its swing), `chromeDomes` and
+  `advanceSplit` (where the domes are),
   `advanceSwell` (the smoothed bass), `chromeTwist` (Swirl times that bass,
   limited) and `advanceRings` (the kicks' ripples).
 - Shared systems: `noiseHash.ts` (`NOISE_HASH_GLSL` and `wrapFlow`; the
@@ -190,8 +191,8 @@ The silence row's change is the boil the scene has by design.
   - Light: the lamps rest lower and, while kicks land, loudness lifts them only part
     of the way. The rest is the kick's (`advanceBeat`): up within its frame by its
     size times Hit ripple, down by e in `BEAT_FALL_SEC`, strongest near the domes.
-    Without kicks, with Hit ripple at 0 or its wire out, loudness has all of the
-    light. No new control.
+    Without kicks, with Hit ripple at 0 or its wire out, loudness has nearly all of
+    the light (`LAMP_ALONE`). No new control.
   - Layouts: the scene walks through `ARRANGEMENTS` by itself: one big dome off
     centre over a foot of ribbons, two small domes apart with tight ribbons, a few
     broad ribbons on a diagonal and no dome, then the same with the dome on the
@@ -207,10 +208,10 @@ The silence row's change is the boil the scene has by design.
     | Frame used | Song against silence | After a kick | Light swings | Change in 10 s | Lightness | Energy | Flashes/s |
     |---|---|---|---|---|---|---|---|
     | 94% | 13.7x | +42% | 1.4x | 1.6 | 29% | 0.71 | 0 |
-    | 85% | 21.1x | +67% | 1.9x | 4.2 | 26% | 0.64 | 0.5 |
+    | 84% | 22.7x | +66% | 1.9x | 4.2 | 25% | 0.65 | 0.5 |
 
-  - tune-real, a 121 bpm song then silence, 20 s from 4 s: change median 6.05 and
-    p95 14.39 on the song, 0.29 and 0.31 in silence; 102 kicks a minute on the
+  - tune-real, a 121 bpm song then silence, 20 s from 4 s: change median 5.46 and
+    p95 14.63 on the song, 0.29 and 0.32 in silence; 111 kicks a minute on the
     song, no hit in silence.
   - Cost at 1920x1080 (`tools/gpu-bench.mjs`, medians of seven alternating runs on
     a GPU clocked down by other work, so only the comparison counts): 7.0 ms
@@ -219,6 +220,11 @@ The silence row's change is the boil the scene has by design.
     highlights into zigzag combs); steeper broad ribbons (thin lines instead of
     round metal); a first arrangement equal to `HOME` (Split did nothing until the
     first passage).
+  - The review: after a loud break the lamps stood at full, so the first kicks had no
+    room to flare. Weak kicks took the light from loudness and gave none back. With
+    Flow's wire out a silent room was brighter than a song (now `LAMP_UNPLUGGED`). And
+    the gap kept between two flares let four into a second at a fast frame rate:
+    `limitFlashes` (`src/render/flashLimit.ts`) watches the light itself instead.
 
 ## Tuning notes
 
@@ -231,8 +237,9 @@ The silence row's change is the boil the scene has by design.
   run up its flank. The swells are calmed there, or they tear its highlight.
 - The light's swing is the distance from `LAMP_LOUD` to the kick's flare: raise
   the first and the metal between kicks is no longer dark.
-- `BEAT_GAP_SEC` keeps flares apart: much of the frame flashing more than three
-  times a second can trigger seizures, and a 190 bpm song has more kicks than that.
+- `limitFlashes` holds down the fourth flare of a second: much of the frame flashing
+  more often than three times can trigger seizures, and a 190 bpm song has more kicks
+  than that.
 - `ARRANGEMENTS` is drawn at Split's reach, about three quarters of the way from
   `HOME` by default, so its places lie further out than they look on screen. The
   kind of ribbons and the domes are not: half of the broad ribbons over half of the
