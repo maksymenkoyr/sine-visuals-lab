@@ -174,6 +174,8 @@ describe("onlyLostAnswers", () => {
   it("forgives nothing else", () => {
     expect(onlyLostAnswers(run({ tests: "1 failed | 4 passed (5)" }))).toBe(false);
     expect(onlyLostAnswers(run({ files: "1 failed | 1 passed (2)" }))).toBe(false);
+    expect(onlyLostAnswers(run({ tests: "4 passed (5)" }))).toBe(false);
+    expect(onlyLostAnswers(run({ files: "1 passed (2)" }))).toBe(false);
     expect(onlyLostAnswers(run({ errors: "2 errors", details: `${LOST}\nError: boom` }))).toBe(false);
     expect(onlyLostAnswers(run({ details: "Error: boom" }))).toBe(false);
     expect(onlyLostAnswers(LOST)).toBe(false);
