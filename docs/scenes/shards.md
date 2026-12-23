@@ -129,7 +129,7 @@ bpm, 13 beats):
     422, in silence 0 → 0; main's bass / mid / treble lanes 140 / 138 /
     242 a minute against kick / clap / hats / chord 110 / 44 / 276 / 116.
 
-- **2026-12-23 (scene factory):** the scene was a strong poster that ignored
+- **2026-12-23 (scene factory, #913):** the scene was a strong poster that ignored
   the song between cuts, often one yellow sheet, with five controls nobody
   could see working. The owner, 2026-12-22, about all their scenes: "some
   controls are unneded. some have bad range either to narrow or to wide and

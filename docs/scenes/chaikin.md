@@ -229,7 +229,7 @@ and `ours-chaikin/cells-ours.json`):
     change median 17.77 → 17.51, p95 19.88 → 19.57 on the song, median 16.08
     → 15.97, p95 17.43 → 17.39 in silence; hits a minute 400 → 408 on the
     song, 0 → 0 in silence.
-- 2026-12-23, scene factory: from a black and white diagram to a lit picture.
+- 2026-12-23 (#913), scene factory: from a black and white diagram to a lit picture.
   - Scene check before: frame used 98%, song against silence 0.9x, after a kick
     +10%, lightness 8%, black for 2.0 s, 21 controls. After: 100%, 6.2x, +24%,
     lightness 37%, 0.5 flashes a second, no fault, 13 controls, 9 in

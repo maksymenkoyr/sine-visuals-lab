@@ -144,7 +144,7 @@ it and sends a ring of light to its rim. Released.
   a new shape either starts or it doesn't.
 - 2026-10-24 — Id, name, settings and gallery record moved to `src/render/scenes/coil/card.ts`, so the scene's code loads after the page's first paint. Nothing visible changed. (#536)
 
-- 2026-12-22 — Finished against the bar in `docs/scene-factory.md`. The
+- 2026-12-22 (#913) — Finished against the bar in `docs/scene-factory.md`. The
   owner asked for that of every scene that day; nothing was on record about this
   one alone.
   - **Size.** `coilSdf` divided by the silhouette's reach where it had to

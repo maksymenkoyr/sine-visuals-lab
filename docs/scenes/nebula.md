@@ -536,7 +536,7 @@ again on 11-10 on top of them, both below.
   all of it reshaping; the owner hasn't seen it yet. Rebased on 11-10 onto
   the temporal resolve, which had moved its history by the flow too: it now
   follows the camera alone (history.ts's `prevCamUniforms`).
-- 2026-12-22 — Finishing pass, after the owner said of all their scenes that
+- 2026-12-22 (#913) — Finishing pass, after the owner said of all their scenes that
   "some controls are unneded", ranges are off and the "default setup is
   behind". `npm run scene-check`, six real songs:
 
