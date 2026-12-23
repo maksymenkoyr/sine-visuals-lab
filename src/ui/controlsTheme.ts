@@ -761,16 +761,10 @@ body.vc-keys-reveal [data-keycap]::after {
 }
 .vc-heat-pip[hidden] { display: none; }
 .vc-heat-pip-wire { position: relative; display: inline-block; margin-left: 7px; vertical-align: 1px; }
-/* Heat strip (heat.ts) under a wired setting's graph or a signal's monitor, and in
- * the Heat history card. */
+/* Heat strip (heat.ts) under a wired setting's graph. */
 .vc-heat-strip { height: 2px; margin-top: 3px; border-radius: 1px; background: rgba(255,255,255,0.06); }
 .vc-heat-strip[hidden] { display: none; }
-/* A signal monitor's strips (audioMeters.ts): one line per signal, led by a dot in its colour (--c). */
-.vc-heat-monitor { display: grid; gap: 3px; margin-top: 5px; }
-.vc-heat-monitor-line { display: flex; align-items: center; gap: 5px; }
-.vc-heat-monitor-line::before { content: ""; flex: none; width: 4px; height: 4px; border-radius: 50%; background: var(--c); }
-.vc-heat-monitor-line .vc-heat-strip { flex: 1; margin-top: 0; }
-/* A one-line row's heat (audioMeters.ts's createLineRow): the floor of its trace lane, no dot. */
+/* A signal's heat in the monitors (audioMeters.ts): the floor of its row's lane. */
 .vc-heat-floor { height: 3px; border-radius: 1px; background: rgba(255,255,255,0.06); }
 .vc-hit-track .vc-heat-floor { height: ${HIT_TRACK_FLOOR_PX}px; border-radius: 0; }
 .vc-beat-floor { display: grid; gap: 1px; }

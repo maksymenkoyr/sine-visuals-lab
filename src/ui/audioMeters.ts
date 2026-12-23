@@ -51,13 +51,8 @@ import {
   createCard,
   createChipButton,
   digitsStyle,
-  digitsTextStyle,
   readoutStyle,
-  rowHeadStyle,
-  rowLabelStyle,
   rowRightStyle,
-  spacer,
-  unitStyle,
 } from "./controlsKit.ts";
 import { setHintText } from "./hintSwatches.ts";
 import { createCanvasSizer } from "./canvasSizer.ts";
@@ -78,10 +73,10 @@ import { isBandPicked, toggleBandPick } from "./bandPicks.ts";
  * The meters under the spectrum card: everything the audio pipeline already
  * derives besides the bands in spectrumStrip.ts, plus the two things a
  * spectrum can't show at all. Read-only cards in the panel's own row grammar
- * (see deviceMenu.ts / controlsKit.ts) — label, seven-segment readout, a
- * meter where a slider would be, and a hint shown beside the panel on hover
- * or tap (rowHints.ts) so
- * every reading explains itself. The cards run in pipeline order: Sound is
+ * (see deviceMenu.ts / controlsKit.ts) — label, a trace or a bar where a
+ * slider would be, seven-segment readout, and a hint shown beside the panel on
+ * hover or tap (rowHints.ts) so every reading explains itself. The cards run
+ * in pipeline order: Sound is
  * what this device measures before any beat/tempo logic runs, Beat is
  * everything about *when*, Song is the slow trend over a whole track.
  *
@@ -131,16 +126,16 @@ import { isBandPicked, toggleBandPick } from "./bandPicks.ts";
  *    Metronome bar, Beat wave and Bar wave jacks. The header carries tap
  *    tempo's Tap chip and how many taps it still needs (tapStatusStyle's
  *    comment).
- *  - Song: first, Playing, a line row on the song layer's reading. Then
- *    Section: sectionIntensity traced over the card's span
- *    (createSectionTrace), the phrase-level trend. Then Drop (createDropTrack):
+ *  - Song: two line rows, Playing (the song layer's reading) and Section
+ *    (sectionIntensity, the phrase-level trend). Then Drop (createDropTrack):
  *    a Hits-roll instrument track on the song layer's drop level, a note where
  *    anim.dropOnset fired and the dashed line at DROP_MARK, a constant every
- *    device knows; its two jacks are the Drop hit and the Drop level. Then one strip of every entry in MUSIC_DIALS (never a
- *    hardcoded list, so a new dial can't ship without a cell), each a small
- *    vertical bar marking NEUTRAL with a tick (what autoTune.ts resolves every
- *    "A" chip against, otherwise invisible), its label from DIAL_LABELS, and
- *    its jack (createDialCell).
+ *    device knows; its two jacks are the Drop hit and the Drop level. Last, one
+ *    strip of every entry in MUSIC_DIALS (never a hardcoded list, so a new dial
+ *    can't ship without a cell; createDialCell): a short bar with a tick at
+ *    NEUTRAL (what autoTune.ts resolves every "A" chip against, otherwise
+ *    invisible), its label from DIAL_LABELS over it, its jack beside it and its
+ *    heat under both.
  *
  * Fills move every frame; readout text at ~10Hz (the same reasoning as
  * deviceMenu.ts's AUTO_UI_REFRESH_MS — text writes cost layout, and eyes
@@ -189,12 +184,10 @@ import { isBandPicked, toggleBandPick } from "./bandPicks.ts";
  * it's open, not whether folding buys back that cost.
  *
  * The patch bay's jacks (src/ui/jack.ts) mount on every row above that a
- * drive source can feed — one per line row (Sound's Level, Bass, Mid,
- * Treble and every band row, Stems' Lead; createLineRow mounts them) and one
- * per Hits track, two on an instrument's (createHitTrack),
- * Section's own Section+Drop pair and one per dial cell (Song, signals.ts's
- * DIAL_SIGNALS), the Tempo row's Tempo+Lock pair and the Bar row's
- * Metronome, Metronome bar, Beat wave and Bar wave (Beat). Every jack's
+ * drive source can feed — one per line row (createLineRow mounts it), one per
+ * Hits track, two on an instrument's (createHitTrack, Song's Drop too), one per
+ * dial cell (signals.ts's DIAL_SIGNALS), the Tempo row's Tempo+Lock pair and
+ * the Bar row's Metronome, Metronome bar, Beat wave and Bar wave. Every jack's
  * click/hover/fill/usage state is
  * `deps.patch` (AudioMetersDeps's own doc comment); this file only ever
  * mounts them and, on refreshPatchView(), reads that state back into a
@@ -330,15 +323,6 @@ export interface AudioMetersDeps {
 const TEXT_REFRESH_MS = 100;
 /** Readings that feed no single system — same neutral as the Palette card. */
 const NEUTRAL_ACCENT = "rgba(255,255,255,0.7)";
-const FADE_MS = 300;
-const FADE = `background-color ${FADE_MS}ms ease-out`;
-
-// At a slider's height so meter and slider rows line up.
-const meterWrapStyle = `display: flex; align-items: center; height: 22px; margin-top: 2px;`;
-const trackStyle = `position: relative; width: 100%; height: 3px; border-radius: 2px; background: rgba(255,255,255,0.18);`;
-const fillStyle = (accent: string) =>
-  `position: absolute; top: 0; left: 0; height: 100%; width: 0; border-radius: 2px; background-color: ${accent}; transition: ${FADE};`;
-const tickStyle = `position: absolute; top: -2px; bottom: -2px; width: 1px; background: rgba(255,255,255,0.55);`;
 // The Beat card's two rows (createTempoRow, createBarRuler) share a line row's
 // columns, so their lanes line up with Sound's and Stems'.
 const BEAT_COLOR = HOT_RED;
@@ -358,19 +342,12 @@ const tempoDotStyle = `
 const tempoDigitsStyle = `${digitsStyle} font-size: 13px; color: #fff; transition: color 0.4s ease-out;`;
 const tempoCaptionStyle = `font: 400 8.5px/1 ${FONT_MONO}; letter-spacing: 0.14em; color: rgba(255,255,255,0.4);`;
 const tempoLockStyle = `font: 400 9.5px/1 ${FONT_MONO}; color: rgba(255,255,255,0.55); white-space: nowrap;`;
-const tickLabelStyle = `
-  position: absolute; top: 6px; transform: translateX(-50%);
-  font: 400 8px/1 ${FONT_MONO}; letter-spacing: 0.04em; color: rgba(255,255,255,0.45); white-space: nowrap;
-`;
 const TEMPO_HINT =
   "Tempo. The ring is Lock, how sure the tracker is about the beat: full while hits keep landing where it expects them, short on loose or beatless music. The dot inside flashes on every metronome tick and, like the digits, brightens as the tracker gets sure. TAPPED beside the number: you tapped this tempo, and the tracker follows the music from it. The heat under it is Tempo's, then Lock's.";
 // Tap tempo chip (src/render/tapTempo.ts): taps on pointerdown, the press is
 // the beat, as with Ctrl in app.ts.
 const tapStatusStyle = `font: 400 9.5px/1.2 ${FONT_MONO}; letter-spacing: 0.04em; color: rgba(255,255,255,0.7); white-space: nowrap;`;
 const tapRightStyle = `display: flex; align-items: center; gap: 8px;`;
-const SECTION_TRACE_HEIGHT_CSS_PX = 34;
-const DIAL_BAR_HEIGHT_CSS_PX = 44;
-const DIAL_BAR_WIDTH_CSS_PX = 10;
 const SOUND_SPECTRUM_HEIGHT_CSS_PX = 30;
 // A one-line row (createLineRow): name column, trace, readout, jacks. The
 // heat floor (.vc-heat-floor) sits under the trace inside the same lane.
@@ -529,118 +506,11 @@ function flashRow(el: HTMLElement): void {
   if (anim) rowFlashes.set(el, anim);
 }
 
-interface MeterRowSpec {
-  label: string;
-  accent: string;
-  /** Mono suffix after the digits ("%", "bpm"). */
-  unit?: string;
-  /** The hint shown beside the panel on hover/tap (rowHints.ts). Omit for a
-   *  self-explaining row: no hint, not focusable. */
-  description?: string;
-  /** The colour a word in `description` stands for (hintSwatches.ts): "red"
-   *  beat ticks are `BEAT_COLOR`, not the generic red. */
-  hintColors?: Readonly<Record<string, string>>;
-  /** Fixed marks at fractions of the track (dials' NEUTRAL, Loudness targets);
-   *  a labelled tick gets text under the track. */
-  ticks?: { at: number; label?: string }[];
-}
-
 interface ReadoutOpts {
   /** Words rather than digits ("mono", "--") — DSEG7 has no letters. */
   textual?: boolean;
-  color?: string;
-  /** Overrides the spec's unit for this write; "" hides it. */
+  /** Instead of "%"; "" shows none. */
   unit?: string;
-}
-
-function createMeterRow(spec: MeterRowSpec) {
-  const el = document.createElement("div");
-  el.className = "vc-row";
-  if (spec.description) el.tabIndex = 0;
-  el.style.setProperty("--vc-accent", spec.accent);
-
-  const head = document.createElement("div");
-  head.style.cssText = rowHeadStyle;
-  const label = document.createElement("div");
-  label.textContent = spec.label;
-  label.className = "vc-label";
-  label.style.cssText = rowLabelStyle;
-  const right = document.createElement("div");
-  right.style.cssText = rowRightStyle;
-  const readout = document.createElement("div");
-  readout.style.cssText = readoutStyle;
-  const digits = document.createElement("span");
-  digits.style.cssText = digitsStyle;
-  const unit = document.createElement("span");
-  unit.style.cssText = unitStyle;
-  readout.append(digits, unit);
-  right.appendChild(readout);
-  head.append(label, right);
-
-  const meter = document.createElement("div");
-  meter.style.cssText = meterWrapStyle;
-  const track = document.createElement("div");
-  track.style.cssText = trackStyle;
-  const fill = document.createElement("div");
-  fill.style.cssText = fillStyle(spec.accent);
-  track.appendChild(fill);
-  let labelled = false;
-  for (const t of spec.ticks ?? []) {
-    const tick = document.createElement("div");
-    tick.style.cssText = tickStyle;
-    tick.style.left = `${t.at * 100}%`;
-    track.appendChild(tick);
-    if (!t.label) continue;
-    const text = document.createElement("div");
-    text.style.cssText = tickLabelStyle;
-    text.style.left = `${t.at * 100}%`;
-    text.textContent = t.label;
-    track.appendChild(text);
-    labelled = true;
-  }
-  // Labels hang below the track, past the meter's fixed height.
-  if (labelled) meter.style.marginBottom = "8px";
-  meter.appendChild(track);
-
-  const hint = document.createElement("div");
-  hint.className = "vc-hint";
-  setHintText(hint, spec.description ?? "", spec.hintColors);
-  if (!spec.description) hint.style.display = "none";
-
-  el.append(head, meter, hint);
-
-  let flashAnim: Animation | null = null;
-  let lastReadoutKey = "";
-  // What the fill settles to after a flash, unless setFillColor moved it.
-  let restColor = spec.accent;
-
-  return {
-    el,
-    /** The head's right slot: a caller mounts a jack beside the readout here. */
-    right,
-    setReadout(text: string, opts: ReadoutOpts = {}): void {
-      const u = opts.unit ?? spec.unit ?? "";
-      const key = `${text}|${u}|${opts.textual ? 1 : 0}|${opts.color ?? ""}`;
-      if (key === lastReadoutKey) return;
-      lastReadoutKey = key;
-      digits.textContent = text;
-      digits.style.cssText = opts.textual ? digitsTextStyle : digitsStyle;
-      if (opts.color) digits.style.color = opts.color;
-      unit.textContent = u;
-      unit.style.display = u ? "" : "none";
-    },
-    /** A one-frame event (onset, drop): the fill jumps to `color`, fades back. */
-    flash(color = "#fff"): void {
-      flashAnim = flashTo(fill, flashAnim, { backgroundColor: color }, { backgroundColor: restColor }, FADE_MS);
-    },
-    /** A sustained state (Loudness past hot): the colour the fill rests at.
-     *  Keyed, so a per-frame call is free. */
-    setFillColor(color: string): void {
-      if (color === restColor) return;
-      restColor = color;
-      fill.style.backgroundColor = color;
-    },
-  };
 }
 
 /** A line row's readout, "%" unless told otherwise; keyed, so a per-tick
@@ -1616,59 +1486,9 @@ function createBarRuler() {
   };
 }
 
-// The Song card's Section row: sectionIntensity traced over the card's span.
-function createSectionTrace(span: TraceSpan) {
-  const row = createMeterRow({
-    label: "Section",
-    accent: driveSourceColor("anim.sectionIntensity"),
-    unit: "%",
-    description: "How intense this part of the track is against the last while, traced over the card's span.",
-  });
-  const h = SECTION_TRACE_HEIGHT_CSS_PX;
-  const ring = createColumnRing(1, h, "History of Section", span.sec, span.max);
-  row.el.children[1].replaceWith(ring.canvas);
-  const { ctx } = ring;
-  const color = driveSourceColor("anim.sectionIntensity");
-  const yOf = (v: number) => 1 + (1 - clamp(v, 0, 1)) * (h - 2);
-
-  return {
-    el: row.el,
-    /** The anim.sectionIntensity jack mounts here. */
-    right: row.right,
-    setReadout: row.setReadout,
-    /** [Section]; null for no reading. */
-    push: ring.push,
-    /** Only while on screen. */
-    draw(): void {
-      if (!ring.prepare()) return;
-      const w = ring.width;
-      const len = ring.length;
-      ctx.clearRect(0, 0, w, h);
-      ctx.fillStyle = "rgba(255,255,255,0.18)";
-      ctx.fillRect(0, h - 1, w, 1);
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      let pen = false;
-      for (let x = 0; x <= len; x++) {
-        const v = x === len ? ring.live(0) : ring.at(x, 0);
-        if (Number.isNaN(v)) {
-          pen = false;
-          continue;
-        }
-        const px = x === len ? w - 1 : x;
-        if (pen) ctx.lineTo(px, yOf(v));
-        else ctx.moveTo(px, yOf(v));
-        pen = true;
-      }
-      ctx.stroke();
-    },
-  };
-}
-
-// One cell of the Song card's dial strip: a vertical bar with the dial's
-// NEUTRAL tick, its label, then its jack. Each cell is its own .vc-row so its
-// hint, fed glow, heat strip (mountJack) and revealRow flash work as on a meter row.
+// One cell of the Song card's dial strip: its label over a bar with the dial's
+// NEUTRAL tick, the jack beside the bar and the heat floor under both. Each cell
+// is its own .vc-row so its hint, fed glow and revealRow flash work as on a line row.
 function createDialCell(dial: MusicDial) {
   const el = document.createElement("div");
   el.className = "vc-row";
@@ -1676,40 +1496,43 @@ function createDialCell(dial: MusicDial) {
   el.style.cssText = dialCellStyle;
   el.style.setProperty("--vc-accent", AUTO_SKY);
 
+  const label = document.createElement("div");
+  label.className = "vc-label";
+  label.style.cssText = dialLabelStyle;
+  label.textContent = DIAL_LABELS[dial].label;
+
   const track = document.createElement("div");
   track.style.cssText = dialTrackStyle;
   const fill = document.createElement("div");
   fill.style.cssText = dialFillStyle;
   const tick = document.createElement("div");
   tick.style.cssText = dialTickStyle;
-  tick.style.bottom = `${NEUTRAL[dial] * 100}%`;
+  tick.style.left = `${NEUTRAL[dial] * 100}%`;
   track.append(fill, tick);
 
-  const label = document.createElement("div");
-  label.className = "vc-label";
-  label.style.cssText = dialLabelStyle;
-  label.textContent = DIAL_LABELS[dial].label;
-
   const right = document.createElement("div");
-  right.style.cssText = "display: flex; justify-content: center;";
+  right.style.cssText = dialBodyStyle;
+  right.append(track);
+  const floor = document.createElement("div");
 
   const hint = document.createElement("div");
   hint.className = "vc-hint";
   setHintText(hint, DIAL_LABELS[dial].description);
 
-  el.append(track, label, right, hint);
+  el.append(label, right, floor, hint);
 
   let shown = -1;
   return {
     el,
-    /** The dial's own jack mounts here. */
+    floor,
+    /** The dial's own jack mounts here, after the bar. */
     right,
     /** A reading in 0..1; null empties the bar. Writes only when the shown percent moves. */
     setValue(v: number | null): void {
       const pct = v === null ? 0 : Math.round(clamp(v, 0, 1) * 1000) / 10;
       if (pct === shown) return;
       shown = pct;
-      fill.style.height = `${pct}%`;
+      fill.style.width = `${pct}%`;
     },
   };
 }
@@ -1722,15 +1545,17 @@ const meanOf = (v: Float32Array) => {
   return v.length > 0 ? sum / v.length : 0;
 };
 
-// The Song card's dial strip: one cell per MUSIC_DIALS entry.
-const dialStripStyle = `display: grid; grid-template-columns: repeat(${MUSIC_DIALS.length}, minmax(0, 1fr)); gap: 4px;`;
-// margin 0 overrides .vc-row's negative margin, which would overlap the next cell.
-// The cell keeps align-items: stretch so the heat strip mountJack inserts gets its full width.
-const dialCellStyle = `display: flex; flex-direction: column; gap: 4px; min-width: 0; margin: 0; padding: 4px 2px;`;
-const dialTrackStyle = `position: relative; width: ${DIAL_BAR_WIDTH_CSS_PX}px; height: ${DIAL_BAR_HEIGHT_CSS_PX}px; margin: 0 auto; border-radius: 2px; background: rgba(255,255,255,0.08);`;
-const dialFillStyle = `position: absolute; left: 0; right: 0; bottom: 0; height: 0; border-radius: 2px; background: ${AUTO_SKY}; opacity: 0.85;`;
-const dialTickStyle = `position: absolute; left: -3px; right: -3px; height: 1px; background: #fff;`;
-const dialLabelStyle = `font: 400 9px/1 ${FONT_MONO}; text-transform: uppercase; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;`;
+// The Song card's dial strip: one cell per MUSIC_DIALS entry. Its container lets the labels
+// shrink a little on a phone, where the longest wouldn't fit.
+const dialStripStyle = `display: grid; grid-template-columns: repeat(${MUSIC_DIALS.length}, minmax(0, 1fr)); gap: 7px; margin-top: 10px; container-type: inline-size;`;
+// The margin gives back the padding, as .vc-row's own does, but both small enough that no
+// cell's box lies on the next one. Without the padding the heat lens's bar would hide a letter.
+const dialCellStyle = `display: grid; gap: 3px; min-width: 0; margin: -3px; padding: 3px;`;
+const dialLabelStyle = `font: 400 9px/1 ${FONT_MONO}; font-size: clamp(8px, 2.75cqw, 9px); text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;`;
+const dialBodyStyle = `display: flex; align-items: center; gap: 4px;`;
+const dialTrackStyle = `position: relative; flex: 1; min-width: 0; height: 5px; border-radius: 1px; background: rgba(255,255,255,0.08);`;
+const dialFillStyle = `position: absolute; left: 0; top: 0; bottom: 0; width: 0; border-radius: 1px; background: ${AUTO_SKY}; opacity: 0.85;`;
+const dialTickStyle = `position: absolute; top: -2px; bottom: -2px; width: 1px; background: #fff;`;
 
 const capitalise = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 
@@ -1739,7 +1564,7 @@ export function createAudioMeters(deps: AudioMetersDeps): AudioMeters {
   root.className = "vc-meters vc-scroll";
 
   // Every jack this card mounts (jack.ts header). `feedEl` groups jacks that
-  // share a row (Section's Song+Drop, both Beat rows) so refreshPatchView
+  // share a row (an instrument's track, both Beat rows) so refreshPatchView
   // writes that row's fed state once.
   const jackRegistry: { choice: DriveSourceChoice; jack: JackHandle; feedEl: HTMLElement }[] = [];
   const jackElementsMap = new Map<string, HTMLElement>();
@@ -1843,8 +1668,7 @@ export function createAudioMeters(deps: AudioMetersDeps): AudioMeters {
   const stemsSpan = cardSpan("stems");
   const songSpan = cardSpan("song");
 
-  // Each line row's heat floor, keyed by the row its jack feeds:
-  // addHeatMonitorStrip draws the row's heat there instead of under the row.
+  // Where each row's heat goes, keyed by the row its jacks feed.
   const heatFloorHosts = new Map<HTMLElement, HTMLElement>();
   function lineRow(spec: Omit<Parameters<typeof createLineRow>[0], "mountJack">): LineRow {
     const row = createLineRow({ ...spec, mountJack });
@@ -1985,8 +1809,12 @@ export function createAudioMeters(deps: AudioMetersDeps): AudioMeters {
   beatCard.body.append(tempo.el, barRuler.el);
 
   // ---- Song ----
-  const section = createSectionTrace(songSpan);
-  mountJack("anim.sectionIntensity", section.right, section.el);
+  const section = lineRow({
+    label: driveSourceLabel("anim.sectionIntensity"),
+    description: "How intense this part of the track is against the last while, traced over the card's span.",
+    choice: "anim.sectionIntensity",
+    span: songSpan,
+  });
   const dropTrack = createDropTrack(mountJack, songSpan);
   heatFloorHosts.set(dropTrack.el, dropTrack.floor);
   // Every MUSIC_DIALS entry, so a new dial gets a cell by construction.
@@ -1995,6 +1823,7 @@ export function createAudioMeters(deps: AudioMetersDeps): AudioMeters {
   dialStrip.style.cssText = dialStripStyle;
   for (const { dial, cell } of dialCells) {
     mountJack(dialSignalId(dial), cell.right, cell.el);
+    heatFloorHosts.set(cell.el, cell.floor);
     dialStrip.appendChild(cell.el);
   }
   // No row reads out its span, so the chip is the only label.
@@ -2004,7 +1833,7 @@ export function createAudioMeters(deps: AudioMetersDeps): AudioMeters {
     foldId: "song",
     right: createSpanChip("song", () => {}),
   });
-  songCard.body.append(songPlaying.el, section.el, dropTrack.el, spacer(), dialStrip);
+  songCard.body.append(songPlaying.el, section.el, dropTrack.el, dialStrip);
 
   // The Heat history card (heat.ts): a strip per wired setting and per signal
   // jack, one cell per second over this card's span. Folded by default.
@@ -2073,44 +1902,18 @@ export function createAudioMeters(deps: AudioMetersDeps): AudioMeters {
     }
   }
 
-  // A line row's heat is the floor of its own trace lane (heatFloorHosts).
-  // Every other monitor's heat strips sit under the row a signal jack feeds,
-  // one per signal in mount order, led by a dot in the signal's colour. Above
-  // the row's hint, so under its trace and legend.
+  // A row's heat lies on its floor (heatFloorHosts): one strip, its first jack's,
+  // so an instrument's level shares its hit's. Only a floor made to stack them
+  // (createBeatRow) gets a strip per jack, in mount order.
   const heatMonitorStrips: { idx: number; card: MeterCardId; folded: () => boolean; el: HTMLElement; bg: string }[] = [];
-  const heatMonitorHosts = new Map<HTMLElement, { host: HTMLElement; ids: Set<SignalId> }>();
-  function addHeatMonitorStrip(j: HeatJack, rowEl: HTMLElement): void {
-    const floor = heatFloorHosts.get(rowEl);
-    let m = heatMonitorHosts.get(rowEl);
-    if (!m) {
-      const host = floor ?? document.createElement("div");
-      if (!floor) {
-        host.className = "vc-heat-monitor";
-        rowEl.insertBefore(host, rowEl.querySelector(":scope > .vc-hint"));
-      }
-      m = { host, ids: new Set() };
-      heatMonitorHosts.set(rowEl, m);
-    }
-    if (m.ids.has(j.id)) return;
-    // A track's floor is one strip tall; an instrument's second jack (its
-    // level) shares the first's rather than stacking another.
-    if (floor && m.ids.size > 0) return;
-    m.ids.add(j.id);
+  for (const j of heatJacks) {
+    const floor = heatFloorHosts.get(j.feedEl)!;
+    if (floor.childElementCount > 0 && !floor.classList.contains("vc-beat-floor")) continue;
     const strip = document.createElement("div");
-    if (floor) {
-      strip.className = "vc-heat-floor";
-      m.host.append(strip);
-    } else {
-      const line = document.createElement("div");
-      line.className = "vc-heat-monitor-line";
-      line.style.setProperty("--c", driveSourceColor(j.id));
-      strip.className = "vc-heat-strip";
-      line.append(strip);
-      m.host.append(line);
-    }
+    strip.className = "vc-heat-floor";
+    floor.append(strip);
     heatMonitorStrips.push({ idx: j.idx, card: j.card, folded: j.folded, el: strip, bg: "" });
   }
-  for (const j of heatJacks) addHeatMonitorStrip(j, j.feedEl);
 
   /** Repaints a heat strip over the last `span` seconds; writes style only on change. */
   function paintHeatStrip(s: { el: HTMLElement; bg: string }, track: HeatTrack, span: number, nowSec: number): void {
