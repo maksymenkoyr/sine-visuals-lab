@@ -110,6 +110,7 @@ function describe() {
       options: x.options,
       advanced: x.advanced,
       dev: x.dev,
+      shared: x.shared,
       item: x.item,
       // Through JSON: a drive's default can hold frozen or shared objects.
       drive: x.drive ? (JSON.parse(JSON.stringify(x.drive)) as unknown) : undefined,

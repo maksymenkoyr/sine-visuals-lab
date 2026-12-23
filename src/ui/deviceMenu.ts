@@ -5001,7 +5001,8 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
   // Master: device-wide dials. Scale sets every numeric scene param's normal
   // line (autoTune.ts's resolveSceneSetting; not drives, enums/booleans or
   // Sensitivity/Expansion/Smoothing); Expansion sets how far and how long the music
-  // pulls the picture from it (drives.ts header, "Master Expansion"). Its own
+  // pulls the picture from it (drives.ts header, "Master Expansion"). Under
+  // them the sliders every scene shares, at this scene's own values. Its own
   // always-visible card, not part of the auto system, so it stays on scenes
   // with no settings. Violet like the Scene card because it scales that card.
   const masterCard = createCard({ title: "Master", accent: SCENE_VIOLET });
@@ -5073,7 +5074,9 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
   leashRow.className = "vc-row";
   leashRow.append(leashGauge.el);
   const leashOnScreen = watchOnScreen(leashRow);
-  masterCard.body.append(masterRow.el, masterExpansionRow.el, masterShapeRow.el, leashRow);
+  // The scene's shared sliders (render/sharedSettings.ts), refilled by renderSceneSettings.
+  const sharedRows = document.createElement("div");
+  masterCard.body.append(masterRow.el, masterExpansionRow.el, masterShapeRow.el, leashRow, sharedRows);
 
   // Binds a row's typed entry to deps.customValues. A dev build lifts
   // customReach's bound, for tuning.
@@ -6060,8 +6063,10 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
   function renderSceneSettings(): void {
     const sceneId = deps.currentSceneId();
     renderedSceneId = sceneId;
-    const specs = deps.getSceneSettings(sceneId);
+    const all = deps.getSceneSettings(sceneId);
+    const specs = all.filter((s) => !s.shared);
     sceneRows.innerHTML = "";
+    sharedRows.innerHTML = "";
     sceneWidgetCardsHost.innerHTML = "";
     sceneRowHandles = [];
     sceneRowSyncs.clear();
@@ -6206,6 +6211,7 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
       first = false;
       appendSettingRow(sceneRows, sceneId, spec, specs, accent);
     }
+    for (const spec of all) if (spec.shared) appendSettingRow(sharedRows, sceneId, spec, all);
 
     // The Scene card title is the block only when the scene has settings but
     // no group headings; otherwise it and the first group heading would

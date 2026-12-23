@@ -5,15 +5,19 @@ import type { SceneDrives } from "./drives.ts";
 import { createFullscreenQuad, createProgram, drawFullscreenQuad, type GLProgram } from "./gl.ts";
 import { effectLook, NO_EFFECTS, stepFade, type EffectLook, type HeldEffects } from "./heldEffects.ts";
 import type { Palette } from "./palette.ts";
+import { createPictureStage, FINISH_GLSL, glowLevels, type PictureStage } from "./pictureStage.ts";
 import { gradeUniform, isNeutralGrade, NEUTRAL_GRADE, type PictureGrade } from "./pictureGrade.ts";
 import type { Scene, SceneContext, Viewport } from "./scene.ts";
+import { resolveSceneSetting } from "./autoTune.ts";
 import { SceneRenderError } from "./sceneGuard.ts";
+import { FINISH_KEY } from "./sharedSettings.ts";
 
 /**
  * "Draw this frame": the one place app.ts, output.ts and tv.ts call instead of
- * a bare `scene.render(...)`. It adds three things on top of a scene — a
+ * a bare `scene.render(...)`. It adds four things on top of a scene — a
  * crossfade from the scene that was on screen to the one that replaced it
- * (timing: crossfade.ts), the held effects (heldEffects.ts) and the output's
+ * (timing: crossfade.ts), the house finish at the scene's own amount
+ * (pictureStage.ts), the held effects (heldEffects.ts) and the output's
  * projector grade (pictureGrade.ts) — and when none is in play it IS a bare
  * `scene.render(...)`: no viewport call, no texture, no pass, nothing extra
  * on the GPU, the same pixels as before.
@@ -24,7 +28,7 @@ import { SceneRenderError } from "./sceneGuard.ts";
  * default framebuffer into a texture (legal because the canvas is not
  * multisampled — see pictureReadback.ts's header), render the next, then draw
  * a tiny pass of our own into the default framebuffer that mixes the two
- * captures and applies the effects (heldEffects.ts's EffectLook).
+ * captures and applies the finish and the effects (heldEffects.ts's EffectLook).
  * The default framebuffer is cleared before each scene of a pair, since a
  * scene that does not clear would otherwise paint over the other one's picture.
  *
@@ -39,8 +43,8 @@ import { SceneRenderError } from "./sceneGuard.ts";
  * (`governable: false`) and the caller skips the quality governor for it, or
  * the doubled cost would step quality down for good.
  *
- * Freeze. Engaging it captures the finished picture (crossfade included, other
- * effects and the grade not) once; while held, that texture is presented and
+ * Freeze. Engaging it captures the finished picture (crossfade and finish
+ * included, other effects and the grade not) once; while held, that texture is presented and
  * the scene is not rendered at all, so the scene carries on from where it was
  * on release.
  *
@@ -118,8 +122,11 @@ uniform float uFlash;
 uniform float uBlack;
 uniform vec3 uGrade;
 out vec4 o;
+${FINISH_GLSL}
 void main() {
-  vec3 c = mix(texture(uA, vUv).rgb, texture(uB, vUv).rgb, uMix);
+  vec3 c = texture(uB, vUv).rgb;
+  if (uMix < 1.0) c = mix(texture(uA, vUv).rgb, c, uMix);
+  if (uFinish > 0.0) c = houseFinish(c);
   if (uInvert > 0.5) c = 1.0 - c;
   c = mix(c, vec3(1.0), uFlash);
   c = max(c - uGrade.x, 0.0) / (1.0 - uGrade.x);
@@ -177,6 +184,7 @@ export function createCompositor(gl: WebGL2RenderingContext, opts: CompositorOpt
   let frozen: Target | null = null;
   let program: GLProgram | null = null;
   let vao: WebGLVertexArrayObject | null = null;
+  let stage: PictureStage | null = null;
   /** Our own GL objects could not be built here: effects off, crossfade a cut. */
   let broken = false;
 
@@ -186,6 +194,8 @@ export function createCompositor(gl: WebGL2RenderingContext, opts: CompositorOpt
     capA = freeTarget(gl, capA);
     capB = freeTarget(gl, capB);
     frozen = freeTarget(gl, frozen);
+    stage?.dispose();
+    stage = null;
   }
 
   function ensureProgram(): void {
@@ -194,6 +204,7 @@ export function createCompositor(gl: WebGL2RenderingContext, opts: CompositorOpt
     program.use();
     program.setI("uB", 0);
     program.setI("uA", 1);
+    program.setI("uGlow", 2);
     gl.useProgram(null);
     vao = createFullscreenQuad(gl);
   }
@@ -245,32 +256,55 @@ export function createCompositor(gl: WebGL2RenderingContext, opts: CompositorOpt
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
 
-  /** Mixes `a` -> `b` by `mix` (1 = only `b`) with `look`'s effects and `g`
+  /** A scene's finish amount on this preset (sharedSettings.ts). */
+  function finishOf(scene: Scene, levels: number): number {
+    const spec = scene.settings?.find((s) => s.key === FINISH_KEY && s.shared);
+    return spec && levels > 0 ? resolveSceneSetting(scene.id, spec) : 0;
+  }
+
+  /** What a pass finishes the picture with, or null for none. */
+  interface HouseFinish {
+    amount: number;
+    levels: number;
+    nowMs: number;
+    part: Viewport;
+  }
+
+  /** Mixes `a` -> `b` by `mix` (1 = only `b`) with `house`, `look`'s effects and `g`
    *  into `into` (null = the canvas), then puts the GL state back for the scenes. */
-  function pass(into: Target | null, a: Target, b: Target, mix: number, look: EffectLook, g: PictureGrade): void {
-    gl.bindFramebuffer(gl.FRAMEBUFFER, into ? into.fbo : null);
-    gl.viewport(0, 0, into ? into.w : gl.drawingBufferWidth, into ? into.h : gl.drawingBufferHeight);
+  function pass(into: Target | null, a: Target, b: Target, mix: number, look: EffectLook, g: PictureGrade, house: HouseFinish | null): void {
     gl.disable(gl.BLEND);
     gl.disable(gl.DEPTH_TEST);
     gl.disable(gl.SCISSOR_TEST);
     gl.disable(gl.CULL_FACE);
     gl.colorMask(true, true, true, true);
+    if (house) stage ??= createPictureStage(gl);
+    const glow = house ? stage!.glow(a.tex, b.tex, mix, b.w, b.h, house.levels) : null;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, into ? into.fbo : null);
+    gl.viewport(0, 0, into ? into.w : gl.drawingBufferWidth, into ? into.h : gl.drawingBufferHeight);
     const p = program!;
     p.use();
+    p.setF("uFinish", house ? house.amount : 0);
+    if (house) {
+      p.setV2("uGrain", ...stage!.grain(b.h, house.nowMs));
+      p.setV4("uPart", house.part.x, house.part.y, house.part.w, house.part.h);
+    }
     p.setF("uMix", mix);
     p.setF("uInvert", look.invert ? 1 : 0);
     p.setF("uFlash", look.flash);
     p.setF("uBlack", look.black);
     p.setV3v("uGrade", gradeUniform(g));
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, glow?.tex ?? null);
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, a.tex);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, b.tex);
     drawFullscreenQuad(gl, vao!);
-    gl.bindTexture(gl.TEXTURE_2D, null);
-    gl.activeTexture(gl.TEXTURE1);
-    gl.bindTexture(gl.TEXTURE_2D, null);
-    gl.activeTexture(gl.TEXTURE0);
+    for (const unit of [gl.TEXTURE2, gl.TEXTURE1, gl.TEXTURE0]) {
+      gl.activeTexture(unit);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+    }
     gl.useProgram(null);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
@@ -321,12 +355,16 @@ export function createCompositor(gl: WebGL2RenderingContext, opts: CompositorOpt
       const blend = !broken && view !== null && view.stage === "blend";
       const fx = broken ? NO_EFFECTS : effects;
       const g = broken ? NEUTRAL_GRADE : grade;
-      const needsPass = blend || fx.invert || fx.strobe || fx.freeze || blackLevel > 0 || !isNeutralGrade(g);
+      // While a blend waits for its beat the picture is the outgoing scene alone.
+      const shown = !blend && transition && view ? transition.outgoing : f.scene;
+      const levels = broken ? 0 : glowLevels(f.ctx.quality.bloomPasses);
+      let amount = finishOf(shown, levels);
+      if (blend && transition && view) amount = finishOf(transition.outgoing, levels) * (1 - view.mix) + amount * view.mix;
+      const house: HouseFinish | null = amount > 0 ? { amount, levels, nowMs: f.nowMs, part: f.viewport } : null;
+      const needsPass = blend || house !== null || fx.invert || fx.strobe || fx.freeze || blackLevel > 0 || !isNeutralGrade(g);
 
       if (!needsPass) {
-        // The outgoing scene alone while a blend waits for its beat, else the scene.
-        const only = transition && view ? transition.outgoing : f.scene;
-        renderOne(f, only);
+        renderOne(f, shown);
         return { governable: true };
       }
 
@@ -334,7 +372,7 @@ export function createCompositor(gl: WebGL2RenderingContext, opts: CompositorOpt
         ensureProgram();
         const look = effectLook(fx, blackLevel);
         if (fx.freeze && frozen) {
-          pass(null, frozen, frozen, 1, look, g);
+          pass(null, frozen, frozen, 1, look, g, null);
           return { governable: false };
         }
         capB = sized(capB);
@@ -348,14 +386,12 @@ export function createCompositor(gl: WebGL2RenderingContext, opts: CompositorOpt
         } else {
           capA = freeTarget(gl, capA);
         }
-        // While a blend waits for its beat the picture is the outgoing scene alone.
-        const shown = !blend && transition && view ? transition.outgoing : f.scene;
         drawSceneInto(f, shown, capB);
         if (fx.freeze) {
           frozen = makeTarget(gl, capB.w, capB.h);
-          pass(frozen, a, capB, mix, NO_LOOK, NEUTRAL_GRADE);
+          pass(frozen, a, capB, mix, NO_LOOK, NEUTRAL_GRADE, house);
         }
-        pass(null, a, capB, mix, look, g);
+        pass(null, a, capB, mix, look, g, house);
         return { governable: !blend };
       } catch (err) {
         // A scene's own throw is not a GPU failure: effects stay on for the next frame.
@@ -377,6 +413,8 @@ export function createCompositor(gl: WebGL2RenderingContext, opts: CompositorOpt
       program = null;
       if (vao) gl.deleteVertexArray(vao);
       vao = null;
+      stage?.dispose();
+      stage = null;
     },
   };
   return compositor;
