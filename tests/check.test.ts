@@ -10,6 +10,7 @@ import {
   knipFindings,
   licenseProblems,
   missingNotices,
+  onlyLostAnswers,
   testFilesDone,
 } from "../tools/checkLib.mjs";
 
@@ -156,6 +157,27 @@ describe("addedLines", () => {
       { file: "src/a.ts", line: 5, text: "const b = 2;" },
       { file: "src/a.ts", line: 12, text: "new" },
     ]);
+  });
+});
+
+describe("onlyLostAnswers", () => {
+  const LOST = 'Error: [vitest-worker]: Timeout calling "onTaskUpdate"\n ❯ Object.onTimeoutError node_modules/vitest/dist/chunks/rpc.js:53:10';
+  const run = ({ files = "2 passed (2)", tests = "4 passed | 1 skipped (5)", errors = "1 error", details = LOST }) =>
+    ` ✓ tests/a.test.ts (3 tests) 66105ms\n\n Test Files  ${files}\n      Tests  ${tests}\n     Errors  ${errors}\n   Start at  00:15:05\n⎯⎯ Unhandled Error ⎯⎯\n${details}\n`;
+
+  it("forgives a run in which every test passed and only workers lost an answer", () => {
+    expect(onlyLostAnswers(run({}))).toBe(true);
+    expect(onlyLostAnswers(run({ errors: "2 errors", details: `${LOST}\n${LOST}` }))).toBe(true);
+    expect(onlyLostAnswers(run({}).replace("4 passed", "\u001b[32m4 passed\u001b[39m"))).toBe(true);
+  });
+
+  it("forgives nothing else", () => {
+    expect(onlyLostAnswers(run({ tests: "1 failed | 4 passed (5)" }))).toBe(false);
+    expect(onlyLostAnswers(run({ files: "1 failed | 1 passed (2)" }))).toBe(false);
+    expect(onlyLostAnswers(run({ errors: "2 errors", details: `${LOST}\nError: boom` }))).toBe(false);
+    expect(onlyLostAnswers(run({ details: "Error: boom" }))).toBe(false);
+    expect(onlyLostAnswers(LOST)).toBe(false);
+    expect(onlyLostAnswers("")).toBe(false);
   });
 });
 
