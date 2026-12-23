@@ -1175,6 +1175,7 @@ const float SHADE_BRIGHT = 0.38;
 // Cloud flash: how far one reaches from its source, room heights, and the light
 // it adds to the body and the rim.
 const float FLASH_R = 0.2;
+const float FLASH_ASPECT = 0.76; // on a frame narrower than this it reaches less far, or one lit cloud is a third of a phone's frame
 const float FLASH_BODY = 2.6;
 const float FLASH_RIM = 0.5;
 const float BRUSH_R_CORE = 0.10; // the wedges fade in this far from the centre: any sharper reads as a fault in the lens
@@ -1765,9 +1766,10 @@ void main() {
   cloudColor = mix(cloudColor, 1.0 - 0.25 * exp(-(cloudColor - 0.75) / 0.25), step(0.75, cloudColor)); // a shoulder, so a bright cloud keeps its billows
   float flash = 0.0;
   if (cloudAlpha > 0.0) {
+    float flashR = FLASH_R * min(1.0, sqrt(roomAspect / FLASH_ASPECT));
     for (int i = 0; i < ${FLASH_SLOTS}; i++) {
       if (uFlashes[i].z <= 0.0) continue;
-      vec2 fd = (uv - uFlashes[i].xy) * vec2(roomAspect, 1.0) / FLASH_R;
+      vec2 fd = (uv - uFlashes[i].xy) * vec2(roomAspect, 1.0) / flashR;
       flash += uFlashes[i].z * exp(-dot(fd, fd));
     }
     flash = min(flash, 1.0);
