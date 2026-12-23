@@ -17,7 +17,7 @@ import { createCompositor, type Compositor } from "./render/compositor.ts";
 import { createSceneGuard } from "./render/sceneGuard.ts";
 import { crossfadeOptions, getSceneTransition } from "./render/sceneTransition.ts";
 import { createRenderGate, targetFrameIntervalMs } from "./render/framePace.ts";
-import { createRoomCode, RendererConnection } from "./net/room.ts";
+import { RendererConnection } from "./net/room.ts";
 import { roomCodeFromParam } from "./net/roomCode.ts";
 import { createJoinScreen, type JoinScreen } from "./ui/joinScreen.ts";
 import { SOURCE_URL } from "./brand.ts";
@@ -38,10 +38,11 @@ import { createGlide, createPaletteFade, type Glide, type PaletteFade } from "./
 import { DEFAULT_OUTPUT_PARAMS } from "./net/outputSync.ts";
 import { newKey, TV_SLOT_ROTATE_MS } from "./net/pairing.ts";
 import { clearSession, readSession, writeSession } from "./net/sessions.ts";
-import { PendingSlot } from "./net/pendingSlot.ts";
-import { reconnectDelayMs } from "./net/reconnect.ts";
+import { PendingSlot, type SlotLink } from "./net/pendingSlot.ts";
+import { runAt, serverOffText } from "./net/allowance.ts";
 import { hostInRoster, tvPhase, waitingLine, TV_PHASE_TEXT, type HostInRoom, type TvPhase } from "./net/tvPhase.ts";
 import type { AdoptMessage } from "./net/roomMessages.ts";
+import { newRoomCode } from "../server/roomRules.ts";
 import type { LookDoc, LookServerMsg } from "../server/lookDoc.ts";
 
 /**
@@ -133,7 +134,7 @@ document.body.appendChild(sourceLink);
 const pill = document.createElement("div");
 pill.style.cssText = `
   position: fixed; bottom: 56px; left: 50%; transform: translateX(-50%); z-index: 30;
-  display: none; max-width: 90%; text-align: center;
+  display: none; max-width: 90%; text-align: center; white-space: pre-line;
   color: #fffe; font: 600 16px/1.4 ui-monospace, monospace;
   letter-spacing: 0.05em; background: #000b; padding: 8px 18px;
   border-radius: 999px;
@@ -236,10 +237,10 @@ let roomCode = "";
 let slotCode = "";
 let nonce = "";
 let slot: PendingSlot | null = null;
-let slotGen = 0;
-let slotFailures = 0;
-let slotFailed = false;
-let rotateTimer: ReturnType<typeof setTimeout> | null = null;
+/** Whether a scan would get through: null until the slot's socket has said. */
+let slotLink: SlotLink | null = null;
+/** Calls off the next fresh slot, however it was timed. */
+let cancelNextSlot: (() => void) | null = null;
 let phase: TvPhase | null = null;
 /** Whether the room's last roster listed the laptop; null until this socket
  *  has had one (the `waiting` line, net/tvPhase.ts). */
@@ -430,9 +431,25 @@ function clearFlash(): void {
 // ---- Phases ----
 
 function phaseLine(p: TvPhase): string | null {
-  if (p === "pair") return slotFailed ? SLOT_RETRY_TEXT : null;
+  // The QR screen says it is off by itself, large (join.setOff).
+  if (p === "pair") return slotLink?.kind === "lost" ? SLOT_RETRY_TEXT : null;
   if (p === "waiting") return waitingLine(hostInRoom);
+  const offUntil = conn?.offUntil ?? null;
+  if (offUntil !== null) return serverOffText(offUntil);
   return p === "live" ? null : TV_PHASE_TEXT[p];
+}
+
+/** The pill's line and the Reset button for a phase. */
+function paintPhase(p: TvPhase): void {
+  window.clearTimeout(resetPromptTimer);
+  showResetBtn(p === "pair" ? "hidden" : "corner");
+  // Not while the server is off: that Reset would trade the room for a QR no phone can use.
+  const serverOff = (conn?.offUntil ?? null) !== null;
+  if ((p === "joining" || p === "waiting") && !serverOff) {
+    resetPromptTimer = window.setTimeout(() => showResetBtn("big"), RESET_PROMPT_AFTER_MS);
+  }
+  pillBase = phaseLine(p);
+  renderPill();
 }
 
 function setPhase(next: TvPhase): void {
@@ -448,15 +465,7 @@ function setPhase(next: TvPhase): void {
     badge.textContent = `room ${roomCode}`;
     badge.style.display = "block";
   }
-  window.clearTimeout(resetPromptTimer);
-  showResetBtn(next === "pair" ? "hidden" : "corner");
-  if (next === "joining" || next === "waiting") {
-    resetPromptTimer = window.setTimeout(() => {
-      if (phase === "joining" || phase === "waiting") showResetBtn("big");
-    }, RESET_PROMPT_AFTER_MS);
-  }
-  pillBase = phaseLine(next);
-  renderPill();
+  paintPhase(next);
 }
 
 /** The roster changed: the `waiting` line says whether the laptop is there. */
@@ -470,50 +479,44 @@ function onRoster(roster: ReadonlyArray<{ role: string }>): void {
 // ---- Pairing ----
 
 function stopPairing(): void {
-  slotGen++; // an openSlot() still waiting on the network is now stale
-  if (rotateTimer !== null) clearTimeout(rotateTimer);
-  rotateTimer = null;
+  cancelNextSlot?.();
+  cancelNextSlot = null;
   slot?.close();
   slot = null;
   slotCode = "";
   nonce = "";
-  slotFailed = false;
+  slotLink = null;
 }
 
 /** (Re)opens the pairing slot: a fresh throwaway room, a fresh nonce, a fresh
  *  QR. Runs again every TV_SLOT_ROTATE_MS while nobody has scanned, which
  *  bounds how long a photographed QR stays useful. */
-async function openSlot(): Promise<void> {
-  const gen = ++slotGen;
-  if (rotateTimer !== null) clearTimeout(rotateTimer);
-  rotateTimer = null;
-  slot?.close();
-  slot = null;
-
-  let code: string;
-  try {
-    code = await createRoomCode();
-  } catch {
-    if (gen !== slotGen) return;
-    slotFailed = true;
-    pillBase = phaseLine("pair");
-    renderPill();
-    rotateTimer = setTimeout(() => void openSlot(), reconnectDelayMs(slotFailures++));
-    return;
-  }
-  if (gen !== slotGen) return; // adopted, or superseded, while the request was out
-  slotFailures = 0;
-  slotFailed = false;
-  pillBase = phaseLine("pair");
-  renderPill();
-
-  slotCode = code;
+function openSlot(): void {
+  stopPairing();
+  slotCode = newRoomCode();
   nonce = newKey();
   // The slot's device id is as throwaway as the slot: it never reaches a roster.
   // The nonce rides along so the room delivers the adopt to this socket alone.
-  slot = new PendingSlot(code, newKey(), nonce, onAdopt, () => void openSlot());
-  join.setCode(code, { nonce });
-  rotateTimer = setTimeout(() => void openSlot(), TV_SLOT_ROTATE_MS);
+  slot = new PendingSlot(slotCode, newKey(), nonce, { onAdopt, onDenied: openSlot, onLink: onSlotLink });
+  join.setOff(null);
+  join.setCode(slotCode, { nonce });
+  const rotate = setTimeout(openSlot, TV_SLOT_ROTATE_MS);
+  cancelNextSlot = () => clearTimeout(rotate);
+}
+
+/** The slot's socket opened, dropped, or can't open for the rest of the day.
+ *  Then the QR would send people nowhere: it makes room for the reason, and a
+ *  fresh one comes up when the server answers again. */
+function onSlotLink(link: SlotLink): void {
+  slotLink = link;
+  if (link.kind === "off") {
+    cancelNextSlot?.();
+    slot?.close();
+    cancelNextSlot = runAt(link.until, openSlot);
+    join.setOff(serverOffText(link.until));
+  }
+  pillBase = phaseLine("pair");
+  renderPill();
 }
 
 function startPairing(): void {
@@ -522,7 +525,7 @@ function startPairing(): void {
   paired = false;
   roomCode = "";
   setPhase("pair");
-  void openSlot();
+  openSlot();
 }
 
 /** Takes `?room=` out of the address bar once the typed room is no longer the
@@ -608,10 +611,15 @@ function joinRoom(room: string, key: string | null): void {
     onScreenChoice(c.self?.screen);
     onQualityChoice(c.self?.quality);
   });
+  let wasOff = false;
   c.onState((s) => {
     if (conn !== c) return;
     // A new socket has had no roster yet; the last one's is not news.
     if (s !== "open") hostInRoom = null;
+    if ((s === "off") !== wasOff) {
+      wasOff = s === "off";
+      paintPhase("joining");
+    }
     if (s !== "denied") return;
     if (key === null) {
       typedRoomRefused();
