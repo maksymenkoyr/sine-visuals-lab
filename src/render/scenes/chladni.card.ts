@@ -178,6 +178,8 @@ export const SETTINGS: SceneSetting[] = [
     max: 1,
     step: 0.05,
     default: WEIGHT_REF,
+    // Lighter than this, the whole plate can flash with every hit.
+    random: [0.55, 0.9],
   },
   {
     key: "sizeMix",

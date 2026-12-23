@@ -17,7 +17,9 @@ import type { WholeLook } from "./wholePicture.ts";
  * - Symmetry, tiles and twist move the place a pixel is read from, backwards
  *   (twist, then tiles, then symmetry), in a space where the picture is 1 high.
  *   Past an edge the picture goes on as its own mirror image, so nothing shows
- *   a cut or a black corner.
+ *   a cut or a black corner. Symmetry repeats the slice that points straight
+ *   down: most scenes have more there than above, and a single figure stays
+ *   whole.
  * - Trails keep the last picture: light comes at once and falls off slowly. A
  *   tail lies only over what is darker than itself, and as a whole colour: the
  *   brightest of each channel would turn a colourful picture white.
@@ -91,9 +93,9 @@ vec2 readFrom(vec2 uv) {
   if (uFold.x > 2.5) {
     float arm = TAU / uFold.x;
     float a = abs(mod(atan(p.x, p.y) + 0.5 * arm, arm) - 0.5 * arm);
-    p = length(p) * vec2(cos(a), sin(a));
+    p = length(p) * vec2(sin(a), -cos(a));
   } else if (uFold.x > 1.5) {
-    p = abs(p);
+    p = vec2(abs(p.x), -abs(p.y));
   } else if (uFold.x > 0.5) {
     p.x = abs(p.x);
   }
