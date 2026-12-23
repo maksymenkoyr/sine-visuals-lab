@@ -2,10 +2,11 @@
 # open for as long as one is down or the public build is old.
 # tools/site-watch.mjs does the work.
 #
-# It looks after every run of the checks (deploy.yml), and by the timer when
-# nobody is working on the repo. The timer alone isn't enough: in December 2026
-# GitHub started a scheduled workflow four or five times a day however often it
-# asked, and a new one for the first time up to a day late.
+# It looks after every run that can put a new build online (deploy.yml,
+# release.yml), and by the timer when nobody is working on the repo. The timer
+# alone isn't enough: in December 2026 GitHub started a scheduled workflow four
+# or five times a day however often it asked, and a new one for the first time
+# up to a day late.
 #
 # To test the alarm, run it by hand with `home` set to a path that doesn't
 # exist: the issues open. Run it again with `home` left alone: they close.
@@ -20,7 +21,7 @@ on:
   # Runs with a token that may write issues, whoever's pull request was checked:
   # so it takes the code from main, and nothing from that run.
   workflow_run:
-    workflows: [CI & Deploy]
+    workflows: [CI & Deploy, Release]
     types: [completed]
   workflow_dispatch:
     inputs:
