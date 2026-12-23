@@ -222,6 +222,7 @@ float heartR(vec2 p) {
 
 // The light of a drop's wave, at heartR r.
 float dropWave(float r) {
+  if (uWaveLvl <= 0.0) return 0.0;
   float x = (r - uWaveAge * ${WAVE_SPEED.toFixed(3)}) / ${WAVE_WIDTH.toFixed(3)};
   return uWaveLvl * uWave * exp(-x * x);
 }
@@ -280,8 +281,11 @@ vec4 layerLight(vec2 p, int k, bool halo) {
       limit = ${LOOKUP_REACH.toFixed(4)};
     }
     vec2 d = q - ctr;
-    if (dot(d, d) >= limit * limit) continue;
     a *= 1.0 + ${BEAT_SWELL.toFixed(3)} * uBeat * depth;
+    // Past here nothing of this heart shows; most of the frame is.
+    float edge = ${HEART_REACH.toFixed(4)} * a + 1.4 * max(${SHADE.toFixed(3)} * a + gEdge / scale, halo ? 5.0 * hazeEfold / scale : soft);
+    float out2 = min(edge, limit);
+    if (dot(d, d) >= out2 * out2) continue;
     float rate = ${SPIN_RATE_UNIT.toFixed(3)} * (1.0 + floor(fract(h.y * 13.7) * 4.0))
       * (fract(h.y * 41.9) < 0.5 ? -1.0 : 1.0);
     float turn = uSpinPhase * rate + TAU * h.y;
@@ -338,6 +342,7 @@ float bulbArea(float a, float b) {
 float kickRing(float r) {
   float sum = 0.0;
   for (int i = 0; i < ${RINGS}; i++) {
+    if (uRingLight[i] < 0.004) continue;
     float x = r - ${RING_START.toFixed(2)} - ${RING_SPEED.toFixed(2)} * uRingAge[i];
     x /= x > 0.0 ? ${RING_AHEAD.toFixed(2)} : ${RING_BEHIND.toFixed(2)};
     sum += uRingLight[i] * exp(-x * x);
@@ -366,14 +371,21 @@ void main() {
   gBlur = blur / ${BLUR_MAX.toFixed(3)};
   gNearBlur = ${NEAR_BLUR.toFixed(3)} * blur;
 
-  vec3 core = vec3(0.0);
-  vec3 haze = vec3(0.0);
-  for (int k = 0; k < ${LAYERS}; k++) {
-    vec4 dots = layerLight(dotCentre, k, false);
-    vec4 glow = layerLight(p, k, true);
-    core = core * (1.0 - dots.a) + dots.rgb;
-    haze = haze * (1.0 - glow.a) + glow.rgb;
+  // Near to far, so that nothing is worked out behind a heart that covers it.
+  vec4 dots = vec4(0.0);
+  vec4 glow = vec4(0.0);
+  for (int k = ${LAYERS - 1}; k >= 0; k--) {
+    if (dots.a < 0.995) {
+      vec4 l = layerLight(dotCentre, k, false);
+      dots += (1.0 - dots.a) * l;
+    }
+    if (glow.a < 0.995) {
+      vec4 l = layerLight(p, k, true);
+      glow += (1.0 - glow.a) * l;
+    }
   }
+  vec3 core = dots.rgb;
+  vec3 haze = glow.rgb;
   // Divided by the light already there, so a far heart jumps and a near one
   // doesn't flatten to white.
   float ring = kickRing(heartR(dotCentre - gPoint));
