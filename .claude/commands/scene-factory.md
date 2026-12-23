@@ -41,7 +41,8 @@ already under it: older directions still hold unless a newer one replaces them.
 6. Pass the `pairs.json` that run wrote to the workflow `scene-judge`, at most
    three pairs a run, with `what` true of both pictures: it must not say which
    one is new. A scene the judges refuse goes back to step 4
-   once, with their reasons as `notes`; so does one that still misses a bold point
+   once, with their reasons as `notes` and `from: "scene-<id>"`, which puts the
+   second round on `scene-<id>-2`; so does one that still misses a bold point
    of the bar. Refused twice, the picture goes back to what it was and the control
    fixes stay.
 7. The record: what changed, what was cut and why, the numbers before and after,
