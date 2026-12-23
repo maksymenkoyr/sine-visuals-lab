@@ -91,6 +91,12 @@ async function startServer() {
 const server = baseArg ? null : await startServer();
 let browser = null;
 let failed = false;
+/**
+ * Written only once no scene is left to shoot: the gallery imports these files,
+ * so writing one makes the dev server reload the page being shot, which brings
+ * the app's chrome back.
+ */
+const shots = new Map();
 try {
   browser = await chromium.launch({
     channel: "chromium",
@@ -125,7 +131,6 @@ try {
   }
 
   mkdirSync(OUT_DIR, { recursive: true });
-  let totalKb = 0;
   for (const id of ids) {
     const context = await browser.newContext({
       ignoreHTTPSErrors: true,
@@ -162,8 +167,7 @@ try {
         { b64: png.toString("base64"), quality: STILL_QUALITY },
       );
       const webp = Buffer.from(webpBase64, "base64");
-      writeFileSync(join(OUT_DIR, `${id}.webp`), webp);
-      totalKb += webp.length / 1024;
+      shots.set(id, webp);
       console.log(`${id}  ${(webp.length / 1024).toFixed(1)} kB`);
     } catch (err) {
       failed = true;
@@ -172,8 +176,6 @@ try {
       await context.close();
     }
   }
-  console.log(`gallery-stills: ${ids.length} scene(s), ${totalKb.toFixed(1)} kB`);
-
   if (!idsArg) {
     const free = new Set(ids);
     for (const f of readdirSync(OUT_DIR)) {
@@ -187,6 +189,12 @@ try {
   failed = true;
   console.error(`gallery-stills: ${err?.message ?? err}`);
 } finally {
+  let totalKb = 0;
+  for (const [id, webp] of shots) {
+    writeFileSync(join(OUT_DIR, `${id}.webp`), webp);
+    totalKb += webp.length / 1024;
+  }
+  console.log(`gallery-stills: ${shots.size} scene(s), ${totalKb.toFixed(1)} kB`);
   await browser?.close();
   server?.kill();
 }
