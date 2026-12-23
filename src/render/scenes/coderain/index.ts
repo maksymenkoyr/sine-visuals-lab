@@ -29,7 +29,9 @@
 // and otherwise stands still: the owner's call, in docs/scenes/coderain.md.
 //
 // Time: this scene's own delta of anim.timeSec -- the gallery preview hands
-// render() an un-latched anim, so anim.dtSec is not used (as swarm, coil).
+// render() an un-latched anim, so anim.dtSec is not used (as swarm, coil). The
+// bursts are timed on the sum of those deltas (burstClock): anim.timeSec starts
+// again near 0 when the audio source changes, so a stored one can lie ahead.
 import { createProgram, type GLProgram } from "../../gl.ts";
 import type { SceneSetting } from "../../sceneSettings.ts";
 import { resolveSceneSetting } from "../../autoTune.ts";
@@ -261,12 +263,13 @@ function createCodeRainScene(): Scene {
   const fwd = new Float32Array(3);
   let walker = newWalker();
 
-  // The burst ring: per slot (fall clock at start, share, id, start time).
+  // The burst ring: per slot (fall clock at start, share, id, burstClock at start).
   const bursts = new Float32Array(BURST_SLOTS * 4);
   const burstStrength = new Float32Array(BURST_SLOTS);
   const burstUniform = new Float32Array(BURST_SLOTS * 4);
   const waveUniform = new Float32Array(BURST_SLOTS);
   let burstCount = 0;
+  let burstClock = 0;
   let lastBurstTime = -Infinity;
 
   function freeGeometry(gl: WebGL2RenderingContext): void {
@@ -340,6 +343,10 @@ function createCodeRainScene(): Scene {
           });
       }
       lastTime = null;
+      // burstClock stood still while the scene was away, so a wave could still be on its way.
+      bursts.fill(0);
+      burstStrength.fill(0);
+      lastBurstTime = -Infinity;
     },
 
     render(ctx, frame, viewport, palette, anim, drives = PASSTHROUGH_DRIVES) {
@@ -356,6 +363,7 @@ function createCodeRainScene(): Scene {
 
       const dt = lastTime === null ? 1 / 60 : Math.max(0, Math.min(0.25, anim.timeSec - lastTime));
       lastTime = anim.timeSec;
+      burstClock += dt;
 
       const density = resolveSceneSetting(ID, settingFor("density"));
       const glyphSize = resolveSceneSetting(ID, settingFor("glyphSize"));
@@ -379,7 +387,7 @@ function createCodeRainScene(): Scene {
 
       // Bursts: a hit starts a wave and fresh heads at the top of the view.
       const downpourFired = drives.fired("downpour", anim.song.kickOnset);
-      if (downpour > 0.001 && downpourFired && anim.timeSec - lastBurstTime > BURST_MIN_GAP_SEC) {
+      if (downpour > 0.001 && downpourFired && burstClock - lastBurstTime > BURST_MIN_GAP_SEC) {
         const height = clamp01(drives.value("downpour", anim.song.kickPulse));
         const slot = burstCount % BURST_SLOTS;
         const strength = downpour * Math.max(0.35, height) * drives.hitSize("downpour");
@@ -389,14 +397,14 @@ function createCodeRainScene(): Scene {
         bursts[slot * 4] = fallClock;
         bursts[slot * 4 + 1] = DOWNPOUR_SHARE * strength;
         bursts[slot * 4 + 2] = (burstCount % 65536) + 1;
-        bursts[slot * 4 + 3] = anim.timeSec;
+        bursts[slot * 4 + 3] = burstClock;
         burstCount++;
-        lastBurstTime = anim.timeSec;
+        lastBurstTime = burstClock;
       }
       for (let s = 0; s < BURST_SLOTS; s++) {
         // A burst fades out once its heads have long left the view, so a
         // slot reused later never cuts a trail off mid-screen.
-        const age = anim.timeSec - bursts[s * 4 + 3];
+        const age = burstClock - bursts[s * 4 + 3];
         const alive = bursts[s * 4 + 1] > 0 && age < 6 ? 1 : 0;
         burstUniform[s * 4] = bursts[s * 4];
         burstUniform[s * 4 + 1] = alive * bursts[s * 4 + 1] * clamp01((6 - age) / 2);

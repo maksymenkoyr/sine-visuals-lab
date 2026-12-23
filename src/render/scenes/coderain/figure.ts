@@ -14,7 +14,8 @@
  * capsules, plus shoulders and hips, which the rig leaves as gaps.
  *
  * With no beat to dance to, the Dancers' free sway would leave the arms
- * hanging; this figure opens them and lifts its face to the rain (`open`).
+ * hanging; this figure opens them and lifts its face to the rain (`open`). That
+ * follows the choreographer's own beat gate, so it stays off a captured move.
  *
  * Pure and GL-free: the clip library arrives through setLibrary(), and
  * until then (or under node) the dancer sways.
@@ -67,9 +68,11 @@ export const FIGURE_CAPSULES = PARTS.length;
 /** The figure's nominal height, rig metres: what it is centred on. */
 export const FIGURE_HEIGHT = 2.1;
 
-/** How far the arms open with no beat, radians, and how slowly they do. */
+/** How far the arms open with no beat, radians, and the beat gate they start
+ *  to open under: a song's shaky stretches hold it at about 0.4 and up, and
+ *  only a stretch with no beat at all takes it lower. */
 const ARMS_OPEN = 0.75;
-const OPEN_TAU = 1;
+const OPEN_BELOW = 0.35;
 
 interface FigureFrame {
   /** FIGURE_CAPSULES vec4s: (ax, ay, bx, by) per capsule. */
@@ -118,7 +121,6 @@ export function createFigure(): Figure {
     out.solids[i * 4 + 3] = p.r[1];
   });
   const pose = createPose();
-  let beatHeld = 0;
   const clocks: MoveClocks = {
     beatPhase: 0, barPhase: 0, tempoLock: 0, beatPulse: 0, kickPulse: 0,
     sectionIntensity: 0, dropPulse: 0, flowPhase: 0, timeSec: 0, bpm: 0, pulse: 0.5,
@@ -149,8 +151,8 @@ export function createFigure(): Figure {
         blend: "crossfade",
       });
       pose.set(frame.pose);
-      beatHeld += (anim.tempoLock - beatHeld) * (1 - Math.exp(-dtSec / OPEN_TAU));
-      const open = Math.max(0, 1 - beatHeld);
+      const beatless = Math.max(0, 1 - frame.danceLock / OPEN_BELOW);
+      const open = beatless * beatless * (3 - 2 * beatless);
       if (open > 1e-3) {
         const breath = Math.sin(anim.timeSec * 0.9);
         mulBoneEuler(pose, B.L_upperArm, 0, 0, ARMS_OPEN * open * (1 + 0.14 * breath));

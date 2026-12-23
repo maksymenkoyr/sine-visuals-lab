@@ -124,7 +124,8 @@ hear run but ~106.7 on the ref-shoot run.
     the rain behind it, and the rain parts round it. It gained shoulders and
     hips, which the rig leaves as gaps, and its quad no longer cuts raised
     hands. Tails fall to blue green and heads have a short hot neck. With no
-    beat the arms open and the face lifts, in place of hanging arms.
+    beat the arms open and the face lifts, in place of hanging arms; on a shaky
+    beat the dancer keeps to its move.
   - Kick: Downpour and Hit glow answered the same kick and neither showed, so
     they are one control, Kick wave (key `downpour`, a saved value carries
     over; a saved `hitGlow` is ignored). A kick pushes the whole rain down
@@ -160,6 +161,11 @@ hear run but ~106.7 on the ref-shoot run.
     far side (it lost its dark side); fewer, larger near columns (one of them
     read as a giant column on its own); Finish at the plan's 0.5 was not
     tried, 0.3 already gives the halo.
+  - Review: a new audio source restarts the clock, which had left kicks with no
+    answer until it caught up; bursts now run on the scene's own clock. The arms
+    open on the choreographer's beat gate (`OPEN_BELOW`), not on every dip of the
+    lock: on the 124 BPM song they were over 60 % open for a tenth of the time.
+    Fast check unchanged.
 
 ## Known issues and next steps
 
