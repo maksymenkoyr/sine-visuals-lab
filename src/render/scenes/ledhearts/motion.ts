@@ -217,8 +217,9 @@ export const LIGHT_TAU_SEC = 0.3;
 export const KICKS_GONE_SEC = 2.5;
 /** Seconds between two kicks' lights at least: much of the frame flashing more
  *  than three times a second can trigger seizures, and hard techno has more kicks
- *  than that. */
-const LIGHT_GAP_SEC = 0.335;
+ *  than that. A little under a third, or a steady 175 BPM would lose some to the
+ *  rounding of frames. */
+const LIGHT_GAP_SEC = 0.33;
 /** A kick smaller than this lights the wall by its size, but holds back none after
  *  it and takes no light from the level. */
 const KICK_COUNTS = 0.3;

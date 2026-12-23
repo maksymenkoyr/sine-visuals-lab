@@ -317,7 +317,8 @@ has by design.
     drop did so only through Drop wave's wire, that a weak kick put out the light of
     a strong one right after it, that the field ran back when the music stopped, and
     that at a high Spin a chord turned the rocking hearts violet. All fixed. The
-    kick's ring adds no flash even with a kick every 0.2 s.
+    kick's ring adds no flash even with a kick every 0.2 s. A steady 172 to 180 BPM
+    lost some of its lights to the rounding of frames; it keeps them now.
   - The fast check:
 
     | | Frame used | Song against silence | After a kick | Light swings | Change in 10 s | Lightness | Energy | Flashes/s | Verdict |

@@ -260,6 +260,7 @@ describe("LED Hearts light without kicks", () => {
       return n;
     };
     expect(flares(60 / 128)).toBe(22);
+    expect(flares(60 / 175)).toBe(30);
     for (const gap of [0.05, 0.15, 60 / 215, 60 / 190]) expect(flares(gap)).toBeLessThanOrEqual(30);
   });
 
