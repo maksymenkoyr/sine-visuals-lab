@@ -1279,11 +1279,10 @@ configs are used.
     blind markers gave the old 19 of 32 and the new 24, finished scenes 23 in the
     same sets. They found the silence nearly too dim; it is lighter since
     (`LOUD_REST_ALONE`).
-  - tune-real, a 121 BPM song then silence: change median 4.73 and p95 10.19
-    against 0.60 and 0.69; hits a minute 429 against 0.
-  - GPU, `tools/gpu-bench.mjs` at 1920x1080, interleaved, 300 frames a round: median
-    3.88 ms before (three rounds, a fourth gave no figure) and 3.28 after (four).
-    The rounds spread by 1.4 ms on a busy machine, so read it as no dearer.
+  - tune-real, a 121 BPM song then silence: change median 4.39 and p95 9.51
+    against 0.67 and 0.85; hits a minute 423 against 0.
+  - GPU, `tools/gpu-bench.mjs` at 1920x1080, interleaved, 300 frames a round, four
+    rounds: median 2.88 ms before (2.83 to 2.95) and 3.14 after (3.13 to 3.15).
 
 ## Tuning notes
 
