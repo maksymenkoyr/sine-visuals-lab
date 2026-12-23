@@ -1192,14 +1192,20 @@ configs are used.
     pixel, and the light wraps round the form.** With three distances the shade
     came in steps, and with a light that stops at the terminator every road had
     a hard contour beside it.
-  - **A new dish grows at the stepper's full speed for `GROW_STEPS`**, whatever
-    the music does, and a scene that has just been picked stays dark until the
-    net shows (`openLight`): about half a second, fully lit after one and a
-    half. Fresh dish grows as fast, without the dark.
+  - **A new dish grows at `GROW_RATE` for `GROW_STEPS`**, whatever the music
+    does, slower while frames run late (`growBoost`), and a scene that has just
+    been picked stays dark until the net shows (`openLight`): about half a
+    second, fully lit after one and a half, by the clock at any frame rate.
+    Fresh dish grows as fast, without the dark.
   - The judges saw it again with the light: both chose it, 72 % and 82 % sure,
     because the net stays a net where the old one combs into stripes. The bar
     stayed at 22 of 32. What it still lacks: one large shape for the eye to
     land on, and more movement of the lines themselves within a second.
+  - **Review.** The light's reach is a distance in the field, not in trail
+    texels: on the lower presets it read neighbouring roads and drew ghost
+    ridges and grain. A Quality change no longer goes dark. A Sized hit's bloom
+    shrinks with the hit. The Affinity pads move only the strain that jumped.
+    Fast check after it: 2.2x, +30%, lightness 47%, 1.5 flashes a second, pass.
   - Fast check with the light: 2.4x, +32%, lightness 48%, 1.5 flashes a second,
     pass. tune-real, a 121 BPM song then silence: change median 5.48 and p95
     9.99 against 2.24 and 2.94; hits a minute 429 against 0.
@@ -1215,9 +1221,10 @@ Brightness and Crawl speed are low for that reason, and raising any of them
 takes from the kick before it adds to the picture. A road's trail is a full
 channel by the time it is busy, so more exposure can only widen it.
 
-Dose's density stays put over its range because `doseRadius` grows the bloom
-with the share that jumps, and only one strain jumps at a time; both are what
-keep it from being a white disc. The pipette reads the same setting.
+Dose's density stays put because `doseRadius` grows the bloom with the share
+that jumps (down to `BLOOM_DOSE`; a smaller share is thinner), and only one
+strain jumps at a time; both are what keep it from being a white disc. The
+pipette reads the same setting.
 
 ## Known issues and next steps
 

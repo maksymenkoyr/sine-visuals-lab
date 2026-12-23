@@ -32,7 +32,11 @@ import {
   fillStartInk,
   easeSpot,
   SPOT_EASE_MS,
+  GROW_RATE,
   GROW_STEPS,
+  growBoost,
+  OPEN_DARK_SEC,
+  OPEN_LIT_SEC,
   openLight,
 } from "../src/render/scenes/physarum2.ts";
 import {
@@ -103,13 +107,36 @@ describe("physarum2TrailSide", () => {
 });
 
 describe("openLight", () => {
-  it("keeps a new dish dark while it is noise and has it fully lit once grown", () => {
-    const light = Array.from({ length: GROW_STEPS + 1 }, (_, i) => openLight(i));
+  it("keeps a scene dark at first and has it fully lit within two seconds, whatever the frame rate", () => {
+    const light = Array.from({ length: 21 }, (_, i) => openLight(i / 10));
     expect(light[0]).toBe(0);
-    expect(light[Math.floor(GROW_STEPS / 3)]).toBe(0);
-    expect(light[GROW_STEPS]).toBe(1);
+    expect(openLight(OPEN_DARK_SEC)).toBe(0);
+    expect(openLight(OPEN_LIT_SEC)).toBe(1);
+    expect(light[20]).toBe(1);
     light.slice(1).forEach((l, i) => expect(l).toBeGreaterThanOrEqual(light[i]));
-    expect(openLight(GROW_STEPS * 10)).toBe(1);
+  });
+});
+
+describe("growBoost", () => {
+  const target = 1 / 60;
+  const run = (from: number, frameSec: number, frames: number) => Array.from({ length: frames }).reduce<number>((s) => growBoost(s, frameSec, target), from);
+
+  it("holds the full rate on time, gives it up within a few late frames and takes it back", () => {
+    expect(run(1, target, 100)).toBe(1);
+    expect(run(1, 1 / 30, 5)).toBeLessThan(0.05);
+    expect(run(0, target, 20)).toBeCloseTo(1, 9);
+  });
+
+  it("runs at most two steps in a 60 fps frame while the dish grows", () => {
+    let acc = 0;
+    let total = 0;
+    for (let i = 0; i < 180; i++) {
+      const r = stepAccumulator(acc, target, GROW_RATE);
+      acc = r.acc;
+      total += r.steps;
+      expect(r.steps).toBeLessThanOrEqual(2);
+    }
+    expect(total).toBeGreaterThanOrEqual(GROW_STEPS);
   });
 });
 

@@ -6,6 +6,7 @@ import type { Scene, SceneContext, Viewport } from "../scene.ts";
 import { FULL_VIEWPORT } from "../scene.ts";
 import { COMMON_UNIFORMS_GLSL, DRIVE_GLSL, ROOM_UV_GLSL, settingUniformName, uploadCommonUniforms } from "../sceneCommon.ts";
 import { resolveSceneSetting } from "../autoTune.ts";
+import { targetFrameIntervalMs } from "../framePace.ts";
 import { grainTextureSide } from "./grainTexture.ts";
 import { FLOAT_HASH_GLSL } from "../noiseHash.ts";
 import { PASSTHROUGH_DRIVES } from "../drives.ts";
@@ -333,15 +334,38 @@ const STEP_RATE_MAX = 120;
  *  drops the backlog instead of ever catching up in one burst. */
 export const MAX_STEPS_PER_FRAME = 3;
 
-/** A new dish is noise until its lines have found each other. It grows as fast
- *  as the stepper allows for this many steps, whatever the music does, and a
- *  scene that has just been picked stays dark until the net shows. */
+/** A new dish is noise until its lines have found each other, so for this many
+ *  steps it grows at GROW_RATE, whatever the music does. */
 export const GROW_STEPS = 270;
-const GROW_RATE = MAX_STEPS_PER_FRAME * 60;
+/** Two steps in a 60 fps frame, what a fast Crawl speed costs anyway. More, and
+ *  a slower GPU can miss its frame budget for so long that governor.ts lowers
+ *  the resolution. */
+export const GROW_RATE = 120;
+/** A frame this much longer than the usual one is late (governor.ts's own line
+ *  is close). */
+const GROW_LATE_MULT = 1.3;
 
-/** The light of a dish that is still opening, 0..1, after `steps`. */
-export function openLight(steps: number): number {
-  const x = Math.min(1, Math.max(0, (steps / GROW_STEPS - 0.4) / 0.6));
+/** How much of GROW_RATE a growing dish may use, 0..1: halved by every late
+ *  frame, back within a third of a second of frames on time. At 0 it runs at
+ *  the music's own pace. `usualSec` is the shortest frame since the dish was
+ *  seeded, not the preset's target: Energy saving and the gallery draw fewer
+ *  frames on purpose. A dish starts at 0, so that frame is measured without
+ *  the extra steps. */
+export function growBoost(prev: number, frameSec: number, usualSec: number): number {
+  return frameSec > usualSec * GROW_LATE_MULT ? prev * 0.5 : Math.min(1, prev + 0.05);
+}
+
+/** A scene that has just been picked stays dark until its net shows. In
+ *  seconds, not steps: a slow device must not sit on a black screen. */
+export const OPEN_DARK_SEC = 0.6;
+export const OPEN_LIT_SEC = 1.5;
+/** The most one frame adds to that time, so a stall while shaders compile
+ *  doesn't use up the dark before the dish has grown at all. */
+const OPEN_FRAME_MAX_SEC = 0.25;
+
+/** The light of a scene `sec` seconds after it was picked, 0..1. */
+export function openLight(sec: number): number {
+  const x = Math.min(1, Math.max(0, (sec - OPEN_DARK_SEC) / (OPEN_LIT_SEC - OPEN_DARK_SEC)));
   return x * x * (3 - 2 * x);
 }
 
@@ -459,10 +483,16 @@ const BLOOM_RADIUS = 0.12;
 /** The Dose that BLOOM_RADIUS holds; below it the radius stays. */
 const BLOOM_DOSE = 0.1;
 const BLOOM_RADIUS_MAX = 0.45;
+/** The unit the composite's light measures its reach in, in field units: one
+ *  trail texel of the high preset. The map has far fewer on the lower ones,
+ *  while roads keep their spacing, so a reach in the map's own texels would
+ *  read the neighbouring roads there. */
+const LIGHT_UNIT = 1 / 894;
 /** The pipette draws from every strain, a hit from one of four. */
 const PIPETTE_SHARE = 1 / SPECIES_COUNT;
 
-/** The bloom's radius for a Dose value; SIM_FRAG's bloomRadius is its twin. */
+/** The bloom's radius for a Dose value; `dose` is the share that really jumps, a
+ *  Sized hit's size included. SIM_FRAG's bloomOffset is its twin. */
 export function doseRadius(dose: number): number {
   return Math.min(BLOOM_RADIUS_MAX, BLOOM_RADIUS * Math.sqrt(Math.max(1, dose / BLOOM_DOSE)));
 }
@@ -925,8 +955,8 @@ const float PIPETTE_SHARE = ${PIPETTE_SHARE.toFixed(4)};
 
 // Where in its bloom an agent lands. The second hash scatters the disc's rim,
 // so a bloom has no drawn edge.
-vec2 bloomOffset(vec2 seed, float theta) {
-  float radius = min(BLOOM_RADIUS_MAX, BLOOM_RADIUS * sqrt(max(1.0, uSeed / BLOOM_DOSE)));
+vec2 bloomOffset(vec2 seed, float theta, float dose) {
+  float radius = min(BLOOM_RADIUS_MAX, BLOOM_RADIUS * sqrt(max(1.0, dose / BLOOM_DOSE)));
   float r = radius * sqrt(hash21(seed + 3.7)) * (0.6 + 0.8 * hash21(seed + 6.3));
   return vec2(cos(theta), sin(theta)) * r;
 }
@@ -1061,12 +1091,12 @@ void main() {
   // Dose reads Flat) once per firing, and 0 otherwise; Sized scales the
   // share moved. The centre is picked in the room's frame, not the field's,
   // so no bloom is spent on the part of the square that is cropped away.
-  if (uSeedFresh > 0.0 && k == int(mod(uSeedEpoch, float(SPECIES_COUNT)))) {
+  if (uSeedFresh > 0.0 && k == int(mod(uSeedEpoch, float(SPECIES_COUNT)))) { // probe()'s seedStrain
     if (hash21(seed + uSeedEpoch * 7.919 + 11.3) < uSeed * uSeedFresh) {
       vec2 at = hash22(vec2(uSeedEpoch * 12.9898, uSeedEpoch * 78.233) + 17.0);
       vec2 seed2 = seed + uNoiseSeed * 3.13 + 91.7;
       float theta = hash21(seed2 + 9.1) * TWO_PI;
-      pos = fract(coverUv(mix(vec2(0.12), vec2(0.88), at)) + bloomOffset(seed2, theta));
+      pos = fract(coverUv(mix(vec2(0.12), vec2(0.88), at)) + bloomOffset(seed2, theta, uSeed * uSeedFresh));
       heading = hash21(seed2 + 4.71) * TWO_PI;
     }
   }
@@ -1077,7 +1107,7 @@ void main() {
   if (uInjectFresh > 0.5 && hash21(seed + 233.71) < uSeed * PIPETTE_SHARE) {
     vec2 seed2 = seed + uNoiseSeed * 4.13 + 151.3;
     float theta = hash21(seed2 + 9.1) * TWO_PI;
-    pos = fract(vec2(uInjectX, uInjectY) + bloomOffset(seed2, theta));
+    pos = fract(vec2(uInjectX, uInjectY) + bloomOffset(seed2, theta, uSeed));
     heading = hash21(seed2 + 4.71) * TWO_PI;
     k = int(uInjectStrain + 0.5);
   }
@@ -1213,6 +1243,8 @@ const float FLASH_ROAD = ${FLASH_ROAD.toFixed(4)};
 const float GAMMA_INV = ${GAMMA_INV.toFixed(6)};
 const float SMOOTH_CENTER = ${SMOOTH_CENTER.toFixed(4)};
 const float SMOOTH_SIDE = ${SMOOTH_SIDE.toFixed(4)};
+const float LIGHT_UNIT = ${LIGHT_UNIT.toFixed(8)};
+const float LIGHT_MIN_TEXELS = 1.4; // the shortest reach on high; any less, and a coarse map's texels show as beads in the gloss
 const float INK_HALF = 0.35; // ink at half the light's full height; lower, and haze gets a relief of its own
 const float RELIEF = 1.1;
 const float RELIEF_DARK = 0.2; // light left on the side turned away
@@ -1278,7 +1310,7 @@ void main() {
     float f = float(i);
     float turn = 0.63 * (f + jitter);
     float reach = (2.0 + f * (1.2 + 0.6 * f)) * (0.7 + 0.6 * jitter);
-    slope += inkSlope(fuv, vec2(cos(turn), sin(turn)), texel.x * reach) / (1.0 + 0.35 * f);
+    slope += inkSlope(fuv, vec2(cos(turn), sin(turn)), max(LIGHT_UNIT * reach, texel.x * LIGHT_MIN_TEXELS)) / (1.0 + 0.35 * f);
   }
   vec3 n = normalize(vec3(-slope * RELIEF, 1.0));
   const vec3 LIGHT = vec3(-0.5145, 0.6002, 0.6124);
@@ -1575,9 +1607,19 @@ function createPhysarum2Scene(): Scene {
   // cluster's centre, same convention as physarum.ts's own seedEpoch.
   let seedEpoch = 0;
   let stepAcc = 0;
-  // Steps the dish has run since it was seeded, and whether it has opened.
+  // Steps the dish has run since it was seeded, and its share of GROW_RATE.
   let dishSteps = 0;
-  let opened = false;
+  let growShare = 0;
+  let usualFrameSec = Infinity;
+  // Seconds since the scene was picked, for openLight.
+  let openSec = 0;
+  let lastFrameMs = -1;
+  // A Quality change disposes the running scene and starts it again in the same
+  // task, on the same context: that start takes openSec over, so the picture
+  // doesn't go dark. Any other start finds null here.
+  let restart: { gl: WebGL2RenderingContext; openSec: number } | null = null;
+  // The size of the last hit that started a bloom, for probe().
+  let seedHitSize = 1;
   const crawlPump = createCrawlPumpState();
   const bandsBuf = new Float32Array(NUM_BANDS);
 
@@ -1799,6 +1841,8 @@ function createPhysarum2Scene(): Scene {
     gl.bindTexture(gl.TEXTURE_2D, null);
     footprintFresh = false;
     dishSteps = 0;
+    growShare = 0;
+    usualFrameSec = Infinity;
   }
 
   /** Rebuilds the trail map, and refills it with Start ink, only when its
@@ -2052,8 +2096,13 @@ function createPhysarum2Scene(): Scene {
       seedTrigger = createStandoutTrigger(SEED_RISE_REFRACTORY_SEC);
       seedEpoch = 0;
       stepAcc = 0;
+      seedHitSize = 1;
       dishSteps = 0;
-      opened = false;
+      growShare = 0;
+      usualFrameSec = Infinity;
+      openSec = restart?.gl === gl ? restart.openSec : 0;
+      restart = null;
+      lastFrameMs = -1;
       crawlPump.vel = 0;
 
       // Phase 3 state — see the file header. The territory and headcount
@@ -2126,6 +2175,7 @@ function createPhysarum2Scene(): Scene {
       if (seedSize > 0) {
         seedEpoch++;
         pendingSeed = seedSize;
+        seedHitSize = seedSize;
       }
 
       resolveStrains(dt, frame, anim, drives);
@@ -2154,11 +2204,18 @@ function createPhysarum2Scene(): Scene {
         level: d.value(boostSpec.key, levelOf(frame)),
         pumpVel: crawlPump.vel,
       });
-      const growing = dishSteps < GROW_STEPS;
-      const { steps, acc } = stepAccumulator(stepAcc, dt, growing ? Math.max(stepRate, GROW_RATE) : stepRate);
+      // The page's clock, not the music's: that one can stand still.
+      const nowMs = performance.now();
+      const frameSec = lastFrameMs < 0 ? 0 : (nowMs - lastFrameMs) / 1000;
+      lastFrameMs = nowMs;
+      openSec += Math.min(OPEN_FRAME_MAX_SEC, frameSec);
+      // Never under the target: one short gap would make every later frame late.
+      if (frameSec > 0) usualFrameSec = Math.max(targetFrameIntervalMs(ctx.quality.preset) / 1000, Math.min(usualFrameSec, frameSec));
+      growShare = growBoost(growShare, frameSec, usualFrameSec);
+      const growRate = dishSteps < GROW_STEPS ? Math.max(0, GROW_RATE - stepRate) * growShare : 0;
+      const { steps, acc } = stepAccumulator(stepAcc, dt, stepRate + growRate);
       stepAcc = acc;
       dishSteps += steps;
-      if (dishSteps >= GROW_STEPS) opened = true;
 
       gl.disable(gl.BLEND);
 
@@ -2293,7 +2350,6 @@ function createPhysarum2Scene(): Scene {
       // next one from the freshest trail this frame produced — see
       // kickCensus. Never affects the uniforms/bindings the composite pass
       // below sets up itself.
-      const nowMs = performance.now();
       const level = resolveSceneSetting(ID, settingFor("level"));
       kickCensus(gl, nowMs, resolveSceneSetting(ID, settingFor("switching")) > 0, level);
       glideLevel(dt, level);
@@ -2305,7 +2361,7 @@ function createPhysarum2Scene(): Scene {
       compositeProg.use();
       uploadCommonUniforms(compositeProg, ctx, frame, viewport, palette, anim, ID, NON_ITEM_SETTINGS, bandsBuf, drives);
       compositeProg.setF("uTrailTexel", 1 / trailSideCur);
-      compositeProg.setF("uOpen", opened ? 1 : openLight(dishSteps));
+      compositeProg.setF("uOpen", openLight(openSec));
       compositeProg.setV4("uLevelGain", levelNow[0]!, levelNow[1]!, levelNow[2]!, levelNow[3]!);
       // Spotlight: ease each strain toward dim or full by the real frame dt,
       // then hand the composite the four visibilities.
@@ -2353,8 +2409,9 @@ function createPhysarum2Scene(): Scene {
       }
       // The automatic beat reseed, for the Affinity pads' own cultures to
       // mirror (pairPads.ts): the counter steps once per reseed, with the
-      // share moved (Dose) and the bloom's radius (doseRadius) that
-      // reseed used, both as resolved (Auto included), not as stored.
+      // strain that jumped, the share of it moved (Dose times the hit's
+      // size) and the bloom's radius (doseRadius), both as resolved (Auto
+      // included), not as stored.
       // Synergy: each stain as shown (the set shift pulled toward the
       // harmony, in turns, wrapped to the Stain slider's -0.5..0.5) and which
       // harmony (an index into physarum2Synergy.ts's HARMONIES) — the Strain
@@ -2362,7 +2419,8 @@ function createPhysarum2Scene(): Scene {
       for (let k = 0; k < SPECIES_COUNT; k++) out[`shownStain${k}`] = wrapTurn(shownStain[k]!);
       out.harmony = harmonyIdx;
       out.seedEpoch = seedEpoch;
-      const seedDose = resolveSceneSetting(ID, settingFor("seed"));
+      out.seedStrain = seedEpoch % SPECIES_COUNT;
+      const seedDose = resolveSceneSetting(ID, settingFor("seed")) * seedHitSize;
       out.seedDose = seedDose;
       out.seedRadius = doseRadius(seedDose);
       return out;
@@ -2408,6 +2466,10 @@ function createPhysarum2Scene(): Scene {
 
     dispose(ctx: SceneContext) {
       const { gl } = ctx;
+      restart = { gl, openSec };
+      queueMicrotask(() => {
+        restart = null;
+      });
       diffuseProg?.dispose();
       simProg?.dispose();
       depositProg?.dispose();
