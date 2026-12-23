@@ -45,9 +45,8 @@ import { setLiveText } from "../liveText.ts";
  *     redrawing on the same ticks. Its canvas size comes from a
  *     ResizeObserver and `--c` is written only when the colour moves, so a
  *     tick never reads layout after a style write;
- *   - adds a POP/TERR/VIG readout row per box (`ctx.probe()` for
- *     population/territory, `ctx.driveValue()` on the item's own Nutrient
- *     setting for Vigour — no scene involvement for that last one). POP is
+ *   - adds a POP/TERR/VIG readout row per box (`ctx.probe()`: population,
+ *     territory, and for Vigour how loud the item's own band is). POP is
  *     the measured headcount — nobody sets it (physarum2.ts's Switching
  *     rule) — so the bar below is a read-only readout with Rebalance, and
  *     Fresh dish (`ctx.command("fresh")`, 2026-10-02) beside it, which
@@ -362,10 +361,6 @@ registerWidget("itemBoxes", (container: HTMLElement, section, ctx: WidgetCtx) =>
       for (const sz of previewCssSize) sz?.disconnect();
     });
 
-    // One nutrient spec per box, resolved once — Vigour reads it every tick
-    // (ctx.driveValue), the widget side of the file header's Vigour bullet.
-    const nutrientSpecs = Array.from({ length: count }, (_, i) => ctx.specsFor(family, i).find((s) => s.item?.param === "nutrient"));
-
     // --- Population bar + Rebalance + Pipette — see this file's header. ---
     const popWrap = document.createElement("div");
     popWrap.className = "vc-pop-wrap";
@@ -502,10 +497,7 @@ registerWidget("itemBoxes", (container: HTMLElement, section, ctx: WidgetCtx) =>
         if (readout) {
           const pop = probeData?.[`pop${i}`];
           const terr = probeData?.[`terr${i}`];
-          const nutrientSpec = nutrientSpecs[i];
-          // Prefer the scene's own reading: it includes the scene-default
-          // source, which ctx.driveValue reports as 0 until a patch exists.
-          const vig = probeData?.[`vig${i}`] ?? (nutrientSpec ? ctx.driveValue(nutrientSpec) : 0);
+          const vig = probeData?.[`vig${i}`] ?? 0;
           setLiveText(readout.pop, pop !== undefined ? `${Math.round(pop * 100)}%` : "—");
           setLiveText(readout.terr, terr !== undefined ? `${Math.round(terr * 100)}%` : "—");
           setLiveText(readout.vig, vig.toFixed(2));

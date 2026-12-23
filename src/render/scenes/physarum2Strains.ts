@@ -9,7 +9,7 @@ export const DEG = Math.PI / 180;
 /** A strain's fixed identity — code, base render colour, and the sensor
  *  *layout* angle (how far apart its left/right sensors sit) it was hand-
  *  picked with. Everything about a strain's *motion* (sensor range, turn
- *  angle, speed) and *reactivity* (nutrient, excitability, stain) is a
+ *  angle, speed) and *reactivity* (excitability, stain) is a
  *  generated per-strain setting instead — see physarum2.ts's header. */
 interface StrainConfig {
   readonly code: string;
@@ -44,7 +44,7 @@ export const STRIDE_MAX = 2;
 export const ANGLE_MIN_DEG = 5;
 export const ANGLE_MAX_DEG = 120;
 // Trail life: slider 0..1, right = the trail lasts longer. It scales the
-// global Trail decay for this strain's channel by 2^(±LIFE_OCTAVES) across the
+// global Fade speed for this strain's channel by 2^(±LIFE_OCTAVES) across the
 // slider, exactly 1 at the middle (LIFE_DEFAULT) so the default reproduces the
 // shared decay.
 const LIFE_OCTAVES = 1.5;
@@ -80,10 +80,9 @@ export function strideSliderToDist(v: number): number {
 const SURGE_GAIN = 6.0;
 
 // --- The Sensor range/Turn angle/Speed/Stain drive formula (see physarum2.ts's
-// header): each strain's own band (STRAIN_BAND_SIGNALS in physarum2.card.ts, same as its
-// own Nutrient) nudges it toward 1 by default now, rather than sitting
-// inert until patched — caustics.ts's own `breathe` pattern, read in JS
-// instead of GLSL. Identity at drive 0 either way (eff === v), so an
+// header): each strain's own band (STRAIN_BAND_SIGNALS in
+// physarum2.card.ts) nudges it toward 1 — caustics.ts's own `breathe`
+// pattern, read in JS instead of GLSL. Identity at drive 0 either way (eff === v), so an
 // unplugged jack (or a muted source) still leaves a strain's own look
 // exactly where its slider puts it. ---
 const PUSH_GAIN = 0.7;
@@ -97,26 +96,20 @@ function pushToward1(v: number, drive: number): number {
 }
 
 // --- Deposit, per step (not per second — see physarum2.ts's header): a fixed
-// amount every agent lays down, times how much its own strain's Nutrient
-// setting scales it. Sized so a texel a trail keeps reinforcing settles well
-// below saturation before the exposure curve below, the same budget
+// amount every agent lays down, times FEED_REST and what its strain's
+// Excitability adds on a hit. Sized so a texel a trail keeps reinforcing
+// settles well below saturation before the exposure curve below, the same budget
 // reasoning as physarum.ts's DEPOSIT_FLOOR_RATE/DEPOSIT_GAIN_RATE. ---
 /** Exported for physarum2Preview.ts's callers: a preview computes its own
  *  absolute per-step deposit as `DEPOSIT * StrainEffective.feed`, the same
  *  product DEPOSIT_FRAG bakes in as a GLSL constant times `strainFeedFor(k)`. */
 export const DEPOSIT = 0.03;
-const FEED_BASE = 0.35;
-const FEED_GAIN = 1.65;
-/** Nutrient's own rest — passed as `drives.value`/`ctx.driveValue`'s third
- *  argument everywhere Nutrient's drive is read (resolveStrains in physarum2.ts,
- *  src/ui/widgets/previews.ts's own Strains preview), so an unplugged jack
- *  (or every source muted) reads as exactly this instead of drives.ts's
- *  plain rest of 0: `feed = lerp(1, FEED_BASE + FEED_GAIN * NUTRIENT_REST,
- *  raw.nutrient) === 1` for every raw.nutrient (solving FEED_BASE +
- *  FEED_GAIN * x = 1 for x). Rest 0 made `feed` run backwards — a raised
- *  slider laid down LESS trail (feed sliding toward FEED_BASE, not staying
- *  at 1) the moment its jack was unplugged. */
-export const NUTRIENT_REST = (1 - FEED_BASE) / FEED_GAIN;
+/** Deposit multiplier between hits. Low on purpose: at 1.2 the roads were
+ *  already full at rest, and a hit had no width left to add. */
+const FEED_REST = 0.9;
+/** How much more ink a full hit adds at Excitability 1. A longer step alone
+ *  moves agents without changing the line they draw; the ink swells it. */
+const EXCITE_FEED_GAIN = 4;
 
 // ---------------------------------------------------------------------
 // Colour: an HSL hue rotation over a strain's fixed base colour, for the
@@ -177,7 +170,7 @@ export function hueRotateRGB(rgb: readonly [number, number, number], shift: numb
 // resolution-independent space SIM_FRAG's uSpecies/uStrainFeed already work
 // in (a caller converts to its own field's cell size with one documented
 // constant — physarum2Preview.ts's REF_TEXELS_PER_PREVIEW_CELL). Doesn't
-// touch the Network scale setting (a global multiplier only the GPU shader
+// touch the Line scale setting (a global multiplier only the GPU shader
 // applies) or the attraction table (a pure culture has no rival trail to
 // sense).
 // ---------------------------------------------------------------------
@@ -185,7 +178,6 @@ export function hueRotateRGB(rgb: readonly [number, number, number], shift: numb
 /** A strain's stored setting amounts for one frame — resolveSceneSetting's
  *  reading, before any drive is applied. */
 export interface StrainRawValues {
-  nutrient: number;
   excite: number;
   sensor: number;
   turn: number;
@@ -200,13 +192,10 @@ export interface StrainRawValues {
 /** A strain's live drive reading for each of the same controls — the GPU
  *  path reads `drives.value(key, sceneDefault, rest?)` (a per-strain band
  *  for every control but Excitability — STRAIN_BAND_SIGNALS —
- *  `anim.beatPulse` for Excitability; Nutrient alone passes NUTRIENT_REST as
- *  its own `rest`, since an unplugged jack there must read as exactly 1, not
- *  0 — see that constant's own doc); the preview reads
- *  `WidgetCtx.driveValue(spec, rest?)` the same way — see
+ *  `anim.beatPulse` for Excitability); the preview reads
+ *  `WidgetCtx.driveValue(spec)` the same way — see
  *  src/ui/widgets/registry.ts's header. */
 export interface StrainDriveValues {
-  nutrient: number;
   excite: number;
   sensor: number;
   turn: number;
@@ -219,7 +208,7 @@ export interface StrainDriveValues {
 export interface StrainEffective {
   /** Radians — SIM_FRAG's `cfg.x`. */
   sensorAngleRad: number;
-  /** Multiplier on the global Trail decay for this strain's channel —
+  /** Multiplier on the global Fade speed for this strain's channel —
    *  DIFFUSE_FRAG's `uLifeMul`. */
   decayMul: number;
   /** The Stain shift in turns (stored value plus drive), before Synergy —
@@ -241,7 +230,7 @@ export interface StrainEffective {
 
 export function resolveStrainEffective(k: number, raw: StrainRawValues, drive: StrainDriveValues): StrainEffective {
   const strain = STRAINS[k]!;
-  const feed = lerp(1, FEED_BASE + FEED_GAIN * drive.nutrient, raw.nutrient);
+  const feed = FEED_REST * (1 + raw.excite * drive.excite * EXCITE_FEED_GAIN);
   const surge = 1 + raw.excite * drive.excite * SURGE_GAIN;
   const sensorEff = clamp01(pushToward1(raw.sensor, drive.sensor));
   const sensorDist = sensorSliderToDist(sensorEff);

@@ -1,4 +1,4 @@
-import { STRAINS, DEPOSIT, LIFE_DEFAULT, NUTRIENT_REST, hueRotateRGB, resolveStrainEffective, type StrainRawValues, type StrainDriveValues } from "../../render/scenes/physarum2Strains.ts";
+import { STRAINS, DEPOSIT, LIFE_DEFAULT, hueRotateRGB, resolveStrainEffective, type StrainRawValues, type StrainDriveValues } from "../../render/scenes/physarum2Strains.ts";
 import type { StrainPreviewMotion, PairCultureInputs } from "../../render/scenes/physarum2Preview.ts";
 import { smellWeight } from "../../render/scenes/physarum2Affinity.ts";
 import type { SceneSetting } from "../../render/sceneSettings.ts";
@@ -75,7 +75,7 @@ export function getPreviewSource(id: string): PreviewSource | undefined {
  *  whole field shrunk down or a meaninglessly tight zoom. */
 const REF_TEXELS_PER_PREVIEW_CELL = 4;
 
-const STRAIN_PARAMS = ["nutrient", "excite", "sensor", "turn", "stride", "stain", "angle", "life"] as const;
+const STRAIN_PARAMS = ["excite", "sensor", "turn", "stride", "stain", "angle", "life"] as const;
 type StrainParam = (typeof STRAIN_PARAMS)[number];
 
 /** One strain's settings, found by param, plus its Smell/Touch cells by the
@@ -126,7 +126,6 @@ registerPreviewSource("physarum2", {
   effective(ctx, k): PreviewEffective {
     const specs = strainSpecs(ctx, k).byParam;
     const raw: StrainRawValues = {
-      nutrient: specs.nutrient ? ctx.get(specs.nutrient) : 0,
       excite: specs.excite ? ctx.get(specs.excite) : 0,
       sensor: specs.sensor ? ctx.get(specs.sensor) : 0,
       turn: specs.turn ? ctx.get(specs.turn) : 0,
@@ -136,22 +135,20 @@ registerPreviewSource("physarum2", {
       life: specs.life ? ctx.get(specs.life) : LIFE_DEFAULT,
     };
     // The drive readings the scene itself applied last frame (its probe()'s
-    // drive_<param><k>), Scene defaults included — a band on Nutrient, the
+    // drive_<param><k>), Scene defaults included — a band on Sensor range, the
     // beat pulse on Excitability — so a preview moves with the music the
     // way the dish does. ctx.driveValue, the fallback when the scene isn't
     // reporting, reads 0 while a control is still on "Scene" (see
     // WidgetCtx.driveValue's own doc comment), which left every preview
-    // running without the music. Nutrient's fallback passes its own rest
-    // (NUTRIENT_REST's doc): unplugged, its neutral isn't 0.
+    // running without the music.
     const live = ctx.probe();
-    const dv = (p: StrainParam, rest = 0): number => {
+    const dv = (p: StrainParam): number => {
       const v = live?.[`drive_${p}${k}`];
       if (typeof v === "number") return v;
       const spec = specs[p];
-      return spec ? ctx.driveValue(spec, rest) : rest;
+      return spec ? ctx.driveValue(spec) : 0;
     };
     const drive: StrainDriveValues = {
-      nutrient: dv("nutrient", NUTRIENT_REST),
       excite: dv("excite"),
       sensor: dv("sensor"),
       turn: dv("turn"),
