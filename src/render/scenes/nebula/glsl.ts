@@ -368,9 +368,11 @@ void main() {
     float dens = textureLod(uVol, qw * BASE_SCALE, 0.0).r + ${f(DETAIL_AMP)} * (det - 0.5) + ${f(WRINKLE)} * (fib - 0.5);
     // The kick's swell comes before the fine detail's gate, or an edge it pushes into the void would be smooth.
     float pocket = 0.0;
+    float swell = 0.0;
     if (uKick > 0.002) {
       pocket = ${f(POCKET_REST)} * uKick + ${f(1 - POCKET_REST)} * min(dot(uKickLit, smoothstep(${f(POCKET_LOW)}, ${f(POCKET_HIGH)}, vec4(wv.z, 1.0 - wv.z, wv.w, 1.0 - wv.w))), 1.0);
-      dens += kickSwell * pocket;
+      swell = kickSwell * pocket;
+      dens += swell;
     }
     float fineD = 0.0;
     if (dens > th + ${f(VOID_E * BAND - FINE_MAX)}) {
@@ -470,7 +472,10 @@ void main() {
     sigmaPrev = sigma;
     tPrev = t;
     prevLive = live;
-    t += clamp(abs(dens - th) * ${f(STEP_K)}, ${f(DT_MIN)} * (1.0 + 0.2 * t), ${f(DT_MAX)});
+    // In the void the swell doesn't shorten the step: a weak preset would run out of steps sooner and far
+    // clouds would blink out on every kick.
+    float gap = dens < th ? th - dens + swell : dens - th;
+    t += clamp(gap * ${f(STEP_K)}, ${f(DT_MIN)} * (1.0 + 0.2 * t), ${f(DT_MAX)});
   }
 
   col += GROUND * T;

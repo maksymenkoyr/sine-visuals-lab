@@ -589,8 +589,8 @@ again on 11-10 on top of them, both below.
     - 255: a coral-like tangle left, black sky above, a cone right.
     - 275: a tongue of gas hanging into the middle, a mound under it.
   - GPU: old and new drawn in turn in one page from the same opening, a kick
-    every half second, 480 pairs at 1920x1080, three runs: 1.07, 1.07 and 1.08
-    of the old frame's time (about 8 ms); 1.09 to 1.10 in the ten frames after
+    every half second, 480 pairs at 1920x1080, three runs: 1.06, 1.06 and 1.05
+    of the old frame's time (about 10 ms); 1.06 to 1.10 in the ten frames after
     a kick. `tools/gpu-bench.mjs` plays no kick, so it doesn't show this.
   - A 121 BPM song, then silence (`tools/tune-real.mjs`): change median 5.87
     and p95 12.31 per 100 ms against 2.27 and 3.36; 99 kicks a minute
@@ -617,6 +617,7 @@ again on 11-10 on top of them, both below.
   - After a kick, by opening, before then after: 0 +22/+30%, 35 +19/+22%, 50 +17/+26%, 80 +18/+28%, 160 +16/+27%, 205 +21/+28%, 215 +20/+23%, 230 +13/+23%, 255 +18/+27%, 275 +14/+21%.
   - Lit more alone it stayed at +14% from 230. Tried and taken out: a slower settling for the swell (weaker) and a bigger swell (more flashes and grain); a quicker or slower fall of the light changed little.
   - Edges the swell pushes out show a little grain for about a tenth of a second. `KICK_HIST_NEW` went from 0.45 to 0.3 for it, which left less; the rest is accepted.
+  - The swell leaves the march's steps in the void as long as before. At first it shortened them, and on the `floor` preset, which has few, far clouds blinked out on every kick. There a kick now adds 25% from 160, 25% from 50, 26% from 230 and 29% from 0 (20, 23, 22 and 28% with the shorter steps; 16, 12, 10 and 21% with no swell).
   - One opening holds for `OPENING_HOLD_MS`: reopened within it, the scene starts at the same place.
 
 ## Tuning notes
