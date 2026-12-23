@@ -338,8 +338,8 @@ has by design.
 
     | source | change med | change p95 | hits/min | kicks/min |
     |---|---:|---:|---:|---:|
-    | song | 19.57 | 30.35 | 435 | 117 |
-    | silence | 2.57 | 3.24 | 0 | 0 |
+    | song | 19.62 | 30.42 | 444 | 111 |
+    | silence | 2.63 | 3.41 | 0 | 0 |
 
 ## Tuning notes
 
