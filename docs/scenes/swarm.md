@@ -25,7 +25,7 @@ net apart, and it falls together again. Released.
   name, `SETTINGS` (exported for the body), the `gallery` record and `loadBody`.
   The body spreads the card, so the registered settings are the body's own objects.
 - `src/render/scenes/swarm/index.ts` is the body, loaded after first paint: the
-  scene, the drive reads, the body's size (`TIGHT_RADIUS`, `GATHER_TAU`), the
+  scene, the drive reads, the body's size (`gatheredBody`, `GATHER_TAU`), the
   drawn hit reactions (`THUMP_SCALE`, `FLASH_GAIN`, `FLASH_SPEED`), the
   fixed-step loop, framing (`FRAME_SCALE`), `TIER_PARTICLES`.
 - `src/render/scenes/swarm/glsl.ts` is the two programs (instanced edge quads,
@@ -251,6 +251,11 @@ onsets (106 in the window, ≈6.6/s):
     and 93 % sure); a third scored it 25 of 32 on the bar in
     `docs/scene-factory.md`, against 19. What the old one did better: from net to
     ball it was a bigger event. Still missing: it reads as one flat plane.
+  - The review: in a portrait frame the gathered body was wider than the screen,
+    so there it stands tall (`BODY_SHARE`); round and small went flat white.
+    Colour is counted within its own `CROWD_REACH`: right on Reach took the white
+    heart away. Sync typed to 0 no longer breaks the net. Drifters' key is now
+    `free`. A look saved before this version may open as a different picture.
 
 ## Tuning notes
 

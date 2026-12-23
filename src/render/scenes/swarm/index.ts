@@ -14,7 +14,7 @@
 // beat to move it, so anything that must land *on* a hit is drawn, not
 // simulated.
 // - Simulated, slow: Gather sizes the body by the music's level (GATHER_TAU),
-//   from an ellipse that fills the frame down to TIGHT_RADIUS. Drop burst
+//   from an ellipse that fills the frame down to gatheredBody. Drop burst
 //   throws the net out on a drop and lets it fall back over COLLAPSE_SECONDS,
 //   as it also does once on start. Scatter knocks a small share of the
 //   particles out of step on a kick; they fly out past the rim and fall back
@@ -104,10 +104,16 @@ const CENTROID_TAU = 0.3;
 const COLLAPSE_SECONDS = 6;
 /** Seconds the body's size takes to follow the level: phrases, not beats. */
 const GATHER_TAU = 0.8;
-/** The body's rim when fully gathered, world units. */
+/** The body's rim when fully gathered, world units, where the frame is wide
+ *  enough for it (BODY_SHARE). */
 const TIGHT_RADIUS = 166;
-/** How fast the body widens as Sync goes below its default. */
+/** How fast the body widens as Sync goes below its default, down to the
+ *  slider's end: a custom value under it would widen the body without limit. */
 const LOOSE_SPREAD = 0.6;
+/** The most of the open net's half-width the gathered body takes. Only a
+ *  portrait frame is narrow enough for it to count; there the body stands tall,
+ *  because one that is small both ways packs into flat white. */
+const BODY_SHARE = 0.68;
 /** How far the open net reaches past or short of the frame's edges, at the
  *  Size setting's own default. */
 const OPEN_X = 1.1;
@@ -136,6 +142,14 @@ function settingFor(key: string): SceneSetting {
 
 function clamp01(x: number): number {
   return x < 0 ? 0 : x > 1 ? 1 : x;
+}
+
+/** The fully gathered body's half-axes, world units, in a net that opens to
+ *  `openX`. */
+export function gatheredBody(sync: number, openX: number): [number, number] {
+  const { min, default: usual } = settingFor("sync");
+  const radius = TIGHT_RADIUS * Math.max(1, (usual / Math.max(min, sync)) ** LOOSE_SPREAD);
+  return [Math.min(radius, openX * BODY_SHARE), radius];
 }
 
 function createSwarmScene(): Scene {
@@ -260,7 +274,7 @@ function createSwarmScene(): Scene {
       lastTime = anim.timeSec;
 
       const sync = resolveSceneSetting(ID, settingFor("sync"));
-      const drifters = resolveSceneSetting(ID, settingFor("drifters"));
+      const freeShare = resolveSceneSetting(ID, settingFor("free"));
       const gather = resolveSceneSetting(ID, settingFor("gather"));
       const scatter = resolveSceneSetting(ID, settingFor("scatter"));
       const damping = resolveSceneSetting(ID, settingFor("damping"));
@@ -277,7 +291,7 @@ function createSwarmScene(): Scene {
       // Edges (a hit, a drop) are consumed once a render, not once a step.
       const scatterFired = drives.fired("scatter", anim.song.kickOnset);
       const collapseFired = drives.fired("collapse", anim.dropOnset);
-      const free = freeCount(s.count, drifters);
+      const free = freeCount(s.count, freeShare);
       if (scatter > 0.02 && scatterFired) {
         scatterPhases(s, Math.min(1, scatter * drives.value("scatter", anim.song.kickPulse) * drives.hitSize("scatter")), s.rng, free);
       }
@@ -294,18 +308,17 @@ function createSwarmScene(): Scene {
       const openX = openHalfH * (roomW / roomH) * OPEN_X;
       const openY = openHalfH * OPEN_Y;
       params.phaseCoupling = DEFAULT_SWARM_PARAMS.phaseCoupling * sync;
-      const overSync = sync / settingFor("sync").default;
-      const pull = overSync ** 2;
-      const tight = TIGHT_RADIUS * Math.max(1, overSync ** -LOOSE_SPREAD);
+      const pull = (sync / settingFor("sync").default) ** 2;
+      const [tightX, tightY] = gatheredBody(sync, openX);
       params.drag = damping;
-      params.freeShare = drifters;
+      params.freeShare = freeShare;
       [params.freeTrapX, params.freeTrapY] = trapForEllipse(params, openX, openY);
 
       accumulator += dt;
       let steps = 0;
       while (accumulator >= STEP_DT && steps < MAX_STEPS_PER_FRAME) {
         const g = gathered * (1 - collapseDepth * (1 - collapseTrap(simTime - collapseStart, COLLAPSE_SECONDS)));
-        [params.trapX, params.trapY] = trapForEllipse(params, openX + (tight - openX) * g, openY + (tight - openY) * g);
+        [params.trapX, params.trapY] = trapForEllipse(params, openX + (tightX - openX) * g, openY + (tightY - openY) * g);
         params.attract = ATTRACT * pull * (OPEN_ATTRACT + (1 - OPEN_ATTRACT) * g);
         stepSwarm(s, params, STEP_DT);
         pulse.copyWithin(1, 0);

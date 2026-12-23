@@ -29,7 +29,7 @@ export const SETTINGS: SceneSetting[] = [
     default: 1.3,
   },
   {
-    key: "drifters",
+    key: "free",
     label: "Drifters",
     description: "How many particles stay free of the core and roam the rest of the frame.",
     group: "Form",

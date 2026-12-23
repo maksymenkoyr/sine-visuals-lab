@@ -489,14 +489,16 @@ export const EDGE_STRIDE = 8;
  *  rose, its loosest tips orange and yellow-green, and its spread-out sheet
  *  magenta in the middle and green at the edge -- colour follows crowding, not
  *  phase.
- *  Counted as if the swarm had NEIGHBOUR_REF_COUNT particles and the reach
- *  were NEIGHBOUR_REF_REACH (counts scale with both), so the Particles and
- *  Reach settings don't repaint it. At those, the settled core counts well
- *  over a hundred and the rim around a dozen. */
+ *  Counted within CROWD_REACH whatever the lines' own reach, and as if the swarm
+ *  had NEIGHBOUR_REF_COUNT particles, so the Reach and Particles settings don't
+ *  repaint it. The settled core then counts well over a hundred and the rim
+ *  around a dozen; NEIGHBOUR_REF_COUNT itself is the most a count can reach, so
+ *  it has to stay above WHITE_NEIGHBOURS. */
 const DENSE_NEIGHBOURS = 50;
 const SPARSE_NEIGHBOURS = 0;
-const NEIGHBOUR_REF_COUNT = 256;
-const NEIGHBOUR_REF_REACH = 90;
+const NEIGHBOUR_REF_COUNT = 151.5;
+/** World units: the lines' reach at the Reach setting's default. */
+const CROWD_REACH = 117;
 
 /** Below MAGENTA_AT, where phaseRamp (glsl.ts) turns from magenta to white, the
  *  line is stretched and reaches 0 only here. Every particle of a gathered body
@@ -547,26 +549,32 @@ export function collectEdges(s: Swarm, reach: number, out: Float32Array, colourO
   const cap = Math.floor(out.length / EDGE_STRIDE);
   const n = s.count;
   const { sx, sy } = s;
-  const o = s.dth; // scratch reused: neighbour counts, then colour coordinates
-  const own = s.fy; // scratch (free between steps): each particle's own reach
+  // Scratch, free between steps.
+  const o = s.dth; // crowd counts, then colour coordinates
+  const own = s.fy; // neighbour counts, then each particle's own reach
   const reach2 = reach * reach;
   o.fill(0, 0, n);
+  own.fill(0, 0, n);
   for (let i = 0; i < n; i++) {
     const xi = sx[i];
     const yi = sy[i];
     for (let j = i + 1; j < n; j++) {
       const dx = sx[j] - xi;
       const dy = sy[j] - yi;
-      if (dx * dx + dy * dy < reach2) {
+      const d2 = dx * dx + dy * dy;
+      if (d2 < reach2) {
+        own[i] += 1;
+        own[j] += 1;
+      }
+      if (d2 < CROWD_REACH * CROWD_REACH) {
         o[i] += 1;
         o[j] += 1;
       }
     }
   }
-  const rr = NEIGHBOUR_REF_REACH / reach;
-  const norm = (NEIGHBOUR_REF_COUNT / Math.max(1, n - 1)) * rr * rr;
+  const norm = NEIGHBOUR_REF_COUNT / Math.max(1, n - 1);
   for (let i = 0; i < n; i++) {
-    own[i] = reach * Math.min(LONELY_REACH, Math.sqrt(LINK_NEIGHBOURS / Math.max(1, o[i])));
+    own[i] = reach * Math.min(LONELY_REACH, Math.sqrt(LINK_NEIGHBOURS / Math.max(1, own[i])));
     o[i] = crowdColour(o[i] * norm);
   }
   if (colourOut) colourOut.set(o.subarray(0, n));

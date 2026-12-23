@@ -17,6 +17,7 @@ import {
   DEFAULT_SWARM_PARAMS,
   crowdColour,
 } from "../src/render/scenes/swarm/swarmSim.ts";
+import { gatheredBody } from "../src/render/scenes/swarm/index.ts";
 
 const DT = 1 / 60;
 const N = 128;
@@ -143,6 +144,35 @@ describe("swarm sim", () => {
     expect(colours[0]).toBe(1);
     expect(colours[199]).toBe(0);
     expect(colours[60]).toBeGreaterThan(0.1);
+  });
+
+  it("the lines' reach doesn't repaint the net, and a packed one is white at any reach", () => {
+    const s = createSwarm(N, 1);
+    for (let i = 0; i < N; i++) {
+      s.x[i] *= 0.1;
+      s.y[i] *= 0.1;
+    }
+    project(s);
+    const colours = [0, 63, 117, 180, 300].map((reach) => {
+      const c = new Float64Array(N);
+      collectEdges(s, reach, new Float32Array(EDGE_STRIDE * N * EDGES_PER_PARTICLE), c);
+      return Array.from(c);
+    });
+    for (const c of colours) expect(c).toEqual(colours[0]);
+    expect(Math.max(...colours[0])).toBe(0);
+  });
+
+  it("the gathered body is smaller than the open net at any Sync, and fits a portrait frame", () => {
+    for (const openX of [136, 166, 525]) {
+      for (const sync of [0, 0.3, 0.6, 1.3, 1.8, 3]) {
+        const [x, y] = gatheredBody(sync, openX);
+        expect(x).toBeGreaterThan(50);
+        expect(x).toBeLessThan(0.75 * openX);
+        // The open net's half-height, whatever the frame's shape.
+        expect(y).toBeLessThan(289);
+      }
+    }
+    expect(gatheredBody(1.3, 525)).toEqual([166, 166]);
   });
 
   it("collects edges inside reach with colour coordinates in 0..1, capped by the buffer", () => {
