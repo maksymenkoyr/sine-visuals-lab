@@ -11,7 +11,9 @@ import type { CardSpec } from "../controlsKit.ts";
  * than deviceMenu's own internals, so a widget never imports deviceMenu.ts
  * and stays testable/reusable on its own (a widget file only ever imports
  * this module, src/render/*, and other src/ui/ helpers like
- * controlsKit.ts/controlsTheme.ts).
+ * controlsKit.ts/controlsTheme.ts). The widgets arrive after the
+ * page's first paint (index.ts), so for a moment a lookup finds none; the
+ * device menu builds the card again once they are there.
  *
  * `appendRow` is the one bridge into deviceMenu's real row-building code
  * (`appendSettingRow`): a widget that wants an ordinary slider/patch-bay row

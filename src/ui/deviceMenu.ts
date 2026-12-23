@@ -18,10 +18,9 @@ import { MASTER_EXPANSION_TARGET, MASTER_SCALE_TARGET, sceneTargetId } from "./m
 import { createSetCard, type SetCardDeps } from "./setCard.ts";
 import { createOverlayCard, type OverlayCardDeps } from "./overlayCard.ts";
 import { routeWheelByHalves } from "./wheelHalves.ts";
-// Side-effect import: registers every built-in widget (registerWidget) so a
-// scene's Scene.panel sections resolve — see widgets/registry.ts's header
-// for the panel/widget split this file is the one place that renders.
-import "./widgets/index.ts";
+// widgets/registry.ts's header has the panel/widget split this file is the one
+// place that renders; the widgets themselves come late (lateWidgets below).
+import { lateModule } from "../lateModule.ts";
 import { getWidget, type LinkedSetting, type WidgetCtx } from "./widgets/registry.ts";
 import { formatMixedSummary } from "./widgets/itemSelection.ts";
 import { levelOf, SIGNALS, type SignalId, type SignalSpec } from "../render/signals.ts";
@@ -1930,6 +1929,8 @@ const formatGain = (value: number) => value.toFixed(1);
 const formatSetting = (value: number) => value.toFixed(2);
 
 // ---- the panel -----------------------------------------------------------
+
+const lateWidgets = lateModule("The scenes' own panel cards", () => import("./widgets/index.ts"));
 
 export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
   ensureControlsStyles();
@@ -6060,6 +6061,18 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
     };
   }
 
+  /** A scene opened before the widgets came shows its card without them; once
+   *  they are there, the card is built again. */
+  let widgetsAwaited = false;
+  function renderAgainWithWidgets(): void {
+    if (widgetsAwaited || lateWidgets.now()) return;
+    widgetsAwaited = true;
+    void lateWidgets.load().then(() => {
+      widgetsAwaited = false;
+      if (lateWidgets.now()) renderSceneSettings();
+    });
+  }
+
   function renderSceneSettings(): void {
     const sceneId = deps.currentSceneId();
     renderedSceneId = sceneId;
@@ -6108,6 +6121,7 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
     );
     // Plain settings a section renders itself (PanelSection.settings) are skipped too.
     const claimedKeys = new Set(panelSections.flatMap((s) => s.settings ?? []));
+    if (panelSections.length > 0) renderAgainWithWidgets();
     for (const section of panelSections) {
       const build = getWidget(section.widget);
       // tests/sceneKeys.test.ts checks widget ids are registered; a missing
