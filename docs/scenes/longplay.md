@@ -262,7 +262,10 @@ Some views are Pro content and locked outside a dev build. Released.
   - Fast check, before: frame used 49%, song against silence 99.0x, after a kick
     +39%, lightness 4%, 0 flashes/s, "uses 49% of the frame, wants 60%; black
     for 1.9 s". After: frame used 75%, song against
-    silence 30.2x, after a kick +21%, lightness 28%, 1 flash/s, pass.
+    silence 32.7x, after a kick +21%, lightness 28%, 1 flash/s, pass.
+  - A 121 BPM song for 20 s, then silence (`tools/tune-real.mjs`, default
+    settings): change median 6.74 / p95 11.32 on the song, 0.19 / 0.35 in
+    silence. 444 hits a minute on the song, none in silence.
   - Frame cost at 3840x2160 (`tools/gpu-bench.mjs`, eight interleaved pairs on a
     busy machine, medians, before → after): Tunnel 2.6 → 11 ms (it drew nothing
     between hits before), Reactor 5.3 → 8.3 ms, Ocean 15.5 → 14.9 ms. The
