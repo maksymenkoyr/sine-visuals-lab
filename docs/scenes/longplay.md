@@ -1,12 +1,11 @@
 # Long Play (`longplay`)
 
 One long scene made of many "views", after a VJ set: each view is a looped
-neon look on black (a strobing square tunnel, a ring-pulsing reactor HUD, an
-edge-lit sea, …), and Auto change mixes from one to the next every few
-minutes on a phrase start. Hits launch squares or rings out of the centre and
-flash the picture; a glitch layer blinks parts of it off on its own timer.
-Some views are Pro content and locked outside a dev build. In development, on
-main.
+neon look on black (a lit square tunnel, a metal gear in an eight-sided shaft, a
+night sea, …), and Auto change mixes from one to the next every Hold on a
+phrase start. Hits launch squares, rings or bands of light toward the viewer
+and flash the picture; a glitch layer dips parts of it dark on its own timer.
+Some views are Pro content and locked outside a dev build. Released.
 
 ## Where the code is
 
@@ -21,8 +20,9 @@ main.
 - `src/render/scenes/longplay/tour.ts` — which view shows and when it mixes:
   a pure state machine (`stepTour`, `nextOpenView`, `mixWeight`).
 - `src/render/scenes/longplay/glsl.ts` — what every view shares: the uniforms
-  index.ts uploads, pixel-sized `stroke`/`glow`, `layerOn` for the flicker
-  mask, `fbm`, and `viewFragBody`, which wraps a view in a `main()` applying
+  index.ts uploads, pixel-sized `stroke`/`glow`/`halo`, `layerOn` for the flicker
+  mask, `launchShare` (only the newest launch runs at full light), `phrasePick`
+  (a value per phrase, gliding), `fbm`, and `viewFragBody`, which wraps a view in a `main()` applying
   the onset flash and strobe by the view's own `FLASH_W`/`STROBE_W`.
 - `src/render/scenes/longplay/views/*.ts` — one file per view, each exporting
   `vec3 viewColor(vec2 p)` in half-height units, with its measured numbers in
@@ -32,8 +32,7 @@ main.
   `src/render/sceneSettings.ts` are the lock, and `createPickerRow`'s
   `pro`/`locked` (`src/ui/controlsKit.ts`) draw it.
 - `tests/longplay.test.ts` — the tour and the Pro lock.
-- Drives: Launch and Flash both default to the onset (`feature.onset`);
-  Lift defaults to the Treble level (`anim.high`).
+- Drives: Launch and Flash both default to the onset (`feature.onset`).
 
 ## References
 
@@ -230,17 +229,65 @@ main.
     picture.
 - 2026-10-08 — Launch became a hit driver (the Reaction row, Flat or Sized; drives.ts's header, "Hit drivers"). Sized scales the launched square or ring's brightness (launchAmp) by how far the hit stood out; Flat, the default, is unchanged.
 - 2026-10-24 — Id, name, settings and gallery record moved to `src/render/scenes/longplay/card.ts`, so the scene's code loads after the page's first paint. Nothing visible changed. (#536)
+- 2026-12-23 — Finished against `docs/scene-factory.md`'s bar. The view was
+  black between hits and in silence, and drawn only in hairlines.
+  - **Tunnel**: "black between flashes" (2026-10-03, a builder's reading of the
+    reference) is dropped. It is now a corridor in perspective: standing ribs,
+    thin and red far off, thick and gold near; panelled walls that catch their
+    light; corner rails; haze at the far end. A hit throws a hot square out that
+    lights the walls it passes. Phrase starts move the far end and turn floor
+    and ceiling toward rose. The claws, top bars and pillars are cut: flat
+    ornaments in front of a room with depth.
+  - **Reactor**: the gear is a plate of dark brushed metal with a turning sheen,
+    in front of an eight-sided shaft. A hit kicks the gear outward, flares the
+    core and sends a ring whose light crosses the metal, then the shaft.
+    Two dials turn at rest; phrase starts look from nearer or further. One hit
+    in three is still the burst.
+  - **Ocean**: still contour strands, now on a water plane with a horizon, a low
+    moon, its path on the water and shaded swell. A hit runs a band of light in
+    from the horizon (Launch did nothing here before). The phrase moves the moon
+    and turns blue to violet. Strands and moon are not mirrored. It stays the
+    calm view: a kick adds 8% movement, under the check's 20%.
+  - **Pro views**: only what the shared changes needed: Circuit reads Flash,
+    Chip keeps a floor of light, Flash and Glow weights set again.
+  - **Controls**: Lift deleted (it worked in one locked view; saved looks load
+    without it), Flash took its job there. Glow gained a wide falloff, Flicker
+    dips a layer to a quarter and no longer removes it, Flash's gain is larger.
+    Launch 0–1.5, default 1. Speed 0.25–2. Hold 0.25–5, default 1, advanced.
+    The scene opens on Reactor: clearest centre and the calmest silence of the
+    two red views. No resting Finish: at 0.3 two blind judges saw no difference,
+    at 0.9 both preferred the picture without (deeper reds, crisper lines).
+  - Fast check, before: frame used 49%, song against silence 99.0x, after a kick
+    +39%, lightness 4%, 0 flashes/s, "uses 49% of the frame, wants 60%; black
+    for 1.9 s". After: frame used 78%, song against
+    silence 27.2x, after a kick +20%, lightness 31%, 1 flash/s, pass.
+  - Frame cost at 3840x2160 (`tools/gpu-bench.mjs`, eight interleaved pairs on a
+    busy machine, medians, before → after): Tunnel 2.6 → 11 ms (it drew nothing
+    between hits before), Reactor 5.3 → 8.3 ms, Ocean 15.5 → 14.9 ms. The
+    scene's dearest free view is no dearer, but Tunnel and Reactor are.
+  - Two blind judges, shown both versions unlabelled, chose the new look (96 %
+    and 97 % sure); a third scored it 27 of 32 on the bar, against 19. What the
+    old one did better: its shapes and its light changed more sharply from
+    moment to moment. Still missing: one room keeps one layout.
+  - Tried and taken out: launches thrown fast then coasting in Reactor (a
+    stack of equal rings filled the frame; Tunnel and Ocean keep it); every launch at full light (same fault in
+    Tunnel); hard cloud bands across the moon (read as a striped planet); the
+    plan's four drifting copies of the gear outline (the shaft does that job).
 
 ## Tuning notes
 
-- Flicker 0.5 is the reference's glitch density; 0 shows every layer.
+- Flicker 0.5 is the reference's glitch density; 0 shows every layer. A dipped
+  layer keeps a quarter of its light (`layerOn`).
 - Launch drives everything that leaves the centre (Tunnel squares, Reactor
-  rings and bursts, Bloom squares); turn it to 0 for a calm look.
-- Judge Tunnel at the beat, not between beats — it is meant to be black
-  between flashes.
-- Lift (wired to the Treble level) brightens the lines of the views that
-  measured a sustained lift — today only Circuit's edges and tearing; 0
-  keeps Circuit steady.
+  rings and bursts, Ocean's bands of light, Bloom squares); turn it to 0 for a
+  calm look.
+- `FLASH_W` is kept low where a launch lights the scene itself: a bigger
+  whole-frame flash hides the square or ring that carries the hit.
+- `launchShare` keeps the hit readable on a fast song. Raise the older launches'
+  share and Tunnel and Reactor turn into a stack of equal outlines.
+- `cast` is a reserved word in GLSL ES 3.0; the scene goes black if it is used.
+- Above Ocean's horizon `below` is negative: clamp it before any division or
+  exp, or a row of black pixels appears in the sky.
 - Chip is meant to sit dark and small most of a phrase; judge it across a
   whole phrase (`shot.mjs --frames 10 --every 600`), not one frame.
 
@@ -250,7 +297,7 @@ main.
   is under Measurements, "Views not built yet". Suggested order: Marble,
   Earth, Acid, Star (Star builds on Kaleidoscope's code). Ink and
   Reactor Blue are better as options on Tunnel and Reactor. Marble follows
-  loudness (r +0.43) — Lift with another wire, or its own setting.
+  loudness (r +0.43), which needs its own setting.
 - Wings: the reference's lobes read as thin bright contours with sparse
   insides; ours are filled lit lumps. Its fine detail runs more vertical
   than the reference's (x/y 1.7 vs 1.3).
@@ -266,7 +313,7 @@ main.
 - Reactor's colour range is narrower than the reference's (no blue side
   blobs, weaker orange arrows); a blue Reactor (`alt-hudblue`) could be a
   palette option or its own Pro view.
-- Ocean is a little more lavender than the reference's 240° blue.
+- Ocean turns violet on some phrases, further than the reference's 240° blue.
 - No phrase phase in the runtime (`beatClock.ts`), and the tempo tracker
   slips to ×4/3 on some tracks (`src/audio/`) — both shift when phrase
   reactions land.
@@ -301,10 +348,14 @@ main.
   runs corrupted numba's cache — `NUMBA_CACHE_DIR`); close stdin for ffmpeg
   inside `while read` loops; from a worktree, `--report-only` and
   `ref-keep.py` need the cache reachable from the worktree.
+- `node tools/scene-check.mjs longplay --only scene --set view=<index>,auto=0`
+  shows one view over real songs and in silence; the plain check sees only the
+  default view.
 - Backticks inside a GLSL comment end the JS template string.
 
 ## History
 
 - 2026-10-03 — first draft: tour, Pro lock, Tunnel, Reactor, Ocean, Bloom
   (PR #298).
-- 2026-10-05 — Wings, Circuit, Chip (Pro), and the Lift setting.
+- 2026-10-05 — Wings, Circuit, Chip (Pro), and the Lift setting (removed 2026-12-23).
+- 2026-12-23 — Tunnel, Reactor and Ocean rebuilt; controls settled.

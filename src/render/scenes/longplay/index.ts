@@ -4,7 +4,7 @@
 // docs/scenes/longplay.md). The VJ holds one looped look for minutes and
 // then mixes into the next; every look is centre-framed, mirrored left to
 // right, drawn in thin neon strokes on black, with a glitch layer that
-// blinks parts of it on and off.
+// dips parts of it dark.
 //
 // Structure. Each view is its own fragment shader (views/*.ts) compiled
 // into its own child program by createFullscreenScene — compiled lazily,
@@ -25,21 +25,19 @@
 // - View changes are a timer, not the music (Hold); the mix starts on a
 //   phrase start of our 16-beat count and runs two bars (tour.ts).
 // - Launch: a hit sends a new square (Tunnel) / ring burst (Reactor) out
-//   from the centre — drive default the onset, as measured in those views.
-// - Flash: brightness on hits, scaled per view by its FLASH_W (strong in
-//   Tunnel and Reactor, nearly none in Ocean, as measured).
+//   from the centre, a band of light in from the horizon (Ocean) — drive default the onset, as measured in those views.
+// - Flash: brightness on hits, scaled per view by its FLASH_W (strongest in
+//   Reactor).
 // - Phrase starts (uPhrase/uPhraseN): the within-view change the reference
-//   favours — Ocean surges and turns colour, Tunnel's frame lifts.
+//   favours — Ocean surges and turns colour, Tunnel bends,
+//   Reactor moves nearer or further.
 // - Flicker: the glitch layer is a timer — holds of 67–333 ms (the
 //   measured median holds between hard cuts), never on the beat — plus a
 //   strobe stretch of one flash per beat for a bar after a phrase start
 //   (Tunnel's measured ≈1-beat strobe). Each view picks which of its
-//   layers the mask may blink: a view the reference never hard-cuts
-//   (Wings, Circuit) gives it only a minor layer, since a big one blinking
+//   layers the mask may dip: a view the reference never hard-cuts
+//   (Wings, Circuit) gives it only a minor layer, since a big one dipping
 //   reads as a cut.
-// - Lift: a sustained level brightens the lines, on the views that
-//   measured one — drive default the treble level (Circuit's edges
-//   followed the high band).
 import { createFullscreenScene } from "../../fullscreenScene.ts";
 import { isProLocked, type SceneSetting } from "../../sceneSettings.ts";
 import { resolveSceneSetting } from "../../autoTune.ts";
@@ -172,8 +170,8 @@ function step(anim: Anim, drives: Drives): void {
     const lo = Math.log(FLICK_HOLD_MIN_SEC);
     const hi = Math.log(FLICK_HOLD_MAX_SEC);
     flickLeft = Math.exp(lo + Math.random() * (hi - lo));
-    // Each layer blinks off with a chance set by Flicker; the base layer
-    // (bit 0) less often, so a view never vanishes for long.
+    // Each layer dips with a chance set by Flicker; the base layer
+    // (bit 0) less often, so a view never darkens for long.
     flickMask = 0;
     for (let k = 0; k < 4; k++) {
       const chance = flicker * (k === 0 ? 0.15 : 0.45);

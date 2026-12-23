@@ -8,15 +8,17 @@
 //
 // Coordinates: `p` is centred, in half-heights (the unit report.md's
 // "Picture, measured" uses — r = 1 is the top edge), so a measured radius or
-// size goes into a view as is. `px` is one screen pixel in those units, so
-// a measured stroke (1.9 px) or glow e-fold (9 px) is written in pixels too.
+// size goes into a view as is. A measured stroke (1.9 px) or glow e-fold (9 px)
+// is written in pixels too: `u` is that pixel, which stops shrinking past 1080
+// lines so strokes don't thin out on a 4K wall; `px` is the screen's own, for
+// antialiasing.
 
 export const LAUNCH_SLOTS = 8;
 
 export const LONGPLAY_UNIFORMS_GLSL = `
 uniform float uT;                       // speed-integrated time, seconds
 uniform float uLaunchAge[${LAUNCH_SLOTS}];  // seconds since each launch (large = empty)
-uniform float uLaunchAmp[${LAUNCH_SLOTS}];  // that launch's strength 0..1
+uniform float uLaunchAmp[${LAUNCH_SLOTS}];  // that launch's strength 0..1.5
 uniform float uLaunchSeed[${LAUNCH_SLOTS}]; // a random 0..1 drawn at that launch
 uniform float uPhrase;                  // decaying pulse at each phrase start (16-beat count)
 uniform float uPhraseN;                 // phrase starts so far
@@ -29,6 +31,7 @@ const LONGPLAY_COMMON_GLSL = `
 #define PI 3.14159265
 #define LAUNCH_SLOTS ${LAUNCH_SLOTS}
 float px; // one screen pixel in half-heights, set in main()
+float u;  // a stroke's pixel: px, but no finer than on a 1080-line screen
 
 float hash11(float n) { return fract(sin(n * 127.1) * 43758.5453); }
 float hash21(vec2 q) { return fract(sin(dot(q, vec2(127.1, 311.7))) * 43758.5453); }
@@ -37,6 +40,38 @@ float vnoise(vec2 q) {
   vec2 u = f * f * (3.0 - 2.0 * f);
   return mix(mix(hash21(i), hash21(i + vec2(1, 0)), u.x),
              mix(hash21(i + vec2(0, 1)), hash21(i + vec2(1, 1)), u.x), u.y);
+}
+
+// The ages of the newest launch and the one before it.
+vec2 newestLaunches() {
+  vec2 n = vec2(1e3);
+  for (int i = 0; i < LAUNCH_SLOTS; i++) {
+    float age = uLaunchAge[i];
+    if (age < n.x) n = vec2(age, n.x);
+    else n.y = min(n.y, age);
+  }
+  return n;
+}
+// A launch's share of the light: only the newest runs at full. The one before
+// steps back as the new one leaves, or a fast song fills the frame with equals.
+float launchShare(float age, vec2 newest) {
+  if (age > newest.y) return 0.25;
+  return age > newest.x ? mix(1.0, 0.25, smoothstep(0.0, 0.3, newest.x)) : 1.0;
+}
+
+// How far a launch has flown by its age: thrown out, then coasting. The throw
+// is what the eye takes for the hit; a steady flight reads as one more thing
+// that moves.
+float flight(float age, float thrown, float coast) {
+  return thrown * (1.0 - exp(-age / 0.09)) + coast * age;
+}
+
+// A random 0..1 for this phrase, gliding there from the last one's. The glide
+// is short because uPhraseAge runs with Speed: at Speed's low end a longer one
+// would still be under way at the next phrase start, and jump.
+float phrasePick(float salt) {
+  return mix(hash11((uPhraseN - 1.0) * 1.37 + salt), hash11(uPhraseN * 1.37 + salt),
+             smoothstep(0.0, 1.3, uPhraseAge));
 }
 
 float fbm(vec2 q) {
@@ -49,22 +84,28 @@ float fbm(vec2 q) {
   return s;
 }
 
-// A stroke of \`widthPx\` screen pixels along the zero set of a distance d.
+// A stroke of \`widthPx\` 1080-line pixels along the zero set of a distance d.
 float stroke(float d, float widthPx) {
-  float hw = 0.5 * widthPx * px;
+  float hw = 0.5 * widthPx * u;
   return 1.0 - smoothstep(hw - px, hw + px, abs(d));
 }
-// An exponential glow whose e-fold is \`efoldPx\` screen pixels.
+// An exponential glow whose e-fold is \`efoldPx\` 1080-line pixels.
 float glow(float d, float efoldPx) {
-  return exp(-abs(d) / (efoldPx * px));
+  return exp(-abs(d) / (efoldPx * u));
+}
+// The neon halo Glow sets: a tight falloff on the stroke, and a wide one that
+// lights the space around it.
+float halo(float d, float nearPx) {
+  return (0.55 * glow(d, nearPx) + 0.20 * glow(d, 45.0)) * uGlow;
 }
 // Distance to an axis-aligned square outline of half-size h (Chebyshev).
 float sqDist(vec2 p, float h) { return max(abs(p.x), abs(p.y)) - h; }
 
-// Layer k (0..3) is blinked off this hold when its bit is set; Flicker has
-// already decided how many bits are set (index.ts).
+// Layer k (0..3) dips to a quarter this hold when its bit is set; Flicker has
+// already decided how many bits are set (index.ts). Not to nothing: the picture
+// has to survive every layer dipping at once.
 float layerOn(int k) {
-  return mod(floor(uFlickMask / pow(2.0, float(k))), 2.0) > 0.5 ? 0.0 : 1.0;
+  return mod(floor(uFlickMask / pow(2.0, float(k))), 2.0) > 0.5 ? 0.25 : 1.0;
 }
 `;
 
@@ -77,12 +118,14 @@ void main() {
   uv.x *= uResolution.x / uResolution.y;
   vec2 p = uv * 2.0;
   px = 2.0 / uResolution.y;
+  u = max(px, 2.0 / 1080.0);
   vec3 c = viewColor(p);
   float flash = flashDrive(uBeatPulse) * uFlash * FLASH_W;
-  c *= 1.0 + 1.2 * flash;
+  c *= 1.0 + 3.0 * flash;
   c += c * uStrobe * STROBE_W * 2.0;
   c = 1.0 - exp(-c * 1.15);
-  outColor = vec4(c, 1.0);
+  // half a step of noise hides the 8-bit steps in the dark gradients; black stays black
+  outColor = vec4(c + (hash21(gl_FragCoord.xy * 0.37) - 0.5) / 255.0, 1.0);
 }
 `;
 }

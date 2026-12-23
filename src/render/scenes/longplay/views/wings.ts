@@ -14,11 +14,11 @@
 // small); brightness and colour change at phrase starts, so each phrase
 // start lifts the mesh, turns its hue and glides to its own composition
 // (wings shown or not, their size and height — wPick) over a couple of
-// seconds. Flicker blinks only the faint background bands (layer 3): any
+// seconds. Flicker dips only the faint background bands (layer 3): any
 // bigger blink reads as the hard cut the reference never makes.
 
 export const WINGS_GLSL = `
-const float FLASH_W = 0.1;
+const float FLASH_W = 0.3;
 const float STROBE_W = 0.3;
 const vec3 W_MAG = vec3(0.95, 0.20, 1.0);
 const vec3 W_VIO = vec3(0.60, 0.28, 1.0);

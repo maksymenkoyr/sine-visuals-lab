@@ -3,7 +3,7 @@ import type { Scene, SceneCard } from "../../scene.ts";
 import type { SceneSetting } from "../../sceneSettings.ts";
 
 // This scene's gallery section and the day it was added (scenes/sceneModules.ts).
-export const gallery = { stage: "development", added: "2026-10-03" } as const;
+export const gallery = { stage: "released", added: "2026-10-03" } as const;
 
 /** The views, in tour order. A view's name is its chip in the View row. */
 export const VIEW_CHIPS: readonly { name: string; pro?: boolean }[] = [
@@ -29,7 +29,7 @@ export const LONGPLAY_SETTINGS: SceneSetting[] = [
     min: 0,
     max: VIEW_CHIPS.length - 1,
     step: 1,
-    default: 0,
+    default: VIEW_CHIPS.findIndex((v) => v.name === "Reactor"),
   },
   {
     key: "auto",
@@ -45,12 +45,13 @@ export const LONGPLAY_SETTINGS: SceneSetting[] = [
   {
     key: "hold",
     label: "Hold",
-    description: "Minutes a view stays before Auto change mixes to the next — right holds longer",
+    description: "Minutes a view stays before Auto change mixes to the next",
     group: "Form",
-    min: 0.5,
-    max: 10,
-    step: 0.5,
-    default: 3,
+    min: 0.25,
+    max: 5,
+    step: 0.25,
+    default: 1,
+    advanced: true,
   },
   // Motion
   {
@@ -58,7 +59,7 @@ export const LONGPLAY_SETTINGS: SceneSetting[] = [
     label: "Speed",
     description: "How fast every view drifts, flies and grows",
     group: "Motion",
-    min: 0,
+    min: 0.25,
     max: 2,
     step: 0.05,
     default: 1,
@@ -66,12 +67,12 @@ export const LONGPLAY_SETTINGS: SceneSetting[] = [
   {
     key: "launch",
     label: "Launch",
-    description: "How bright the square or ring a hit sends out from the centre is — 0 sends none",
+    description: "How bright the square, ring or wave of light each hit sends toward you is; 0 sends none",
     group: "Motion",
     min: 0,
-    max: 1,
+    max: 1.5,
     step: 0.05,
-    default: 0.8,
+    default: 1,
     drive: { default: "feature.onset", hit: { reactionLabel: "launch" } },
   },
   // Look
@@ -96,22 +97,11 @@ export const LONGPLAY_SETTINGS: SceneSetting[] = [
     step: 0.05,
     default: 1,
   },
-  {
-    key: "lift",
-    label: "Lift",
-    description: "How much the sound brightens the lines, on the views that react to it (Circuit's edges)",
-    group: "Look",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.6,
-    drive: { default: "anim.high" },
-  },
   // Post
   {
     key: "flicker",
     label: "Flicker",
-    description: "How much of the picture blinks off for a few frames at a time — the reference's glitch, on its own timer",
+    description: "How much of the picture dips dark for a few frames at a time, on its own timer",
     group: "Post",
     min: 0,
     max: 1,
