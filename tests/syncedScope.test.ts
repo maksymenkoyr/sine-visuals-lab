@@ -70,6 +70,7 @@ const CLASSIFIED: Record<string, boolean> = {
   "vibe.midiMap": false,
   "vibe.launchOn": false, // when a pad launches (render/launchQueue.ts): this machine's own choice
   "vibe.recordAspect": false,
+  "vibe.homeScreenOffered": false,
   "vibe.quality": false,
   "vibe.powerMode": false,
   "vibe.output.": false,
