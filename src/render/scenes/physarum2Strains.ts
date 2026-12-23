@@ -7,14 +7,16 @@
 export const DEG = Math.PI / 180;
 
 /** A strain's fixed identity — code, base render colour, and the sensor
- *  *layout* angle (how far apart its left/right sensors sit) it was hand-
- *  picked with. Everything about a strain's *motion* (sensor range, turn
- *  angle, speed) and *reactivity* (excitability, stain) is a
+ *  *layout* angle (how far apart its left/right sensors sit) and step length it
+ *  was hand-picked with. The rest of a strain's *motion* (sensor range, turn
+ *  angle) and *reactivity* (excitability, stain) is a
  *  generated per-strain setting instead — see physarum2.ts's header. */
 interface StrainConfig {
   readonly code: string;
   readonly color: readonly [number, number, number];
   readonly sensorAngleRad: number;
+  /** Step length in reference texels, before Excitability's surge. */
+  readonly stepDist: number;
 }
 
 /** Codes are lab-isolate style, not nicknames — every strain is labelled
@@ -23,20 +25,18 @@ interface StrainConfig {
  *  visually distinct rather than averaging toward white — our own choice,
  *  not Fogleman's palette. */
 export const STRAINS: readonly StrainConfig[] = [
-  { code: "PP-A1", color: [1.0, 0.3, 0.28], sensorAngleRad: 22 * DEG }, // long flowing highways
-  { code: "PP-B2", color: [1.0, 0.72, 0.1], sensorAngleRad: 60 * DEG }, // reticulated mesh
-  { code: "PP-C3", color: [0.05, 0.78, 0.7], sensorAngleRad: 95 * DEG }, // coarse cells / spots
-  { code: "PP-D4", color: [0.5, 0.36, 1.0], sensorAngleRad: 35 * DEG }, // fine fuzz / labyrinth
+  { code: "PP-A1", color: [1.0, 0.3, 0.28], sensorAngleRad: 22 * DEG, stepDist: 1.4 }, // long flowing highways
+  { code: "PP-B2", color: [1.0, 0.72, 0.1], sensorAngleRad: 60 * DEG, stepDist: 0.9 }, // reticulated mesh
+  { code: "PP-C3", color: [0.05, 0.78, 0.7], sensorAngleRad: 95 * DEG, stepDist: 1.8 }, // coarse cells / spots
+  { code: "PP-D4", color: [0.5, 0.36, 1.0], sensorAngleRad: 35 * DEG, stepDist: 0.45 }, // fine fuzz / labyrinth
 ];
 
-// --- Sensor range/Turn angle/Speed sliders' linear maps, in the same
+// --- Sensor range/Turn angle sliders' linear maps, in the same
 // reference-texel/degree units SIM_FRAG already worked in — see physarum2.ts's
 // header's "Uniform budget" note. ---
 export const SENSOR_DIST_MIN = 2;
 export const SENSOR_DIST_MAX = 64;
 export const TURN_DEG_MAX = 120; // min is 0
-export const STRIDE_MIN = 0.2;
-export const STRIDE_MAX = 2;
 
 // Sensor angle is a plain slider in degrees (right = a wider fan of sensors);
 // its default per strain is that strain's own STRAINS.sensorAngleRad, so the
@@ -70,16 +70,12 @@ export function turnSliderToDeg(v: number): number {
   return v * TURN_DEG_MAX;
 }
 
-export function strideSliderToDist(v: number): number {
-  return lerp(STRIDE_MIN, STRIDE_MAX, v);
-}
-
 // --- How much harder a beat lengthens each strain's step — Excitability's
 // own gain, same magnitude the old shared "Surge" setting used (the scene
 // record has that history). ---
 const SURGE_GAIN = 6.0;
 
-// --- The Sensor range/Turn angle/Speed/Stain drive formula (see physarum2.ts's
+// --- The Sensor range/Turn angle/Stain drive formula (see physarum2.ts's
 // header): each strain's own band (STRAIN_BAND_SIGNALS in
 // physarum2.card.ts) nudges it toward 1 — caustics.ts's own `breathe`
 // pattern, read in JS instead of GLSL. Identity at drive 0 either way (eff === v), so an
@@ -181,7 +177,6 @@ export interface StrainRawValues {
   excite: number;
   sensor: number;
   turn: number;
-  stride: number;
   stain: number;
   /** Sensor angle in degrees. */
   angle: number;
@@ -199,7 +194,6 @@ export interface StrainDriveValues {
   excite: number;
   sensor: number;
   turn: number;
-  stride: number;
   stain: number;
   angle: number;
   life: number;
@@ -236,8 +230,7 @@ export function resolveStrainEffective(k: number, raw: StrainRawValues, drive: S
   const sensorDist = sensorSliderToDist(sensorEff);
   const turnEff = clamp01(pushToward1(raw.turn, drive.turn));
   const rotationRad = turnSliderToDeg(turnEff) * DEG;
-  const strideEff = clamp01(pushToward1(raw.stride, drive.stride));
-  const stepDist = strideSliderToDist(strideEff) * surge;
+  const stepDist = strain.stepDist * surge;
   const stainShift = raw.stain + drive.stain * STAIN_DRIVE_GAIN;
   const color = hueRotateRGB(strain.color, stainShift);
   // Sensor angle is in degrees: pushed toward the widest angle the same way

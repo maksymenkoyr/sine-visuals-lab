@@ -1,0 +1,165 @@
+// What Physarum 2 does by itself over a song, and how the music lights it: the
+// slow path between arrangements, the lit region with its dark surround, the
+// light on the lines and the rings a hit sends through them. Pure JS state that
+// physarum2.ts steps once a frame and packs into uniforms; COMPOSITE_FRAG there
+// draws the region and the rings.
+//
+// The path exists because no signal changes much within half a minute
+// (docs/scene-factory.md, "Where light and change come from"). It runs on the
+// beat while a tempo is held, on plain time while none is, and almost stops in
+// silence. Slow change says how far it reaches; its wire only leans on the pace.
+import { clamp01, lerp } from "./physarum2Strains.ts";
+
+const TURN = Math.PI * 2;
+
+function smooth(a: number, b: number, x: number): number {
+  const t = clamp01((x - a) / (b - a));
+  return t * t * (3 - 2 * t);
+}
+
+/** One round of the path, in beats and, without a tempo, in seconds. */
+const PATH_BEATS = 112;
+const PATH_SEC = 56;
+/** The pace left in silence. */
+const PATH_QUIET = 0.12;
+/** What the wire reads when unplugged: the plain pace. */
+export const PATH_LEAN_REST = 0.5;
+
+export interface PathInputs {
+  bpm: number;
+  /** How sure the beat clock is, 0..1. */
+  lock: number;
+  loud: number;
+  /** The wire's reading, 0..1. */
+  lean: number;
+}
+
+/** The path's place, in rounds, `dtSec` later. */
+export function advancePath(at: number, dtSec: number, s: PathInputs): number {
+  const pace = s.lock > 0.5 && s.bpm > 0 ? s.bpm / 60 / PATH_BEATS : 1 / PATH_SEC;
+  const awake = lerp(PATH_QUIET, 1, smooth(0.03, 0.2, s.loud));
+  return at + Math.max(0, dtSec) * pace * awake * (0.75 + 0.5 * clamp01(s.lean));
+}
+
+/** Wander at the combed end of the path, as a share of its slider. */
+const COMB_WANDER = 0.02;
+/** How far Line scale travels to either side of its slider, in octaves. */
+const SCALE_OCTAVES = 0.85;
+/** Line scale's own ends (the card): the travel stays inside them. */
+const SCALE_ENDS = [0.2, 1.5] as const;
+
+/** What the net grows by at `at`: Wander and Line scale, out of step so their
+ *  four pairings all come up. `reach` 0 gives both sliders back. */
+export function pathNet(at: number, reach: number, wander: number, scale: number): { wander: number; scale: number } {
+  const comb = 0.5 - 0.5 * Math.cos(TURN * at);
+  const size = Math.sin(TURN * (at * 0.77 + 0.3));
+  const wide = scale * 2 ** (reach * SCALE_OCTAVES * size);
+  return {
+    wander: wander * lerp(1, COMB_WANDER, reach * comb),
+    scale: reach === 0 ? scale : Math.min(Math.max(wide, Math.min(scale, SCALE_ENDS[0])), Math.max(scale, SCALE_ENDS[1])),
+  };
+}
+
+/** Fills `out` with the lit region's two soft discs at `at`: x, y from the middle
+ *  of the frame and a radius, in room heights, then 0. They lie on one another as
+ *  one wide region and part into two small ones; `aspect` keeps both inside a
+ *  narrow frame. */
+export function litRegion(at: number, reach: number, aspect: number, out: Float32Array = new Float32Array(8)): Float32Array {
+  const split = reach * smooth(0.25, 0.75, 0.5 - 0.5 * Math.cos(TURN * (at * 1.3 + 0.05)));
+  const wideness = Math.min(1.78, Math.max(0.4, aspect));
+  const fit = Math.min(1, wideness / 1.6);
+  const x = 0.31 * wideness * Math.sin(TURN * (at * 1.1 + 0.62));
+  const y = 0.23 * Math.cos(TURN * (at * 0.85 + 0.3));
+  const lean = 0.7 * Math.sin(TURN * at * 0.9);
+  const apart = lerp(0.18, 0.58, split) * fit;
+  const dx = Math.cos(lean) * apart;
+  const dy = Math.sin(lean) * apart * 0.6;
+  const pull = lerp(0.8, 0.45, split); // two regions use the room themselves
+  out[0] = x * pull - dx;
+  out[1] = y * pull - dy;
+  out[2] = lerp(0.6, 0.38, split) * Math.max(fit, 0.7);
+  out[4] = x * pull + dx;
+  out[5] = y * pull + dy;
+  out[6] = lerp(0.5, 0.32, split) * Math.max(fit, 0.7);
+  return out;
+}
+
+/** The light left in silence, and the loudness that gives all of it. */
+const LOUD_REST = 0.8;
+const LOUD_FULL = 0.75;
+/** Seconds the loudness part takes to rise and to fall: any slower and it stands
+ *  still, because loudness eased over seconds hardly moves. */
+const LOUD_RISE_SEC = 0.05;
+const LOUD_FALL_SEC = 0.3;
+const BEAT_FALL_SEC = 0.18;
+
+export interface InkLight {
+  loud: number;
+  beat: number;
+}
+
+/** The light Brightness gives by itself: all of it from its default up, where
+ *  the exposure takes over, and a dim net at its lowest. */
+export function brightnessLight(glow: number): number {
+  return lerp(0.3, 1, clamp01((glow - 0.1) / (0.35 - 0.1)));
+}
+
+/** Steps the light by one frame: `loud` and `hit` are the readings of
+ *  Brightness's and Beat flash's wires. */
+export function advanceInkLight(st: InkLight, dtSec: number, loud: number, hit: number): void {
+  const dt = Math.max(0, dtSec);
+  const to = clamp01(loud);
+  st.loud = to + (st.loud - to) * Math.exp(-dt / (to > st.loud ? LOUD_RISE_SEC : LOUD_FALL_SEC));
+  const h = clamp01(hit);
+  // Squared: a pulse's own long tail would keep the lines lit until the next hit.
+  st.beat = Math.max(h * h, st.beat * Math.exp(-dt / BEAT_FALL_SEC));
+}
+
+/** The loudness part of the light, LOUD_REST to 1. */
+export function loudLight(loud: number): number {
+  return lerp(LOUD_REST, 1, smooth(0.05, LOUD_FULL, loud));
+}
+
+export const RING_COUNT = 3;
+/** A ring's speed in room heights a second, and the seconds it fades by e. */
+const RING_SPEED = 1.3;
+const RING_FADE_SEC = 0.28;
+/** A hit sooner than this after the last one starts no ring. */
+const RING_GAP_SEC = 0.2;
+/** How far the reading has to climb in one frame to be a hit. */
+const RING_CLIMB = 0.12;
+
+export interface InkRings {
+  rings: { x: number; y: number; age: number; size: number }[];
+  count: number;
+  last: number;
+}
+
+export function createInkRings(): InkRings {
+  return { rings: Array.from({ length: RING_COUNT }, () => ({ x: 0, y: 0, age: 1e3, size: 0 })), count: 0, last: 0 };
+}
+
+/** Ages the rings, starts one when `hit` climbs, and fills `out` with each one's
+ *  x, y, radius and strength. They start on the two discs of `region` in turn:
+ *  the lit place is where people look. */
+export function advanceInkRings(st: InkRings, dtSec: number, hit: number, region: Float32Array, out: Float32Array = new Float32Array(RING_COUNT * 4)): Float32Array {
+  for (const r of st.rings) r.age += Math.max(0, dtSec);
+  const newest = st.rings[(st.count + RING_COUNT - 1) % RING_COUNT]!;
+  if (hit - st.last > RING_CLIMB && newest.age > RING_GAP_SEC) {
+    const r = st.rings[st.count % RING_COUNT]!;
+    const disc = (st.count % 2) * 4;
+    r.x = region[disc]!;
+    r.y = region[disc + 1]!;
+    r.age = 0;
+    r.size = clamp01(hit);
+    st.count++;
+  }
+  st.last = hit;
+  st.rings.forEach((r, i) => {
+    out[i * 4] = r.x;
+    out[i * 4 + 1] = r.y;
+    out[i * 4 + 2] = RING_SPEED * r.age;
+    out[i * 4 + 3] = r.size * Math.exp(-r.age / RING_FADE_SEC);
+  });
+  return out;
+}

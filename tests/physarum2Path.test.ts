@@ -1,0 +1,87 @@
+import { describe, expect, it } from "vitest";
+import { advanceInkLight, advanceInkRings, advancePath, brightnessLight, createInkRings, type InkLight, litRegion, loudLight, PATH_LEAN_REST, pathNet, RING_COUNT } from "../src/render/scenes/physarum2Path.ts";
+import { physarum2Scene } from "../src/render/scenes/physarum2.ts";
+
+const song = { bpm: 120, lock: 1, loud: 0.7, lean: PATH_LEAN_REST };
+const spec = (key: string) => physarum2Scene.settings!.find((s) => s.key === key)!;
+
+describe("the slow path", () => {
+  it("runs on the beat while a tempo is held, on time without one, and almost stops in silence", () => {
+    const pace = (s: Partial<typeof song>) => advancePath(0, 1, { ...song, ...s });
+    expect(pace({ bpm: 160 })).toBeCloseTo(pace({ bpm: 80 }) * 2, 9);
+    expect(pace({ bpm: 160, lock: 0 })).toBe(pace({ bpm: 0, lock: 0 }));
+    expect(pace({ loud: 0 })).toBeLessThan(pace({}) * 0.2);
+    expect(pace({ loud: 0 })).toBeGreaterThan(0);
+  });
+
+  it("only leans on its wire: from nothing to full the pace stays within a half", () => {
+    expect(advancePath(0, 1, { ...song, lean: 1 }) / advancePath(0, 1, { ...song, lean: 0 })).toBeLessThan(1.8);
+  });
+
+  it("at Slow change 0 gives the sliders back and one lit place", () => {
+    for (let at = 0; at < 4; at += 0.1) {
+      expect(pathNet(at, 0, 0.7, 0.5)).toEqual({ wander: 0.7, scale: 0.5 });
+      const r = litRegion(at, 0, 16 / 9);
+      expect(Math.hypot(r[4]! - r[0]!, r[5]! - r[1]!)).toBeLessThan(r[2]!);
+    }
+  });
+
+  it("stays inside the ranges the net lives in, at the defaults and at both ends of the sliders", () => {
+    const { min, max } = spec("scale");
+    for (const scale of [min, spec("scale").default, max]) {
+      for (let at = 0; at < 8; at += 0.05) {
+        const net = pathNet(at, 1, 0.7, scale);
+        expect(net.scale).toBeGreaterThanOrEqual(min);
+        expect(net.scale).toBeLessThanOrEqual(max);
+        expect(net.wander).toBeGreaterThan(0);
+        expect(net.wander).toBeLessThanOrEqual(0.7);
+      }
+    }
+  });
+
+  it("keeps the middle of each lit disc on screen, on wide and tall frames", () => {
+    for (const aspect of [21 / 9, 16 / 9, 1, 9 / 19.5]) {
+      for (let at = 0; at < 8; at += 0.05) {
+        const r = litRegion(at, 1, aspect);
+        for (const i of [0, 4]) {
+          expect(Math.abs(r[i]!), `x at ${aspect}`).toBeLessThan(aspect / 2);
+          expect(Math.abs(r[i + 1]!)).toBeLessThan(0.5);
+        }
+      }
+    }
+  });
+});
+
+describe("the light on the lines", () => {
+  it("rises with a hit in one frame and is down to a tenth of a beat's light within half a second", () => {
+    const st: InkLight = { loud: 0.5, beat: 0 };
+    advanceInkLight(st, 1 / 60, 0.5, 1);
+    expect(st.beat).toBe(1);
+    for (let i = 0; i < 30; i++) advanceInkLight(st, 1 / 60, 0.5, 0);
+    expect(st.beat).toBeLessThan(0.1);
+  });
+
+  it("dims in silence and is full for a loud song and for an unplugged wire", () => {
+    expect(loudLight(0)).toBeLessThan(0.85);
+    expect(loudLight(1)).toBe(1);
+  });
+
+  it("Brightness dims below its default and changes nothing above it", () => {
+    expect(brightnessLight(spec("glow").default)).toBe(1);
+    expect(brightnessLight(spec("glow").max)).toBe(1);
+    expect(brightnessLight(spec("glow").min)).toBeLessThan(0.4);
+  });
+
+  it("starts one ring a hit, in a lit place, running outward and fading", () => {
+    const st = createInkRings();
+    const region = litRegion(0.3, 1, 16 / 9);
+    const first = Array.from(advanceInkRings(st, 1 / 60, 1, region));
+    expect(st.count).toBe(1);
+    expect(first.slice(0, 2)).toEqual([region[0], region[1]]);
+    const later = advanceInkRings(st, 0.1, 0.8, region);
+    expect(st.count).toBe(1);
+    expect(later[2]!).toBeGreaterThan(first[2]!);
+    expect(later[3]!).toBeLessThan(first[3]!);
+    expect(later.length).toBe(RING_COUNT * 4);
+  });
+});
