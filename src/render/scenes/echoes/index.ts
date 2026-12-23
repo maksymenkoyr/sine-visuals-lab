@@ -28,14 +28,12 @@
 // Sync mapping (drives, see drives.ts's header). The reference itself syncs
 // to almost nothing — its size swings on a timer typed into the set's code,
 // and its changes of shape are the performer typing — so each reaction here
-// is a plain wire the user can move: Breathe swings the size once a bar
-// (the reference's timer swung about once every three bars at its tempo),
-// Kick pops it outward on every kick (a ripple that runs down the fan), and
-// Flow spreads the echoes further apart as the mids get louder. Shockwave and
-// the Mirror and Age tint looks are additions of ours with no counterpart in
+// is a plain wire the user can move: Kick pops the shape outward on every kick
+// (a ripple that runs down the fan), and Flow spreads the echoes further apart
+// as the mids get louder. Shockwave and the Mirror and Age tint looks are additions of ours with no counterpart in
 // the reference: a hit sends a bright ring down the fan (the display pass
 // finds each pixel's place in the fan from its freshness), Mirror folds the
-// flow so the fan is symmetric, Age tint colours echoes by that same place.
+// echoes so they are symmetric, Age tint colours echoes by that same place.
 import { NUM_BANDS } from "../../../audio/types.ts";
 import { createProgram, createFullscreenQuad, drawFullscreenQuad, type GLProgram } from "../../gl.ts";
 import type { SceneSetting } from "../../sceneSettings.ts";
@@ -45,8 +43,8 @@ import { COMMON_UNIFORMS_GLSL, uploadCommonUniforms } from "../../sceneCommon.ts
 import { PASSTHROUGH_DRIVES } from "../../drives.ts";
 import { wrapFlow } from "../../noiseHash.ts";
 import type { QualityPreset } from "../../quality.ts";
-import { buildStepFrag, buildDisplayFrag, MAX_RINGS, SEGMENT_FRAG, SEGMENT_VERT } from "./glsl.ts";
-import { buildTrail, MAX_TRAIL_SEGMENTS, orbitYaw, SEGMENT_FLOATS, SOLIDS, trailEchoes } from "./solids.ts";
+import { buildStepFrag, buildDisplayFrag, MAX_LINE_SCALE, MAX_RINGS, SEGMENT_FRAG, SEGMENT_VERT } from "./glsl.ts";
+import { buildTrail, keepWedge, MAX_TRAIL_SEGMENTS, orbitYaw, rowCourse, rowRoom, SEGMENT_FLOATS, SOLIDS, trailEchoes } from "./solids.ts";
 import { card, SETTINGS, SHAPES } from "./card.ts";
 
 const ID = card.id;
@@ -56,11 +54,14 @@ const ID = card.id;
 const TARGET_SCALE: Record<QualityPreset, number> = { high: 1, mid: 0.75, low: 0.6, floor: 0.45 };
 const MAX_TARGET_DIM = 1600;
 
-/** Half the line's width, in half-heights — the reference's outline against
- *  its circle's radius (docs/scenes/echoes.md). Never thinner than
- *  MIN_STROKE_PX target pixels, or the loop's resampling would wash it out. */
-const STROKE_HALF_HH = 0.004;
-const MIN_STROKE_PX = 0.75;
+/** Half the newest line's width on a flat shape, in half-heights: a ridge that
+ *  the fade thins with age, never under MIN_STROKE_PX target pixels, or the
+ *  loop's resampling would wash it out. */
+const STROKE_HALF_HH = 0.0075;
+const MIN_STROKE_PX = 2;
+/** The same for a figure, before glsl.ts's lineScale widens or thins it by age. */
+const SEGMENT_HALF_HH = 0.004;
+const MIN_SEGMENT_PX = 0.75;
 
 /** How far one generation moves along the field at Flow = 1 and a mid level
  *  reading of 0.5, in half-heights per unit of field. At the default Flow
@@ -83,9 +84,19 @@ const TRAIL_TIME_PER_PHASE = 3;
 const DEG2RAD = Math.PI / 180;
 /** Seconds a shockwave ring takes to run from the outline to the last echo,
  *  and its width in echoes (never under MIN_RING_WIDTH of the fan). */
-const RING_SECONDS = 0.8;
+const RING_SECONDS = 0.6;
 const RING_WIDTH_ECHOES = 1.5;
 const MIN_RING_WIDTH = 0.06;
+
+/** Below this width over height the shape shrinks with the frame's width: Size is
+ *  in half-heights, and on an upright phone the default would run off both sides. */
+const FULL_SIZE_ASPECT = 0.7;
+
+/** How much farther than Size a polygon's corners reach. Its sides sit nearer
+ *  the centre than a circle's outline, so at one Size a triangle looked far
+ *  smaller; this is halfway to matching the circle, as the whole way pushes its
+ *  corners off the frame. */
+const cornerReach = (corners: number): number => (corners < 3 ? 1 : Math.sqrt(2 / (1 + Math.cos(Math.PI / corners))));
 
 function settingFor(key: string): SceneSetting {
   const s = SETTINGS.find((x) => x.key === key);
@@ -96,7 +107,7 @@ function settingFor(key: string): SceneSetting {
 /** How many frames of a figure's turn and size are kept: a copy can be as many
  *  steps from the figure now as the Echoes setting's top allows along each of
  *  a 4D figure's three directions. */
-const MAX_ECHOES = settingFor("echoes").max;
+const { min: MIN_ECHOES, max: MAX_ECHOES } = settingFor("echoes");
 const HISTORY_FRAMES = 3 * MAX_ECHOES + 1;
 
 const STEP_FRAG = buildStepFrag(SETTINGS, COMMON_UNIFORMS_GLSL);
@@ -269,13 +280,13 @@ function createEchoesScene(): Scene {
       const detail = resolveSceneSetting(ID, settingFor("flowDetail"));
       const flow = resolveSceneSetting(ID, settingFor("flow"));
       const drift = resolveSceneSetting(ID, settingFor("drift"));
-      const breathe = resolveSceneSetting(ID, settingFor("breathe"));
       const kick = resolveSceneSetting(ID, settingFor("kick"));
       const spin = resolveSceneSetting(ID, settingFor("spin"));
 
-      // Nothing plugged in reads as the wire's own resting value: no swing,
-      // no pop, and Flow as if the mids sat at their middle.
-      const wave = drives.value("breathe", 0, 0);
+      const mirror = Math.round(resolveSceneSetting(ID, settingFor("mirror")));
+
+      // Nothing plugged in reads as the wire's own resting value: no pop, and
+      // Flow as if the mids sat at their middle.
       const pop = drives.value("kick", 0, 0);
       const flowReading = drives.value("flow", 0.5, 0.5);
 
@@ -309,7 +320,9 @@ function createEchoesScene(): Scene {
         ringAmp[i] = ringPeak[i];
       }
 
-      const radius = size * (1 + breathe * wave + kick * pop);
+      const aspect = targetW / targetH;
+      const fitted = size * Math.min(1, aspect / FULL_SIZE_ASPECT);
+      const radius = fitted * (1 + kick * pop);
       angleDeg = (angleDeg + spin * dt) % 360;
       solidPhase += spin * DEG2RAD * dt;
       fieldPhase += drift * DRIFT_PER_SEC * dt;
@@ -322,7 +335,11 @@ function createEchoesScene(): Scene {
       radiusHistory[historyHead] = radius;
 
       const pxHH = 2 / targetH;
-      const stroke = Math.max(STROKE_HALF_HH, MIN_STROKE_PX * pxHH);
+      const uploadRings = (prog: GLProgram) => {
+        prog.setFv("uRingPos", ringPos);
+        prog.setFv("uRingAmp", ringAmp);
+        prog.setF("uRingWidth", Math.max(MIN_RING_WIDTH, RING_WIDTH_ECHOES / Math.max(echoes, 1)));
+      };
       const shapeSpec = SHAPES[Math.max(0, Math.min(SHAPES.length - 1, shape))];
 
       const write = 1 - read;
@@ -337,33 +354,56 @@ function createEchoesScene(): Scene {
         // A figure's echoes live in its own space (solids.ts's header): the
         // whole trail is rebuilt each frame and drawn fresh, no feedback.
         const solid = SOLIDS[shapeSpec.solid];
-        const count = buildTrail(
+        const course = rowCourse(solidPhase, aspect, mirror === 0);
+        const stroke = Math.max(SEGMENT_HALF_HH, MIN_SEGMENT_PX * pxHH);
+        let count = buildTrail(
           solid,
           {
-            echoes: trailEchoes(solid, echoes),
+            echoes: trailEchoes(solid, echoes, MIN_ECHOES, MAX_ECHOES),
             step: flowAmount * TRAIL_STEP_PER_FLOW,
             freq: TRAIL_FREQ * detail,
             time: fieldPhase * TRAIL_TIME_PER_PHASE,
             yaw: orbitYaw(solidPhase),
             radius,
+            course,
+            room: rowRoom(fitted, aspect),
             phaseAt: (k) => historyAt(phaseHistory, k),
             radiusAt: (k) => historyAt(radiusHistory, k),
           },
           segBuf,
         );
+        // Mirror's wedge points at the figure now, which leads the row
+        // (rowCourse). A line near the viewer is drawn wider than MAX_LINE_SCALE
+        // says, and the wedge's edge can only hide that, so the margin is ample.
+        const wedges = mirror > 0 ? 2 * mirror : 1;
+        const wedge = (2 * Math.PI) / wedges;
+        const wedgeAt = Math.atan2(-course.push[1], -course.push[0]);
+        if (mirror > 0) count = keepWedge(segBuf, count, wedgeAt, wedge / 2, stroke * MAX_LINE_SCALE * 3);
         gl.clearColor(0, 0, 0, 1);
         gl.clear(gl.COLOR_BUFFER_BIT);
         gl.enable(gl.BLEND);
         gl.blendEquation(gl.MAX);
         segProg.use();
         segProg.setV4("uViewport", viewport.x, viewport.y, viewport.w, viewport.h);
-        segProg.setF("uAspect", targetW / targetH);
+        segProg.setF("uAspect", aspect);
         segProg.setF("uStroke", stroke);
         segProg.setF("uPx", pxHH);
+        uploadRings(segProg);
+        if (mirror > 0) segProg.setV4("uWedge", Math.cos(wedgeAt), Math.sin(wedgeAt), Math.cos(wedge / 2), Math.sin(wedge / 2));
+        else segProg.setV4("uWedge", 0, 0, 0, 0);
         gl.bindVertexArray(segVao);
         gl.bindBuffer(gl.ARRAY_BUFFER, segInstVbo);
         gl.bufferSubData(gl.ARRAY_BUFFER, 0, segBuf, 0, count * SEGMENT_FLOATS);
-        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count);
+        for (let i = 0; i < wedges; i++) {
+          // Every other wedge is the first one reflected about its own middle,
+          // so neighbours meet on the same line.
+          const flip = i % 2 === 1;
+          const c = Math.cos(i * wedge + (flip ? 2 * wedgeAt : 0));
+          const s = Math.sin(i * wedge + (flip ? 2 * wedgeAt : 0));
+          if (flip) segProg.setV4("uFold", c, s, s, -c);
+          else segProg.setV4("uFold", c, -s, s, c);
+          gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count);
+        }
         gl.bindVertexArray(null);
         gl.bindBuffer(gl.ARRAY_BUFFER, null);
         // Back to the defaults the gallery's other scenes expect.
@@ -373,10 +413,10 @@ function createEchoesScene(): Scene {
         stepProg.use();
         uploadCommonUniforms(stepProg, ctx, frame, viewport, palette, anim, ID, SETTINGS, bandsBuf, drives);
         stepProg.setV2("uResolution", targetW, targetH);
-        stepProg.setF("uRadius", radius);
+        stepProg.setF("uRadius", radius * cornerReach(shapeSpec.corners));
         stepProg.setF("uAngle", angleDeg * DEG2RAD);
         stepProg.setF("uCorners", shapeSpec.corners);
-        stepProg.setF("uStroke", stroke);
+        stepProg.setF("uStroke", Math.max(STROKE_HALF_HH, MIN_STROKE_PX * pxHH));
         stepProg.setF("uPx", pxHH);
         stepProg.setF("uStep", flowAmount * STEP_PER_FLOW);
         stepProg.setF("uFadeStep", fadeStep);
@@ -396,9 +436,8 @@ function createEchoesScene(): Scene {
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, writeTarget.tex);
       gl.uniform1i(displayFrameLoc, 0);
-      displayProg.setFv("uRingPos", ringPos);
-      displayProg.setFv("uRingAmp", ringAmp);
-      displayProg.setF("uRingWidth", Math.max(MIN_RING_WIDTH, RING_WIDTH_ECHOES / Math.max(echoes, 1)));
+      displayProg.setF("uEase", shapeSpec.solid ? 0 : 1);
+      uploadRings(displayProg);
       drawFullscreenQuad(gl, quadVao);
 
       // The gallery renders every scene into one shared context each tick —

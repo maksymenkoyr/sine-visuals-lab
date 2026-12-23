@@ -18,7 +18,9 @@
 // the xw and zw planes, through the fourth axis. Every rate is a fixed
 // multiple of one turn phase (the Spin setting's), and the camera swings
 // side to side on the same phase (orbitYaw) so the trail is seen from
-// changing angles — parallax is the other half of seeing depth.
+// changing angles — parallax is the other half of seeing depth. The row across
+// the screen turns on it too (rowCourse), so the figure now leads it from one
+// side, then from mid-frame down a tunnel, then from the other side.
 //
 // The trail (buildTrail): each copy is its parent carried one step further
 // along one direction, the step taken from where the parent's vertex sat, so a
@@ -156,7 +158,8 @@ export type SolidId = keyof typeof SOLIDS;
 export const MAX_TRAIL_SEGMENTS = 32768;
 /** Floats per trail segment in buildTrail's output: x1, y1, x2, y2 (screen,
  *  half-heights), m1, m2 (each end's magnification, 1 at the figure's
- *  centre depth), fade (1 for the figure now, falling down the trail), 0. */
+ *  centre depth), fade (1 for the figure now, falling down the trail), and the
+ *  part of that fade that isn't from the row across the screen. */
 export const SEGMENT_FLOATS = 8;
 
 // Viewer distances (in circumradii) and the scales that keep a projected
@@ -190,23 +193,82 @@ const PUSH_AXIS_BEND = 0.35;
 /** Each direction's step as a multiple of the trail's, across the screen, then
  *  depth, then the fourth axis: at much less the copies merge into a clump and
  *  the directions can't be told apart. The across-the-screen one is the only one
- *  perspective doesn't shrink, and its push leans along the frame's wide side. */
-const DIRECTION_STEP: readonly number[] = [1.8, 1.6, 1.6];
-const PLANE_PUSH: readonly [number, number] = [-0.85, 0.53];
+ *  perspective doesn't shrink. */
+const DIRECTION_STEP: readonly number[] = [2.5, 1.6, 1.6];
+// The row turns like a compass needle seen from the side (rowCourse): its rate as
+// a multiple of the turn phase, where it starts, and how much it lingers when it
+// lies across the frame; near 0.5 it all but stops there.
+const COURSE_RATE = 0.9;
+const COURSE_START = -0.75;
+const COURSE_DWELL = 0.45;
+/** Pointing away from the viewer the row is a tunnel in mid-frame, so the figure
+ *  now comes nearer, to fill the frame as its mouth: by how much, in circumradii,
+ *  and the size, in half-heights, it isn't brought past. */
+const TUNNEL_FRONT = 1.7;
+const TUNNEL_MAX_RADIUS = 1.1;
+/** How much of the row's slope goes there, so the mouth isn't cut by the frame. */
+const TUNNEL_LEVEL = 0.8;
+// The slope of the row across the screen, in radians: much more and a wide
+// frame's trail runs off the top or the bottom; and its swing's rate as a
+// multiple of the turn phase.
+const ROW_TILT = 0.3;
+const ROW_TILT_RATE = 1.1;
+/** How much of its Size a turning figure takes up beside its centre, the most
+ *  the camera's perspective adds included, and the least the row may spread to
+ *  either side however little room is left, in half-heights. */
+const FIGURE_REACH = 1.36;
+const MIN_ROW_ROOM = 0.35;
+/** How far from the frame's centre a figure of `radius` may sit (TrailParams.room). */
+export function rowRoom(radius: number, aspect: number): number {
+  return Math.max(MIN_ROW_ROOM, Math.max(aspect, 1) - radius * FIGURE_REACH);
+}
 /** How far apart in the flow's time each direction reads it, so the rows of
  *  one direction don't bend the same way as the rows of another. */
 const DIRECTION_TIME_SHIFT = 7.3;
-/** Copies along each direction as a share of the Echoes setting, by dimension:
- *  they multiply, so the setting a flat shape rests on would otherwise draw more
- *  copies than can be told apart. */
-const ECHOES_SHARE: Record<3 | 4, number> = { 3: 0.6, 4: 0.5 };
+/** How many copies along each direction the Echoes setting runs between, by
+ *  dimension: `row` across the screen, `deep` along each further direction.
+ *  Copies multiply and the deep ones land on top of each other, so the row gets
+ *  the most: at even counts a 4D figure was a knot of lines in mid-frame. */
+const ECHOES_RUN: Record<3 | 4, { row: [number, number]; deep: [number, number] }> = {
+  3: { row: [4, 16], deep: [2.4, 7] },
+  4: { row: [3.5, 14], deep: [2.4, 6] },
+};
 
-/** How many copies a figure's echoes run to along each of its directions, at
- *  an Echoes setting of `echoes`. */
-export function trailEchoes(solid: Solid, echoes: number): number {
-  const directions = solid.dim - 1;
-  const budget = Math.floor((MAX_TRAIL_SEGMENTS / solid.edges.length) ** (1 / directions));
-  return Math.max(2, Math.min(budget, Math.round(echoes * ECHOES_SHARE[solid.dim])));
+export interface TrailCounts {
+  row: number;
+  deep: number;
+}
+
+/** How many copies a figure's echoes run to, at an Echoes setting of `echoes`
+ *  on a slider from `min` to `max`. The counts aren't rounded: buildTrail fades
+ *  the last copy in, so every step of the slider shows. */
+export function trailEchoes(solid: Solid, echoes: number, min: number, max: number): TrailCounts {
+  const at = Math.max(0, Math.min(1, (echoes - min) / (max - min)));
+  const { row, deep } = ECHOES_RUN[solid.dim];
+  const fits = Math.floor((MAX_TRAIL_SEGMENTS / (solid.edges.length * row[1])) ** (1 / (solid.dim - 2)));
+  return { row: row[0] + at * (row[1] - row[0]), deep: deep[0] + at * (Math.min(deep[1], fits) - deep[0]) };
+}
+
+export interface RowCourse {
+  /** The way the row runs across the screen from the figure now: length 1 when it
+   *  lies across the frame, close to 0 when it points away from the viewer. */
+  push: [number, number];
+  /** How much of the row runs away from the viewer, 0 to 1. */
+  sink: number;
+}
+
+/** Which way the row runs at a turn phase, so that half a minute later the trail
+ *  crosses the frame another way: along its longer side, on a swinging slope; then
+ *  a tunnel; then along it again from the other end. `turning` false holds it
+ *  across the frame: Mirror's arms need a figure that stands off the centre. */
+export function rowCourse(phase: number, aspect: number, turning = true): RowCourse {
+  const at = COURSE_START + COURSE_RATE * phase;
+  const heading = turning ? at - COURSE_DWELL * Math.sin(2 * at) : 0;
+  const tilt = ROW_TILT * Math.cos(ROW_TILT_RATE * phase);
+  const along = Math.cos(heading) * Math.cos(tilt);
+  const sink = Math.sin(heading) ** 2;
+  const off = Math.sin(tilt) * (1 - TUNNEL_LEVEL * sink);
+  return { push: aspect >= 1 ? [-along, off] : [off, along], sink };
 }
 
 /** The camera's yaw for a turn phase — see the header. */
@@ -240,10 +302,10 @@ function pose(solid: Solid, src: readonly number[], phase: number, scale: number
 
 /** Projects a posed (and possibly displaced) vertex: writes screen x, y (in
  *  units of `screenScale`) and the magnification into `out`. `planeX`, `planeY`
- *  carry it across the screen after the camera's swing, as a flat shape's fan
- *  is: before it, the swing would turn that row toward the viewer, and its
- *  nearest copies would fill the frame. */
-function project(dim: 3 | 4, v: Float64Array, yaw: number, screenScale: number, out: Float64Array, planeX = 0, planeY = 0): void {
+ *  carry it across the screen, and `planeZ` toward the viewer, after the
+ *  camera's swing, as a flat shape's fan is: before it, the swing would turn that
+ *  row toward the viewer, and its nearest copies would fill the frame. */
+function project(dim: 3 | 4, v: Float64Array, yaw: number, screenScale: number, out: Float64Array, planeX = 0, planeY = 0, planeZ = 0): void {
   let x = v[0];
   let y = v[1];
   let z = v[2];
@@ -258,7 +320,7 @@ function project(dim: 3 | 4, v: Float64Array, yaw: number, screenScale: number, 
   const c = Math.cos(yaw);
   const s = Math.sin(yaw);
   const xr = c * x + s * z;
-  const zr = -s * x + c * z;
+  const zr = -s * x + c * z + planeZ;
   const s3 = VIEW_3D / (VIEW_3D - Math.min(zr, VIEW_3D - NEAR_LIMIT));
   out[0] = (xr + planeX) * s3 * SCALE_3D * screenScale;
   out[1] = (y + planeY) * s3 * SCALE_3D * screenScale;
@@ -343,9 +405,9 @@ function field(dim: 3 | 4, p: Float64Array, freq: number, time: number, out: Flo
 }
 
 export interface TrailParams {
-  /** How many copies along each direction, the figure now included
-   *  (trailEchoes). */
-  echoes: number;
+  /** How many copies along each direction, the figure now included. A
+   *  fraction draws one more copy, fading in. */
+  echoes: TrailCounts;
   /** How far each copy moves from its parent, in circumradii. */
   step: number;
   /** The flow's spatial frequency, in waves per circumradius. */
@@ -356,6 +418,11 @@ export interface TrailParams {
   yaw: number;
   /** The figure's size now, in half-heights. */
   radius: number;
+  /** The way the row across the screen runs (rowCourse), and how far the figure
+   *  now may sit from the frame's centre, in half-heights (rowRoom): the row
+   *  stops spreading there, or loud mids would push the figure off the frame. */
+  course: Readonly<RowCourse>;
+  room: number;
   /** A copy's turn phase and size, k steps from the figure now: k = 0 is now,
    *  k frames ago after that. */
   phaseAt(k: number): number;
@@ -375,10 +442,11 @@ export function buildTrail(solid: Solid, p: TrailParams, out: Float32Array): num
   const n = solid.verts.length;
   const dim = solid.dim;
   const directions = dim - 1;
-  const echoes = p.echoes;
-  const copies = echoes ** directions;
+  const row = Math.ceil(p.echoes.row);
+  const deep = Math.ceil(p.echoes.deep);
+  const copies = row * deep ** (directions - 1);
   const screenScale = p.radius / typicalExtent(solid);
-  const lags = (echoes - 1) * directions + 1;
+  const lags = row + (deep - 1) * (directions - 1);
   if (dispScratch.length < copies * n * 4) dispScratch = new Float64Array(copies * n * 4);
   if (posedScratch.length < lags * n * 4) posedScratch = new Float64Array(lags * n * 4);
   const disp = dispScratch;
@@ -391,7 +459,17 @@ export function buildTrail(solid: Solid, p: TrailParams, out: Float32Array): num
   const maxSegments = Math.floor(out.length / SEGMENT_FLOATS);
   // The row across the screen grows both ways from the frame's centre, or
   // louder mids would carry the whole figure off to one side.
-  const planeStep = p.step * DIRECTION_STEP[0];
+  const reach = (p.echoes.row - 1) / 2;
+  const room = p.room / (SCALE_3D * screenScale);
+  const wanted = reach * p.step * DIRECTION_STEP[0];
+  const planeStep = wanted > 0 ? (wanted / (1 + (wanted / room) ** 4) ** 0.25) / reach : 0;
+  const pushZ = -p.course.sink * p.step * DIRECTION_STEP[0];
+  const nearest = VIEW_3D * (1 - Math.min(1, p.radius / TUNNEL_MAX_RADIUS));
+  const front = p.course.sink * Math.min(TUNNEL_FRONT, nearest);
+  // Perspective would carry a figure that comes nearer off to the side as well.
+  const level = 1 - front / VIEW_3D;
+  const pushX = p.course.push[0] * planeStep * level;
+  const pushY = p.course.push[1] * planeStep * level;
 
   for (let k = 0; k < lags; k++) {
     const rel = p.radius > 0 ? p.radiusAt(k) / p.radius : 1;
@@ -406,26 +484,31 @@ export function buildTrail(solid: Solid, p: TrailParams, out: Float32Array): num
   for (let copy = 0; copy < copies; copy++) {
     let lag = 0;
     let fade = 1;
+    let deepFade = 1;
     // The last direction this copy has moved along: its parent is one step
     // back along it, so every row grows out of a copy the row before made.
     let direction = -1;
     let stride = 1;
     let parentStride = 0;
     for (let d = 0, rest = copy; d < directions; d++) {
-      const along = rest % echoes;
-      rest = Math.floor(rest / echoes);
+      const most = d === 0 ? row : deep;
+      const along = rest % most;
+      rest = Math.floor(rest / most);
       lag += along;
-      fade *= 1 - along / echoes;
+      const left = 1 - along / (d === 0 ? p.echoes.row : p.echoes.deep);
+      fade *= left;
+      if (d > 0) deepFade *= left;
       if (along > 0) {
         direction = d;
         parentStride = stride;
       }
-      stride *= echoes;
+      stride *= most;
     }
     const parent = copy - parentStride;
-    const across = copy % echoes;
-    const planeX = (across - (echoes - 1) / 2) * planeStep * PLANE_PUSH[0];
-    const planeY = (across - (echoes - 1) / 2) * planeStep * PLANE_PUSH[1];
+    const across = copy % row;
+    const planeX = (across - reach) * pushX;
+    const planeY = (across - reach) * pushY;
+    const planeZ = front + across * pushZ;
     for (let i = 0; i < n; i++) {
       const base = (lag * n + i) * 4;
       const mine = (copy * n + i) * 4;
@@ -442,7 +525,7 @@ export function buildTrail(solid: Solid, p: TrailParams, out: Float32Array): num
         if (direction > 0) disp[mine + direction + 1] -= p.step * DIRECTION_STEP[direction];
       }
       for (let c = 0; c < 4; c++) v[c] = posed[base + c] + disp[mine + c];
-      project(dim, v, p.yaw, screenScale, pr, planeX, planeY);
+      project(dim, v, p.yaw, screenScale, pr, planeX, planeY, planeZ);
       proj[i * 3] = pr[0];
       proj[i * 3 + 1] = pr[1];
       proj[i * 3 + 2] = pr[2];
@@ -457,9 +540,35 @@ export function buildTrail(solid: Solid, p: TrailParams, out: Float32Array): num
       out[o + 4] = proj[a * 3 + 2];
       out[o + 5] = proj[b * 3 + 2];
       out[o + 6] = fade;
-      out[o + 7] = 0;
+      out[o + 7] = deepFade;
       count++;
     }
   }
   return count;
+}
+
+/** Keeps only the segments that can reach a wedge from the frame's centre,
+ *  `halfAngle` either side of `angle`, moving them to the front of `segs`, and
+ *  returns how many are left. Mirror draws that wedge once per arm and side, so
+ *  dropping the rest first keeps the whole kaleidoscope about as dear as the
+ *  plain trail. `margin` is the widest half-line, in half-heights. */
+export function keepWedge(segs: Float32Array, count: number, angle: number, halfAngle: number, margin: number): number {
+  // The wedge's two sides, as normals pointing out of it.
+  const ax = -Math.sin(angle + halfAngle);
+  const ay = Math.cos(angle + halfAngle);
+  const bx = Math.sin(angle - halfAngle);
+  const by = -Math.cos(angle - halfAngle);
+  let kept = 0;
+  for (let i = 0; i < count; i++) {
+    const o = i * SEGMENT_FLOATS;
+    const x1 = segs[o];
+    const y1 = segs[o + 1];
+    const x2 = segs[o + 2];
+    const y2 = segs[o + 3];
+    if (Math.min(ax * x1 + ay * y1, ax * x2 + ay * y2) > margin) continue;
+    if (Math.min(bx * x1 + by * y1, bx * x2 + by * y2) > margin) continue;
+    if (kept !== i) segs.copyWithin(kept * SEGMENT_FLOATS, o, o + SEGMENT_FLOATS);
+    kept++;
+  }
+  return kept;
 }

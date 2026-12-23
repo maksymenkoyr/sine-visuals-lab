@@ -25,12 +25,13 @@
 // wireframe has besides perspective itself.
 //
 // Pass 2 (DISPLAY_FRAG) turns those two channels into colour: the measured
-// warm white on black, or — with Colours raised — the room palette's ramp by
-// freshness over its ground. Because the fade is linear, 1 − G is also where
-// a pixel sits in the fan (0 at the outline, 1 at the last echo): Age tint
-// shifts hue by that place, and a Shockwave ring is a bump moving along it.
-// Mirror lives in pass 1: the flow it samples is folded into mirrored wedges
-// (MIRROR_GLSL), so the fan comes out symmetric.
+// warm white on black, or, with Colours raised, one colour of the room palette
+// over its ground. Because the fade is linear, 1 − G is also where a pixel sits
+// in the fan (0 at the outline, 1 at the last echo): Age tint moves the line
+// along the palette by that place, and a Shockwave ring is a bump moving down it.
+// For a flat shape Mirror lives in pass 1: the flow it samples is folded into
+// mirrored wedges (MIRROR_GLSL), so the fan comes out symmetric. For a figure
+// one wedge of the finished trail is drawn again for every arm (SEGMENT_VERT).
 import { DRIVE_GLSL, ROOM_UV_GLSL, settingUniformName } from "../../sceneCommon.ts";
 import type { SceneSetting } from "../../sceneSettings.ts";
 import { NOISE_HASH_GLSL, NOISE_MASK } from "../../noiseHash.ts";
@@ -110,6 +111,33 @@ vec2 mirroredFlow(vec2 p) {
 }
 `;
 
+/** The flow turned with the outline (Spin): read in the outline's own frame, so
+ *  the fan and Mirror's arms swing round even where the outline is a circle. */
+const TURNED_FLOW_GLSL = `
+vec2 turnedFlow(vec2 p) {
+  float c = cos(uAngle), s = sin(uAngle);
+  vec2 v = mirroredFlow(vec2(c * p.x + s * p.y, -s * p.x + c * p.y));
+  return vec2(c * v.x - s * v.y, s * v.x + c * v.y);
+}
+`;
+
+/** Shockwave rings (index.ts keeps the list), by place in the fan. */
+const RING_GLSL = `
+uniform float uRingPos[${MAX_RINGS}];
+uniform float uRingAmp[${MAX_RINGS}];
+uniform float uRingWidth;
+
+/** How much of a shockwave ring passes a place in the fan, 0 to 1. */
+float ringAt(float age) {
+  float ring = 0.0;
+  for (int i = 0; i < ${MAX_RINGS}; i++) {
+    float d = (age - uRingPos[i]) / uRingWidth;
+    ring = max(ring, uRingAmp[i] * exp(-d * d));
+  }
+  return min(ring, 1.0);
+}
+`;
+
 /** Distance from p to the outline of a regular polygon with uCorners
  *  corners (a circle below 3), circumradius uRadius, turned by uAngle.
  *  Edge normals sit at k·(2π/n) − π/2, so every polygon rests on a flat
@@ -157,6 +185,7 @@ uniform float uFieldZ;
 uniform vec2 uFieldOffset;
 ${FIELD_GLSL}
 ${MIRROR_GLSL}
+${TURNED_FLOW_GLSL}
 ${OUTLINE_GLSL}
 
 void main() {
@@ -166,7 +195,7 @@ void main() {
   p.x *= aspect;
 
   // One step back along the flow: what sits there now moves here.
-  vec2 src = p - uStep * mirroredFlow(p);
+  vec2 src = p - uStep * turnedFlow(p);
   vec2 srcRoom = vec2(src.x / aspect, src.y) * 0.5 + 0.5;
   vec2 srcUv = (srcRoom - uViewport.xy) / uViewport.zw;
   vec2 prev = vec2(0.0);
@@ -178,10 +207,13 @@ void main() {
 
   float d = outlineDist(p);
   float line = clamp(0.5 + (uStroke - d) / uPx, 0.0, 1.0);
+  // A ridge, not a flat band: the loop takes the same amount off all of it each
+  // generation, so an echo gets thinner as it dims and stays inside its life.
+  float ridge = clamp(1.0 + (0.5 * uPx - d) / uStroke, 0.0, 1.0);
 
-  // Screen, not add: where echoes bunch up they merge into a sheet as bright
-  // as one line instead of blowing out to white.
-  float r = 1.0 - (1.0 - line) * (1.0 - oldR);
+  // Not added: where the flow stalls and echoes bunch up, they'd fill a patch
+  // with flat light instead of keeping their ridges.
+  float r = max(ridge, oldR);
   float g = max(line, oldG);
   outColor = vec4(r, g, 0.0, 1.0);
 }
@@ -194,10 +226,26 @@ void main() {
 const SEGMENT_FOG_FAR = 0.35;
 const SEGMENT_FOG_FLOOR = 0.15;
 
+/** A figure's line width by age, as shares of uStroke: the oldest echo, the
+ *  figure now, and what a passing shockwave adds. */
+const AGED_WIDTH = 0.5;
+const NEW_WIDTH = 2.2;
+const RING_WIDTH = 1.2;
+const SEGMENT_WIDTH_GLSL = `
+${RING_GLSL}
+float lineScale(float fade, float deepFade) {
+  return mix(${AGED_WIDTH.toFixed(2)}, ${NEW_WIDTH.toFixed(2)}, fade) * (1.0 + ${RING_WIDTH.toFixed(2)} * deepFade * ringAt(1.0 - fade));
+}
+`;
+/** The widest lineScale gets, for a caller that needs a line's reach. */
+export const MAX_LINE_SCALE = NEW_WIDTH * (1 + RING_WIDTH);
+
 /** One trail segment per instance (solids.ts's SEGMENT_FLOATS layout, split
  *  across two attributes), expanded to a quad around it in the same
  *  room-space half-heights pass 1 works in, then mapped to this device's
- *  slice of the room. */
+ *  slice of the room. Mirror draws one wedge of the trail (uWedge) again for
+ *  each arm and side, uFold turning or reflecting it into place; vP stays where
+ *  the wedge was cut, so the cut and the line's distance need no unfolding. */
 export const SEGMENT_VERT = `#version 300 es
 precision highp float;
 layout(location = 0) in vec2 aCorner;
@@ -207,10 +255,12 @@ uniform vec4 uViewport;
 uniform float uAspect;
 uniform float uStroke;
 uniform float uPx;
+uniform vec4 uFold;
 out vec2 vP;
 flat out vec4 vSeg;
 flat out vec4 vDepth;
-
+flat out float vWidth;
+${SEGMENT_WIDTH_GLSL}
 void main() {
   vec2 a = aSeg.xy;
   vec2 b = aSeg.zw;
@@ -218,41 +268,60 @@ void main() {
   float len = length(ab);
   vec2 dir = len > 1e-6 ? ab / len : vec2(1.0, 0.0);
   vec2 nrm = vec2(-dir.y, dir.x);
-  float hw = max(uStroke * max(aDepth.x, aDepth.y), uPx) + 2.0 * uPx;
+  vWidth = uStroke * lineScale(aDepth.z, aDepth.w);
+  float hw = max(vWidth * max(aDepth.x, aDepth.y), uPx) + 2.0 * uPx;
   vec2 end = aCorner.x < 0.0 ? a - dir * hw : b + dir * hw;
   vec2 p = end + nrm * aCorner.y * hw;
   vP = p;
   vSeg = aSeg;
   vDepth = aDepth;
+  p = vec2(dot(p, uFold.xy), dot(p, uFold.zw));
   vec2 roomUv = vec2(p.x / uAspect, p.y) * 0.5 + 0.5;
   vec2 uv = (roomUv - uViewport.xy) / uViewport.zw;
   gl_Position = vec4(uv * 2.0 - 1.0, 0.0, 1.0);
 }
 `;
 
+/** How much faster than its age a figure's echo dims: copies multiply, so at 1
+ *  the many middle-aged ones outshine the figure. Copies off the row across the
+ *  screen dim by DEEP_FADE_POWER more, so the row reads as one trail with the others
+ *  nested behind it instead of a knot. */
+const FADE_POWER = 1;
+const DEEP_FADE_POWER = 1.6;
+
 export const SEGMENT_FRAG = `#version 300 es
 precision highp float;
 in vec2 vP;
 flat in vec4 vSeg;
 flat in vec4 vDepth;
-uniform float uStroke;
+flat in float vWidth;
 uniform float uPx;
+uniform vec4 uWedge;
 out vec4 outColor;
 
 void main() {
+  // uWedge: the unit vector down the wedge's middle, then the cosine and sine
+  // of half its angle; both 0 when nothing is folded.
+  vec2 q = vec2(dot(vP, uWedge.xy), abs(vP.x * uWedge.y - vP.y * uWedge.x));
+  if (q.y * uWedge.z > q.x * uWedge.w) discard;
   vec2 pa = vP - vSeg.xy;
   vec2 ba = vSeg.zw - vSeg.xy;
   float h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-10), 0.0, 1.0);
   float d = length(pa - ba * h);
   float m = mix(vDepth.x, vDepth.y, h);
-  float hw = max(uStroke * m, 0.6 * uPx);
+  float hw = max(vWidth * m, 0.6 * uPx);
   float cover = clamp(0.5 + (hw - d) / uPx, 0.0, 1.0);
   if (cover <= 0.0) discard;
   float fog = mix(${SEGMENT_FOG_FLOOR.toFixed(3)}, 1.0, clamp((m - ${SEGMENT_FOG_FAR.toFixed(3)}) / ${(1 - SEGMENT_FOG_FAR).toFixed(3)}, 0.0, 1.0));
   float fade = vDepth.z;
-  outColor = vec4(cover * fade * fog, fade * min(1.0, cover * 4.0), 0.0, 1.0);
+  outColor = vec4(cover * pow(fade, ${FADE_POWER.toFixed(2)}) * pow(vDepth.w, ${DEEP_FADE_POWER.toFixed(2)}) * fog, fade * min(1.0, cover * 4.0), 0.0, 1.0);
 }
 `;
+
+/** Where on the palette's ramp the newest line and the oldest echo sit. Higher,
+ *  most palettes are almost white, and Colours changed nothing past a third. */
+const NEW_AT = 0.76;
+const OLD_AT = 0.27;
 
 export function buildDisplayFrag(settings: readonly SceneSetting[], commonUniformsGlsl: string): string {
   return `#version 300 es
@@ -263,10 +332,8 @@ ${commonUniformsGlsl}
 ${settingUniformsGlsl(settings)}
 ${DRIVE_GLSL(settings)}
 uniform sampler2D uFrame;
-uniform float uRingPos[${MAX_RINGS}];
-uniform float uRingAmp[${MAX_RINGS}];
-uniform float uRingWidth;
-
+uniform float uEase;
+${RING_GLSL}
 void main() {
   vec2 t = texture(uFrame, vUv).rg;
   // g falls by one generation's fade each step, so 1 − g is how far down the
@@ -274,28 +341,18 @@ void main() {
   float age = 1.0 - t.g;
   float colours = clamp(uColours, 0.0, 1.0);
   vec3 measured = vec3(${LINE_RGB.map((c) => c.toFixed(3)).join(", ")});
-  vec3 ink = mix(measured, palRamp(mix(0.45, 0.95, t.g)), colours);
-  vec3 ground = mix(vec3(0.0), uPalGround, colours);
-  // Eased so echoes stay nearly as bright as the outline for most of the
-  // fan and drop off near its end, as the reference's do; the linear fade
-  // in the loop alone dimmed them from the first one.
-  float b = t.r * (2.0 - t.r);
+  vec3 newest = mix(measured, palRamp(${NEW_AT.toFixed(2)}), colours);
+  // Eased, so the colour has turned while an echo is still bright enough to show it.
+  vec3 ink = mix(newest, palRamp(mix(${NEW_AT.toFixed(2)}, ${OLD_AT.toFixed(2)}, 1.0 - pow(t.g, 1.6))), clamp(uAgeTint, 0.0, 1.0) * smoothstep(0.0, 0.15, age));
+  vec3 ground = uPalGround * colours;
+  // A flat shape's echoes are eased to stay bright for most of the fan and drop
+  // off near its end, as the reference's do; a figure's dim by its own curve.
+  float b = mix(t.r, t.r * (2.0 - t.r), uEase);
 
-  // Age tint: the lines turn through a hue cycle down the fan.
-  vec3 aged = 0.55 + 0.45 * cos(6.2831853 * (age * 0.55 + vec3(0.55, 0.88, 1.21)));
-  ink = mix(ink, aged, clamp(uAgeTint, 0.0, 1.0) * smoothstep(0.0, 0.3, age));
-
-  // Shockwaves: each ring is a bump riding down the fan at uRingPos; the
-  // rest of the fan dims while one is out, so the ring reads as light.
-  float ring = 0.0;
-  float dim = 0.0;
-  for (int i = 0; i < ${MAX_RINGS}; i++) {
-    float d = (age - uRingPos[i]) / uRingWidth;
-    ring = max(ring, uRingAmp[i] * exp(-d * d));
-    dim = max(dim, uRingAmp[i] * (1.0 - uRingPos[i]));
-  }
-  b *= 1.0 - 0.5 * dim * (1.0 - ring);
-  b = mix(b, 1.0, ring * step(0.001, t.r));
+  float ring = ringAt(age);
+  // From above the faintest lines, or a ring would light every copy nested behind
+  // the row at once and fill the middle of a figure's trail.
+  b = mix(b, max(b, smoothstep(0.05, 0.55, t.r)), ring);
   ink = mix(ink, vec3(1.0), 0.6 * ring);
   outColor = vec4(mix(ground, ink, b), 1.0);
 }

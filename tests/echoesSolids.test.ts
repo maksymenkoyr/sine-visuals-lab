@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildTrail, MAX_TRAIL_SEGMENTS, SEGMENT_FLOATS, SOLIDS, type SolidId, type TrailParams, trailEchoes } from "../src/render/scenes/echoes/solids.ts";
+import { buildTrail, MAX_TRAIL_SEGMENTS, rowCourse, rowRoom, SEGMENT_FLOATS, SOLIDS, type SolidId, type TrailParams, trailEchoes } from "../src/render/scenes/echoes/solids.ts";
 
 // Vertex and edge counts of the figures, by their standard counts —
 // the edges are derived (nearest pairs), so this is what checks them.
@@ -17,14 +17,17 @@ const COUNTS: Record<SolidId, [verts: number, edges: number]> = {
 };
 const IDS = Object.keys(COUNTS) as SolidId[];
 
-function params(over: Partial<TrailParams> = {}): TrailParams {
+/** `echoes` stands for the same count along every direction. */
+function params({ echoes = 8, ...over }: Partial<Omit<TrailParams, "echoes">> & { echoes?: number } = {}): TrailParams {
   return {
-    echoes: 8,
+    echoes: { row: echoes, deep: echoes },
     step: 0.12,
     freq: 1.2,
     time: 0.7,
     yaw: 0,
     radius: 0.35,
+    course: { push: [-0.94, 0.34], sink: 0 },
+    room: 1.3,
     phaseAt: () => 0.9,
     radiusAt: () => 0.35,
     ...over,
@@ -79,7 +82,7 @@ describe("echoes solids", () => {
       const copies = 3 ** (s.dim - 1);
       const out = new Float32Array(edges * copies * SEGMENT_FLOATS).fill(NaN);
       expect(buildTrail(s, params({ echoes: 3 }), out), id).toBe(edges * copies);
-      for (const x of out) expect(Number.isFinite(x)).toBe(true);
+      expect(out.every(Number.isFinite), id).toBe(true);
       const short = new Float32Array(edges * 2 * SEGMENT_FLOATS);
       expect(buildTrail(s, params({ echoes: 3 }), short), id).toBe(edges * 2);
     }
@@ -88,10 +91,10 @@ describe("echoes solids", () => {
   it("never asks for more copies than the segment budget holds, at any Echoes setting", () => {
     for (const id of IDS) {
       const s = SOLIDS[id];
-      for (const setting of [2, 10, 40]) {
-        const along = trailEchoes(s, setting);
-        expect(along, id).toBeGreaterThanOrEqual(2);
-        expect(s.edges.length * along ** (s.dim - 1), id).toBeLessThanOrEqual(MAX_TRAIL_SEGMENTS);
+      for (const setting of [5, 10, 17.5, 24]) {
+        const { row, deep } = trailEchoes(s, setting, 5, 24);
+        expect(deep, id).toBeGreaterThan(2);
+        expect(s.edges.length * Math.ceil(row) * Math.ceil(deep) ** (s.dim - 2), id).toBeLessThanOrEqual(MAX_TRAIL_SEGMENTS);
       }
     }
   });
@@ -118,6 +121,33 @@ describe("echoes solids", () => {
     for (let k = 1; k < copies; k++) {
       echo(out, edges, k).forEach((r, e) => r.slice(0, 6).forEach((x, i) => expect(x).toBeCloseTo(first[e][i], 9)));
     }
+  });
+
+  it("turns the row round, so the figure now leads it from one side, then from mid-frame, then from the other", () => {
+    const edges = SOLIDS.cube.edges.length;
+    const out = new Float32Array(edges * SEGMENT_FLOATS * 6);
+    const aspect = 16 / 9;
+    const seen = { right: false, middle: false, left: false };
+    let last: number | null = null;
+    for (let phase = 0; phase < 14; phase += 0.02) {
+      const course = rowCourse(phase, aspect);
+      const row = { ...params({ step: 0.3, freq: 0, time: 0, radius: 0.6, radiusAt: () => 0.6 }), echoes: { row: 6, deep: 1 } };
+      buildTrail(SOLIDS.cube, { ...row, course, room: rowRoom(0.6, aspect) }, out);
+      const [x, y] = centreOf(echo(out, edges, 0));
+      expect(Math.abs(x)).toBeLessThan(aspect - 0.5);
+      expect(Math.abs(y)).toBeLessThan(0.5);
+      if (last !== null) expect(Math.abs(x - last)).toBeLessThan(0.06);
+      last = x;
+      if (x > 0.5) seen.right = true;
+      else if (x < -0.5) seen.left = true;
+      else if (Math.abs(x) < 0.05) {
+        seen.middle = true;
+        const tail = echo(out, edges, 5);
+        expect(spreadOf(tail)).toBeLessThan(spreadOf(echo(out, edges, 0)) * 0.6);
+      }
+    }
+    expect(seen).toEqual({ right: true, middle: true, left: true });
+    expect(rowCourse(3, aspect, false).sink).toBe(0);
   });
 
   // freq 0: the flow is the same at every vertex, so it carries a copy without
