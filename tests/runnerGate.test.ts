@@ -13,6 +13,7 @@ import {
   parseReview,
   parseScene,
   type PullRequest,
+  raisesBudget,
   reached,
   renderRecord,
   restoresMain,
@@ -51,6 +52,7 @@ const GOOD: PullRequest = {
   recordHolds: true,
   installs: false,
   excuses: false,
+  raises: false,
   restores: false,
 };
 const no = (change: Partial<PullRequest>) => judge({ ...GOOD, ...change }).flatMap((r) => (r.ok ? [] : [r.rule]));
@@ -74,9 +76,11 @@ describe("judge", () => {
     ["the owner's call", "a change to what the agents are told", { files: [".claude/settings.json"] }],
     ["the owner's call", "a change to what gets installed", { files: ["package.json"], installs: true }],
     ["the owner's call", "a finding added to the ones let through", { files: ["check-baseline.json"], excuses: true }],
+    ["the owner's call", "a page that may weigh more", { files: ["size-budget.json"], raises: true }],
     ["checks", "a failed check", { checks: [...GOOD.checks, { name: "secrets", result: "failure" }] }],
     ["checks", "a check still running", { checks: [...GOOD.checks, { name: "secrets", result: "in_progress" }] }],
     ["checks", "a required check that was only skipped", { checks: [{ name: "ship", result: "skipped" }, { name: "license/cla", result: "skipped" }] }],
+    ["checks", "a required check that said neither yes nor no", { checks: [{ name: "ship", result: "neutral" }, { name: "license/cla", result: "skipped" }] }],
     ["checks", "a required check that isn't there", { checks: [{ name: "ship", result: "success" }] }],
     ["up to date", "a branch main has moved past", { behind: 2 }],
     ["GitHub", "a conflict", { mergeState: "DIRTY" }],
@@ -136,15 +140,15 @@ describe("the record", () => {
 describe("what a change reaches", () => {
   const S = "src/render/scenes/";
   const graph = importGraph([
-    `${S}alien/card.ts:import { VIEWS } from "./reel.ts";`,
-    `${S}alien/card.ts:  load: () => import("./index.ts"),`,
-    `${S}alien/index.ts:} from "../dancers/rig.ts";`,
-    `${S}alien/index.ts:import type { Shape } from "../swarm.ts";`,
-    `${S}alien/index.ts:import { mix } from "../../mix.ts";`,
-    `${S}dancers.card.ts:  load: () => import("./dancers/index.ts"),`,
-    `${S}dancers/index.ts:import { rig } from "./rig.ts";`,
-    `${S}dancers/index.ts:import clips from "./clips.bin?url";`,
-    `src/render/mix.ts:import { all } from "./scenes/index.ts";`,
+    { file: `${S}alien/card.ts`, code: 'import { VIEWS } from "./reel.ts";' },
+    { file: `${S}alien/card.ts`, code: '  load: () => import("./index.ts"),' },
+    { file: `${S}alien/index.ts`, code: '} from "../dancers/rig.ts";' },
+    { file: `${S}alien/index.ts`, code: 'import type { Shape } from "../swarm.ts";' },
+    { file: `${S}alien/index.ts`, code: 'import { mix } from "../../mix.ts";' },
+    { file: `${S}dancers.card.ts`, code: '  load: () => import("./dancers/index.ts"),' },
+    { file: `${S}dancers/index.ts`, code: 'import { rig } from "./rig.ts";' },
+    { file: `${S}dancers/index.ts`, code: 'import clips from "./clips.bin?url";' },
+    { file: `src/render/mix.ts`, code: 'import { all } from "./scenes/index.ts";' },
   ]);
   const users = sceneUsers(graph, [
     { file: `${S}alien/card.ts`, id: "alien" },
@@ -186,6 +190,15 @@ describe("what a change installs or lets through", () => {
   it("lets the list of excused findings only shrink", () => {
     expect(excusesMore({ findings: ["a", "b"] }, { findings: ["b"] })).toBe(false);
     expect(excusesMore({ findings: ["a", "b"] }, { findings: ["b", "c"] })).toBe(true);
+    expect(excusesMore({ findings: ["a", "b"] }, { findings: ["a", "a"] })).toBe(true);
+  });
+
+  it("lets a page's budget only shrink", () => {
+    const now = { pages: { "index.html": 400, "tv.html": 100 }, pinned: 50 };
+    expect(raisesBudget(now, { pages: { "index.html": 390, "tv.html": 100, "new.html": 10 }, pinned: 50 })).toBe(false);
+    expect(raisesBudget(now, { ...now, pages: { ...now.pages, "tv.html": 101 } })).toBe(true);
+    expect(raisesBudget(now, { ...now, pages: { "index.html": 400 } })).toBe(true);
+    expect(raisesBudget(now, { ...now, pinned: 51 })).toBe(true);
   });
 });
 
@@ -250,7 +263,7 @@ describe("the week", () => {
     expect(spentEntry([first, second], 4, 3e6)).toEqual({ issue: 4, tokens: 3e6 });
   });
 
-  it("sums the week up with each pull request's last answer", () => {
+  it("sums up the week's tokens, and the last answer to each pull request from any week", () => {
     const log = [
       { at: at(20), pr: 7, merge: false, no: [] },
       { at: at(21), pr: 8, merge: false, no: [{ rule: "review", say: "open" }] },
@@ -258,7 +271,7 @@ describe("the week", () => {
       { at: at(22), pr: 9, merge: false, no: [{ rule: "checks", say: "ship: failure" }] },
       { at: at(22), issue: 5, tokens: 2e6 },
     ];
-    const week = weekSummary(log, now);
-    expect([week.tokens, week.yes.map((e) => e.pr), week.no.map((e) => e.pr)]).toEqual([2e6, [8], [9]]);
+    const { tokens, answers } = weekSummary(log, now);
+    expect([tokens, ...[7, 8, 9].map((pr) => answers.get(pr)?.merge)]).toEqual([2e6, false, true, false]);
   });
 });

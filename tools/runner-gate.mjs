@@ -36,6 +36,7 @@ import {
   OWNERS_CALL,
   parseReview,
   parseScene,
+  raisesBudget,
   reached,
   renderRecord,
   restoresMain,
@@ -45,7 +46,7 @@ import {
   startProblem,
   weekSummary,
 } from "./runnerGateLib.mjs";
-import { firstPicture, gist, weekPage } from "./runnerWeekLib.mjs";
+import { gist, pictureOf, weekPage } from "./runnerWeekLib.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const run = (command, args, input) => execFileSync(command, args, { encoding: "utf8", input, stdio: [input === undefined ? "ignore" : "pipe", "pipe", "inherit"], maxBuffer: 64 * 1024 * 1024 }).trim();
@@ -64,16 +65,22 @@ function addToLog(entry) {
 
 const labelsOf = (issue) => lines(gh("issue", "view", String(issue), "--json", "labels", "--jq", ".labels[].name"));
 
-/** Each scene's id and its card, in a commit. */
-const cardsAt = (commit) =>
-  lines(git("grep", "-E", '^[[:space:]]*id: "', commit, "--", `${SCENES_DIR}*.card.ts`, `${SCENES_DIR}*/card.ts`)).map((l) => {
-    const [, file, id] = /^[^:]+:([^:]+):\s*id: "([^"]+)"/.exec(l);
-    return { file, id };
+// Without -z git puts a file name with an accent or a quote in it into quotes, and no rule would know it any more.
+const NUL = "\0";
+
+/** The lines that match in a commit, each with its file. */
+const grepAt = (commit, pattern, ...paths) =>
+  lines(git("grep", "-z", "-E", pattern, commit, "--", ...paths)).map((l) => {
+    const [file, code] = l.slice(commit.length + 1).split(NUL);
+    return { file, code };
   });
 
+/** Each scene's id and its card, in a commit. */
+const cardsAt = (commit) =>
+  grepAt(commit, '^[[:space:]]*id: "', `${SCENES_DIR}*.card.ts`, `${SCENES_DIR}*/card.ts`).map(({ file, code }) => ({ file, id: /"([^"]+)"/.exec(code)[1] }));
+
 /** Every import between the repo's own files, in a commit. */
-const importsAt = (commit) =>
-  importGraph(lines(git("grep", "-E", '(from|import)[[:space:]]*\\(?[[:space:]]*"\\.{1,2}/', commit, "--", "*.ts", "*.mjs")).map((l) => l.slice(l.indexOf(":") + 1)));
+const importsAt = (commit) => importGraph(grepAt(commit, '(from|import)[[:space:]]*\\(?[[:space:]]*"\\.{1,2}/', "*.ts", "*.mjs"));
 
 /** What runnerGateLib.mjs's onlyMainSince asks about commits. */
 const history = (main) => ({
@@ -110,7 +117,7 @@ function gather(number) {
     behind: Number(git("rev-list", "--count", `${head}..${main}`)),
     mergeState: pr.mergeStateStatus,
     // Without renames, so a moved file counts at both its places.
-    files: lines(git("diff", "--name-only", "--no-renames", before, head)),
+    files: git("diff", "-z", "--name-only", "--no-renames", before, head).split(NUL).filter(Boolean),
     users: sceneUsers(imports, cardsAt(head)),
     heard: reached(imports, "tests/tempoEval.test.ts"),
     // A status (the licence check) has a context and a state where a check has a name and a conclusion.
@@ -121,6 +128,7 @@ function gather(number) {
     recordHolds: record !== null && gitSays("merge-base", "--is-ancestor", record.head, head) && onlyMainSince(record.head, head, { tree, ...rest }),
     installs: changesInstall(...both("package.json")),
     excuses: excusesMore(...both("check-baseline.json")),
+    raises: raisesBudget(...both("size-budget.json")),
     restores: restoresMain({ head: tree(head), main: tree(main), before: tree(`${main}~1`), beforeThat: tree(`${main}~2`) }),
   };
 }
@@ -164,21 +172,27 @@ function spent(issue, { tokens = "session" }) {
 
 /** Writes the week's page and its pictures to a folder. */
 async function week(folder) {
-  const { since, tokens, limit, yes, no } = weekSummary(readLog(), Date.now());
+  const { since, tokens, limit, answers } = weekSummary(readLog(), Date.now());
   const repo = gh("repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner");
-  const pulls = (...args) => JSON.parse(gh("pr", "list", "--limit", "200", "--json", "number,title,url,body,baseRefName", ...args));
+  const pulls = (...args) => JSON.parse(gh("pr", "list", "--limit", "200", "--json", "number,title,url,body,baseRefName,headRefOid", ...args));
+  // Not the `human` label: that says a person is needed at some point. This one, which /handoff-auto
+  // puts on, says that a question waits in the comments.
   const asked = JSON.parse(gh("issue", "list", "--limit", "200", "--label", "needs-user", "--json", "number,title,url,comments"));
   const open = pulls("--state", "open");
-  const refused = no.flatMap((e) => open.filter((pr) => pr.number === e.pr).map((pr) => ({ ...pr, say: e.no.map((n) => n.say).join("; "), owner: e.no.some((n) => n.rule === OWNERS_CALL) })));
+  const refused = open.flatMap((pr) => {
+    const { merge = true, no } = answers.get(pr.number) ?? {};
+    return merge ? [] : [{ ...pr, say: no.map((n) => n.say).join("; "), owner: no.some((n) => n.rule === OWNERS_CALL) }];
+  });
   mkdirSync(join(folder, "img"), { recursive: true });
   const merged = await Promise.all(
     pulls("--state", "merged", "--base", "main", "--search", `merged:>=${since} sort:updated-desc`).map(async ({ body, ...pr }) => {
-      const change = { ...pr, say: gist(body), alone: yes.some((e) => e.pr === pr.number) };
-      const picture = firstPicture(body, repo);
-      const answer = picture && (await fetch(picture.url));
-      if (!answer?.ok) return change;
+      const answer = answers.get(pr.number);
+      const change = { ...pr, say: gist(body), passed: answer?.merge === true && answer.head === pr.headRefOid };
+      const picture = pictureOf(body, repo);
+      const file = picture && (await fetch(picture.url));
+      if (!file?.ok) return change;
       const img = `img/${pr.number}${extname(new URL(picture.url).pathname)}`;
-      writeFileSync(join(folder, img), Buffer.from(await answer.arrayBuffer()));
+      writeFileSync(join(folder, img), Buffer.from(await file.arrayBuffer()));
       return { ...change, img, alt: picture.alt };
     }),
   );

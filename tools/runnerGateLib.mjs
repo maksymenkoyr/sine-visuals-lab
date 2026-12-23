@@ -36,7 +36,8 @@ const OWNERS_FILES = [
   [/^src\/render\/scenes\/private\//, "a paid scene"],
   [/^wrangler\.toml$/, "how the live sites are set up"],
   [/^package-lock\.json$/, "what gets installed"],
-  [/^(tools\/(check|checkLib|runner-gate|runnerGateLib)\.|\.githooks\/|rules\/|sgconfig\.yml$|biome\.json$|tsconfig\.json$|vitest\.config\.ts$)/, "what a change has to pass"],
+  // Not knip.jsonc: every new tool needs a line there, and all it can hide is an export nobody uses.
+  [/^(tools\/(check|checkLib|dupes|dupesLib|difficultyLib|runner-gate|runnerGateLib)\.|\.githooks\/|rules\/|sgconfig\.yml$|biome\.json$|(server\/)?tsconfig\.json$|vitest\.config\.ts$)/, "what a change has to pass"],
   [/^(CLAUDE\.md|AGENTS\.md|\.claude\/)/, "what the agents are told"],
 ];
 /** Scripts npm starts by itself, on an install or around another script. */
@@ -53,12 +54,10 @@ const NO_CODE = /\.(md|txt|png|jpe?g|webp)$/;
 
 const IMPORT = /\b(?:from|import)\b\s*\(?\s*"(\.{1,2}\/[^"?]+)/g;
 
-/** Which files a file imports, from `<path>:<line of code>` as git grep prints them. Importing a type can't change what runs. */
+/** Which files a file imports, from every line of code that has an import. Importing a type can't change what runs. */
 export function importGraph(found) {
   const graph = new Map();
-  for (const line of found) {
-    const at = line.indexOf(":");
-    const [file, code] = [line.slice(0, at), line.slice(at + 1)];
+  for (const { file, code } of found) {
     if (/^\s*import type\b/.test(code)) continue;
     for (const [, path] of code.matchAll(IMPORT)) graph.set(file, [...(graph.get(file) ?? []), posix.join(posix.dirname(file), path)]);
   }
@@ -108,8 +107,14 @@ export function changesInstall(before, after) {
   return JSON.stringify(rest) !== JSON.stringify(now) || Object.keys(old).some((name) => old[name] !== scripts[name]) || added.some((name) => STARTED_BY_NPM.test(name));
 }
 
-/** Whether check-baseline.json, the findings the checks let through, lists one it didn't. */
-export const excusesMore = (before, after) => after.findings.some((f) => !before.findings.includes(f));
+/** Whether check-baseline.json, the findings the checks let through, lists one it didn't, or one of them once more. */
+export function excusesMore(before, after) {
+  const times = (list, f) => list.filter((x) => x === f).length;
+  return after.findings.some((f) => times(after.findings, f) > times(before.findings, f));
+}
+
+/** Whether size-budget.json lets a page weigh more than it did, or no longer weighs it. */
+export const raisesBudget = (before, after) => after.pinned > before.pinned || Object.entries(before.pages).some(([page, bytes]) => !(after.pages[page] <= bytes));
 
 /**
  * Whether nothing but main came after `from`: every commit since merges one of main's, and holds
@@ -183,14 +188,12 @@ export function newestRecord(comments) {
   return null;
 }
 
-const isBad = (result) => !["success", "skipped", "neutral"].includes(result);
-
 /** What is wrong with GitHub's checks: a required one that never passed, any other that failed or still runs. */
 function checksProblem(checks, required) {
-  const bad = checks.filter((c) => isBad(c.result)).map((c) => `${c.name}: ${c.result}`);
-  const ran = (name) => checks.some((c) => c.name === name && (c.result !== "skipped" || MAY_SKIP.includes(name)));
-  const missing = required.filter((name) => !ran(name)).map((name) => `${name} never ran`);
-  return [...bad, ...missing].join(", ");
+  const bad = checks.filter((c) => !["success", "skipped", "neutral"].includes(c.result));
+  const passed = (c) => c.result === "success" || (c.result === "skipped" && MAY_SKIP.includes(c.name));
+  const missing = required.filter((name) => !checks.some((c) => c.name === name && (passed(c) || bad.includes(c))));
+  return [...bad.map((c) => `${c.name}: ${c.result}`), ...missing.map((name) => `${name} never passed`)].join(", ");
 }
 
 /** An easy part, or one without code, may go without a review. */
@@ -219,7 +222,8 @@ function scenesProblem(record, { scenes, shared }) {
  *   users (sceneUsers), heard (the files the tempo run reads), record,
  *   recordHolds: only main came after the record's commit (onlyMainSince),
  *   checks [{ name, result }], required [name], issues [{ number, labels }],
- *   installs (changesInstall), excuses (excusesMore), restores (restoresMain)
+ *   installs (changesInstall), excuses (excusesMore), raises (raisesBudget),
+ *   restores (restoresMain)
  */
 export function judge(pr) {
   const touched = scenesTouched(pr.files, pr.users);
@@ -231,6 +235,7 @@ export function judge(pr) {
     ...pr.files.flatMap((f) => OWNERS_FILES.filter(([path]) => path.test(f)).map(([, what]) => `${f} (${what})`)),
     ...(pr.installs ? ["package.json (what gets installed, or a script that was there)"] : []),
     ...(pr.excuses ? ["check-baseline.json (a finding the checks would let through)"] : []),
+    ...(pr.raises ? ["size-budget.json (a page may weigh more)"] : []),
   ];
   const blocked = { DIRTY: "it conflicts with main", BLOCKED: "GitHub's own rules hold it back", UNKNOWN: "GitHub hasn't worked out yet whether it merges: ask again" };
   const heard = pr.files.some((f) => (HEARING.test(f) && !NO_CODE.test(f)) || pr.heard.has(f));
@@ -278,15 +283,11 @@ export function startProblem(labels, log, now, limit = WEEK_TOKENS) {
   return spent + likely > limit ? `${formatTokens(spent)} of the week's ${formatTokens(limit)} tokens are used, and it may take ${formatTokens(likely)}` : "";
 }
 
-/** What the week's page needs, from the log: the parts merged, the ones refused and why, and the tokens. */
+/**
+ * What the week's page needs from the log: the tokens of the week, and the last answer to every pull
+ * request, however old: one held back stays held back over a Monday.
+ */
 export function weekSummary(log, now, limit = WEEK_TOKENS) {
-  const week = thisWeek(log, now);
-  const last = new Map(week.filter((e) => e.pr).map((e) => [e.pr, e]));
-  return {
-    since: new Date(weekStart(now)).toISOString(),
-    tokens: tokensOf(week),
-    limit,
-    yes: [...last.values()].filter((e) => e.merge),
-    no: [...last.values()].filter((e) => !e.merge),
-  };
+  const answers = new Map(log.filter((e) => e.pr).map((e) => [e.pr, e]));
+  return { since: new Date(weekStart(now)).toISOString(), tokens: tokensOf(thisWeek(log, now)), limit, answers };
 }

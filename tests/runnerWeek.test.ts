@@ -2,7 +2,7 @@
 // request's text, and what the page says.
 
 import { describe, expect, it } from "vitest";
-import { type Change, firstPicture, gist, weekPage } from "../tools/runnerWeekLib.mjs";
+import { type Change, gist, pictureOf, weekPage } from "../tools/runnerWeekLib.mjs";
 
 describe("gist", () => {
   it("takes the opening sentences that fit, as plain words", () => {
@@ -21,12 +21,20 @@ describe("gist", () => {
   });
 });
 
-describe("firstPicture", () => {
-  it("takes the first one of this repo, whichever way it is written", () => {
-    const at = "https://raw.githubusercontent.com/me/app/abc/x.png";
-    expect(firstPicture(`![other](https://x.test/a.png) ![mine](${at})`, "me/app")).toEqual({ url: at, alt: "mine" });
-    expect(firstPicture(`<img width="300" src="${at}">`, "me/app")).toEqual({ url: at, alt: "" });
-    expect(firstPicture("no picture", "me/app")).toBeNull();
+describe("pictureOf", () => {
+  const at = (name: string) => `https://raw.githubusercontent.com/me/app/abc/${name}.png`;
+
+  it("takes one of this repo, whichever way it is written", () => {
+    expect(pictureOf(`![other](https://x.test/a.png) ![mine](${at("x")})`, "me/app")).toEqual({ url: at("x"), alt: "mine" });
+    expect(pictureOf(`<img width="300" src="${at("x")}">`, "me/app")).toEqual({ url: at("x"), alt: "" });
+    expect(pictureOf("no picture", "me/app")).toBeNull();
+  });
+
+  it("shows the change, not what was there before it", () => {
+    const pictures = (...names: string[]) => names.map((n) => `![${n}](${at(n)})`).join("\n");
+    expect(pictureOf(pictures("before-0", "after-0"), "me/app")?.alt).toBe("after-0");
+    expect(pictureOf(pictures("before", "panel"), "me/app")?.alt).toBe("panel");
+    expect(pictureOf(pictures("before"), "me/app")?.alt).toBe("before");
   });
 });
 
@@ -34,9 +42,9 @@ describe("weekPage", () => {
   const change = (number: number, more: Partial<Change> = {}): Change => ({ number, title: `Change ${number}`, url: `https://x.test/${number}`, say: `What ${number} does.`, ...more });
   const week = { since: new Date(2026, 11, 21), merged: [], held: [], waiting: [], tokens: 30e6, limit: 150e6 };
 
-  it("says how much went in, how much of it alone, and what the week took", () => {
-    const page = weekPage({ ...week, merged: [change(1, { alone: true }), change(2, { img: "img/2.png", alt: "two" }), change(3)] });
-    for (const said of ["3 changes went to Insiders this week", "The week from 21 December. 1 of them was merged with nobody looking", "took 30M of its 150M tokens", "width:20%", 'src="img/2.png"', "Also in"]) expect(page).toContain(said);
+  it("says how much went in, how much of it on a yes, and what the week took", () => {
+    const page = weekPage({ ...week, merged: [change(1, { passed: true }), change(2, { img: "img/2.png", alt: "two" }), change(3)] });
+    for (const said of ["3 changes went to Insiders this week", "The week from 21 December. The runner said yes to 1 of them", "took 30M of its 150M tokens", "width:20%", 'src="img/2.png"', "Also in"]) expect(page).toContain(said);
     expect(weekPage(week)).toContain("Nothing went to Insiders this week");
     expect(weekPage({ ...week, tokens: 0 })).not.toContain("tokens for the week");
   });

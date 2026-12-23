@@ -30,6 +30,7 @@ export interface PullRequest {
   recordHolds: boolean;
   installs: boolean;
   excuses: boolean;
+  raises: boolean;
   restores: boolean;
 }
 type PackageJson = { scripts?: Record<string, string>; [key: string]: unknown };
@@ -55,12 +56,14 @@ export interface LogEntry {
 
 export const OWNERS_CALL: string;
 export const SCENES_DIR: string;
-export function importGraph(found: string[]): Map<string, string[]>;
+export function importGraph(found: { file: string; code: string }[]): Map<string, string[]>;
 export function reached(graph: Map<string, string[]>, start: string, dir?: string): Set<string>;
 export function sceneUsers(graph: Map<string, string[]>, cards: { file: string; id: string }[]): Map<string, string[]>;
 export function scenesTouched(files: string[], users: Map<string, string[]>): { scenes: string[]; shared: boolean };
 export function changesInstall(before: PackageJson, after: PackageJson): boolean;
 export function excusesMore(before: { findings: string[] }, after: { findings: string[] }): boolean;
+type Budget = { pages: Record<string, number>; pinned: number };
+export function raisesBudget(before: Budget, after: Budget): boolean;
 export function onlyMainSince(from: string, head: string, git: History): boolean;
 export function restoresMain(trees: { head: string; main: string; before: string; beforeThat: string }): boolean;
 export function parseReview(text: string | undefined): Review;
@@ -71,4 +74,4 @@ export function judge(pr: PullRequest): { rule: string; ok: boolean; say: string
 export function weekStart(now: number): number;
 export function spentEntry(log: LogEntry[], issue: number, total: number, session?: string): Omit<LogEntry, "at">;
 export function startProblem(labels: string[], log: LogEntry[], now: number, limit?: number): string;
-export function weekSummary(log: LogEntry[], now: number, limit?: number): { since: string; tokens: number; limit: number; yes: LogEntry[]; no: LogEntry[] };
+export function weekSummary(log: LogEntry[], now: number, limit?: number): { since: string; tokens: number; limit: number; answers: Map<number, LogEntry> };

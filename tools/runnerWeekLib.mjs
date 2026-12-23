@@ -39,13 +39,17 @@ export function gist(body, room = 170) {
   return said;
 }
 
-/** The first picture in a pull request's text: `{ url, alt }`, or null. Only one that pr-shots.mjs put in this repo. */
-export function firstPicture(body, repo) {
-  for (const [, alt = "", inline, , html] of body.matchAll(/!\[([^\]]*)\]\((\S+?)\)|<img\b([^>]*?)\bsrc="([^"]+)"/g)) {
-    const url = inline ?? html;
-    if (url.startsWith(`https://raw.githubusercontent.com/${repo}/`)) return { url, alt };
-  }
-  return null;
+/**
+ * The picture that shows a pull request's change: `{ url, alt }`, or null. Most show the old look
+ * first, so one that says "after" wins, then any that doesn't say "before". Only a picture that
+ * pr-shots.mjs put in this repo counts.
+ */
+export function pictureOf(body, repo) {
+  const all = [...body.matchAll(/!\[([^\]]*)\]\((\S+?)\)|<img\b[^>]*?\bsrc="([^"]+)"/g)]
+    .map(([, alt = "", inline, html]) => ({ url: inline ?? html, alt }))
+    .filter(({ url }) => url.startsWith(`https://raw.githubusercontent.com/${repo}/`));
+  const says = (word) => (p) => new RegExp(`\\b${word}\\b`, "i").test(`${p.alt} ${p.url.split("/").pop().replaceAll("_", "-")}`);
+  return all.find(says("after")) ?? all.find((p) => !says("before")(p)) ?? all[0] ?? null;
 }
 
 const STYLE = `
@@ -74,12 +78,12 @@ const list = (heading, items) => (items.length ? `<section class=rest><h2>${head
 /**
  * The page. `since` is the week's Monday as a Date. `merged`, `held` and `waiting` hold
  * `{ number, title, url, say }`; a merged one also `img` (its file beside the page) with `alt`, and
- * `alone` when it went in with nobody looking. `tokens` is what the runner logged, not the owner's
- * own sessions.
+ * `passed` when the runner had said yes to exactly what was merged. `tokens` is what the runner
+ * logged, not the owner's own sessions.
  */
 export function weekPage({ since, merged, held, waiting, tokens, limit }) {
   const day = since.toLocaleDateString("en-GB", { day: "numeric", month: "long" });
-  const alone = merged.filter((m) => m.alone).length;
+  const passed = merged.filter((m) => m.passed).length;
   const pictured = merged.filter((m) => m.img);
   const share = Math.min(100, Math.round((100 * tokens) / limit));
   return `<!DOCTYPE html>
@@ -90,7 +94,7 @@ export function weekPage({ since, merged, held, waiting, tokens, limit }) {
 <style>${STYLE}</style></head><body>
 <header class="band top"><div class=in>
 <div><h1>${merged.length ? `${count(merged.length, "change")} went to Insiders this week` : "Nothing went to Insiders this week"}</h1>
-<p>The week from ${esc(day)}.${alone ? ` ${alone === merged.length ? "All of them were" : `${alone} of them ${alone === 1 ? "was" : "were"}`} merged with nobody looking, after every check passed.` : ""}</p>
+<p>The week from ${esc(day)}.${passed ? ` The runner said yes to ${passed === merged.length ? "all" : passed} of them: every check passed.` : ""}</p>
 ${tokens ? `<div class=bar><i style="width:${share}%"></i></div><p>Building with nobody there took ${millions(tokens)} of its ${millions(limit)} tokens for the week.</p>` : ""}</div>
 <div>${waiting.length ? `<h2>Waiting for you</h2><ul>${waiting.map((w) => `<li>${link(w)}${w.say ? `<p>${esc(w.say)}</p>` : ""}</li>`).join("")}</ul>` : "<h2>Nothing waits for you</h2>"}</div>
 </div></header>
