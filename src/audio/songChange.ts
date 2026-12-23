@@ -69,6 +69,8 @@ export function createSongChange(): SongChangeDetector {
   let best = -Infinity;
   let bassUp = false;
   let moved = false;
+  /** Slots left in which the spectrum's move still belongs to the last drop. */
+  let dropSlots = 0;
   const now = new Float64Array(NUM_BANDS);
   const before = new Float64Array(NUM_BANDS);
 
@@ -113,8 +115,10 @@ export function createSongChange(): SongChangeDetector {
     let move = 0;
     for (let b = 0; b < NUM_BANDS; b++) move += Math.abs(now[b] - before[b]);
     move /= NUM_BANDS;
-    const part = !moved && move >= PART_MOVE_DB;
-    moved = moved ? move >= PART_MOVE_DB * PART_REARM : part;
+    if (drop) dropSlots = Math.round((PART_BEATS * beat) / SLOT_SEC);
+    else if (dropSlots > 0) dropSlots--;
+    const part = !moved && dropSlots === 0 && move >= PART_MOVE_DB;
+    moved = dropSlots > 0 || part || (moved && move >= PART_MOVE_DB * PART_REARM);
 
     if (drop) return "drop";
     if (!part) return null;
@@ -144,6 +148,7 @@ export function createSongChange(): SongChangeDetector {
       best = -Infinity;
       bassUp = false;
       moved = false;
+      dropSlots = 0;
     },
   };
 }
