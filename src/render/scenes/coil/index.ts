@@ -54,7 +54,7 @@ import type { Scene, SceneContext } from "../../scene.ts";
 import { COMMON_UNIFORMS_GLSL, uploadCommonUniforms } from "../../sceneCommon.ts";
 import { PASSTHROUGH_DRIVES } from "../../drives.ts";
 import type { QualityPreset } from "../../quality.ts";
-import { buildSceneFrag, BASE_PERIOD, BLIT_FRAG } from "./glsl.ts";
+import { buildSceneFrag, stripePeriod, BLIT_FRAG } from "./glsl.ts";
 import { createCoilState, stepCoil, coilTargetSize, newShapeDivisor, shapeReach, L_BIG, L_SMALL, type CoilState } from "./coilMotion.ts";
 import { card, SETTINGS } from "./card.ts";
 
@@ -207,7 +207,7 @@ function createCoilScene(): Scene {
       const flowAmount = resolveSceneSetting(ID, settingFor("flow"));
       const pushAmount = resolveSceneSetting(ID, settingFor("push"));
       const breatheAmount = resolveSceneSetting(ID, settingFor("breathe"));
-      const newShapeStep = resolveSceneSetting(ID, settingFor("newShape"));
+      const newShapeStep = resolveSceneSetting(ID, settingFor("resets"));
       const spinAmount = resolveSceneSetting(ID, settingFor("spin"));
       const twistAmount = resolveSceneSetting(ID, settingFor("twist"));
 
@@ -221,7 +221,7 @@ function createCoilScene(): Scene {
       // The beat grid's coarsest stop is two bars, so slower steps count its
       // pulses here.
       let newShapeFired = false;
-      const newShapeEdge = drives.fired("newShape", anim.onset);
+      const newShapeEdge = drives.fired("resets", anim.onset);
       const resetEvery = newShapeDivisor(newShapeStep);
       if (resetEvery > 0 && newShapeEdge && ++newShapePulses >= resetEvery) {
         newShapePulses = 0;
@@ -231,11 +231,12 @@ function createCoilScene(): Scene {
       const spinLevel = clamp01(drives.value("spin", anim.high, UNPLUGGED_LEVEL));
       const spinRateDegPerSec = spinAmount * (SPIN_BASE_DEG_PER_SEC + SPIN_DRIVE_DEG_PER_SEC * spinLevel);
 
-      const period = BASE_PERIOD / resolveSceneSetting(ID, settingFor("stripes"));
+      const period = stripePeriod(resolveSceneSetting(ID, settingFor("stripes")));
 
       state = stepCoil(state, {
         dt,
         flowRatePerSec,
+        twistAmount,
         level: flowLevel,
         pushFired,
         pushAmount: pushAmount * drives.hitSize("push"),

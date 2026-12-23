@@ -5,10 +5,10 @@
  *
  * - `bands` and `wound`, how far the paste has streamed outward: in stripe
  *   periods, and as the turn that streaming gives a twisted stack. Both are
- *   summed frame by frame and never scaled by Stripes or Twist. One flow phase
- *   times the current period and twist looks the same until a slider moves, or
- *   a reset blends to another twist: then the whole history is rescaled and
- *   the figure whirls.
+ *   summed frame by frame, each frame at the twist it was drawn with; the sum
+ *   is never rescaled. One flow phase times the current period and twist looks
+ *   the same until a slider moves, or a reset blends to another twist: then the
+ *   whole history is rescaled and the figure whirls.
  * - `level`, the music's own level, eased. It sets the ceiling the coil may
  *   grow to: `L_REST` in silence, `L_BIG` in a loud song.
  * - `L`/`Ltarget`, the outer copy's log-size: `Ltarget` climbs to the ceiling,
@@ -83,6 +83,8 @@ export interface CoilInputs {
   /** e-folds/s the bands stream and Ltarget rises at, already shaped by the Flow setting
    *  and its drive. */
   flowRatePerSec: number;
+  /** The Twist setting, which scales the rolled twist. */
+  twistAmount: number;
   /** 0..1: how loud the music is, from Flow's drive. Sets the size ceiling. */
   level: number;
   pushFired: boolean;
@@ -286,7 +288,7 @@ export function stepCoil(state: CoilState, input: CoilInputs): CoilState {
   // copy, it doesn't pause the flow.
   const streamed = (input.flowRatePerSec + PUSH_SURGE_PER_SEC * push) * dt;
   const bands = state.bands + streamed / STREAM_PERIOD;
-  const wound = state.wound + streamed * state.shape.twist;
+  const wound = state.wound + streamed * state.shape.twist * input.twistAmount;
 
   let { L, Ltarget, resetting, resetElapsed, resetFrom, resetTo, resetLStart, shape } = state;
 

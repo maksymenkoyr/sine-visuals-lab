@@ -62,7 +62,7 @@ export const SETTINGS: SceneSetting[] = [
     drive: { default: { source: "beat", grid: 5 }, hit: { reactionLabel: "breathe" } },
   },
   {
-    key: "newShape",
+    key: "resets",
     label: "New shape",
     description: "How often the coil shrinks and grows back as a new shape. Each step doubles it, 0 keeps one shape",
     group: "Motion",

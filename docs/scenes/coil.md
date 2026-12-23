@@ -23,7 +23,8 @@ it and sends a ring of light to its rim. Released.
   `findVisibleCopy` = the per-pixel march + bisection for the smallest copy
   containing the pixel, `paletteRamp`), `buildSceneFrag` (coil on top of the
   tiled previous frame, which `FEEDBACK_FADE` and `TILE_FADE` fade to nothing),
-  `BLIT_FRAG` (the ground, and the softening of petal edges), `BASE_PERIOD`.
+  `BLIT_FRAG` (the ground, and the softening of petal edges), `BASE_PERIOD` and
+  `stripePeriod`.
 - `src/render/scenes/coil/card.ts` — the scene's card, loaded with the page: id,
   name, `SETTINGS` (exported for the body), the `gallery` record and `loadBody`.
   The body spreads the card, so the registered settings are the body's own objects.
@@ -157,7 +158,7 @@ it and sends a ring of light to its rim. Released.
     circle inside their tile (a square fade still read as a grid) and lie in the
     figure's shadow.
   - **Bands.** Lit as ridges from a fixed upper left, violet on the far side.
-    Bands under a few pixels turn into one tone, and the centre opens into light
+    Bands too thin to draw turn into one tone, and the centre opens into light
     instead of static.
   - **March.** It now starts at the smallest copy that can reach the pixel, with
     steps that grow, which removed the scalloped petal edges. Bench at 1920x1080,
@@ -195,6 +196,11 @@ it and sends a ring of light to its rim. Released.
   - Two blind judges chose the new look (93% sure each); a third scored it 26 of
     32 on the bar, against 17. What the old one did better: its size swung
     further.
+  - **Review (2026-12-23).** The light at the centre is sized in half-heights
+    (`CRISP_BAND`), so a small target keeps its bands; petal edges lost their
+    dots (a mip level left undefined). Twist at 0 stops the stream from turning
+    the coil, and a Stripes typed as 0 draws. New shape's key is `resets`, its
+    values being steps now; looks saved before this rework may open differently.
 
 ## Tuning notes
 

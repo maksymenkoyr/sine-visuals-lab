@@ -13,6 +13,12 @@ type RGB = readonly [number, number, number];
  *  `period = BASE_PERIOD / stripes`, so right = more stripes. */
 export const BASE_PERIOD = 0.22;
 
+/** The log-size one stripe period covers. Stripes has a floor because a typed
+ *  custom value can be 0. */
+export function stripePeriod(stripes: number): number {
+  return BASE_PERIOD / Math.max(0.05, stripes);
+}
+
 /** Fixed loop bound the JS-uniform march count (uMaxSteps, quality's own
  *  raymarchSteps — reused rather than inventing a parallel N, same idea as
  *  every raymarched scene in this repo) can't exceed; quality.raymarchSteps
@@ -41,11 +47,16 @@ const TILE_FADE = [0.3, 0.5] as const;
 /** How far the figure's shadow falls on the copies behind it, in half-heights. */
 const SHADOW_REACH = 0.22;
 
-/** Below CRISP_PX screen pixels a band loses its ridge and starts to blend into
- *  the bands' average colour, all of it by FLAT_PX. Drawn in full, the centre
- *  of the coil is grey static. */
-const CRISP_PX = 4;
-const FLAT_PX = 1.2;
+/** Band widths in half-heights. Below CRISP_BAND a band loses its ridge and
+ *  starts to blend into the bands' average colour, all of it by FLAT_BAND, and
+ *  the coil opens into light. Drawn in full, the centre is grey static. */
+const CRISP_BAND = 0.00494;
+const FLAT_BAND = 0.00148;
+/** The same widths in target pixels, where a small target can't draw a band that
+ *  fine. Bands lost only to this take the average colour, not the light: the
+ *  light would cover most of the figure at floor quality. */
+const CRISP_PX = 2;
+const FLAT_PX = 0.6;
 /** The same for bands pinched along a flank, which are only narrow one way. */
 const PINCH_CRISP_PX = 2;
 const PINCH_FLAT_PX = 0.5;
@@ -298,11 +309,13 @@ void main() {
     float gLen = length(g);
     vec2 across = gLen > 1e-5 ? g / gLen : vec2(0.0);
     float dSdl = abs(copySdf(p, hit.l + 0.01) - s0) / 0.01;
-    // Width of a band on screen: overall at this distance from the centre, and
-    // exactly here, which is far less where the bands pinch along a flank.
-    float bandPxAround = 0.25 * period * length(p) * uResolution.y / sqrt(1.0 + uShapeTwist * uShapeTwist);
+    // Width of a band on screen: overall at this distance from the centre, in
+    // half-heights, and exactly here, in pixels, which is far less where the
+    // bands pinch along a flank.
+    float bandAround = 0.5 * period * length(p) / sqrt(1.0 + uShapeTwist * uShapeTwist);
+    float pixel = 2.0 / max(uResolution.y, 1.0);
     float bandPx = 0.25 * period * uResolution.y * dSdl / max(gLen, 1e-5);
-    float crisp = smoothstep(${FLAT_PX.toFixed(1)}, ${CRISP_PX.toFixed(1)}, bandPxAround);
+    float crisp = smoothstep(max(${FLAT_BAND.toFixed(5)}, ${FLAT_PX.toFixed(1)} * pixel), max(${CRISP_BAND.toFixed(5)}, ${CRISP_PX.toFixed(1)} * pixel), bandAround);
     // Turned back by the spin, so the light stays at the upper left while the
     // coil turns.
     vec2 acrossScreen = vec2(across.x * ca + across.y * sa, -across.x * sa + across.y * ca);
@@ -328,7 +341,7 @@ void main() {
     vec3 average = mix(${glslVec3(rampAverage())}, uPalA, blend);
     col = mix(average * 0.8, col, smoothstep(${PINCH_FLAT_PX.toFixed(1)}, ${PINCH_CRISP_PX.toFixed(1)}, bandPx));
     // Where the bands end, the coil opens into light.
-    vec3 core = mix(average * 1.1, vec3(1.0, 0.95, 1.0), 1.0 - smoothstep(0.0, ${CRISP_PX.toFixed(1)}, bandPxAround));
+    vec3 core = mix(average * 1.1, vec3(1.0, 0.95, 1.0), 1.0 - smoothstep(0.0, ${CRISP_BAND.toFixed(5)}, bandAround));
     col = mix(core, col, crisp);
     col += 0.18 * shine;
 
@@ -401,10 +414,12 @@ void main() {
   float b = brightness(vUv - vec2(0.0, px.y)), t = brightness(vUv + vec2(0.0, px.y));
   vec2 slope = vec2(r - l, t - b);
   float jump = length(slope);
+  // A plain texture() inside the branch has no defined mip level.
+  vec2 dx = dFdx(vUv), dy = dFdy(vUv);
   if (jump > 0.08) {
     vec2 along = vec2(-slope.y, slope.x) / jump * px;
-    vec4 soft = 0.25 * (texture(uFrame, vUv + 0.7 * along) + texture(uFrame, vUv - 0.7 * along)
-      + texture(uFrame, vUv + 1.8 * along) + texture(uFrame, vUv - 1.8 * along));
+    vec4 soft = 0.25 * (textureGrad(uFrame, vUv + 0.7 * along, dx, dy) + textureGrad(uFrame, vUv - 0.7 * along, dx, dy)
+      + textureGrad(uFrame, vUv + 1.8 * along, dx, dy) + textureGrad(uFrame, vUv - 1.8 * along, dx, dy));
     tex = mix(tex, soft, 0.8 * smoothstep(0.08, 0.25, jump));
   }
   vec2 q = (roomUv(vUv) - 0.5) * 2.0 * vec2(uAspect, 1.0);

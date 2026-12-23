@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildSceneFrag } from "../src/render/scenes/coil/glsl.ts";
+import { buildSceneFrag, stripePeriod } from "../src/render/scenes/coil/glsl.ts";
 import {
   createCoilState,
   stepCoil,
@@ -24,6 +24,7 @@ const DT = 1 / 60;
 const QUIET: CoilInputs = {
   dt: DT,
   flowRatePerSec: 0.5,
+  twistAmount: 1,
   level: 1,
   pushFired: false,
   pushAmount: 0,
@@ -40,6 +41,20 @@ describe("coil motion — flow", () => {
     // 60 steps at 1/60s and rate 0.5 e-folds/s == 0.5 e-folds.
     expect(state.bands * STREAM_PERIOD).toBeCloseTo(0.5, 2);
     expect(state.wound).toBeCloseTo(0.5 * state.shape.twist, 2);
+  });
+
+  it("with Twist at 0, neither the stream nor a push turns the figure", () => {
+    let state = createCoilState(1);
+    for (let i = 0; i < 60; i++) state = stepCoil(state, { ...QUIET, twistAmount: 0, pushFired: i === 5, pushAmount: 1 });
+    expect(state.wound).toBe(0);
+  });
+
+  it("moving Twist only changes the winding from then on", () => {
+    let state = createCoilState(1);
+    for (let i = 0; i < 600; i++) state = stepCoil(state, QUIET);
+    const before = state.wound;
+    state = stepCoil(state, { ...QUIET, twistAmount: 0.2 });
+    expect(Math.abs(state.wound - before)).toBeLessThan(0.01);
   });
 
   it("a push swells and surges over several frames, then is gone", () => {
@@ -265,6 +280,15 @@ describe("coilTargetSize", () => {
   it("leaves a canvas under the cap at its quality scale", () => {
     expect(coilTargetSize(1280, 720, 1, 1400)).toEqual({ w: 1280, h: 720 });
     expect(coilTargetSize(1280, 720, 0.5, 1400)).toEqual({ w: 640, h: 360 });
+  });
+});
+
+describe("stripePeriod", () => {
+  it("stays finite and positive for a custom Stripes of 0 or less", () => {
+    for (const stripes of [0, -1]) {
+      expect(stripePeriod(stripes)).toBeGreaterThan(0);
+      expect(stripePeriod(stripes)).toBeLessThan(10);
+    }
   });
 });
 
