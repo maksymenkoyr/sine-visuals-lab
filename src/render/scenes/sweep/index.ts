@@ -34,10 +34,12 @@
 // The rest start unplugged (the user's call, 2026-10-05: wireable, still
 // until wired). A wired knob is lifted from its slider toward its right end
 // by LIFT × its reading — identity with nothing plugged in, so an empty jack
-// is exactly the slider.
+// is exactly the slider. Size and Travel are lifted by a share of their own
+// value at most, so a small body or a short path keeps its character.
 //
-// The Song ground follows the song's sections (stack.ts's songPart), gliding
-// from one flat colour to the next over seconds: never on a beat.
+// The Song ground follows the song's sections and whether a beat holds
+// (stack.ts's songReading and songPart), gliding from one flat colour to the
+// next over seconds: never on a beat.
 //
 // The path seed (`path`) is a setting so the New path button reaches the
 // pop-out output and a room's TV and is kept in a Look; a New path on the
@@ -51,13 +53,14 @@ import {
   SHAPES,
   SW,
   giantSeed,
-  groundColour,
   headOf,
+  liftKnob,
   newPathDivisor,
   packFrame,
   progressFor,
   rollPath,
   songPart,
+  songReading,
   type Knobs,
   type PathRoll,
 } from "./stack.ts";
@@ -83,6 +86,10 @@ const LIFT = 0.5;
  *  swells the lead only; Travel slides every body's copies apart. */
 const SIZE_LIFT = 0.35;
 const TRAVEL_LIFT = 0.25;
+/** Their `share` (stack.ts's liftKnob). The default settings sit right at it,
+ *  so only smaller values are held back. */
+const SIZE_SHARE = 0.82;
+const TRAVEL_SHARE = 0.33;
 
 /** The giant's pace beside the lead's: it keeps its path twice as long. */
 const GIANT_PACE = 0.5;
@@ -147,10 +154,8 @@ const base = createFullscreenScene(card.id, card.name, SWEEP_FRAG_BODY, {
     const dt = lastTime === null ? 1 / 60 : Math.max(0, Math.min(0.25, anim.timeSec - lastTime));
     lastTime = anim.timeSec;
 
-    const lifted = (key: string, lift: number, sceneDefault = 0): number => {
-      const v = get(key);
-      return v + (settingFor(key).max - v) * lift * clamp01(drives.value(key, sceneDefault, 0));
-    };
+    const lifted = (key: string, lift: number, sceneDefault = 0, share?: number): number =>
+      liftKnob(get(key), settingFor(key).max, drives.value(key, sceneDefault, 0), lift, share);
     const knob = (key: string): number => lifted(key, LIFT);
 
     // The path: the stored seed (the button), plus local re-rolls (the wire).
@@ -179,30 +184,29 @@ const base = createFullscreenScene(card.id, card.name, SWEEP_FRAG_BODY, {
     morphPhase = (morphPhase + morphed) % SHAPES.length;
     giantMorph = (giantMorph + morphed) % SHAPES.length;
 
-    part = songPart(anim.sectionIntensity, part);
+    part = songPart(songReading(anim.sectionIntensity, anim.tempoLock), part);
     partShown = partShown === null ? part : partShown + (part - partShown) * (1 - Math.exp(-dt / GROUND_GLIDE_SEC));
 
     // Low is auto-gained and lifts mic hiss; the input's own level lets it in.
     // ast-grep-ignore: scene-reads-drive -- a gate for the Travel wire, not a reaction
     const heard = clamp01((frame.level - 0.02) / 0.08);
     const travel = get("travel");
-    const palette = get("palette");
     const k: Knobs = {
       shape: get("shape"),
       shapeDrift: knob("shapeDrift"),
       stretch: knob("stretch"),
       copies: knob("copies"),
       size: get("size"),
-      leadSize: lifted("size", SIZE_LIFT, anim.song.kickPulse),
+      leadSize: lifted("size", SIZE_LIFT, anim.song.kickPulse, SIZE_SHARE),
       taper: knob("taper"),
       sweeps: knob("sweeps"),
-      travel: travel + (lifted("travel", TRAVEL_LIFT, anim.low) - travel) * heard,
+      travel: travel + (lifted("travel", TRAVEL_LIFT, anim.low, TRAVEL_SHARE) - travel) * heard,
       bend: knob("bend"),
-      palette,
+      palette: get("palette"),
       bands: knob("bandCount"),
       outline: knob("outline"),
       outlineStyle: get("outlineStyle"),
-      soft: knob("blur"),
+      soft: knob("softTail"),
     };
     packFrame(
       {
@@ -213,7 +217,8 @@ const base = createFullscreenScene(card.id, card.name, SWEEP_FRAG_BODY, {
         phase,
         morph: morphPhase,
         giantMorph,
-        ground: groundColour(palette, get("ground"), partShown),
+        ground: get("ground"),
+        part: partShown,
       },
       k,
       packed,

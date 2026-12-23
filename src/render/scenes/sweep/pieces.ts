@@ -58,7 +58,7 @@ export const REEL_BASE: Readonly<Record<string, number>> = {
   bandCount: 1.5,
   outline: 0.008,
   outlineStyle: outlineStyle("Bevel"),
-  blur: 0,
+  softTail: 0,
 };
 
 /** In the reel's order. */
@@ -79,7 +79,7 @@ export const PIECES: readonly Piece[] = [
       bandCount: 0.6,
       outline: 0.006,
       outlineStyle: outlineStyle("Ink"),
-      blur: 0.6,
+      softTail: 0.6,
     },
   },
   {
@@ -105,7 +105,7 @@ export const PIECES: readonly Piece[] = [
       bandCount: 1,
       outline: 0.011,
       outlineStyle: outlineStyle("Palette"),
-      blur: 0.2,
+      softTail: 0.2,
     },
   },
   {
@@ -125,7 +125,7 @@ export const PIECES: readonly Piece[] = [
       outline: 0.005,
       outlineStyle: outlineStyle("Ink"),
       colourFlow: 0,
-      blur: 0.55,
+      softTail: 0.55,
     },
   },
   {
@@ -144,7 +144,7 @@ export const PIECES: readonly Piece[] = [
       bandCount: 2.5,
       outline: 0.011,
       outlineStyle: outlineStyle("Palette"),
-      blur: 0.2,
+      softTail: 0.2,
     },
   },
   {
@@ -182,7 +182,7 @@ export const PIECES: readonly Piece[] = [
       outline: 0.005,
       outlineStyle: outlineStyle("Ink"),
       colourFlow: 0,
-      blur: 0.45,
+      softTail: 0.45,
       sweeps: 2,
     },
   },
@@ -203,7 +203,7 @@ export const PIECES: readonly Piece[] = [
       outline: 0.004,
       outlineStyle: outlineStyle("Ink"),
       colourFlow: 0,
-      blur: 0.4,
+      softTail: 0.4,
       sweeps: 2,
     },
   },
@@ -222,7 +222,7 @@ export const PIECES: readonly Piece[] = [
       palette: palette("Peach"),
       bandCount: 0.9,
       outline: 0,
-      blur: 1,
+      softTail: 1,
       sweeps: 2,
     },
   },

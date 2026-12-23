@@ -1,6 +1,8 @@
 import { describe, it, expect } from "vitest";
 import {
   BODIES,
+  CLEAR_ABOVE,
+  CLEAR_BELOW,
   GIANT,
   GROUNDS,
   HEAD_START,
@@ -19,14 +21,17 @@ import {
   giantSeed,
   groundColour,
   headOf,
+  liftKnob,
   newPathDivisor,
   packFrame,
   progressFor,
   rollPath,
   softTail,
   songPart,
+  songReading,
   span,
   stackGeometry,
+  stopsOn,
   type FrameState,
   type Knobs,
 } from "../src/render/scenes/sweep/stack.ts";
@@ -63,7 +68,8 @@ const frame = (seed: number, over: Partial<FrameState> = {}): FrameState => ({
   phase: 0,
   morph: 0,
   giantMorph: 0,
-  ground: [0.1, 0.1, 0.2],
+  ground: GROUNDS.indexOf("Song"),
+  part: 0,
   ...over,
 });
 
@@ -76,6 +82,7 @@ describe("sweep head motion", () => {
 
   it("New path's divisor: 0 keeps one path, then each stop doubles the pace", () => {
     expect([0, 0.25, 0.5, 0.75, 1].map(newPathDivisor)).toEqual([0, 8, 4, 2, 1]);
+    expect(newPathDivisor(0.05)).toBe(8);
   });
 });
 
@@ -211,6 +218,26 @@ describe("sweep ground", () => {
     expect(songPart(0, 2)).toBe(0);
   });
 
+  it("steady music with a beat reads as the middling part however long it lasts, a break without one as quiet", () => {
+    expect(songPart(songReading(0, 1), 2)).toBe(1);
+    expect(songPart(songReading(0, 0), 2)).toBe(0);
+    expect(songPart(songReading(0.9, 1), 1)).toBe(2);
+  });
+
+  it("no stop sinks into a deep ground, and none jumps while the ground glides", () => {
+    const near = (a: number, b: number) => (a < b ? CLEAR_BELOW : CLEAR_ABOVE) - 1e-6;
+    PALETTES.forEach((p, i) => {
+      for (const [kind, part] of [["Ink", 0], ["Song", 0], ["Song", 1], ["Song", 2]] as const) {
+        const g = luma(groundColour(i, GROUNDS.indexOf(kind), part));
+        for (const s of stopsOn(i, GROUNDS.indexOf(kind), part).map(luma)) expect(Math.abs(s - g), `${p.name} on ${kind} ${part}`).toBeGreaterThan(near(s, g));
+      }
+      for (let part = 0; part < 2; part += 0.02) {
+        const [a, b] = [part, part + 0.02].map((at) => stopsOn(i, GROUNDS.indexOf("Song"), at).map(luma));
+        a!.forEach((l, n) => expect(Math.abs(l - b![n]!), p.name).toBeLessThan(0.02));
+      }
+    });
+  });
+
   it("Paper is the reel's ground; Ink and Song stay deep on every palette", () => {
     PALETTES.forEach((p, i) => {
       expect(luma(groundColour(i, GROUNDS.indexOf("Paper"), 0)), p.name).toBeGreaterThan(0.7);
@@ -221,6 +248,24 @@ describe("sweep ground", () => {
 });
 
 describe("sweep settings", () => {
+  it("a wire never pulls a value back, and lifts a small one by no more than its share", () => {
+    expect(liftKnob(1.2, 0.8, 1, 0.35)).toBe(1.2);
+    expect(liftKnob(0.2, 1, 1, 0.5)).toBeCloseTo(0.6, 9);
+    expect(liftKnob(0.2, 1, 4, 0.5)).toBeCloseTo(0.6, 9);
+    expect(liftKnob(0.1, 1, 1, 0.5, 0.4)).toBeCloseTo(0.14, 9);
+    expect(liftKnob(0.9, 1, 1, 0.5, 0.4)).toBeCloseTo(0.95, 9);
+  });
+
+  it("a typed Size of 0 still packs numbers", () => {
+    expect([...packFrame(frame(3), { ...KNOBS, size: 0, leadSize: 0 })].every(Number.isFinite)).toBe(true);
+  });
+
+  it("the Master's Scale stops the motion, and leaves the path and what is drawn alone", () => {
+    const spec = (key: string) => sweepScene.settings!.find((s) => s.key === key)!;
+    for (const key of ["speed", "colourFlow", "morph"]) expect(spec(key).min, key).toBe(0);
+    for (const key of ["path", "sweeps", "newPath"]) expect(spec(key).masterScale, key).toBe(false);
+  });
+
   it("the palettes are valid and the enum offers each plus Room", () => {
     for (const p of PALETTES) for (const hex of [...p.stops, p.ground, ...p.grounds, p.ink, p.accent]) expect(hex).toMatch(/^#[0-9a-f]{6}$/);
     const palette = sweepScene.settings!.find((s) => s.key === "palette")!;

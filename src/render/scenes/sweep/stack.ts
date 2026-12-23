@@ -128,6 +128,16 @@ export interface Knobs {
   soft: number;
 }
 
+/** A setting's value lifted by its wire. A full reading (1, and no more past
+ *  it) goes `lift` of the way to the slider's end, and adds at most `share` of
+ *  the value itself, so that a small body isn't tripled by what swells a big
+ *  one a little. A typed value past the end stays where it is. */
+export function liftKnob(value: number, max: number, reading: number, lift: number, share?: number): number {
+  const room = Math.max(0, max - value) * lift;
+  const most = share === undefined ? room : Math.min(room, share * value);
+  return value + most * Math.min(1, Math.max(0, reading));
+}
+
 /** What Soft tail does to the old end: blur (half-heights) and fade grow
  *  together, and only near its top does the softness reach the head. */
 export function softTail(v: number): { blur: number; fade: number; headBlur: number } {
@@ -283,10 +293,14 @@ export function span(h: number, spread: number): [number, number] {
   return [v0 * (1 - hh), v0 + (1 - v0) * hh];
 }
 
+/** A typed Size can be 0, which has no ratio of its two ends. */
+const SIZE_FLOOR = 0.01;
+
 /** Scales at the tail and head ends: Size is their geometric middle, Taper
  *  the log2 of half their ratio (−1: the head is a quarter of the tail). */
 export function endScales(size: number, taper: number): [number, number] {
-  return [size * Math.pow(2, -taper), size * Math.pow(2, taper)];
+  const s = Math.max(SIZE_FLOOR, size);
+  return [s * Math.pow(2, -taper), s * Math.pow(2, taper)];
 }
 
 /** Shape drift as SHAPES steps per unit of the path parameter. */
@@ -313,10 +327,11 @@ export function progressFor(head: number): number {
 }
 
 /** Grid ticks per new path for a New path amount: 0 keeps one path, then
- *  every quarter of the slider doubles the pace, up to one tick. */
+ *  every quarter of the slider doubles the pace, up to one tick. Only 0 is
+ *  off: a typed amount below the first quarter counts as that quarter. */
 export function newPathDivisor(amount: number): number {
-  const stop = Math.round(Math.min(1, Math.max(0, amount)) * 4);
-  return stop === 0 ? 0 : 2 ** (4 - stop);
+  if (amount <= 0) return 0;
+  return 2 ** (4 - Math.max(1, Math.round(Math.min(1, amount) * 4)));
 }
 
 // ---------------------------------------------------------------- ground
@@ -327,8 +342,16 @@ export const GROUNDS = ["Paper", "Ink", "Song"] as const;
  *  a reading must fall to move down again. */
 const PART_LINES = [0.35, 0.7] as const;
 const PART_BACK = 0.08;
+/** What a held beat reads as: the middling part. anim.sectionIntensity sinks
+ *  to 0 within a minute of any steady music (sectionIntensity.ts), however
+ *  loud, so on its own it can't tell that from a quiet part. */
+const BEAT_READING = 0.5;
 
-/** The song's part (0 quiet, 1 middling, 2 loud) for a section reading. */
+export function songReading(sectionIntensity: number, tempoLock: number): number {
+  return Math.max(sectionIntensity, BEAT_READING * tempoLock);
+}
+
+/** The song's part (0 quiet, 1 middling, 2 loud) for a songReading. */
 export function songPart(reading: number, was: number): number {
   let part = Math.round(was);
   while (part < PART_LINES.length && reading > PART_LINES[part]!) part++;
@@ -348,19 +371,66 @@ export function groundColour(palette: number, ground: number, part: number): Rgb
   const kind = GROUNDS[Math.round(ground)];
   if (kind === "Paper") return hexToRgb(pal.ground);
   if (kind === "Ink") return hexToRgb(pal.ink);
-  const i = Math.min(1, Math.max(0, Math.floor(part)));
-  return mix(hexToRgb(pal.grounds[i]!), hexToRgb(pal.grounds[i + 1]!), Math.min(1, Math.max(0, part - i)));
+  const [i, t] = betweenParts(part);
+  return mix(hexToRgb(pal.grounds[i]!), hexToRgb(pal.grounds[i + 1]!), t);
 }
 
-/** The light half of the Bevel line, and what a pale stop too close to the
- *  ground is moved toward. */
+/** The Song ground `part` is leaving, and how far it is to the next. */
+function betweenParts(part: number): [number, number] {
+  const i = Math.min(1, Math.max(0, Math.floor(part)));
+  return [i, Math.min(1, Math.max(0, part - i))];
+}
+
+/** The light half of the Bevel line, and what a stop too close to the ground is
+ *  lightened toward. */
 export const LIGHT: Rgb = [0.97, 0.96, 0.98];
 
-/** A stop about as bright as the ground would sink into it: the deep ones go
- *  deeper, the others lighter. */
+/** The least difference in luma between a stop and a deep ground: below it, and
+ *  above it, where a lightened stop of the ground's own hue needs more. */
+export const CLEAR_BELOW = 0.06;
+export const CLEAR_ABOVE = 0.12;
+
+/** A stop about as bright as the ground would sink into it, so it moves away:
+ *  deeper if it is the darker one and the ink leaves room, else lighter. */
 function clearOf(ground: Rgb, stop: Rgb, ink: Rgb): Rgb {
-  const near = 1 - smoothstep(0.08, 0.16, Math.abs(luma(stop) - luma(ground)));
-  return mix(stop, luma(stop) < 0.4 ? ink : LIGHT, 0.3 * near);
+  const g = luma(ground);
+  const s = luma(stop);
+  const deeper = s < g && luma(ink) < g - CLEAR_BELOW;
+  const goal = deeper ? g - CLEAR_BELOW : g + CLEAR_ABOVE;
+  if (deeper ? s <= goal : s >= goal) return stop;
+  const toward = deeper ? ink : LIGHT;
+  return mix(stop, toward, (goal - s) / (luma(toward) - s));
+}
+
+/** The five stops as they show on the ground (groundColour's arguments).
+ *  While Song glides, a stop goes from its place on one ground to its place on
+ *  the next: worked out on the colour in between, it would jump as the ground
+ *  passes its brightness. */
+export function stopsOn(palette: number, ground: number, part: number): Rgb[] {
+  const pal = paletteAt(palette);
+  const ink = hexToRgb(pal.ink);
+  const kind = GROUNDS[Math.round(ground)];
+  return pal.stops.map((hex) => {
+    const stop = hexToRgb(hex);
+    if (kind === "Paper") {
+      // The reel's own near-white stops lie on this ground: whiter, never greyer.
+      const near = 1 - smoothstep(0.08, 0.16, Math.abs(luma(stop) - luma(hexToRgb(pal.ground))));
+      return mix(stop, LIGHT, 0.3 * near);
+    }
+    if (kind === "Ink") return clearOf(ink, stop, ink);
+    const [i, t] = betweenParts(part);
+    return mix(clearOf(hexToRgb(pal.grounds[i]!), stop, ink), clearOf(hexToRgb(pal.grounds[i + 1]!), stop, ink), t);
+  });
+}
+
+/** Which ground glsl.ts's roomGround draws, on one scale: Paper, Ink, then the
+ *  Song parts from 0 up. */
+export const ROOM_PAPER = -2;
+export const ROOM_INK = -1;
+
+function roomGround(ground: number, part: number): number {
+  const kind = GROUNDS[Math.round(ground)];
+  return kind === "Paper" ? ROOM_PAPER : kind === "Ink" ? ROOM_INK : part;
 }
 
 function paletteAt(index: number): PaletteDef {
@@ -382,7 +452,7 @@ export const SW = {
   HEAD: 6, // accent rgb, palette phase
   INK: 7, // rgb, outline style
   LOOK: 8, // outline width, blur, fade, bands
-  LOOK2: 9, // head blur, stretch, room palette (0/1), -
+  LOOK2: 9, // head blur, stretch, room palette (0/1), the room palette's ground (roomGround)
   SHAPE: 10, // shape (picked + Morph phase, in [0, SHAPES.length)), the giant's, drift rate (shapes per unit of path), -
   STACK0: 11, // per stack, four slots: p0 p1 | p2 p3 | tailScale log2(head/tail) angle0 copies | uTail uHead palOffset boundarySpeed
   BOX0: 27, // per stack: minX minY maxX maxY
@@ -401,8 +471,9 @@ export interface FrameState {
   /** Morph's phase, in shapes, and the giant's own. */
   morph: number;
   giantMorph: number;
-  /** The flat ground colour (groundColour). */
-  ground: Rgb;
+  /** The Ground setting, and the song part it shows (groundColour). */
+  ground: number;
+  part: number;
 }
 
 function copiesFor(copies: number): number {
@@ -471,11 +542,10 @@ export function packFrame(state: FrameState, k: Knobs, out: Float32Array = new F
   const room = Math.round(k.palette) >= ROOM_PALETTE;
   const pal = paletteAt(k.palette);
   const nStacks = Math.max(1, Math.min(MAX_STACKS, Math.round(k.sweeps)));
-  const g = state.ground;
+  const g = groundColour(k.palette, state.ground, state.part);
   set(SW.GROUND, g[0], g[1], g[2], nStacks);
   const ink = hexToRgb(pal.ink);
-  pal.stops.forEach((hex, i) => {
-    const c = clearOf(g, hexToRgb(hex), ink);
+  stopsOn(k.palette, state.ground, state.part).forEach((c, i) => {
     set(SW.PAL + i, c[0], c[1], c[2], 0);
   });
   const a = hexToRgb(pal.accent);
@@ -483,7 +553,7 @@ export function packFrame(state: FrameState, k: Knobs, out: Float32Array = new F
   set(SW.INK, ink[0], ink[1], ink[2], Math.round(k.outlineStyle));
   const { blur, fade, headBlur } = softTail(k.soft);
   set(SW.LOOK, k.outline, blur, fade, k.bands);
-  set(SW.LOOK2, headBlur, k.stretch, room ? 1 : 0, 0);
+  set(SW.LOOK2, headBlur, k.stretch, room ? 1 : 0, roomGround(state.ground, state.part));
   const n = SHAPES.length;
   const shapeAt = (phase: number) => (((Math.round(k.shape) + phase) % n) + n) % n;
   set(SW.SHAPE, shapeAt(state.morph), shapeAt(state.giantMorph), driftRate(k.shapeDrift), 0);

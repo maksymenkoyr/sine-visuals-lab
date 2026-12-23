@@ -8,8 +8,8 @@ the frame, the lead with its accent head over it, a smaller partner beside
 them. The music moves the heads along their paths, scrolls the colours, swells
 the lead and pushes the shapes on with each kick, slides the copies apart with
 the bass, re-rolls the paths each phrase and changes the ground with the song's
-sections. A Presets row at the top of the Scene card brings back each piece of
-the reel. Released.
+sections and its beat. A Presets row at the top of the Scene card brings back
+each piece of the reel. Released.
 
 ## Where the code is
 
@@ -19,11 +19,14 @@ the reel. Released.
   knobs), `rollPath`/`PathRoll` (what a seed decides), `stackGeometry`,
   `span`, `endScales` (Size, Taper), `softTail`, `boundarySpeed` (the bound the
   shader's copy skip relies on, with `SHAPE_BLEND_SLOPE` for a drifting shape),
-  `headOf`, `newPathDivisor`, `songPart`/`groundColour` (the Ground), and
+  `headOf`, `newPathDivisor`, `liftKnob` (what a wire adds to a setting),
+  `songReading`/`songPart`/`groundColour` (the Ground), `stopsOn` (the palette
+  moved clear of it), and
   `SW`/`packFrame` (the one vec4 array the shader reads).
 - `src/render/scenes/sweep/glsl.ts` — `SWEEP_FRAG_BODY`: `shapeSdf` and the
   blend between two neighbouring shapes (`copyAt`), `cubeFace`,
-  `pal5`/`roomPal`, `body` (one body's front-to-back copy loop with its skip,
+  `pal5`/`roomPal`, `roomGround` (the Ground under the Room palette),
+  `body` (one body's front-to-back copy loop with its skip,
   and the lines capped by `LINE_SHARE`), and `main`, which layers the bodies.
 - `src/render/scenes/sweep/card.ts` — the scene's card, loaded with the page: id,
   name, `SETTINGS` (with the `EMPTY` jack default), `Scene.panel` (the Presets row
@@ -162,8 +165,9 @@ the reel. Released.
     print like ink; from three on, bodies paint over each other: inking the
     partner through the lead read as a tangle.
   - **Ground.** Paper, Ink, or Song (default): three deep flat colours per
-    palette, by the song's section, gliding over seconds, never on a beat.
-    Stops as bright as the ground move off it (`clearOf`).
+    palette, by the song's section and whether a beat holds, gliding over
+    seconds, never on a beat. Stops as bright as the ground move off it
+    (`clearOf`).
   - **Wires.** Size starts on Kick and swells the lead only; Travel starts on
     Low, let in by the input's own level. The other empty jacks stay empty.
   - **Morph** is on at 0.15. A new path starts from the picked Shape again, so
@@ -194,6 +198,11 @@ the reel. Released.
     against a third. The picture went from 9% of the frame to 66%. A bound per
     quarter of the span for the copy skip was tried and gave nothing. With the
     skip forced off, three frames matched pixel for pixel.
+  - Review. A held beat keeps the ground at its middling colour: the section
+    reading alone sank to the quiet one within a minute of any steady song.
+    Stops keep a least brightness gap to a deep ground; the Room palette has
+    grounds of its own. The Size and Travel wires add at most a share of the
+    setting, so a kick can't triple a small body. Old looks open as other pictures.
   - Two blind judges, shown both versions unlabelled, chose the new look (97%
     sure each); a third scored it 28 of 32 on the bar in `docs/scene-factory.md`,
     against 7. What the old one did better: one clear object with calm space
@@ -218,7 +227,7 @@ the reel. Released.
 ## Known issues and next steps
 
 - Smear's two lobes (teal head, ink trail) aren't reproduced.
-- Haze and Flame are the costliest pieces; heavy Blur defeats the copy skip.
+- Haze and Flame are the costliest pieces; a high Soft tail defeats the copy skip.
 - A copy's turn follows the picked Shape, not the drifted one: a Box or Cube
   picked sits upright, any other picked shape lies along the path, whatever
   each copy has morphed into.

@@ -73,6 +73,7 @@ export const SETTINGS: SceneSetting[] = [
     step: 1,
     default: 3,
     drive: EMPTY,
+    masterScale: false,
   },
   {
     key: "stretch",
@@ -119,7 +120,7 @@ export const SETTINGS: SceneSetting[] = [
     description: "How fast the head travels along the path — still in silence, faster the louder it gets",
     group: "Motion",
     family: "Pace",
-    min: 0.2,
+    min: 0,
     max: 2,
     step: 0.05,
     default: 1,
@@ -146,6 +147,7 @@ export const SETTINGS: SceneSetting[] = [
     max: 1,
     step: 0.25,
     default: 0.75,
+    masterScale: false,
     drive: {
       default: { source: "beat", grid: 5 },
       hit: { flatOnly: "A new path either starts or it doesn't, so it can't be sized.", reactionLabel: "new path" },
@@ -160,6 +162,7 @@ export const SETTINGS: SceneSetting[] = [
     max: 9999,
     step: 1,
     default: 6,
+    masterScale: false,
   },
   {
     key: "bend",
@@ -204,7 +207,7 @@ export const SETTINGS: SceneSetting[] = [
   {
     key: "ground",
     label: "Ground",
-    description: "What the bodies lie on: pale paper, the palette's dark ink, or colours that follow the song's quiet and loud parts",
+    description: "What the bodies lie on: pale paper, the palette's dark ink, or colours that follow the song: one while it is quiet, one while a beat holds, one when it gets louder",
     group: "Look",
     family: "Colour",
     min: 0,
@@ -256,7 +259,7 @@ export const SETTINGS: SceneSetting[] = [
     advanced: true,
   },
   {
-    key: "blur",
+    key: "softTail",
     label: "Soft tail",
     description: "How soft and faded the old end of each body gets",
     group: "Look",

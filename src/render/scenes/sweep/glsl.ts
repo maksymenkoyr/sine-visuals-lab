@@ -28,7 +28,7 @@
 // slots are stack.ts's `SW` table; the #defines below are generated from it
 // so the two cannot drift apart.
 import { NOISE_HASH_GLSL, NOISE_MASK } from "../../noiseHash.ts";
-import { GIANT, LIGHT, MAX_COPIES, OUTLINE_STYLES, SHAPE_REACH, SHAPES, SW } from "./stack.ts";
+import { GIANT, LIGHT, MAX_COPIES, OUTLINE_STYLES, ROOM_INK, ROOM_PAPER, SHAPE_REACH, SHAPES, SW } from "./stack.ts";
 
 const COVERED = 0.004;
 
@@ -110,6 +110,17 @@ vec3 roomPal(float t) {
   int i = int(floor(x));
   float f = smoothstep(0.0, 1.0, x - float(i));
   return mix(uPalInk[i], uPalInk[(i + 1) % 4], f);
+}
+
+// The Ground choices made from the room palette's roles, on stack.ts's
+// roomGround scale. Its inks are all readable on black, so the Song grounds
+// take only a part of one: the bodies drawn in them have to stay brighter.
+vec3 roomGround(float at) {
+  if (at < ${((ROOM_PAPER + ROOM_INK) / 2).toFixed(1)}) return mix(palRamp(1.0), vec3(${LIGHT.join(", ")}), 0.7);
+  if (at < ${(ROOM_INK / 2).toFixed(1)}) return palRamp(0.06);
+  vec3 middling = mix(uPalGround, uPalInk[0], 0.3);
+  vec3 loud = mix(uPalGround, uPalInk[2], 0.4);
+  return mix(mix(uPalGround, middling, min(at, 1.0)), loud, max(at - 1.0, 0.0));
 }
 
 vec2 bezierAt(int j, float s) {
@@ -259,7 +270,7 @@ void main() {
   float px = 2.0 / max(uResolution.y, 1.0);
 
   vec4 g = uSw[SW_GROUND];
-  vec3 ground = uSw[SW_LOOK2].z > 0.5 ? uPalGround : g.rgb;
+  vec3 ground = uSw[SW_LOOK2].z > 0.5 ? roomGround(uSw[SW_LOOK2].w) : g.rgb;
   int bodies = int(g.w + 0.5);
 
   vec4 small = bodies > 3 ? body(3, p, px) : vec4(0.0, 0.0, 0.0, 1.0);
