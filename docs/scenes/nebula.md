@@ -592,8 +592,8 @@ again on 11-10 on top of them, both below.
     every half second, 480 pairs at 1920x1080, three runs: 1.06, 1.06 and 1.05
     of the old frame's time (about 10 ms); 1.06 to 1.10 in the ten frames after
     a kick. `tools/gpu-bench.mjs` plays no kick, so it doesn't show this.
-  - A 121 BPM song, then silence (`tools/tune-real.mjs`): change median 5.87
-    and p95 12.31 per 100 ms against 2.27 and 3.36; 99 kicks a minute
+  - A 121 BPM song, then silence (`tools/tune-real.mjs`): change median 6.29
+    and p95 11.75 per 100 ms against 2.06 and 2.86; 111 kicks a minute
     against 0.
   - Four rounds of two blind judges each, old and new unlabelled, and none
     found a clear difference. The first two tied; in the third both leaned to
