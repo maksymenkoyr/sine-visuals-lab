@@ -583,8 +583,8 @@ the same beat. The scene was calm on purpose until 2026-12-23.
     Cloud flash keeps the three a second too, on a phone one cloud is a quarter of
     the frame; Light specks turned up shows over a dark sky again, where at its
     default a few of them would be stars; its largest specks are no longer cut off.
-  - `tune-real.mjs` on a 121 BPM song, then silence: change median 3.43 and 0.18,
-    p95 16.04 and 0.23; 432 and 0 hits a minute.
+  - `tune-real.mjs` on a 121 BPM song, then silence: change median 3.52 and 0.19,
+    p95 16.37 and 0.24; 417 and 0 hits a minute.
   - GPU at 1920x1080 on a busy machine, eight interleaved rounds of 200 frames:
     median 11.7 ms before, 12.0 after, so about the same. The absolute figures are
     three times a quiet machine's.
