@@ -305,7 +305,7 @@ vec4 layerLight(vec2 p, int k, bool halo, bool rings) {
 
     vec3 col = !ringed && fract(h2.y * 3.7) < ${ROSE_SHARE.toFixed(3)} ? ROSE : mix(HEART, NEAR, depth * (1.0 - 0.7 * inner));
     col = mix(col, FAR, (0.6 - 0.35 * uNear) * (1.0 - depth));
-    col = mix(col, DEEP, max(-uNear, 0.0) * 0.7);
+    col = mix(col, DEEP, max(-uNear, 0.0) * mix(0.8, 0.15, depth));
     if (ringed && ringRow > 0.5) col = mix(VIOLET, HEART, 0.35);
     col = mix(col, VIOLET, smoothstep(0.55, 0.95, 1.0 - abs(c)));
     col = mix(col, FADE_RED, near);

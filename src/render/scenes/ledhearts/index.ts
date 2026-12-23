@@ -69,18 +69,22 @@ const PUSH_TAU_SEC = 0.12;
 const BEAT_TAU_SEC = 0.09;
 /** How far above a full level a strong wire can still take Level rush. */
 const RUSH_ROOM = 0.5;
-/** The LEDs' brightness in silence, and what a full level adds to it while kicks
+/** The LEDs' brightness without music and what a full level adds to it, while kicks
  *  carry the light and while none do. A pivot at the songs' own level was
  *  tried: the slider then did nothing on a steady song. With no wire the wall
  *  sits where a middling level would put it. */
-const LEVEL_QUIET = 0.22;
-const LEVEL_SWING = 0.09;
+const LEVEL_QUIET = 0.42;
+const LEVEL_SWING = 0.14;
+const LEVEL_QUIET_ALONE = 0.48;
+/** How much more of the resting light the farthest hearts keep between two kicks:
+ *  they are small and dim, and without them the wall looks empty then. */
+const REST_FAR = 0.9;
 const LEVEL_SWING_ALONE = 1.2;
 const LEVEL_UNPLUGGED = 0.6;
 /** What a full kick adds to it for a moment: in the nearest hearts, and the
  *  share of that the farthest get. */
-const KICK_LIGHT = 2.5;
-const KICK_LIGHT_FAR = 0.35;
+const KICK_LIGHT = 2.8;
+const KICK_LIGHT_FAR = 0.5;
 /** How far the nearest rings hang back; any further and they pile up on the far
  *  ones on one side. */
 const RINGS_LAG = 0.5;
@@ -225,7 +229,8 @@ const scene = createFullscreenScene(card.id, card.name, FRAG, {
     const far = farthestLayer(zoomLog);
     const loud = drives.value("levelLight", levelOf(frame), LEVEL_UNPLUGGED);
     const light = levelOff(getSetting("levelLight") * Math.max(0, loud), LEVEL_LIGHT_MAX, LEVEL_ROOM);
-    const level = LEVEL_QUIET + (LEVEL_SWING_ALONE + (LEVEL_SWING - LEVEL_SWING_ALONE) * carry.share) * light;
+    const alone = LEVEL_QUIET_ALONE + LEVEL_SWING_ALONE * light;
+    const level = alone + (LEVEL_QUIET + LEVEL_SWING * light - alone) * carry.share;
     const flash = KICK_LIGHT * kickLight * (1 - KICK_LIGHT_LOUD + KICK_LIGHT_LOUD * light);
 
     advanceTravel(travel, dt, { bpm: anim.tempoBpm, lock: anim.tempoLock, level: levelOf(frame), section: anim.sectionIntensity });
@@ -264,7 +269,7 @@ const scene = createFullscreenScene(card.id, card.name, FRAG, {
       layerX[k] = layout.form[i] === RINGED ? x * follow : middleX[i];
       layerY[k] = layout.form[i] === RINGED ? y * follow : middleY[i];
       layerDense[k] = denseOf(getSetting("hearts"), near, depth);
-      layerLit[k] = level + (layout.form[i] === RINGED ? RINGS_LIGHT : 1) * flash * (KICK_LIGHT_FAR + (1 - KICK_LIGHT_FAR) * depth);
+      layerLit[k] = level * (1 + REST_FAR * carry.share * (1 - depth)) + (layout.form[i] === RINGED ? RINGS_LIGHT : 1) * flash * (KICK_LIGHT_FAR + (1 - KICK_LIGHT_FAR) * depth);
     }
     return {
       uLayerScale: layerScale,

@@ -191,8 +191,8 @@ describe("LED Hearts travel over a song", () => {
   it("holds the Hearts slider's share in the middle, and more far ones at the deep end", () => {
     expect(denseOf(0.2, 0, 0.1)).toBe(0.2);
     expect(denseOf(0.2, 0, 0.9)).toBe(0.2);
-    expect(denseOf(0.2, -1, 0.1)).toBeGreaterThan(0.4);
-    expect(denseOf(0.2, 1, 0.9)).toBeGreaterThan(0.4);
+    expect(denseOf(0.2, -1, 0.1)).toBeGreaterThan(0.25);
+    expect(denseOf(0.2, 1, 0.9)).toBeGreaterThan(0.25);
   });
 });
 

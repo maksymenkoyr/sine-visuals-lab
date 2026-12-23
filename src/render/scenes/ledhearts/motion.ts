@@ -135,7 +135,7 @@ const PACE_TAU_SEC = 0.8;
 const BREAK_LEAN = 0.6;
 const LEAN_TAU_SEC = 2.5;
 /** How far the point the zoom comes out of wanders, as a share of the half-frame. */
-const POINT_REACH = [0.36, 0.34] as const;
+const POINT_REACH = [0.24, 0.2] as const;
 
 export interface Travel {
   /** Beats travelled. It stands still without music. */
@@ -175,7 +175,7 @@ export function pointOf(st: Travel): [number, number] {
 
 /** How much bigger, in log-scale, the hearts are at the near end, and smaller at the
  *  deep end: any smaller and the farthest are single LEDs. */
-const NEAR_GROW = 0.7;
+const NEAR_GROW = 0.45;
 const DEEP_SHRINK = 0.22;
 
 export function growOf(near: number): number {
@@ -186,14 +186,15 @@ export function growOf(near: number): number {
 const DENSE_MAX = 0.75;
 
 /** The share of a layer's places that hold a heart, for `share` at the reference's
- *  field and the layer's own nearness `grow` (0 to 1). The near end empties the
- *  far layers for giants, the deep end the other way round. */
+ *  field and the layer's own nearness `grow` (0 to 1). The near end thins the far
+ *  layers for giants, the deep end the other way round: only so far, because a
+ *  frame of nothing but giants or nothing but specks looked unfinished. */
 export function denseOf(share: number, near: number, grow: number): number {
-  return Math.min(DENSE_MAX, share * Math.exp(near * (-1.2 + 2.3 * grow)));
+  return Math.min(DENSE_MAX, share * Math.exp(near * (-0.45 + 1.1 * grow)));
 }
 
 /** A kick's light falls by e in this long. */
-export const LIGHT_TAU_SEC = 0.23;
+export const LIGHT_TAU_SEC = 0.3;
 
 /** Seconds without a kick until the level takes the light back: longer than the
  *  gap between two kicks of a slow song. */
