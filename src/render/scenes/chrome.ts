@@ -1,10 +1,10 @@
 // Liquid Chrome: a mirror of liquid metal. Tight ribbons wrap into eddies,
-// between them the surface opens into calm pools, and one big smooth dome
-// heaves out of it, or two when the song is loud. Built against a measured
+// between them the surface opens into calm pools and smooth domes, and the
+// scene travels between layouts of the same metal. Built against a measured
 // reference (docs/scenes/chrome.md, References and Measurements).
 //
-// The surface is one slope with four parts. Domes: two bumps on one spot that
-// part with Split (chromeDomes), the form the eye lands on. Ribbons: contours of h, a
+// The surface is one slope with four parts. Domes: two bumps, on one spot or
+// apart (chromeDomes), the form the eye lands on. Ribbons: contours of h, a
 // smoothed distance to orbiting cell points (cellField), bent by two fbm warp
 // fields, each band a rounded ridge (bandProfile). Swells: a few long sine
 // waves (SWELL_WAVES) that curve everything, pools included. Ripples: a ring
@@ -24,12 +24,19 @@
 // phase, accumulated in JS, and reaches the shader wrapped, as noiseHash.ts's
 // header requires; the shader never sees a growing phase.
 //
-// Music: loudness speeds the flow and brings up the lamps (Flow); the smoothed
-// bass winds the ribbons around the domes and heaves the swells (Swirl); a loud
-// section parts the domes, pulls the view back and spreads the second colour
-// (Split, key `spread`); and a kick starts a ripple that bends and lights the
-// metal only where its crest passes (Hit ripple, key `shine`), so the frame as
-// a whole never flashes. Each reads its drive, never a signal.
+// Layouts: the scene walks through ARRANGEMENTS on its own (advanceJourney),
+// moved on by beats, by plain time without a tempo, and not at all in silence.
+// No signal could: over half a minute even the song's section hardly changes.
+// Split says how far from home it goes. The layout without domes swaps the cell
+// contours for a few broad ribbons (uBroad), and skips the cell search.
+//
+// Music: loudness speeds the flow and brings the lamps up a little (Flow); the
+// smoothed bass winds the ribbons around the domes and heaves the swells
+// (Swirl); the section leans on how far the layouts go (Split, key `spread`);
+// and a kick (Hit ripple, key `shine`) flares the lamps on the metal near the
+// domes for a moment (advanceBeat) and starts a ripple that bends and lights
+// it where its crest passes. The far metal and the dark take little of either,
+// so the frame as a whole never flashes. Each reads its drive, never a signal.
 import { createFullscreenScene } from "../fullscreenScene.ts";
 import { NOISE_HASH_GLSL, NOISE_MASK, wrapFlow } from "../noiseHash.ts";
 import { card } from "./chrome.card.ts";
@@ -173,54 +180,149 @@ export function advanceChromePhase(ph: number, dtSec: number, flow: number, read
   return ph + Math.max(0, dtSec) * flow * (FLOW_REST + FLOW_LOUD * ease(Math.max(0, reading), 1, FLOW_ROOM));
 }
 
-/** The domes: how far the middle between them circles from the frame's, their
- *  distance apart and their radius, in screen heights, as one (the first) and
- *  fully split (the second). */
-export const DOME_ORBIT = [0.22, 0.09] as const;
-export const DOME_APART = 1;
-export const DOME_RADIUS = [0.42, 0.36] as const;
-/** How far the line between the domes rocks out of level, in radians. */
-export const DOME_ROCK = 0.5;
+/** One layout of the scene, in screen heights from the middle of the frame. */
+export interface Arrangement {
+  /** Where the two domes stand; one dome is both on one spot. */
+  ax: number;
+  ay: number;
+  bx: number;
+  by: number;
+  radius: number;
+  /** How tall the domes stand: 0 is no dome. */
+  dome: number;
+  /** What Eddies is multiplied by: the view, close below 1 and pulled back above. */
+  pull: number;
+  /** 1 keeps the ribbons to the foot of the frame, 0 lets them everywhere. */
+  foot: number;
+  /** 1 turns the eddies into a few broad ribbons across the frame. */
+  broad: number;
+  /** How far the second colour spreads into the metal. */
+  second: number;
+}
 
-/** Fills `out` with both domes' (x, y, radius, 0) at orbit angle `orbit` and
- *  split 0 to 1, measured from the middle of the frame. */
-export function chromeDomes(orbit: number, split: number, out: Float32Array = new Float32Array(8)): Float32Array {
-  const mix = ([a, b]: readonly [number, number]) => a + (b - a) * split;
-  const lean = DOME_ROCK * Math.sin(orbit);
-  for (let i = 0; i < 2; i++) {
-    const side = (i === 0 ? -0.5 : 0.5) * DOME_APART * split;
-    out[i * 4] = mix(DOME_ORBIT) * Math.cos(orbit) + side * Math.cos(lean);
-    out[i * 4 + 1] = mix(DOME_ORBIT) * Math.sin(orbit) + side * Math.sin(lean);
-    out[i * 4 + 2] = mix(DOME_RADIUS);
+/** Where Split at 0 keeps the scene: one dome near the middle. */
+export const HOME: Arrangement = { ax: -0.1, ay: 0.02, bx: -0.1, by: 0.02, radius: 0.42, dome: 1, pull: 1.15, foot: 1, broad: 0, second: 0 };
+/** What the scene travels through, in order and round again. The first differs
+ *  from HOME, so Split shows at once and not only after the first passage. */
+export const ARRANGEMENTS: readonly Arrangement[] = [
+  { ax: -0.36, ay: 0.02, bx: -0.36, by: 0.02, radius: 0.49, dome: 1, pull: 1, foot: 1, broad: 0, second: 0 },
+  { ax: -0.68, ay: 0.12, bx: 0.7, by: -0.14, radius: 0.24, dome: 1, pull: 1.7, foot: -0.3, broad: 0, second: 1 },
+  { ax: -0.5, ay: -0.3, bx: 0.45, by: 0.25, radius: 0.4, dome: -0.25, pull: 0.8, foot: -0.3, broad: 1, second: 0.4 },
+  { ax: 0.55, ay: -0.02, bx: 0.55, by: -0.02, radius: 0.47, dome: 1, pull: 1, foot: 1, broad: 0, second: 0 },
+  { ax: -0.45, ay: 0.26, bx: 0.52, by: -0.28, radius: 0.34, dome: 1, pull: 1.35, foot: -0.3, broad: 0, second: 1 },
+  { ax: -0.5, ay: -0.3, bx: 0.45, by: 0.25, radius: 0.4, dome: -0.25, pull: 0.8, foot: -0.3, broad: 1, second: 0.4 },
+];
+/** Beats an arrangement lasts while a tempo is held, and seconds while none is. */
+export const ARRANGEMENT_BEATS = 16;
+export const ARRANGEMENT_SEC = 9;
+/** Seconds the passage to the next one takes. */
+export const PASSAGE_SEC = 3.5;
+/** Where in the first arrangement the scene opens: late, so whoever picks it
+ *  sees it travel within seconds. */
+const OPENS_AT = 0.4;
+/** Loudness from which the journey runs at its full pace. In silence it stands. */
+const AWAKE_AT = 0.3;
+
+export interface Journey {
+  /** Arrangements travelled; whole numbers start a passage. */
+  at: number;
+  /** The arrangement being left for `index`, and how far the passage is, 0 to 1. */
+  index: number;
+  passage: number;
+}
+
+export function createJourney(): Journey {
+  return { at: OPENS_AT, index: 0, passage: 1 };
+}
+
+/** Moves the journey on. A passage once begun runs to its end by the clock, so
+ *  a song that stops never leaves the scene between two layouts. */
+export function advanceJourney(j: Journey, dtSec: number, bpm: number, lock: number, loudness: number): Journey {
+  const dt = Math.max(0, dtSec);
+  const perSec = lock > 0.5 && bpm > 0 ? bpm / 60 / ARRANGEMENT_BEATS : 1 / ARRANGEMENT_SEC;
+  j.at = (j.at + dt * perSec * Math.min(1, Math.max(0, loudness) / AWAKE_AT)) % ARRANGEMENTS.length;
+  j.passage = Math.min(1, j.passage + dt / PASSAGE_SEC);
+  if (Math.floor(j.at) !== j.index && j.passage >= 1) {
+    j.index = Math.floor(j.at);
+    j.passage = 0;
   }
+  return j;
+}
+
+/** How much of Split its wire can hold back: the section leans on the journey. */
+const SECTION_LEAN = 0.55;
+
+/** How far the scene goes from home, 0 to 1. */
+export function chromeReach(split: number, reading: number): number {
+  return Math.min(1, Math.max(0, split) * (1 - SECTION_LEAN + SECTION_LEAN * Math.max(0, reading)));
+}
+
+/** Split's reach from which the broad ribbons are whole: half of them drawn over
+ *  half of the eddies is neither. */
+const BROAD_AT = 0.7;
+
+const smooth = (t: number): number => t * t * (3 - 2 * t);
+
+/** Fills `out` with the arrangement drawn now: between the one left and the one
+ *  reached, and only `reach` of the way there from home. */
+export function chromeArrangement(j: Journey, reach: number, out: Arrangement = { ...HOME }): Arrangement {
+  const from = ARRANGEMENTS[(j.index + ARRANGEMENTS.length - 1) % ARRANGEMENTS.length];
+  const to = ARRANGEMENTS[j.index];
+  const t = smooth(j.passage);
+  for (const k of Object.keys(HOME) as Array<keyof Arrangement>) out[k] = HOME[k] + (from[k] + (to[k] - from[k]) * t - HOME[k]) * reach;
   return out;
 }
 
-/** Seconds the domes take to part or to join by e: slow enough that a hit wired
- *  to Split leans on them and never jerks the view. */
+/** How far a dome wanders around its place, in screen heights. */
+export const DOME_ORBIT = 0.05;
+
+/** Fills `out` with both domes' (x, y, radius, height) at orbit angle `orbit`. */
+export function chromeDomes(orbit: number, a: Arrangement, out: Float32Array = new Float32Array(8)): Float32Array {
+  const ox = DOME_ORBIT * Math.cos(orbit);
+  const oy = DOME_ORBIT * Math.sin(orbit);
+  // Mirrored for the second only as far as they stand apart, so one dome stays one.
+  const apart = Math.min(1, Math.hypot(a.bx - a.ax, a.by - a.ay));
+  out.set([a.ax + ox, a.ay + oy, a.radius, Math.max(0, a.dome), a.bx + ox, a.by + oy * (1 - 2 * apart), a.radius, Math.max(0, a.dome)]);
+  return out;
+}
+
+/** Seconds Split's reach takes to follow by e: slow enough that a hit wired
+ *  to it leans on the layout and never jerks the view. */
 export const SPLIT_SEC = 2.5;
 
-/** The split (0 to 1) after `dtSec`, on its way to `target`. */
+/** The reach (0 to 1) after `dtSec`, on its way to `target`. */
 export function advanceSplit(split: number, dtSec: number, target: number): number {
   const to = Math.min(1, Math.max(0, target));
   return to + (split - to) * Math.exp(-Math.max(0, dtSec) / SPLIT_SEC);
 }
 
-/** The lamps' light at rest, as a share of full, the loudness that brings them
- *  all the way up, and the seconds they take to rise and to sink. The room is
- *  dim in silence, or a still of it looks as busy as the loudest passage. */
-export const LAMP_REST = 0.4;
-const LAMP_FULL_AT = 1;
+/** The lamps' light in silence and at full loudness, as a share of full, and the
+ *  seconds they take to rise and to sink. The rest belongs to the kick: loudness
+ *  stays near its top through a mastered song, so a lamp that followed it alone
+ *  stood still. */
+export const LAMP_REST = 0.29;
+export const LAMP_LOUD = 0.46;
 const LAMP_RISE_SEC = 0.25;
 const LAMP_FALL_SEC = 0.6;
-/** Above 1 keeps a verse dim and saves the light for the loud part. */
-const LAMP_CURVE = 2.5;
+/** Above 1 keeps a verse dim. */
+const LAMP_CURVE = 2;
 
-/** The lamps' light (LAMP_REST to 1) after `dtSec` of a loudness reading. */
+/** The lamps' light (LAMP_REST to LAMP_LOUD) after `dtSec` of a loudness reading. */
 export function advanceLamps(light: number, dtSec: number, reading: number): number {
-  const target = LAMP_REST + (1 - LAMP_REST) * Math.min(1, Math.max(0, reading) / LAMP_FULL_AT) ** LAMP_CURVE;
+  const target = LAMP_REST + (LAMP_LOUD - LAMP_REST) * Math.min(1, Math.max(0, reading)) ** LAMP_CURVE;
   const tau = target > light ? LAMP_RISE_SEC : LAMP_FALL_SEC;
   return target + (light - target) * Math.exp(-Math.max(0, dtSec) / tau);
+}
+
+/** The kick's own light: there within the frame, gone by e in this many seconds. */
+export const BEAT_FALL_SEC = 0.28;
+/** The light a full kick adds at Hit ripple 1, and the most a harder one does. */
+const BEAT_LIGHT = 1;
+const BEAT_MOST = 1.1;
+
+/** The kick's light after `dtSec`; `kick` above 0 is one landing, times Hit ripple. */
+export function advanceBeat(light: number, dtSec: number, kick: number): number {
+  return Math.max(light * Math.exp(-Math.max(0, dtSec) / BEAT_FALL_SEC), Math.min(BEAT_MOST, BEAT_LIGHT * kick));
 }
 
 /** How far each lamp swings about the line of sight (radians, big lamp first),
@@ -402,7 +504,7 @@ void main() {
   float aspect = uResolution.x / uResolution.y;
   // Typed values reach past both sliders. At 0 eddies the slopes divide by
   // zero. Eddies times Lines is what hatches: the cap is both sliders' tops.
-  float zoom = max(uZoom, 0.1) * (1.0 + 0.35 * uSplit);
+  float zoom = max(uZoom, 0.1) * uPull;
   float lines = min(uLines, 6.0 / zoom);
   float scale = 4.5 * zoom;
   vec2 p = (uv - 0.5) * vec2(aspect, 1.0) * scale + 7.3;
@@ -425,8 +527,9 @@ void main() {
     float R = uDome[k].z * domeFit(aspect);
     near = min(near, length(d) / R);
     float a = max(1.0 - dot(d, d) / (R * R), 0.0);
-    vec2 g = -4.0 * a / (R * R) * (d + DOME_WARP * 0.6 * scale * (d.x * qx.yz + d.y * qy.yz));
-    dome = vec3(dome.x + a * a * (1.0 - dome.x), dome.yz * (1.0 - a * a) + g * (1.0 - dome.x));
+    float tall = uDome[k].w;
+    vec2 g = -4.0 * tall * a / (R * R) * (d + DOME_WARP * 0.6 * scale * (d.x * qx.yz + d.y * qy.yz));
+    dome = vec3(dome.x + tall * a * a * (1.0 - dome.x), dome.yz * (1.0 - tall * a * a) + g * (1.0 - dome.x));
   }
 
   // Pools: where the ribbons spread out and leave a bare mirror, in the
@@ -436,7 +539,12 @@ void main() {
   float st = clamp((sw.x + 0.45) / 0.5, 0.0, 1.0);
   float open = st * st * (3.0 - 2.0 * st);
   float m = open * (1.0 - pool);
-  vec2 gm = ((1.0 - pool) * 12.0 * st * (1.0 - st) * sw.yz - open * 6.0 * pt * (1.0 - pt) / 0.5 * dome.yz) / scale;
+  vec2 gm = (1.0 - pool) * 12.0 * st * (1.0 - st) * sw.yz - open * 6.0 * pt * (1.0 - pt) / 0.5 * dome.yz;
+  // Only along the foot of the frame, for the one big dome.
+  float ft = clamp((-0.16 - c.y + 0.22 * sw.x) / 0.22, 0.0, 1.0);
+  float foot = 1.0 - uFoot * (1.0 - ft * ft * (3.0 - 2.0 * ft));
+  gm = (gm * foot + m * uFoot * 6.0 * ft * (1.0 - ft) / 0.22 * (0.22 * sw.yz - vec2(0.0, 1.0))) * (1.0 - uBroad) / scale;
+  m = mix(m * foot, 1.0, uBroad);
 
   // The kicks' ripples: how high the crests stand here and which way they lean.
   float crest = 0.0;
@@ -447,7 +555,10 @@ void main() {
     vec2 d = c - domeAt(uRing[k].xy, aspect) + 0.25 * q;
     float len = max(length(d), 1e-3);
     float u = (len - uRing[k].z) / 0.09;
-    float bell = uRing[k].w * uShine * exp(-u * u);
+    // Only the side that faces the big lamp: a whole lit rim reads as an
+    // eclipse laid on top of the metal.
+    float faces = smoothstep(-0.1, 0.8, dot(d / len, vec2(-0.55, 0.83)));
+    float bell = uRing[k].w * uShine * exp(-u * u) * faces;
     crest += bell;
     lean += d / len * u * bell;
   }
@@ -458,34 +569,49 @@ void main() {
   float lit = 1.0; // how open a ribbon's fold is to the room
   float blur = 0.0;
   if (m > 0.002) {
-    // Bass winds the ribbons around each dome. Both turn the same way: opposite
-    // turns would cancel while the domes are one.
-    vec2 wound = vec2(0.0);
-    mat2 J = mat2(1.0);
-    float reach = WIND_REACH * domeFit(aspect);
-    for (int k = 0; k < 2; k++) {
-      vec2 d = c - domeAt(uDome[k].xy, aspect);
-      float a = WIND * uTwist * mix(0.5, 1.0, uSplit) * exp(-dot(d, d) / (reach * reach));
-      float ca = cos(a);
-      float sa = sin(a);
-      mat2 turn = mat2(ca, sa, -sa, ca);
-      wound += turn * d - d;
-      J += turn - mat2(1.0) + outerProduct(vec2(-sa * d.x - ca * d.y, ca * d.x - sa * d.y), -2.0 * a / (reach * reach) * d);
-    }
-    vec3 cell = cellField(p + scale * wound + swirl * 1.4 * q);
-    // Around the field's middle value, so a change of density bunches the
-    // ribbons at a pool's edge as little as it can.
-    float h = cell.x - 0.35;
-    // The field's gradient per unit of p, through the winding and the warp.
-    vec2 gh = cell.yz * J + swirl * 1.4 * 0.6 * (cell.y * qx.yz + cell.z * qy.yz);
+    float h = 0.0;
+    vec2 gh = vec2(0.0);
     float dens = lines * mix(0.3, 1.35, m);
-    vec2 gx = gh * dens + h * lines * 1.05 * gm;
+    if (uBroad < 0.99) {
+      // Bass winds the ribbons around each dome. Both turn the same way: opposite
+      // turns would cancel while the domes are one.
+      vec2 wound = vec2(0.0);
+      mat2 J = mat2(1.0);
+      float reach = WIND_REACH * domeFit(aspect);
+      for (int k = 0; k < 2; k++) {
+        vec2 d = c - domeAt(uDome[k].xy, aspect);
+        float a = WIND * uTwist * 0.75 * uDome[k].w * exp(-dot(d, d) / (reach * reach));
+        float ca = cos(a);
+        float sa = sin(a);
+        mat2 turn = mat2(ca, sa, -sa, ca);
+        wound += turn * d - d;
+        J += turn - mat2(1.0) + outerProduct(vec2(-sa * d.x - ca * d.y, ca * d.x - sa * d.y), -2.0 * a / (reach * reach) * d);
+      }
+      vec3 cell = cellField(p + scale * wound + swirl * 1.4 * q);
+      // Around the field's middle value, so a change of density bunches the
+      // ribbons at a pool's edge as little as it can.
+      h = cell.x - 0.35;
+      // The field's gradient per unit of p, through the winding and the warp.
+      gh = cell.yz * J + swirl * 1.4 * 0.6 * (cell.y * qx.yz + cell.z * qy.yz);
+    }
+    // The broad ribbons run up to the right and close in on each other there,
+    // like a road seen low. Their flanks face the big lamp.
+    const vec2 ACROSS = vec2(-0.55, 0.835);
+    const vec2 ALONG = vec2(0.835, 0.55);
+    float away = 1.0 / (1.0 - 0.42 * clamp(dot(c, ALONG), -2.0, 1.5));
+    float side = dot(c, ACROSS);
+    float bend = (0.5 + 0.5 * uTwist);
+    float broad = lines * 0.27 * (side * away + bend * (0.55 * q.x + 0.16 * sw.x));
+    vec2 gBroad = lines * 0.27 * (away * ACROSS + side * 0.42 * away * away * ALONG + bend * (0.55 * 0.6 * scale * qx.yz + 0.16 * sw.yz));
+
+    vec2 gCell = gh * dens + h * lines * 1.05 * gm;
+    vec2 gx = mix(gCell, gBroad / scale, uBroad);
     // Bands per pixel: ribbons under about four pixels fade before they shimmer.
     float perPx = length(gx) * pixScale;
     float relief = m * (1.0 - smoothstep(0.22, 0.4, perPx));
-    vec3 band = bandProfile(h * dens - uBandPhase - 0.8 * crest);
-    // The factor is how tall a ridge stands against its width.
-    slope = band.y * gx * 0.035 * relief;
+    vec3 band = bandProfile(mix(h * dens, broad, uBroad) - uBandPhase - 0.8 * crest);
+    // The factors are how tall a ridge stands against its width.
+    slope = band.y * mix(gCell * 0.035, gBroad * 0.1, uBroad) * relief;
     lit = mix(1.0, smoothstep(0.0, 0.5, band.x), relief);
     blur = min(0.07 * band.z * length(gx) * perPx * m, 0.6);
   }
@@ -504,14 +630,16 @@ void main() {
   float satin = clamp(1.0 - uGloss, 0.0, 1.0);
   // Never sharper than a pixel's worth of reflection, or tight ribbons sparkle.
   // Away from the domes the metal is dimmer and out of focus: near and far.
-  float far = smoothstep(0.9, 2.3, near);
+  float far = mix(smoothstep(0.9, 2.3, near), smoothstep(0.1, 1.0, dot(c, vec2(0.835, 0.55))), uBroad);
   float soft = 0.012 + 0.28 * satin + 0.12 * satin * satin + blur + 0.18 * far;
-  float lamps = uLamps * (1.0 - 0.45 * far);
+  // A kick lights the metal near the domes, not the far of the frame.
+  float beat = uBeat * (1.0 - 0.7 * far);
+  float lamps = min(uLamps + beat, 1.15) * (1.0 - 0.45 * far);
   // Loud light also swells the lamps a little and fills the metal's body, so a
   // verse is fine lines on black and a chorus glows.
-  float loud = (uLamps - ${LAMP_REST.toFixed(2)}) / ${(1 - LAMP_REST).toFixed(2)};
-  float keyLamp = lamp(turned(e, uLampTurn[0], uLampTurn[1]), vec2(-0.30, 0.36), vec2(0.77, 0.64), vec2(0.70, 0.045), 0.12 * crest + 0.02 * loud, soft) * lit * lamps;
-  float stripLamp = lamp(turned(e, uLampTurn[2], uLampTurn[3]), vec2(0.40, -0.34), vec2(0.65, 0.76), vec2(0.70, 0.02), 0.12 * crest + 0.02 * loud, soft) * lit * lamps;
+  float loud = clamp((uLamps + beat - ${LAMP_REST.toFixed(2)}) / ${(1 - LAMP_REST).toFixed(2)}, 0.0, 1.0);
+  float keyLamp = lamp(turned(e, uLampTurn[0], uLampTurn[1]), vec2(-0.30, 0.36), vec2(0.77, 0.64), vec2(0.70, 0.045), 0.12 * crest + 0.03 * loud, soft) * lit * lamps;
+  float stripLamp = lamp(turned(e, uLampTurn[2], uLampTurn[3]), vec2(0.40, -0.34), vec2(0.65, 0.76), vec2(0.70, 0.02), 0.12 * crest + 0.03 * loud, soft) * lit * lamps;
 
   vec3 deep, flank, bright, glintCol;
   if (uColors < 0.5) {
@@ -531,15 +659,14 @@ void main() {
     glintCol = vec3(0.95, 0.74, 0.52);
   }
 
-  // The second colour spreads as the domes part, so the loud part of a song has
-  // another balance of the same palette.
-  flank = mix(flank, glintCol * 0.45, 0.6 * uSplit);
+  // Each arrangement has its own balance of the same palette.
+  flank = mix(flank, glintCol * 0.45, 0.6 * uSecond);
 
   // The dark is not empty: a faint glow behind the big lamp, gone again above
   // it, so a steep flank doesn't fill with flat colour.
   float up = dot(e, vec2(-0.55, 0.83));
   float sky = smoothstep(-0.1, 0.45, up) * (1.0 - 0.75 * smoothstep(0.5, 1.0, up));
-  vec3 col = deep * (0.6 + 0.4 * lit) + flank * (0.05 + 0.40 * sky) * (0.75 + 0.65 * loud) * lit * lamps;
+  vec3 col = deep * (0.6 + 0.4 * lit) + flank * (0.05 + 0.40 * sky) * (0.7 + 1.0 * loud) * lit * lamps;
   col = mix(col, mix(bright, vec3(0.97, 1.0, 0.98), smoothstep(0.3, 0.9, keyLamp) * 0.95), keyLamp * 0.96);
   col = mix(col, mix(glintCol, vec3(0.95, 1.0, 1.0), smoothstep(0.6, 1.0, stripLamp) * 0.6), stripLamp * 0.8);
   col += mix(glintCol, vec3(1.0), 0.3) * crest * (0.04 + 0.9 * smoothstep(0.1, 0.8, length(e))) * lit;
@@ -549,7 +676,7 @@ void main() {
 
 export const chromeScene = createFullscreenScene(card.id, card.name, FRAG, {
   settings: card.settings,
-  extraUniformDecls: `uniform float uDrift[${FLOW_LEN}];\nuniform float uBandPhase;\nuniform float uOrbit[2];\nuniform vec4 uRing[${RING_COUNT}];\nuniform vec4 uDome[2];\nuniform float uSplit;\nuniform float uTwist;\nuniform float uLamps;\nuniform float uLampTurn[4];\nuniform float uSwell[${SWELL_WAVES.length}];`,
+  extraUniformDecls: `uniform float uDrift[${FLOW_LEN}];\nuniform float uBandPhase;\nuniform float uOrbit[2];\nuniform vec4 uRing[${RING_COUNT}];\nuniform vec4 uDome[2];\nuniform float uPull;\nuniform float uFoot;\nuniform float uBroad;\nuniform float uSecond;\nuniform float uBeat;\nuniform float uTwist;\nuniform float uLamps;\nuniform float uLampTurn[4];\nuniform float uSwell[${SWELL_WAVES.length}];`,
   extraUniforms: (() => {
     const flowBuf = new Float32Array(FLOW_LEN);
     const swellBuf = new Float32Array(SWELL_WAVES.length);
@@ -558,23 +685,29 @@ export const chromeScene = createFullscreenScene(card.id, card.name, FRAG, {
     const ringBuf = new Float32Array(RING_COUNT * 4);
     const orbitBuf = new Float32Array(2);
     const domeBuf = new Float32Array(8);
+    const journey = createJourney();
+    const drawn = { ...HOME };
     let split = 0;
+    let beat = 0;
     const turnBuf = new Float32Array(4);
     let swell = 0;
     let lamps = LAMP_REST;
     return (frame, anim, getSetting, drives) => {
       ph = advanceChromePhase(ph, anim.dtSec, getSetting("flow"), drives.value("flow", levelOf(frame)));
       const orbit = (ph * ORBIT_RATE) % (2 * Math.PI);
-      split = advanceSplit(split, anim.dtSec, getSetting("spread") * drives.value("spread", anim.sectionIntensity, 1));
+      split = advanceSplit(split, anim.dtSec, chromeReach(getSetting("spread"), drives.value("spread", anim.sectionIntensity, 1)));
+      chromeArrangement(advanceJourney(journey, anim.dtSec, anim.tempoBpm, anim.tempoLock, levelOf(frame)), split, drawn);
       orbitBuf[0] = Math.cos(orbit);
       orbitBuf[1] = Math.sin(orbit);
-      chromeDomes(orbit, split, domeBuf);
+      chromeDomes(orbit, drawn, domeBuf);
       const hit = drives.fired("shine", anim.song.kickOnset);
-      advanceRings(rings, anim.dtSec, hit ? drives.hitSize("shine") : 0, domeBuf, ringBuf);
+      const kick = hit ? drives.hitSize("shine") : 0;
+      advanceRings(rings, anim.dtSec, kick, domeBuf, ringBuf);
+      beat = advanceBeat(beat, anim.dtSec, kick * getSetting("shine"));
       swell = advanceSwell(swell, anim.dtSec, Math.max(0, drives.value("swirl", anim.low)));
       lamps = advanceLamps(lamps, anim.dtSec, drives.value("flow", levelOf(frame), 1)); // with no wire, fully lit
       const bandPhase = ph * BAND_RATE;
-      return { uDrift: chromeFlows(ph, flowBuf), uBandPhase: bandPhase - Math.floor(bandPhase), uOrbit: orbitBuf, uRing: { vec4: ringBuf }, uDome: { vec4: domeBuf }, uSplit: split, uTwist: chromeTwist(getSetting("swirl"), swell), uLamps: lamps, uLampTurn: chromeLampTurns(ph, turnBuf), uSwell: chromeSwells(ph, swellBuf) };
+      return { uDrift: chromeFlows(ph, flowBuf), uBandPhase: bandPhase - Math.floor(bandPhase), uOrbit: orbitBuf, uRing: { vec4: ringBuf }, uDome: { vec4: domeBuf }, uPull: drawn.pull, uFoot: Math.max(0, drawn.foot), uBroad: smooth(Math.min(1, drawn.broad / BROAD_AT)), uSecond: drawn.second, uBeat: beat, uTwist: chromeTwist(getSetting("swirl"), swell), uLamps: lamps, uLampTurn: chromeLampTurns(ph, turnBuf), uSwell: chromeSwells(ph, swellBuf) };
     };
   })(),
 });

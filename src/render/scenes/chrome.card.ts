@@ -30,7 +30,7 @@ const SETTINGS: SceneSetting[] = [
   {
     key: "spread",
     label: "Split",
-    description: "How far the big dome splits in two and the view pulls back in the loud parts of the song.",
+    description: "How far the scene travels from one big dome: to two domes apart and to broad ribbons, a new layout every few bars.",
     group: "Form",
     min: 0,
     max: 1,
@@ -41,7 +41,7 @@ const SETTINGS: SceneSetting[] = [
   {
     key: "flow",
     label: "Flow",
-    description: "How fast the liquid moves. Louder music speeds it up and brings up the light.",
+    description: "How fast the liquid moves. Louder music speeds it up and lifts the light.",
     group: "Motion",
     min: 0,
     max: 1,
@@ -65,7 +65,7 @@ const SETTINGS: SceneSetting[] = [
   {
     key: "shine",
     label: "Hit ripple",
-    description: "How hard a kick sends a bright ripple out from the dome.",
+    description: "How hard a kick lights up the metal and sends a ripple out from the dome.",
     group: "Motion",
     min: 0,
     max: 1.5,
