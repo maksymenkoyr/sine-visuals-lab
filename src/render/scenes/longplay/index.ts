@@ -86,8 +86,8 @@ const FLICK_HOLD_MAX_SEC = 0.333;
 /** Strobe stretch after a phrase start, in beats. */
 const STROBE_BEATS = 4;
 const PHRASE_DECAY_SEC = 0.9;
-/** The loudness (levelOf) Flicker starts at, and where it is whole. A song's
- *  quietest second reads above the second. */
+/** The loudness Flicker starts at, and where it is whole. A song's quietest
+ *  second reads above the second. */
 const FLICKER_FROM = 0.05;
 const FLICKER_FULL = 0.2;
 
@@ -231,7 +231,8 @@ export const longPlayScene: Scene = {
     // A room's several viewports render the same frame more than once —
     // the state steps once per frame.
     if (anim.timeSec !== lastTimeSec) {
-      step(anim, drives, levelOf(frame));
+      // A microphone in a quiet room still reads some loudness; the gate knows better.
+      step(anim, drives, levelOf(frame) * anim.gateDimmer);
       lastTimeSec = anim.timeSec;
     }
     ensure(ctx, tour.cur);
