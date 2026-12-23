@@ -95,14 +95,14 @@ song, 20 s from 4 s:
 
 Song p95 / silence p95 = 2.7×.
 
-2026-12-23, after the scene factory round, the same song and stretch:
+2026-12-23, after the scene factory round and its review, the same song, 20 s:
 
 | source | change med | change p95 | hits/min | kick/min | energy | fps |
 |---|---|---|---|---|---|---|
-| song | 5.82 | 11.54 | 306 | 90 | 0.65 | 115 |
-| silence | 1.73 | 2.28 | 0 | 0 | 0.00 | 120 |
+| song | 5.39 | 11.76 | 342 | 93 | 0.65 | 120 |
+| silence | 1.73 | 2.26 | 0 | 0 | 0.00 | 120 |
 
-Song p95 / silence p95 = 5.1×. GPU per frame at 1920×1080 on an M1 Pro, old
+Song p95 / silence p95 = 5.2×. GPU per frame at 1920×1080 on an M1 Pro, old
 and new in turn (`tools/gpu-bench.mjs`): 4.6 against 4.9 ms and 4.2 against
 4.9 ms; a third pair (7.6 against 5.9 ms) was other load on the machine.
 

@@ -143,8 +143,11 @@ Two blind judges, shown both versions unlabelled, chose the new look (86 % and
 missing. What the old one did better: a calmer frame with more magenta and
 orange against the blue, and glitter that is easier to see.
 
-GPU time at 1920×1080 (`tools/gpu-bench.mjs`, three interleaved pairs on a
-busy machine, before / after): 15.5 / 15.9, 10.5 / 11.3, 9.7 / 10.2 ms.
+`tools/tune-real.mjs oildrops`, a 121 BPM song for 20 s, then silence: median
+4.50, p95 7.47, 423 hits a minute on the song; 0.53, 0.60 and none in silence.
+
+GPU time at 1920×1080 (`tools/gpu-bench.mjs`, five runs of 500 frames each, old
+and new in turn): 3.5 ms before, 3.5 ms after.
 
 ## Decisions and pivots
 

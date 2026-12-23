@@ -188,7 +188,9 @@ frames were pulled directly with `yt-dlp` and `ffmpeg` rather than through a
     can't swallow it; a drop is one flash and two weak echoes (it was four bright
     peaks in 0.65 s at Kick ring 1.7, now two); a shut silence gate counts as
     silence; the tube and the solids are drawn far to near; a ring's lift blends
-    with the shape. `npm run scene-check` reads the same as the "after" row.
+    with the shape. `npm run scene-check` reads the same as the "after" row. The
+    121 BPM song again, 20 s with that code: median 11.01, p95 16.62; silence 3.75
+    and 6.08, no hits.
 
 ## Tuning notes
 
@@ -206,11 +208,12 @@ Kaleidoscope scene's record.
 
 ## Known issues and next steps
 
-- It costs about twice the GPU time it did: 0.23 to 0.44 ms a frame at 1080p on
-  an M1 Pro, the fastest runs of `tools/gpu-bench.mjs` (the machine was busy, so
-  medians swing). The dots are the cost: 0.38 ms at Sheet density 3, 0.25 at
-  1.5, and nothing measurable for the background. Writing the position code out
-  per frame state, so the compiler could lift the camera maths, saved nothing.
+- It costs about twice the GPU time it did: 0.47 to 0.92 ms a frame at 1080p on
+  an M1 Pro (`tools/gpu-bench.mjs`, five runs each, old and new in turn). The
+  dots are the cost, measured while the whole was at 0.44 ms: 0.38 ms at Sheet
+  density 3, 0.25 at 1.5, and nothing measurable for the background. Writing the
+  position code out per frame state, so the compiler could lift the camera
+  maths, saved nothing.
 - The far slope of a fold shows through the near one, because the sheet is only
   dots. It reads as gauze; hiding it would need a depth pass.
 - The gallery picture is still the old look: `npm run gallery-stills` at release.

@@ -263,6 +263,9 @@ has by design.
     tiles; LED glow and Blur past the slider no longer turn inside out. New keys
     `levelRush`, `turning`, `levelLight`; a look saved before may open as a different
     picture. Fast check unchanged.
+    The 121 BPM song again, 20 s with that code: median 14.92, p95 24.01, 429 hits a
+    minute; silence 2.59, 3.15 and none. One frame at 1920x1080 takes 7.0 ms, 7.7
+    before the round (`tools/gpu-bench.mjs`, five runs each, old and new in turn).
 
 ## Tuning notes
 
