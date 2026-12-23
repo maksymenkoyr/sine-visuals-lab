@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { BeatClock } from "../src/audio/engine/clock.ts";
 import { Fft } from "../src/audio/engine/fft.ts";
 import { linkwitzRiley, runChain } from "../src/audio/engine/filters.ts";
-import { addHat, addKick, between, concat, drive, groove, noise, SR, silence } from "./engine/signals.ts";
+import { addHat, addKick, between, concat, drive, drumBars, groove, noise, SR, silence } from "./engine/signals.ts";
 
 const max = (xs: number[]) => xs.reduce((a, b) => Math.max(a, b), 0);
 const nearest = (xs: number[], t: number) => xs.reduce((a, b) => (Math.abs(b - t) < Math.abs(a - t) ? b : a), Infinity);
@@ -114,6 +114,18 @@ describe("audio engine: hits, tempo and the beat clock", () => {
   it("a tempo change is followed within four seconds", () => {
     const after = drive(concat(groove(14, 120), groove(14, 128))).frames.filter((f) => f.t > 18);
     expect(after.every((f) => Math.abs(f.bpm - 128) < 1.5), `bpm ${after[0].bpm}`).toBe(true);
+  });
+
+  // Both sides of tempo.ts's OFFBEAT_ON: the snares halfway between a fast
+  // song's long beats double its tempo, hip-hop's lone kick there doesn't.
+  it.each([
+    ["drum & bass", 174, "x.......o.x....."],
+    ["punk", 180, "x...x...x...x..."],
+    ["hip-hop", 90, "x.........x....."],
+    ["pop", 100, "x.......x.x....."],
+  ])("%s at %i BPM reads neither half nor double", (_name, bpm, kick) => {
+    const late = drive(drumBars(20, bpm, kick, "....x.......x..."), 30).frames.filter((f) => f.t > 12);
+    expect(late.every((f) => Math.abs(f.bpm - bpm) < 1.5), `${late.at(-1)!.bpm}`).toBe(true);
   });
 
   it("drum hits are reported, named, and on time", () => {
