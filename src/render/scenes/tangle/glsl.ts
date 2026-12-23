@@ -1,29 +1,31 @@
 // Shaders for Tangle (index.ts says what the scene is and how it is wired).
 //
-// Four programs:
+// The programs:
 // - SIM_FRAG: one step of the warp. Every texel of the position texture
 //   reads the texture back at its own uv plus a noise offset (a manual
-//   bilinear tap, wrapped around the sphere's longitude and clamped at the
-//   poles), then mixes toward its home on the sphere by uBlend. The position
+//   bilinear tap, wrapped around the sphere's longitude and continued across
+//   the poles), then mixes toward its home on the sphere by uBlend. The position
 //   lives in two RGBA8 targets at 16 bits an axis (see packAxis below), the
 //   same packing powder.ts uses — this repo renders only into 8-bit formats
 //   (chladni.ts's header says why EXT_color_buffer_float is left unused).
 // - SEG_VERT/SEG_FRAG: one anti-aliased line segment per pair of
-//   neighbouring texels (along u and along v), added into an R8 target.
+//   neighbouring texels (along u and along v), added into an RG8 target: near
+//   threads in red, far ones in green. The same pair draws the outer tangle.
 //   Where a basin boundary separates two copied positions, the pairs across
 //   it draw the straight chord between them; inside a basin the pair has no
 //   length and its quad piles onto the knot.
 // - KNOT_VERT/KNOT_FRAG: one faint point per texel into a quarter-res
-//   target, blurred tight for a core and wide for a halo: the flares. A line spreads its texels thin and
-//   barely registers there; a knot, where thousands sit on one spot,
-//   saturates its pixel and the blur turns it into a flare. (An 8-bit
-//   target can't hold a knot's brightness at full res: a point there clips
-//   at the same white as a line.)
-// - BLUR_FRAG: one direction of a separable Gaussian, on the half-res glow.
+//   target, blurred tight for a core and wide for a halo: the flares. A line
+//   spreads its texels thin and barely registers there; a knot, where
+//   thousands sit on one spot, saturates its pixel and the blur turns it into
+//   a flare. (An 8-bit target can't hold a knot's brightness at full res: a
+//   point there clips at the same white as a line.)
+// - BLUR_FRAG: one direction of a separable Gaussian, for the half-res glow
+//   and for the flares.
 // - COMPOSITE_FRAG: red, green and blue read from three frames of the
-//   segment history (the colour fringe), the glow added, toned and laid on
-//   the ground. GLOW_SRC_FRAG is the same three-frame read into the glow's
-//   half-res source, so the glow carries the fringe too.
+//   segment history (the colour fringe) and tinted near and far, the glow
+//   added, toned and laid on the ground. GLOW_SRC_FRAG is the same three-frame
+//   read into the glow's half-res source, so the glow carries the fringe too.
 import { NOISE_HASH_GLSL, NOISE_MASK } from "../../noiseHash.ts";
 
 /** Positions stay inside the unit sphere: every step is a blend of sphere
@@ -167,6 +169,19 @@ uniform float uFocal;
 uniform vec2 uRoomPx;    // the whole room's size in pixels
 uniform vec4 uViewport;  // this device's slice of the room: x, y, w, h
 
+// The kick's pluck: the ball is wrung round an axis, its two ends turning
+// opposite ways, and swells a little across it. Zero draws it at rest.
+uniform float uPluck;
+uniform vec3 uPluckAxis;
+
+vec3 plucked(vec3 p) {
+  float h = dot(p, uPluckAxis);
+  float a = uPluck * h;
+  vec3 side = p - uPluckAxis * h;
+  vec3 turned = side * cos(a) + cross(uPluckAxis, side) * sin(a);
+  return uPluckAxis * h + turned * (1.0 + 0.12 * uPluck);
+}
+
 // Room pixels of a world point, and its depth in front of the camera.
 vec3 project(vec3 p) {
   vec3 v = uRot * p;
@@ -175,6 +190,14 @@ vec3 project(vec3 p) {
   // ndc is in half-heights; x spreads over the room's aspect.
   vec2 room = vec2(ndc.x * uRoomPx.y / uRoomPx.x, ndc.y) * 0.5 + 0.5;
   return vec3(room * uRoomPx, z);
+}
+`;
+
+/** View depths between which a thread passes from the near channel to the far
+ *  one: the ball spans about 2.2 to 4.2. */
+const NEAR_GLSL = `
+float nearness(float z) {
+  return 1.0 - smoothstep(2.7, 3.7, z);
 }
 `;
 
@@ -189,11 +212,15 @@ uniform float uSide;
 ${CAMERA_GLSL}
 uniform float uHalfW;    // stroke half-width, device pixels
 uniform float uGain;
+uniform float uScale;    // the ball is 1, the outer tangle larger
+uniform float uFullLen;  // the outer tangle's OUTER_FULL_LEN_PX, device pixels
+uniform float uOuter;    // 1 while the outer tangle is drawn
+${NEAR_GLSL}
 
 out float vAcross;
 out float vAlong;
 out float vLen;
-out float vGain;
+out vec2 vGain;          // light for the near and the far channel
 
 void main() {
   int n = int(uSide);
@@ -203,8 +230,8 @@ void main() {
   ivec2 nb = dir == 0 ? ivec2((t.x + 1) % n, t.y) : ivec2(t.x, min(t.y + 1, n - 1));
   vec3 a = fetchPos(uPosA, uPosB, t);
   vec3 b = fetchPos(uPosA, uPosB, nb);
-  vec3 pa = project(a);
-  vec3 pb = project(b);
+  vec3 pa = project(plucked(a) * uScale);
+  vec3 pb = project(plucked(b) * uScale);
 
   // A texel's share of the sphere: rows near a pole crowd onto a tiny
   // circle, and at full weight they'd light the poles up as two knots.
@@ -220,38 +247,58 @@ void main() {
   float len = length(d);
   vec2 dirv = len > 1e-4 ? d / len : vec2(1.0, 0.0);
   vec2 nrm = vec2(-dirv.y, dirv.x);
-  float pad = uHalfW + 1.0;
+  float pad = uHalfW + 0.5;
   vec2 room = mix(pa.xy, pb.xy, along) + dirv * (along * 2.0 - 1.0) * pad + nrm * across * pad;
 
   vAcross = across * pad;
   vAlong = along * (len + 2.0 * pad) - pad;
   vLen = len;
-  vGain = uGain * area;
-  if (pa.z < 0.05 || pb.z < 0.05 || (dir == 1 && t.y == n - 1)) vGain = 0.0;
+  float z = mix(pa.z, pb.z, along);
+  float near = nearness(z);
+  // Only the outer tangle's far half shows, so nothing crosses the ball.
+  vec2 share = uOuter > 0.5 ? vec2(0.0, smoothstep(2.9, 3.6, z)) : vec2(near, 1.0 - near);
+  vGain = uGain * area * share;
+  if (uOuter > 0.5) {
+    // Dimmer behind the ball, so the ball's own far threads still read.
+    vec2 mid = (mix(pa.xy, pb.xy, along) - 0.5 * uRoomPx) / (0.5 * uRoomPx.y);
+    vGain *= mix(0.4, 1.0, smoothstep(0.55, 1.1, length(mid)));
+    vGain *= pow(min(1.0, uFullLen / max(len, 1.0)), 0.6);
+  }
+  if (pa.z < 0.05 || pb.z < 0.05 || (dir == 1 && t.y == n - 1)) vGain = vec2(0.0);
 
   vec2 roomUv = room / uRoomPx;
   vec2 dev = (roomUv - uViewport.xy) / uViewport.zw;
   gl_Position = vec4(dev * 2.0 - 1.0, 0.0, 1.0);
+  // The outer tangle's unlit near half covers most of the screen: clipped, it
+  // costs no pixels.
+  if (uOuter > 0.5 && max(pa.z, pb.z) <= 2.9) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
 }
 `;
 
 export const SEG_FRAG = `#version 300 es
 precision highp float;
 uniform float uHalfW;
+uniform float uOuter;
 in float vAcross;
 in float vAlong;
 in float vLen;
-in float vGain;
+in vec2 vGain;
 out vec4 outColor;
 
 void main() {
-  if (vGain <= 0.0) discard;
+  if (vGain.x + vGain.y <= 0.0) discard;
   // Distance to the segment (a capsule), in pixels.
   float s = clamp(vAlong, 0.0, vLen);
   float dist = length(vec2(vAlong - s, vAcross));
   float cover = clamp(uHalfW + 0.5 - dist, 0.0, 1.0);
+  if (uOuter > 0.5) {
+    // Out of focus: a rounded profile instead of a crisp edge.
+    float q = clamp(1.0 - dist * dist / (uHalfW * uHalfW), 0.0, 1.0);
+    // Cut square at both ends: overlapping caps beaded the threads.
+    cover = q * q * clamp(vAlong + 0.5, 0.0, 1.0) * clamp(vLen - vAlong + 0.5, 0.0, 1.0);
+  }
   if (cover <= 0.0) discard;
-  outColor = vec4(cover * vGain, 0.0, 0.0, 1.0);
+  outColor = vec4(cover * vGain, 0.0, 1.0);
 }
 `;
 
@@ -265,14 +312,20 @@ uniform highp sampler2D uPosB;
 uniform float uSide;
 ${CAMERA_GLSL}
 uniform float uPointPx;  // point diameter, in the glow target's pixels
-out float vGain;
+${NEAR_GLSL}
+out vec2 vGain;
 
 void main() {
   int n = int(uSide);
   ivec2 t = ivec2(gl_VertexID % n, gl_VertexID / n);
-  vec3 p = project(fetchPos(uPosA, uPosB, t));
+  vec3 p = project(plucked(fetchPos(uPosA, uPosB, t)));
   float v = (float(t.y) + 0.5) / uSide;
-  vGain = p.z < 0.05 ? 0.0 : sin(v * PI);
+  // Each point goes whole to one channel, by a fixed threshold of its own:
+  // one point is about a single 8-bit level, and split in two it rounds to
+  // nothing.
+  float pick = fract(sin(float(gl_VertexID % 4093)) * 43758.5453);
+  vec2 share = pick < nearness(p.z) ? vec2(1.0, 0.0) : vec2(0.0, 1.0);
+  vGain = p.z < 0.05 ? vec2(0.0) : sin(v * PI) * share;
   vec2 dev = (p.xy / uRoomPx - uViewport.xy) / uViewport.zw;
   gl_Position = vec4(dev * 2.0 - 1.0, 0.0, 1.0);
   gl_PointSize = uPointPx;
@@ -282,14 +335,13 @@ void main() {
 export const KNOT_FRAG = `#version 300 es
 precision highp float;
 uniform float uGain;
-in float vGain;
+in vec2 vGain;
 out vec4 outColor;
 void main() {
   vec2 d = gl_PointCoord * 2.0 - 1.0;
   float r2 = dot(d, d);
-  if (r2 > 1.0 || vGain <= 0.0) discard;
-  float a = (1.0 - r2) * (1.0 - r2) * vGain * uGain;
-  outColor = vec4(a, a, a, 1.0);
+  if (r2 > 1.0 || vGain.x + vGain.y <= 0.0) discard;
+  outColor = vec4((1.0 - r2) * (1.0 - r2) * uGain * vGain, 0.0, 1.0);
 }
 `;
 
@@ -297,9 +349,15 @@ const FRINGE_GLSL = `
 uniform sampler2D uSegR;
 uniform sampler2D uSegG;
 uniform sampler2D uSegB;
-// Line coverage, red/green/blue each from its own moment of the history.
+uniform vec3 uNearCol;
+uniform vec3 uFarCol;
+// The threads in colour, red/green/blue each from its own moment of the
+// history. A slot holds the near threads in r and the far ones in g.
 vec3 fringe(vec2 uv) {
-  return vec3(texture(uSegR, uv).r, texture(uSegG, uv).r, texture(uSegB, uv).r);
+  vec2 a = texture(uSegR, uv).rg;
+  vec2 b = texture(uSegG, uv).rg;
+  vec2 c = texture(uSegB, uv).rg;
+  return vec3(a.r, b.r, c.r) * uNearCol + vec3(a.g, b.g, c.g) * uFarCol;
 }
 `;
 
@@ -321,10 +379,17 @@ uniform vec2 uStep;   // one tap's offset, in uv
 // Only what lies above the knee passes, rescaled to 0..1 (0 = everything):
 // the flares' first pass keeps the knots and drops the haze of the lines.
 uniform float uKnee;
+// 1 for the flares, kept as square roots: a halo's faint end is a few steps
+// of an 8-bit target, and the composite's gain made those steps visible.
+uniform float uRoot;
 in vec2 vUv;
 out vec4 outColor;
+// Judged on near and far together, or a knot halfway between loses both.
 vec3 tap(vec2 uv) {
-  return max(texture(uSrc, uv).rgb - uKnee, 0.0) / (1.0 - uKnee);
+  vec3 c = texture(uSrc, uv).rgb;
+  if (uKnee <= 0.0) return mix(c, c * c, uRoot);
+  float sum = c.r + c.g;
+  return c * max(min(sum, 1.0) - uKnee, 0.0) / ((1.0 - uKnee) * max(sum, 1e-4));
 }
 void main() {
   // 9 taps, Gaussian weights at sigma = 2 taps.
@@ -338,7 +403,7 @@ void main() {
   c += (tap(vUv + 2.0 * uStep) + tap(vUv - 2.0 * uStep)) * W2;
   c += (tap(vUv + 3.0 * uStep) + tap(vUv - 3.0 * uStep)) * W3;
   c += (tap(vUv + 4.0 * uStep) + tap(vUv - 4.0 * uStep)) * W4;
-  outColor = vec4(c, 1.0);
+  outColor = vec4(mix(c, sqrt(c), uRoot), 1.0);
 }
 `;
 
@@ -357,9 +422,11 @@ in vec2 vUv;
 out vec4 outColor;
 void main() {
   vec3 sharp = fringe(vUv) * uLine;
+  vec2 core = texture(uFlareCore, vUv).rg;
+  vec2 halo = texture(uFlareHalo, vUv).rg;
+  vec2 flare = core * core * uCoreGain + halo * halo * uHaloGain;
   vec3 glow = texture(uGlow, vUv).rgb * uGlowGain
-            + texture(uFlareCore, vUv).rgb * uCoreGain
-            + texture(uFlareHalo, vUv).rgb * uHaloGain;
+            + flare.r * uNearCol + flare.g * uFarCol;
   // Soft shoulder: a knot where thousands of segments pile up reads white
   // with a halo instead of a flat clipped disc.
   vec3 c = 1.0 - exp(-(sharp + glow) * 1.6);

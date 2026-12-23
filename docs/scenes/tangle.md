@@ -1,11 +1,12 @@
 # Tangle (`tangle`)
 
-A sphere of thin white light that a noise field folds, within a second or
-two, into long straight chords and triangles meeting in flaring white knots,
-with a colour fringe on whatever moves. A bass hit pulls the lines part of
-the way back out toward a crinkled sphere and they fold up again; a drop
-brings back the whole sphere; the mids speed up how the shape drifts. In
-development, on main.
+A ball of light threads that a noise field folds, within a second or two,
+into long chords and triangles meeting in flaring knots: near threads in one
+colour, far ones in a darker second, white left to the knots. A much larger, dim
+tangle of the same threads stands behind it and fills the frame. A kick wrings
+the ball and pulls its threads part of the way back out; a drop brings back the
+whole ball, throws a shell outward and moves to the next pair of colours; the
+mids speed up how the shape drifts; in silence the threads hang in curves. Released.
 
 ## Where the code is
 
@@ -17,8 +18,9 @@ development, on main.
   `drives.value` for Drift), the fixed-step warp loop (`STEP_DT`,
   `MAX_STEPS_PER_FRAME`), the crinkle envelope (`CRINKLE_TAU`,
   `CRINKLE_PER_PULL`), and the passes in order: sim, segments into the
-  history ring (`RING_SLOTS`), line glow, flares, composite. Its header says
-  the model and the sync mapping.
+  history ring (`RING_SLOTS`; the outer tangle, then the ball), line glow,
+  flares, composite. The ball and the outer tangle are two `Positions`, stepped
+  by one `warp`. Its header says the model and the sync mapping.
 - `src/render/scenes/tangle/glsl.ts` holds the programs: `SIM_FRAG` (one
   warp step: a hand-made bilinear tap of the position texture at uv + noise,
   continued across the poles, then the pull home), `SEG_VERT`/`SEG_FRAG`
@@ -27,7 +29,8 @@ development, on main.
   `COMPOSITE_FRAG`.
 - `src/render/scenes/tangle/core.ts` is pure: `SIDE_BY_PRESET`, `pickSlot`
   (which history frame a delayed colour channel reads), the `Glide` that
-  spreads a pull home over several steps, `cameraRotation`.
+  spreads a pull home over several steps, the `Pluck` spring a kick strikes,
+  the colours (`TINT_PAIRS`, `mixTint`), `cameraRotation`.
   `tests/tangle.test.ts` covers it.
 - Plugs into: drives (`src/render/drives.ts`), the integer noise hash and
   `wrapFlow` (`src/render/noiseHash.ts`) for the drifting noise, the
@@ -139,14 +142,64 @@ the reference's sparse still state while the music plays, by design.
     0.80 → 0.80, p95 1.07 → 1.07; hits a minute on the song
     365 → 362, in silence 0 → 0; drops a minute on the song
     0 → 2, in silence 0 → 0.
+- 2026-12-23, finishing pass (`docs/scene-factory.md`). Fast check, before and
+  after:
+
+  | Scene | Frame used | Song against silence | After a kick | Lightness | Flashes/s | Verdict |
+  |---|---|---|---|---|---|---|
+  | before | 43% | 2.2x | +49% | 17% | 0 | uses 43% of the frame, wants 60% |
+  | after | 61% | 4.2x | +45% | 20% | 0 | pass |
+
+  - **Cut: Wiggle** (from 0 to 2 the same ball with the same knots; the crinkle
+    stays at its old default) and **Colour fringe** (17% at most, and nothing
+    over most of its range; the split stays, at `FRINGE_SEC`).
+  - **Ranges and defaults.** Detail 1 to 16, so its default is on its own
+    slider; Pull to 1.5, default 0.65; Re-inflate to 0.5; Lines 0.6 to 3,
+    default 1.5; Glow to 4, and it lights the threads too; Size 0.7 to 1.3,
+    default 0.9. Lines and Reset on drop are advanced.
+  - **Slack in silence** (`SLACK_RATE`): a steady pull home while no kick comes.
+    0.25 a second still left a solid with straight edges; 0.7 hangs in curves.
+  - **Colour by depth**: each history slot holds near and far threads in two
+    channels. Three pairs of colours, a new one on each drop. New control
+    Colour, 0 is the old white light.
+  - **Outer tangle**, a new control: its own small position state, far half
+    only, soft wide strokes. At first it folded over the ball's side of the
+    frame, then showed as a wire grid; what fixed it was more cells, a much
+    slower drift, and less light on stretched segments (`OUTER_FULL_LEN_PX`).
+  - **A kick wrings the ball** (`Pluck`), scaled by Re-inflate, so the hit moves
+    threads and doesn't only light the knots. A looser spring was still
+    swinging in the lull after the kick and hid the hit (+22%).
+  - `FRINGE_SEC` went from 0.03 to 0.014: with the ball moving more, the longer
+    lag tore near threads into separate red and green lines.
+  - **The flares' halo** showed its edge as a disc, and the squares of its small
+    target on a large screen: 8 bits run out in a long faint tail. The flares are
+    kept as square roots until the last pass (`uRoot`) and blurred twice.
+  - **Drift** answers the mids more (`DRIFT_FLOOR`, `DRIFT_SPAN`): its wire
+    moved the picture 11%, now 20%. The plan wanted 25%.
+  - **Tried and taken out**: a resting Finish. At 0.3 it changed little, and its
+    darker corners took light from the outer tangle.
+  - GPU at 1920x1080, median of six alternating runs of `tools/gpu-bench.mjs`:
+    3.4 ms before, 3.5 ms after. The outer tangle first cost about a fifth;
+    clipping its unlit near half and drawing narrower quads paid for it.
+  - tune-real on a real song (121 BPM, 20 s) then silence, before the last two
+    speed changes: change median 3.22 and p95 4.61 against 1.23 and 1.42; hits a
+    minute 444 against 0.
+  - Two blind judges, shown both versions unlabelled, chose the new look (92 %
+    and 88 % sure); a third scored it 26 of 32 on the bar, against 19. What the
+    old one did better: its crisp white knots flared harder on a hit. Still
+    missing: the light stays nearly level over a few seconds.
 
 ## Tuning notes
 
 - Detail sets the knot count (cells round the sphere); Pull how fast the
-  sphere folds; Wiggle the crinkle a hit or drop brings.
+  sphere folds. At Detail 1 the ball is a silk bubble.
+- The outer tangle has to stay dimmer than the ball: judge `OUTER_GAIN` in the
+  first row of the moments sheet, where a thick bundle passes behind the ball.
+- Colours are light multipliers under a soft shoulder: a pale one turns white
+  wherever threads overlap, so `TINT_PAIRS` is more saturated than it looks.
 - Re-inflate is the balance between the reference's sparse look and a busy
-  one: with a bass hit every beat, above ~0.3 it never gets to fold.
-- Judge the collapse with hits off (`{"inflate":0,"reset":0}`) at the
+  one: with a kick every beat, above ~0.3 it never gets to fold.
+- Judge the collapse with hits off (`{"inflate":0,"reset":0}`), Pull at 1 and Colour and Outer tangle at 0, at the
   reference's sample times, side by side with its frames
   (`tangle/scripts/compare.py`); judge the music with a real wav, since the
   synthetic feed's bass hits are far more regular than a track's.
@@ -161,13 +214,15 @@ the reference's sparse still state while the music plays, by design.
 - The reference has one or two dominant flares; ours flare every big knot
   about evenly.
 - The reference's late picture is a scribble with knots inside the sphere;
-  ours keeps its knots on the sphere's skin and can read as a polyhedron
-  after a long quiet stretch.
+  ours keeps its knots on the sphere's skin.
+- With Re-inflate at 0 and music playing, the ball still folds into straight
+  edges: kicks hold the slack off, on purpose.
+- The colours change only on a drop, so a song without one keeps its first pair.
+- The outer tangle opens in the same shape every time, and where few of its
+  threads meet it still shows some of its mesh.
 - No `auto` weight tables: Auto has nothing to act on yet (all settings
   probe `manual`).
-- Not yet seen by the user on a real screen; GPU cost not measured
-  (`tools/gpu-bench.mjs`): at high it draws two instanced capsules per
-  texel of a 256² texture every frame.
+- Not yet seen by the user on a real screen.
 
 ## Materials
 
@@ -186,6 +241,8 @@ the reference's sparse still state while the music plays, by design.
 ## Resume here
 
 - `npm run dev`, then `/?audio=synthetic&bpm=124#/v/tangle`.
+- `node tools/scene-check.mjs tangle`, and look at the moments sheet; the table
+  to compare with is under 2026-12-23 in "Decisions and pivots".
 - Re-measure: `uv run tools/ref-scan.py noise-feedback --report-only`; the
   video is `tools/.cache/refs/_downloads/noise-feedback.mp4`.
 - Compare: `node docs/scenes/tangle/scripts/shot.mjs <prefix> --port <p>

@@ -6,6 +6,11 @@ import {
   createGlide,
   startGlide,
   glideStep,
+  mixTint,
+  OUTER_SIDE_BY_PRESET,
+  pluckHit,
+  pluckStep,
+  TINT_PAIRS,
 } from "../src/render/scenes/tangle/core.ts";
 
 describe("tangle pickSlot", () => {
@@ -96,6 +101,45 @@ describe("tangle cameraRotation", () => {
 
 describe("tangle sides", () => {
   it("are even, so a row past a pole lands exactly half a turn round", () => {
-    for (const side of Object.values(SIDE_BY_PRESET)) expect(side % 2).toBe(0);
+    for (const side of [...Object.values(SIDE_BY_PRESET), ...Object.values(OUTER_SIDE_BY_PRESET)]) expect(side % 2).toBe(0);
+  });
+});
+
+describe("tangle pluck", () => {
+  function swing(dt: number): number[] {
+    const p = { at: 0, speed: 0 };
+    pluckHit(p, 0.5);
+    const path: number[] = [];
+    for (let t = 0; t < 2; t += dt) {
+      pluckStep(p, dt);
+      path.push(p.at);
+    }
+    return path;
+  }
+
+  it("swings out to about its reach and comes to rest", () => {
+    const path = swing(1 / 60);
+    expect(Math.max(...path)).toBeGreaterThan(0.42);
+    expect(Math.max(...path)).toBeLessThan(0.58);
+    expect(Math.abs(path[path.length - 1])).toBeLessThan(0.005);
+  });
+
+  it("stays bounded across a stalled frame", () => {
+    for (const x of swing(0.25)) expect(Math.abs(x)).toBeLessThan(0.6);
+  });
+});
+
+describe("tangle mixTint", () => {
+  it("is colourless at 0, with the far threads darker", () => {
+    const near = mixTint("near", 0, 1, 0.5, 0);
+    const far = mixTint("far", 0, 1, 0.5, 0);
+    expect(new Set(near).size).toBe(1);
+    expect(new Set(far).size).toBe(1);
+    expect(far[0]).toBeLessThan(near[0]);
+  });
+
+  it("runs from one pair to the next", () => {
+    mixTint("near", 2, 0, 0, 1).forEach((v, i) => expect(v).toBeCloseTo(TINT_PAIRS[2].near[i], 10));
+    mixTint("near", 2, 0, 1, 1).forEach((v, i) => expect(v).toBeCloseTo(TINT_PAIRS[0].near[i], 10));
   });
 });
