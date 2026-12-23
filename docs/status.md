@@ -4,38 +4,40 @@ This file is expected to be rewritten wholesale each session — it's a snapshot
 not a history. Keep it short enough to read in one glance. Use `/wrap` to
 regenerate it at session close.
 
-_2026-10-28_
+_2026-12-23_
+
+The order of everything is in #854, area by area.
 
 ## In flight
 
-- **Alien** (parent #750): the live Blender model, ten more dances with their
-  own cameras (#785) and the Dance and View rows (#786) are merged.
-  - Ready: #783, the record notes the owner's "good" on the live look and
-    3D Bounce (record only).
-  - Open: #752 several aliens and a moving camera, #774 Squeeze.
-- **Ready PRs:** #744 Beat in two rows (#717), #686 knip baseline (#643).
-- **Drafts, by area:**
-  - Panel and cables: #754 (× at each end, #746); #743 is the first take of
-    #744; #735 and #730 are older takes of the cable click.
-  - Audio: #758 and #736 Hats, #648 Mic Auto room-path (superseded by merged
-    #781), #777 gate off.
-  - Output: #767 Projector grade.
-  - Scenes: #666 Cosmic Cloud.
-  - Plumbing: #646 usage source, #500 synced stores.
-- **Audio engine v5** is merged (#674, #683, #781 quiet-mic gate); open
-  findings for v6 are in #766.
-- The 1.0.0 road (#616) is unchanged since 2026-10-21.
+- **Release:** #911 takes 0.3.0 to the public site, 80 days behind (#892).
+- **Scenes** (#630), all drafts:
+  - #884 the scene factory (`docs/scene-factory.md`), then #887 one finish for
+    every scene, then on top of it 21 scenes and a new one: #895, #896, #902,
+    #903, #904, #906, #907, #908, #912, #913.
+  - Second rounds, each on its scene's first: #924 Chrome, #925 Sky, #926 LED
+    Hearts, #927 Physarum 2.
+  - #886 (faster noise) stands alone.
+- **First minute** (#632), drafts: #914 Autopilot, #919 song files with #921
+  their count, #922 the phone, #915 PLAY on the open panel.
+- **Photos and filters** (#856): #928, draft, on top of #887.
+- **Online and upkeep:** #920 the site alarm after each build, ready; #918 the
+  video commands go, draft.
 
 ## Open questions
 
-- Alien's feet look wrong on some dances: the fault is in the CMU data, not
-  the retarget (per-clip scores in the memory `dance-clip-feet`). Fix by
-  cleanup in `tools/clip-convert.mjs` (clamp the ankle, flatten a planted
-  foot) or a toe bone: the owner's call. No issue filed yet.
-- #774 Squeeze: its default wire and feel are still the owner's to say.
-- Which stale drafts to close: #743, #735, #730, #648?
+- The scenes wait for the owner's look: 21 questions on the private report
+  page. Until then a pull request does the first answer of each.
+- Do the other 18 scenes get a second round too? On average the four that had
+  one now hold as many points on `docs/scene-bar.md` as finished scenes; the
+  rest still swing their light about half as far.
 
 ## Next up
 
-- `/handoff` the Alien feet work, then build it.
-- #774 once the owner answers its two open points.
+- Merge in this order: #911, #884, #887, the scenes, their second rounds. After
+  #884, #887 and each scene with a second round press "Delete branch", or the
+  next one merges into a branch nobody uses.
+- Once the scenes and Autopilot are both in: #916 (energies measured again),
+  then #917 (a travelling scene shows the same layout on every screen) and #923
+  (one flash limit).
+- The next new scenes, through `/scene-factory new`: #834, #835, #837, #838.
