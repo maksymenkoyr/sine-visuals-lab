@@ -7,7 +7,7 @@
 //   node tools/runner-gate.mjs record 900 --review 3/2/1/0 --scene caustics=pass/better --tempo pass
 //   node tools/runner-gate.mjs ask 900          # no, with a line for every rule that says so, or yes and the merge
 //   node tools/runner-gate.mjs spent 475        # what the part took: this session since its last part, or --tokens 3.2M
-//   node tools/runner-gate.mjs week             # the week so far as JSON, for its page
+//   node tools/runner-gate.mjs week out/        # the week so far as a page with its pictures (runnerWeekLib.mjs)
 //
 // `start` and `ask` exit 1 on a no. The rules, the week's limit and what a
 // record is are in runnerGateLib.mjs; /finish-changes runs `record` at its end
@@ -21,8 +21,8 @@
 // checkout, so every worktree counts towards the same week.
 
 import { execFileSync, spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { formatTokens } from "./difficultyLib.mjs";
@@ -33,6 +33,7 @@ import {
   judge,
   newestRecord,
   onlyMainSince,
+  OWNERS_CALL,
   parseReview,
   parseScene,
   reached,
@@ -44,6 +45,7 @@ import {
   startProblem,
   weekSummary,
 } from "./runnerGateLib.mjs";
+import { firstPicture, gist, weekPage } from "./runnerWeekLib.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const run = (command, args, input) => execFileSync(command, args, { encoding: "utf8", input, stdio: [input === undefined ? "ignore" : "pipe", "pipe", "inherit"], maxBuffer: 64 * 1024 * 1024 }).trim();
@@ -160,15 +162,45 @@ function spent(issue, { tokens = "session" }) {
   console.log(`#${issue}: ${formatTokens(entry.tokens)} tokens${entry.total > entry.tokens ? `, of the session's ${formatTokens(entry.total)}` : ""}`);
 }
 
+/** Writes the week's page and its pictures to a folder. */
+async function week(folder) {
+  const { since, tokens, limit, yes, no } = weekSummary(readLog(), Date.now());
+  const repo = gh("repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner");
+  const pulls = (...args) => JSON.parse(gh("pr", "list", "--limit", "200", "--json", "number,title,url,body,baseRefName", ...args));
+  const asked = JSON.parse(gh("issue", "list", "--limit", "200", "--label", "needs-user", "--json", "number,title,url,comments"));
+  const open = pulls("--state", "open");
+  const refused = no.flatMap((e) => open.filter((pr) => pr.number === e.pr).map((pr) => ({ ...pr, say: e.no.map((n) => n.say).join("; "), owner: e.no.some((n) => n.rule === OWNERS_CALL) })));
+  mkdirSync(join(folder, "img"), { recursive: true });
+  const merged = await Promise.all(
+    pulls("--state", "merged", "--base", "main", "--search", `merged:>=${since} sort:updated-desc`).map(async ({ body, ...pr }) => {
+      const change = { ...pr, say: gist(body), alone: yes.some((e) => e.pr === pr.number) };
+      const picture = firstPicture(body, repo);
+      const answer = picture && (await fetch(picture.url));
+      if (!answer?.ok) return change;
+      const img = `img/${pr.number}${extname(new URL(picture.url).pathname)}`;
+      writeFileSync(join(folder, img), Buffer.from(await answer.arrayBuffer()));
+      return { ...change, img, alt: picture.alt };
+    }),
+  );
+  const waiting = [
+    ...open.filter((pr) => pr.baseRefName === "production").map((pr) => ({ ...pr, say: "A release, yours to merge" })),
+    ...refused.filter((pr) => pr.owner),
+    ...asked.map((i) => ({ ...i, say: gist(i.comments.at(-1)?.body ?? "") })),
+  ];
+  const held = refused.filter((pr) => !pr.owner);
+  writeFileSync(join(folder, "index.html"), weekPage({ since: new Date(since), merged, held, waiting, tokens, limit }));
+  console.log(`${join(folder, "index.html")}: ${merged.length} merged, ${held.length} held back, ${waiting.length} waiting for the owner`);
+}
+
 const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: { review: { type: "string" }, scene: { type: "string", multiple: true }, tempo: { type: "string" }, tokens: { type: "string" } },
 });
 const [command, number] = positionals;
-const commands = { start, record, ask, spent, week: () => console.log(JSON.stringify(weekSummary(readLog(), Date.now()), null, 2)) };
+const commands = { start, record, ask, spent, week };
 try {
-  if (!commands[command] || (command !== "week" && !/^\d+$/.test(number ?? ""))) throw new Error("usage: node tools/runner-gate.mjs start|record|ask|spent <number>, or week");
-  if (commands[command](number, values) === false) process.exitCode = 1;
+  if (!commands[command] || !(command === "week" ? number : /^\d+$/.test(number ?? ""))) throw new Error("usage: node tools/runner-gate.mjs start|record|ask|spent <number>, or week <folder>");
+  if ((await commands[command](number, values)) === false) process.exitCode = 1;
 } catch (err) {
   console.error(`runner-gate: ${err.message}`);
   process.exitCode = 2;

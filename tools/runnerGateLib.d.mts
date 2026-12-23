@@ -53,6 +53,7 @@ export interface LogEntry {
   no?: { rule: string; say: string }[];
 }
 
+export const OWNERS_CALL: string;
 export const SCENES_DIR: string;
 export function importGraph(found: string[]): Map<string, string[]>;
 export function reached(graph: Map<string, string[]>, start: string, dir?: string): Set<string>;

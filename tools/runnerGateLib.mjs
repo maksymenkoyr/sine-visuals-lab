@@ -27,6 +27,8 @@ const LIKELY_TOKENS = { "100K": 1e6, "1M": 14e6, "10M": 50e6, "10M+": 65e6 };
 const RECORD_MARK = "runner-record";
 const RECORD_VERSION = 1;
 
+/** The rule that no check can settle: the week's page puts what it held back in front of the owner. */
+export const OWNERS_CALL = "the owner's call";
 /** Files whose change is the owner's call, however good its checks are. */
 const OWNERS_FILES = [
   [/^(LICENSE|CLA\.md|PRIVACY\.md)$/, "what people agree to"],
@@ -237,7 +239,7 @@ export function judge(pr) {
     ["open", pr.state !== "OPEN" ? `it is ${pr.state.toLowerCase()}` : pr.draft ? "it is still a draft" : ""],
     ["to main", pr.base === "main" ? "" : `it goes to ${pr.base}: a release is the owner's to merge`],
     ["ours", pr.fork ? "it comes from someone else's copy of the repo" : ""],
-    ["the owner's call", owners.join(", ")],
+    [OWNERS_CALL, owners.join(", ")],
     ["checks", checksProblem(pr.checks, pr.required)],
     ["up to date", pr.behind ? `main has ${count(pr.behind, "commit")} it was not checked with` : ""],
     ["GitHub", blocked[pr.mergeState] ?? ""],
