@@ -154,7 +154,7 @@ and new in turn (`tools/gpu-bench.mjs`): 4.6 against 4.9 ms and 4.2 against
 | | Frame used | Song against silence | After a kick | Lightness | Energy | Flashes/s | Verdict |
 |---|---|---|---|---|---|---|---|
 | before | 97% | 2.4x | +24% | 31% | 0.63 | 0 | pass |
-| after | 98% | 3.9x | +23% | 36% | 0.74 | 1 | pass |
+| after | 98% | 3.8x | +22% | 36% | 0.74 | 1 | pass |
 
   - After a review: Light wave has its own key (`wave`). Churn goes down to 0, so
     the cloud can stand still. A strong Surge wire no longer races the heart and
