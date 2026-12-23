@@ -2,38 +2,41 @@
 
 One shape drawn as a stack of copies, each copy's place, size and turn blended
 from a tail end to a head end along a path, coloured by its place in the stack
-on a cyclic palette, outlined, the oldest ones blurred and faded, the head on
-top, on a light ground. A copy's shape can change with its place on the path
-(Shape drift) and morph on by itself (Morph). The music moves the head along
-its path, scrolls the colours through the stack, pushes the morph on with
-each bass hit and re-rolls the path each phrase; every other knob has a jack
-to wire, and a Presets row at the top of the Scene card brings back each
-piece of the reel. In development (draft PR #391).
+on a cyclic palette and outlined. By default three such bodies of clearly
+different sizes lie on one flat, deep ground: a giant whose broad stripes cross
+the frame, the lead with its accent head over it, a smaller partner beside
+them. The music moves the heads along their paths, scrolls the colours, swells
+the lead and pushes the shapes on with each kick, slides the copies apart with
+the bass, re-rolls the paths each phrase and changes the ground with the song's
+sections. A Presets row at the top of the Scene card brings back each piece of
+the reel. Released.
 
 ## Where the code is
 
 - `src/render/scenes/sweep/stack.ts` — the pure model, pinned by
   `tests/sweep.test.ts`: `PALETTES` (+ `ROOM_PALETTE`), `SHAPES`,
-  `OUTLINE_STYLES`, `rollPath`/`PathRoll` (what a seed decides),
-  `stackGeometry` (Travel, Bend, Aim → the Bézier), `span` and `spanOrigin`
-  (Spread, Trail), `endScales` (Size, Taper), `driftRate` (Shape drift),
-  `boundarySpeed` (the bound the shader's copy skip relies on, with
-  `SHAPE_BLEND_SLOPE` for a drifting shape), `headOf`, `newPathDivisor`, and `SW`/`packFrame` (the one vec4
-  array the shader reads).
+  `OUTLINE_STYLES`, `BODIES` and `bodyKnobs` (what each body makes of the
+  knobs), `rollPath`/`PathRoll` (what a seed decides), `stackGeometry`,
+  `span`, `endScales` (Size, Taper), `softTail`, `boundarySpeed` (the bound the
+  shader's copy skip relies on, with `SHAPE_BLEND_SLOPE` for a drifting shape),
+  `headOf`, `newPathDivisor`, `songPart`/`groundColour` (the Ground), and
+  `SW`/`packFrame` (the one vec4 array the shader reads).
 - `src/render/scenes/sweep/glsl.ts` — `SWEEP_FRAG_BODY`: `shapeSdf` and the
-  per-copy blend between two neighbouring shapes, `cubeFace`, `pal5`/`roomPal`, the per-stack front-to-back copy loop with its
-  skip, the outline styles, Steps, and the Multiply layer combine.
+  blend between two neighbouring shapes (`copyAt`), `cubeFace`,
+  `pal5`/`roomPal`, `body` (one body's front-to-back copy loop with its skip,
+  and the lines capped by `LINE_SHARE`), and `main`, which layers the bodies.
 - `src/render/scenes/sweep/card.ts` — the scene's card, loaded with the page: id,
   name, `SETTINGS` (with the `EMPTY` jack default), `Scene.panel` (the Presets row
   and the Path section), the `gallery` record and `loadBody`. The body spreads the
   card, so the registered settings are the body's own objects.
 - `src/render/scenes/sweep/index.ts` — the body, loaded after first paint: the
-  `LIFT` coupling every jack uses, `SPEED_GAIN`/`FLOW_GAIN`/`MORPH_GAIN`,
-  `NEW_PATH_GRID_DIVISOR`, and the path seed plus local re-rolls.
+  `LIFT` coupling the empty jacks use, `SIZE_LIFT`/`TRAVEL_LIFT`,
+  `SPEED_GAIN`/`FLOW_GAIN`/`MORPH_GAIN`, the ground's glide, and the path seed
+  plus local re-rolls.
 - `src/render/scenes/sweep/pieces.ts` — `PIECES`, the reel's pieces as knob
   values (each with its reel time, path seed and hint), and `presetValues`
-  (everything a Presets pill writes: every setting but `KEPT_BY_PIECES` at
-  its default, then the piece's own).
+  (everything a Presets pill writes: every setting but `KEPT_BY_PIECES` from
+  `REEL_BASE`, then the piece's own).
 - `src/ui/widgets/presetPills.ts` — the Presets section: one pill per piece,
   written through the slider path, the matching pill pressed. Generic: any
   scene can hand it presets.
@@ -145,27 +148,84 @@ piece of the reel. In development (draft PR #391).
     432, in silence 0 → 0; main's bass / mid / treble lanes 146 / 128 /
     242 a minute against kick / clap / hats / chord 112 / 42 / 282 / 116.
 
+- 2026-12-23 — finished for release: fewer controls, a full frame, no moiré.
+  The owner's words the day before, about all their scenes: "quite unfinished",
+  "some controls are unneded", "default setup is behind", "delete useles
+  controls".
+  - **Lines.** A line takes at most `LINE_SHARE` of the stripe it sits in,
+    measured at the pixel (the copy in front is measured on edges), and goes
+    out before the stripe is a few pixels. A fixed line covered the fill where
+    copies bunch up: that was the shimmer and the white tail.
+  - **Bodies.** Pair and Multiply became **Sweeps**, one to four bodies
+    (`BODIES`). The giant re-rolls every second path at half the pace, so a cut
+    never replaces the whole picture. Two bodies are the reel's pair and still
+    print like ink; from three on, bodies paint over each other: inking the
+    partner through the lead read as a tangle.
+  - **Ground.** Paper, Ink, or Song (default): three deep flat colours per
+    palette, by the song's section, gliding over seconds, never on a beat.
+    Stops as bright as the ground move off it (`clearOf`).
+  - **Wires.** Size starts on Kick and swells the lead only; Travel starts on
+    Low, let in by the input's own level. The other empty jacks stay empty.
+  - **Morph** is on at 0.15. A new path starts from the picked Shape again, so
+    Shape keeps its meaning with Morph up; the giant keeps its own phase.
+  - **Cut:** Rim, Sheen, Faces, Head, Shift, Trail, Twist, Steps, Opacity
+    (nothing anyone could see, or a fault). Aim and Spread are now rolled by
+    the path seed. Blur, Fade, Outline reach and Head blur are one **Soft
+    tail**. Ten rows in plain view and the New path button, nine advanced.
+  - **Pieces.** They write `REEL_BASE`, not the scene's defaults, so defaults
+    can move without moving them. New path seeds were searched for the old
+    directions. Candy lost its steps, Rings its see-through (it is nested discs
+    now); Haze keeps its soft head, since Soft tail reaches the head near its
+    top. Honey's stops were turned round and Candy's accent changed for them.
+  - Tried and taken out: ink overprint with three bodies; a gradient inside the
+    heads (flat reads as print); Morph running on across paths (Shape meant
+    nothing after half a minute); the pale-teal and mid-violet grounds; the
+    house finish at 0.15 and 0.3 (it only greys the lines, so `finish` is
+    unset).
+  - Fast check, frame used / song against silence / after a kick / lightness /
+    flashes a second: 9% / 2.4x / +41% / 90% / 0 → 66% /
+    83.1x / +21% / 57% / 0.5. The kick figure is
+    relative, and everything else moves more now.
+  - tune-real on a 121 bpm song, then silence: change median 8.20, p95 15.14
+    on the song; 0.00 and 0.00 in silence; a quiet hiss also held the picture
+    still.
+  - Cost: gpu-bench at 1080p, defaults, on a busy machine: 1.6–6.2 ms against
+    0.6–3.6 ms before; beside Caustics in the same run about two thirds of it
+    against a third. The picture went from 9% of the frame to 66%. A bound per
+    quarter of the span for the copy skip was tried and gave nothing. With the
+    skip forced off, three frames matched pixel for pixel.
+  - Two blind judges, shown both versions unlabelled, chose the new look (97%
+    sure each); a third scored it 28 of 32 on the bar in `docs/scene-factory.md`,
+    against 7. What the old one did better: one clear object with calm space
+    round it; the new one is crowded in places.
+
 ## Tuning notes
 
 - Each reel piece's knob values are in `pieces.ts` (`PIECES`), the Presets
   pills; `lookcodes.ts` prints a Look link for each (`?look=…#/v/sweep` after
-  the app's address). They are starting points: Smear is the furthest off.
-- Speed and Colour flow read Level, so silence holds the picture still;
+  the app's address). They are by eye; Smear is the furthest off.
+- Speed and Colour flow read Level, and Travel's bass is gated by it, so
+  silence holds the picture still;
   synthetic audio always reads loud — check silence with a hiss wav on a
   fake mic.
+- The scene's own defaults are judged on real songs with three bodies; a
+  default changed alone compounds, so look at the whole sheet.
+- Fine stripes make the fast check call sliders chaotic and judge them by
+  averages: Size, Travel and Path then read far weaker than their strips look.
 - Quality: copies scale down on weaker presets (`uDetail`); blur and outlines
   keep the look.
 
 ## Known issues and next steps
 
 - Smear's two lobes (teal head, ink trail) aren't reproduced.
-- A `/tune` pass on real music; per-piece values are by eye.
 - Haze and Flame are the costliest pieces; heavy Blur defeats the copy skip.
 - A copy's turn follows the picked Shape, not the drifted one: a Box or Cube
   picked sits upright, any other picked shape lies along the path, whatever
   each copy has morphed into.
-- Morph and Shape drift start at 0; whether Morph should be on by default
-  hasn't been judged.
+- New path's lower half waits four phrases or more, longer than the fast
+  check's window, which therefore reports it as doing nothing.
+- On an upright phone screen paths still run across, so long ones leave the
+  sides.
 - The reference media isn't archived yet (`ref-archive.py` is blocked from a
   worktree session).
 
@@ -186,7 +246,9 @@ piece of the reel. In development (draft PR #391).
 
 ## Resume here
 
-- `npm run dev`, then `/?audio=synthetic&bpm=120#/v/sweep`.
+- `npm run dev`, then `/#/v/sweep`; the owner hasn't seen the 2026-12-23
+  version yet: the grounds and the three retuned pieces are theirs to judge.
+- `npm run scene-check -- sweep` for the numbers and the picture sheet.
 - Compare against the reel: `lookcodes.ts --json` into a file outside the
   repo, `shoot_pieces.mjs` with it, then `pair_pieces.py`.
 - Cost: `tools/gpu-bench.mjs` reads Sweep at its defaults; to bench a piece,
