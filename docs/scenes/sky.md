@@ -499,8 +499,9 @@ patch of floaters, the ring of light through them, the bowtie's swell).
     | 64% | 1.8x | +5% | 62% | 0 | moves 1.8 times as much with a song as in silence, wants 2; a kick adds 5% movement, wants 20% |
     | 86% | 2.7x | +7% | 64% | 0 | pass (calm on purpose, so held to the loudness) |
 
-  - `tune-real.mjs` on a 117 BPM song, then silence: change median 0.68 and
-    0.18, p95 1.35 and 0.24; 392 and 0 hits a minute.
+  - `tune-real.mjs` on a 117 BPM song, then silence, measured again after the
+    review: change median 0.58 and 0.15, p95 1.24 and 0.21; 231 and 0 hits a
+    minute.
   - GPU at 1920x1080, seven interleaved pairs on a busy machine: median 20.2
     ms before, 20.8 after (lowest 7.5 and 5.8), so about even: bare sky now
     skips the cloud noise. The opening two seconds cost more (three sim steps
