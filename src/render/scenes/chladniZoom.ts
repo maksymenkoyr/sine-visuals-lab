@@ -128,3 +128,15 @@ export function zoomFinestScale(layers: readonly ZoomLayer[]): number {
   for (const layer of layers) if (layer.weight > 0) s = Math.max(s, layer.scale);
   return s;
 }
+
+/** The layers' mean scale by weight: how fine the figure on screen is. Unlike
+ *  the finest one it doesn't jump when a layer comes or goes. */
+export function zoomMeanScale(layers: readonly ZoomLayer[]): number {
+  let sum = 0;
+  let weights = 0;
+  for (const layer of layers) {
+    sum += layer.weight * layer.scale;
+    weights += layer.weight;
+  }
+  return weights > 0 ? sum / weights : 1;
+}

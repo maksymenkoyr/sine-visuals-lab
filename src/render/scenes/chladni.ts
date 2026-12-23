@@ -43,6 +43,7 @@ import {
   ZOOM_LAYERS,
   ZOOM_SAND_MARGIN,
   zoomFinestScale,
+  zoomMeanScale,
   zoomLayers,
   zoomPhaseStep,
   zoomRespawnShare,
@@ -274,10 +275,11 @@ export { MAX_ORDER, MODE_TABLE, buildModeTable, type PlateMode } from "./chladni
 // foldIntoPlate, before any fallback). The point pass draws it along
 // the arc between the two: sideways on the square of the flight's progress,
 // so the bed lifts off as one shape and spreads on the way down; up the
-// screen on a parabola; bigger and brighter the higher it is. Grit in the
-// air runs up the palette's ramp; a powder grain keeps its powder colour,
-// lifted only POWDER_THROWN_LIFT of the way to white, so the two stay apart
-// in flight.
+// screen on a parabola; bigger and brighter the higher it is. With Thrown to:
+// Toward white, grit in the air runs up the palette's ramp and a powder grain
+// keeps its powder colour, lifted only POWDER_THROWN_LIFT of the way to white,
+// so the two stay apart in flight; with Second colour the whole bed flies in
+// that one colour.
 //
 // Grains never interact — the sim has no notion of a grain's radius, so
 // nothing stops two from occupying the same spot. Rendered at a fixed count,
@@ -728,8 +730,9 @@ const TOSS_GROW = 0.3;
 /** How much brighter a grain is drawn at the top of a full toss's arc. */
 const TOSS_BRIGHT = 0.15;
 /** The arc height (relative to a full toss's mean peak) at which a grain in
- *  the air is drawn as fully thrown. Above 1: only the highest get there, and
- *  the bed keeps its colour in flight instead of whitening the screen. */
+ *  the air is drawn as fully thrown. Above 1, or Thrown to: Toward white would
+ *  whiten the whole screen. The other targets are there by THROWN_REACH of it,
+ *  so the bed flies in their colour. */
 const TOSS_WHITE_RISE = 1.6;
 /** The ages the shaders get while no toss is in the air: past every
  *  flight, so no grain reads as airborne or landing. */
@@ -1089,6 +1092,9 @@ const BEND_STILL = 0.4;
 const STEEL_GREY = 0.6;
 const SHEEN_GAIN = 0.6;
 const COUNTER_LAMP = 0.5;
+/** Plate light at which the beat's flash lights the whole lamp strips: below it
+ *  they fade out with the lamps, so at 0 no strip shows. */
+const FLASH_LAMPS_FULL = 0.25;
 const BRUSH_LEN = 60;
 const LAMP_GLSL = `
 // x the lamp, y the fainter one across from it, at a point measured from the
@@ -1115,10 +1121,11 @@ float plateDrive() {
   return zoneDrive(shake * (0.25 + 2.4 * shakeDrive(uEnergy)) + uKick * kickDrive(uKickPulse) * 1.5);
 }
 // How much of its light the sand gets: STILL_LIGHT on a still plate, plus the
-// lamp passing over it (0..1), all of it from LIT_DRIVE up. On the drive, so
-// the wires that shake the plate light it.
+// lamp passing over it (0..1), all of it from LIT_DRIVE up. Never more than all
+// of it, or a kick would darken the sand under a lamp. On the drive, so the
+// wires that shake the plate light it.
 float plateLit(float lamp) {
-  return mix(${glslFloat(STILL_LIGHT)} + lamp, 1.0, smoothstep(${glslFloat(FREEZE_REF)}, ${glslFloat(LIT_DRIVE)}, plateDrive()));
+  return mix(min(${glslFloat(STILL_LIGHT)} + lamp, 1.0), 1.0, smoothstep(${glslFloat(FREEZE_REF)}, ${glslFloat(LIT_DRIVE)}, plateDrive()));
 }
 // The plate's local acceleration at |f|/2 = a. A kick also jolts the whole
 // plate, the still lines too, so it throws a formed figure off its lines; below
@@ -1476,7 +1483,8 @@ void main() {
   // lifts it toward the palette's middle, most where the lamps already lie, so
   // the dark stays dark.
   float flash = uBeatFlash * beatFlashDrive(uBeatPulse);
-  col = col * (1.0 + flash) + palRamp(0.5) * flash * inside * (0.04 + 0.2 * (light.x + light.y));
+  float lampsOn = min(uFieldGlow / ${glslFloat(FLASH_LAMPS_FULL)}, 1.0);
+  col = col * (1.0 + flash) + palRamp(0.5) * flash * inside * (0.04 + 0.2 * lampsOn * (light.x + light.y));
   outColor = vec4(col, 1.0);
 }
 `;
@@ -1657,6 +1665,9 @@ void main() {
   float brightBase = ${glslFloat(GRAIN_BRIGHT)} * uGrainGain;
   vec2 sandLamps = lamps((room - 0.5) * vec2(uResolution.x / uResolution.y, 1.0), ${glslFloat(SAND_LAMP_WIDTH)});
   float lampOnSand = sandLamps.x + ${glslFloat(COUNTER_LAMP)} * sandLamps.y;
+  // On a tier with few grains uGrainGain keeps even dimmed sand at full scale,
+  // so plateLit hardly shows there. Left so: their thin bed is darker than a
+  // full one at rest already, and dimming it too leaves an empty screen.
   float bright = brightBase * vShade * plateLit(min(lampOnSand * uFieldGlow * ${glslFloat(SAND_LAMP_GAIN)}, 1.0)) * (1.0 + uBeatFlash * beatFlashDrive(uBeatPulse) * 2.0)
     * (1.0 + ${glslFloat(TOSS_BRIGHT)} * riseGrow);
   // Powder colour: the light grains, which the air heaps between the lines,
@@ -1704,14 +1715,14 @@ void main() {
     vCol = mix(vCol, ring, uSpectrumRings * keep);
   }
 
+  // Embers: whatever colour the grain has by now, at full strength while hot
+  // (its hue with the brightest channel pinned at 1, as a neon tube: never
+  // clipped toward white, so taken before keepHue pales it) and nearly dark
+  // once rested.
+  vec3 neon = vCol / max(max(vCol.r, max(vCol.g, vCol.b)), 1e-4);
   // Before Embers and Glitter dim it: on a colour still past full scale the
   // first half of either slider would change nothing.
   vCol = keepHue(vCol);
-
-  // Embers: whatever colour the grain has by now, at full strength while hot
-  // (its hue with the brightest channel pinned at 1, as a neon tube: never
-  // clipped toward white) and nearly dark once rested.
-  vec3 neon = vCol / max(max(vCol.r, max(vCol.g, vCol.b)), 1e-4);
   if (uEmbers > 0.0) {
     vec3 hot = neon * min(max(vCol.r, max(vCol.g, vCol.b)), 1.0);
     vCol = mix(vCol, mix(vCol * ${glslFloat(EMBER_COLD)}, hot, smoothstep(${glslFloat(EMBER_GLOW_FROM)}, ${glslFloat(EMBER_GLOW_FULL)}, heat)), uEmbers);
@@ -2257,7 +2268,7 @@ function createChladniScene(): Scene {
       bgProg.setV3v("uPowderInk", powderBuf);
       let cells = 0;
       for (const mode of modes) cells += mode.weight * mode.cells;
-      bgProg.setF("uCells", Math.max(1, cells * (zoomOn ? zoomFinestScale(layers) : 1)));
+      bgProg.setF("uCells", Math.max(1, cells * (zoomOn ? zoomMeanScale(layers) : 1)));
       drawFullscreenQuad(gl, quadVao);
 
       // Sand: one point per grain, up to drawnGrainCount — see file header

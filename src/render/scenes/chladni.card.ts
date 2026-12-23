@@ -177,7 +177,7 @@ export const SETTINGS: SceneSetting[] = [
     label: "Vibration",
     description: "How hard the music shakes the plate — a quiet plate shimmers its sand, a loud one throws it",
     group: "Motion",
-    min: 0.2,
+    min: 0, // the still plate, which the Master's Scale has to reach too
     max: 1.2,
     step: 0.05,
     default: 0.5,

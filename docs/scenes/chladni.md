@@ -809,11 +809,11 @@ hexagon and decagon.
     slider barely showed). Powder colour takes the lightest third of any bed
     (was under 1% of the default one). Embers go dark on resting lines
     (heat no longer saturates at an eighth of a throw). Toss keeps its flight
-    and its colour and no longer whites out. Zoom out runs three times faster
+    and no longer whites out: the bed flies in Thrown to's colour. Zoom out runs three times faster
     at the top. Glitter dims the rest of the sand more. Embers and Glitter dim
     a colour already scaled into range, so their first third shows.
   - Ranges: Figure hold to 0.7, Grain size 1.2 to 3.6, Sand amount 0.25 to 3.5
-    (a smaller grain pool too), Vibration 0.2 to 1.2, Freeze edge to 1.9, Snap
+    (a smaller grain pool too), Vibration to 1.2, Freeze edge to 1.9, Snap
     edge from 0.5, Zoom 0.7 to 2.6, Thrown colour to 3.
   - Defaults: Figure hold 0 to 0.25, Thrown to Second colour, Glow 0.5 to 0.3.
   - Picture: a still plate's sand is dim and the drive lights it (`plateLit`).
