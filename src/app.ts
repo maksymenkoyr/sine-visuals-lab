@@ -99,6 +99,7 @@ import {
   setSourceWeight,
   togglePatchSource,
 } from "./render/driveStore.ts";
+import { drawnEntry } from "./render/drawnEntry.ts";
 import { createSyntheticFeed, type SyntheticFeed } from "./audio/synthetic.ts";
 import { createQualityGovernor, type QualityGovernor } from "./render/governor.ts";
 import { createCompositor, type Compositor, type RenderOutcome } from "./render/compositor.ts";
@@ -268,7 +269,7 @@ import { recordsFromRoster } from "./net/roomMessages.ts";
 import { applyDeviceSet, followersOf, ownerId, type Ears } from "../server/roomDevices.ts";
 import { realStorage } from "./net/realStorage.ts";
 import { captureRoomStorage, applyRoomStorage, applySyncedStorage, reloadSyncedStores } from "./net/syncedStores.ts";
-import { isLookKey, takeRow, type LookRow } from "./net/lookDiff.ts";
+import { isLookKey, pictureKey, takeRow, type LookRow } from "./net/lookDiff.ts";
 import { describeRow, type RowNames } from "./ui/desk/rowWords.ts";
 import { driveSourceColor, driveSourceLabel } from "./ui/driveSources.ts";
 import { createMainPlay, type MainPlay } from "./net/mainPlay.ts";
@@ -745,6 +746,7 @@ function applyDesk(): void {
         bpmText: deskBpmText,
         playList: {
           looks: () => outputBridge?.looks?.() ?? { next: null, live: null },
+          reading: drawnEntry,
           send: (state, glideMs) => {
             outputBridge?.sendState?.(state, glideMs);
           },
@@ -2890,6 +2892,7 @@ async function boot(): Promise<void> {
       transport: createBroadcastTransport<ToOutput, ToMain>(),
       look: () => ({ scene: scene.id, palette: palette.id }),
       power: () => outputPower,
+      keyOf: (state) => pictureKey(state, drawnEntry),
     });
     // A pop-out means a show: pin every scene's media for this window's preview
     // too (pinnedAssets.ts header, "Scene media").

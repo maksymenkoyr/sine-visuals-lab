@@ -54,7 +54,9 @@ export function describeRow(row: LookRow, names: RowNames): RowWords {
     case "palette":
       return { name: "Palette", from: names.palette(row.from), to: names.palette(row.to) };
     case "entry":
-      return row.storageKey === "vibe.drives" ? driveRow(row, names) : settingRow(row, names);
+      if (row.storageKey === "vibe.drives") return driveRow(row, names);
+      if (row.storageKey === "vibe.sceneAuto") return autoRow(row, names);
+      return settingRow(row, names);
     case "key":
       return {
         name: KEY_NAMES.get(row.storageKey) ?? row.storageKey.replace(/^vibe\./, ""),
@@ -75,6 +77,11 @@ function settingRow(row: Extract<LookRow, { kind: "entry" }>, names: RowNames): 
 function driveRow(row: Extract<LookRow, { kind: "entry" }>, names: RowNames): RowWords {
   const { from, to } = driveWords(row.from, row.to);
   return { name: `${names.setting(row.scope, row.key) ?? row.key} wires`, from, to };
+}
+
+function autoRow(row: Extract<LookRow, { kind: "entry" }>, names: RowNames): RowWords {
+  const word = (v: unknown): string => (v === true ? "on" : "off");
+  return { name: `${names.setting(row.scope, row.key) ?? row.key} Auto`, from: word(row.from), to: word(row.to) };
 }
 
 function entryValue(v: unknown): string {

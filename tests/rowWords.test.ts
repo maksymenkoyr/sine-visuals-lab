@@ -52,6 +52,11 @@ describe("describeRow", () => {
     expect(describeRow(row, names).to).toBe("drawn line, smoothness, mystery");
   });
 
+  it("says whether a setting is on Auto", () => {
+    const row: LookRow = { id: "e:vibe.sceneAuto|caustics|density", kind: "entry", storageKey: "vibe.sceneAuto", scope: "caustics", key: "density", from: undefined, to: true };
+    expect(describeRow(row, names)).toEqual({ name: "Density Auto", from: "off", to: "on" });
+  });
+
   it("reads a drive entry that exists on one side only as default on the other", () => {
     const added: LookRow = { id: "e:vibe.drives|caustics|density", kind: "entry", storageKey: "vibe.drives", scope: "caustics", key: "density", from: undefined, to: { patch: "bass" } };
     expect(describeRow(added, names)).toEqual({ name: "Density wires", from: "default", to: "wires" });

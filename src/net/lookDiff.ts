@@ -6,19 +6,27 @@
  * dropped (`dropRowText`: NEXT's storage with LIVE's value put back). Pure
  * over the OutputState values outputSync.ts already carries; no DOM.
  *
- * The comparison skips exactly what outputSync.ts's `stateKey` skips (shelves
- * and volatile keys), so a row exists only where the list and "does the output
- * match the preview" agree. A two-level store (`{ scope: { key: value } }`,
- * NESTED_KEYS) gives one row per (scope, key), so one slider is one row; every
- * other storage key gives one row for its whole text. A scene change is a
- * single row on its own: the scene's whole look travels with it, so there is
- * nothing smaller to send.
+ * A row is a difference on screen, not in the stored text. Only the scene on
+ * screen counts: tuning another scene, or opening its pad, changes nothing
+ * here until that scene is picked. And applying a look writes every setting
+ * out, defaults included, so the caller's `EntryReading` says which entries
+ * draw what an untouched setting draws. `pictureKey` reads a look the same way,
+ * for the pop-out's "does the output match the preview" (outputSync.ts): the
+ * two agree, there are rows exactly when the keys differ.
+ *
+ * A store kept per scene (SCENE_STORE_KEYS) gives one row per (scope, key), so
+ * one slider is one row; every other storage key gives one row for its whole
+ * text. A scene change is a single row on its own: the scene's whole look
+ * travels with it, so there is nothing smaller to send.
  */
 import type { OutputState } from "./outputSync.ts";
-import { SHELF_KEYS, VOLATILE_PREFIXES } from "./syncedStores.ts";
+import { isScopeOf, SCENE_STORE_KEYS, SHELF_KEYS, VOLATILE_PREFIXES } from "./syncedStores.ts";
 
-/** Stores held as { scope: { key: value } } — one row per (scope, key). */
-const NESTED_KEYS: ReadonlySet<string> = new Set(["vibe.sceneSettings", "vibe.drives"]);
+/** What a stored entry draws, undefined when an untouched setting draws the
+ *  same (render/drawnEntry.ts, the one that knows the scenes' settings). */
+export type EntryReading = (storageKey: string, scope: string, key: string, value: unknown) => unknown;
+
+const asStored: EntryReading = (_storageKey, _scope, _key, value) => value;
 
 export type LookRow =
   | { id: "scene"; kind: "scene"; from: string; to: string }
@@ -27,26 +35,27 @@ export type LookRow =
   | { id: string; kind: "entry"; storageKey: string; scope: string; key: string; from: unknown; to: unknown };
 
 /** NEXT against LIVE. A different scene gives that one row only. Otherwise:
- *  palette, then every differing entry of a nested store, then every other
+ *  palette, then every differing entry of the scene stores, then every other
  *  differing key, each group sorted by id. */
-export function diffLooks(next: OutputState, live: OutputState): LookRow[] {
+export function diffLooks(next: OutputState, live: OutputState, reading: EntryReading = asStored): LookRow[] {
   if (next.scene !== live.scene) return [{ id: "scene", kind: "scene", from: live.scene, to: next.scene }];
   const rows: LookRow[] = [];
   if (next.palette !== live.palette) rows.push({ id: "palette", kind: "palette", from: live.palette, to: next.palette });
-  const entries: LookRow[] = [];
+  rows.push(...entryRows(drawnEntries(live, reading), drawnEntries(next, reading)).sort(byId));
+  const from = otherTexts(live);
+  const to = otherTexts(next);
   const keys: LookRow[] = [];
-  for (const key of comparedKeys(next, live)) {
-    if (NESTED_KEYS.has(key)) {
-      entries.push(...entryRows(key, live, next));
-      continue;
-    }
-    const from = rawOf(live.storage, key);
-    const to = rawOf(next.storage, key);
-    // A store that writes "{}" on first touch draws exactly what an absent key draws.
-    if ((from ?? "{}") !== (to ?? "{}")) keys.push({ id: `k:${key}`, kind: "key", storageKey: key, from, to });
+  for (const key of new Set([...from.keys(), ...to.keys()])) {
+    if (from.get(key) !== to.get(key)) keys.push({ id: `k:${key}`, kind: "key", storageKey: key, from: from.get(key) ?? null, to: to.get(key) ?? null });
   }
-  rows.push(...entries.sort(byId), ...keys.sort(byId));
+  rows.push(...keys.sort(byId));
   return rows;
+}
+
+/** One text per picture: the same for two looks exactly when diffLooks has no rows for them. */
+export function pictureKey(s: OutputState, reading: EntryReading = asStored): string {
+  const entries = [...drawnEntries(s, reading)].map(([id, e]) => [id, JSON.stringify(e.value)]);
+  return JSON.stringify([s.scene, s.palette, entries.sort(), [...otherTexts(s)].sort()]);
 }
 
 /** LIVE with only `row` taken from NEXT (a scene row gives NEXT itself). */
@@ -88,27 +97,42 @@ export function isLookKey(key: string): boolean {
   return !SHELF_KEYS.has(key) && !VOLATILE_PREFIXES.some((p) => key.startsWith(p));
 }
 
-/** Storage keys that the list compares: the union of both looks', less what
- *  stateKey leaves out. */
-function comparedKeys(a: OutputState, b: OutputState): string[] {
-  const all = new Set([...Object.keys(a.storage), ...Object.keys(b.storage)]);
-  return [...all].filter(isLookKey);
+/** The look's keys that are one text each, less the empty stores: one that
+ *  writes "{}" on first touch draws what an absent key draws. */
+function otherTexts(s: OutputState): Map<string, string> {
+  return new Map(Object.entries(s.storage).filter(([key, text]) => isLookKey(key) && !SCENE_STORE_KEYS.has(key) && text !== "{}"));
 }
 
-function entryRows(storageKey: string, live: OutputState, next: OutputState): LookRow[] {
-  const liveObj = readNested(rawOf(live.storage, storageKey));
-  const nextObj = readNested(rawOf(next.storage, storageKey));
-  const rows: LookRow[] = [];
-  for (const scope of unionKeys(liveObj, nextObj)) {
-    const a = scopeOf(liveObj, scope) ?? {};
-    const b = scopeOf(nextObj, scope) ?? {};
-    for (const key of unionKeys(a, b)) {
-      const from = own(a, key);
-      const to = own(b, key);
-      if (JSON.stringify(from) !== JSON.stringify(to)) {
-        rows.push({ id: `e:${storageKey}|${scope}|${key}`, kind: "entry", storageKey, scope, key, from, to });
+interface DrawnEntry {
+  storageKey: string;
+  scope: string;
+  key: string;
+  value: unknown;
+}
+
+/** What the scene on screen has stored that draws, by row id. */
+function drawnEntries(s: OutputState, reading: EntryReading): Map<string, DrawnEntry> {
+  const out = new Map<string, DrawnEntry>();
+  for (const storageKey of SCENE_STORE_KEYS) {
+    const store = readNested(rawOf(s.storage, storageKey));
+    for (const scope of Object.keys(store)) {
+      if (!isScopeOf(scope, s.scene)) continue;
+      const entries = scopeOf(store, scope) ?? {};
+      for (const key of Object.keys(entries)) {
+        const value = reading(storageKey, scope, key, entries[key]);
+        if (value !== undefined) out.set(`e:${storageKey}|${scope}|${key}`, { storageKey, scope, key, value });
       }
     }
+  }
+  return out;
+}
+
+function entryRows(live: Map<string, DrawnEntry>, next: Map<string, DrawnEntry>): LookRow[] {
+  const rows: LookRow[] = [];
+  for (const [id, { storageKey, scope, key }] of new Map([...live, ...next])) {
+    const from = live.get(id)?.value;
+    const to = next.get(id)?.value;
+    if (JSON.stringify(from) !== JSON.stringify(to)) rows.push({ id, kind: "entry", storageKey, scope, key, from, to });
   }
   return rows;
 }
@@ -161,8 +185,4 @@ function own<T>(obj: Record<string, T>, key: string): T | undefined {
 /** Own-property write: a stored key named "__proto__" must stay data, not reach the prototype. */
 function setOwn<T>(obj: Record<string, T>, key: string, value: T): void {
   Object.defineProperty(obj, key, { value, enumerable: true, writable: true, configurable: true });
-}
-
-function unionKeys(a: Record<string, unknown>, b: Record<string, unknown>): string[] {
-  return [...new Set([...Object.keys(a), ...Object.keys(b)])];
 }

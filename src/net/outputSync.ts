@@ -178,12 +178,15 @@ export type ToMain =
   | { t: "status"; s: OutputRenderStatus }
   | { t: "thumb"; bmp: ImageBitmap };
 
-/** Identity of what the output is showing, for "does the output match the
- *  preview" — scene, palette and the stored settings. `params` and the keys
+/** Identity of a whole look, for "is this device's look the room's Main"
+ *  (mainPlay.ts) — scene, palette and the stored settings. `params` and the keys
  *  the main window rewrites on its own (VOLATILE_PREFIXES) are left out:
  *  Auto slews them continuously, which would read as a permanent difference.
  *  So are the shelves (SHELF_KEYS): saving a Look or adding a pad changes
- *  nothing on screen. */
+ *  nothing on screen. What other scenes have stored counts here: a device whose
+ *  only unplayed edits are another scene's must not lose them to someone else's
+ *  Play. The pop-out has no such claim, and compares what is drawn (lookDiff.ts's
+ *  pictureKey). */
 export function stateKey(s: OutputState): string {
   const keys = Object.keys(s.storage)
     .filter((k) => !SHELF_KEYS.has(k) && !VOLATILE_PREFIXES.some((p) => k.startsWith(p)))
@@ -240,13 +243,15 @@ export function createCueController(
    *  listening right now): the controller then leaves `held()` at what the
    *  output really has, so a later resync() can catch it up. */
   send: (state: OutputState, glideMs?: number) => boolean | void,
+  /** What makes two states the same picture. */
+  keyOf: (state: OutputState) => string = stateKey,
 ): CueController {
   let cue = false;
   let previewState: OutputState | null = null;
-  /** previewState's and program's stateKey, computed once when each is set:
-   *  differs() and following() run on every render tick, and a stateKey
-   *  sorts and stringifies the whole mirrored storage. A state object is
-   *  never mutated after capture, so the key can't go stale. */
+  /** previewState's and program's keyOf, computed once when each is set:
+   *  differs() and following() run on every render tick, and a key reads
+   *  the whole mirrored storage. A state object is never mutated after
+   *  capture, so the key can't go stale. */
   let previewKey = "";
   /** What Play last put on the output — what a released Cue returns to. */
   let program: OutputState | null = null;
@@ -257,7 +262,7 @@ export function createCueController(
   function push(state: OutputState, glideMs?: number): void {
     if (send(state, glideMs) === false) return;
     sent = state;
-    sentKey = state === previewState ? previewKey : state === program ? programKey : stateKey(state);
+    sentKey = state === previewState ? previewKey : state === program ? programKey : keyOf(state);
   }
 
   function differs(): boolean {
@@ -267,7 +272,7 @@ export function createCueController(
   return {
     preview(state) {
       previewState = state;
-      previewKey = stateKey(state);
+      previewKey = keyOf(state);
       if (sent === null) {
         program = state;
         programKey = previewKey;
@@ -291,7 +296,7 @@ export function createCueController(
     },
     goState(state, glideMs) {
       program = state;
-      programKey = stateKey(state);
+      programKey = keyOf(state);
       push(state, cue ? undefined : glideMs);
     },
     current: () => previewState,

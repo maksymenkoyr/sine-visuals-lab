@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { diffLooks, dropRowText, takeRow, type LookRow } from "../src/net/lookDiff.ts";
+import { diffLooks, dropRowText, pictureKey, takeRow, type LookRow } from "../src/net/lookDiff.ts";
 import type { OutputState } from "../src/net/outputSync.ts";
 
 const params = { sens: 1, exp: 1, smoothing: 1 };
@@ -183,8 +183,41 @@ describe("dropRowText", () => {
   });
 });
 
-describe("diffLooks, an empty object against an absent key", () => {
-  it("is no difference", () => {
-    expect(diffLooks(look({ "vibe.sceneAuto": "{}" }), look({}))).toEqual([]);
+describe("what draws nothing gives no row", () => {
+  const settings = (v: unknown) => ({ "vibe.sceneSettings": json(v) });
+
+  it("an empty store against an absent one", () => {
+    expect(diffLooks(look({ "vibe.sceneAuto": "{}", "vibe.beatGrid": "{}" }), look({}))).toEqual([]);
+  });
+
+  it("what another scene has stored, but not this scene's other variant", () => {
+    const next = look(settings({ mesh: { glow: 2 }, spectrum2: { bars: 1 }, "spectrum@Wide": { bars: 8 } }));
+    expect(diffLooks(next, look({})).map((r) => r.id)).toEqual(["e:vibe.sceneSettings|spectrum@Wide|bars"]);
+  });
+
+  it("an entry that draws what an untouched setting draws, by the caller's reading", () => {
+    const reading = (_store: string, _scope: string, key: string, value: unknown) => (key === "bars" && value === 4 ? undefined : value);
+    const next = look(settings({ spectrum: { bars: 4, glow: 2 } }));
+    expect(diffLooks(next, look(settings({ spectrum: { glow: 1 } })), reading).map((r) => r.id)).toEqual(["e:vibe.sceneSettings|spectrum|glow"]);
+  });
+});
+
+describe("pictureKey", () => {
+  it("is the same for two looks exactly when the list has no rows for them", () => {
+    const looks = [
+      look({}),
+      look({}, "mesh"),
+      look({}, "spectrum", "mono"),
+      look({ "vibe.sceneMaster": "1.4" }),
+      look({ "vibe.sceneAuto": "{}", "vibe.set": "[1]", "vibe.silenceGateOpen": "0.9" }),
+      look({ "vibe.sceneSettings": json({ spectrum: { bars: 8, glow: 2 } }) }),
+      look({ "vibe.sceneSettings": json({ mesh: { bars: 1 }, spectrum: { glow: 2, bars: 8 } }) }),
+      look({ "vibe.sceneSettings": json({ mesh: { bars: 1 } }) }),
+      look({ "vibe.sceneSettings": "{not json" }),
+      look({ "vibe.drives": json({ spectrum: { bars: { patch: 1 } } }) }),
+    ];
+    for (const a of looks) {
+      for (const b of looks) expect(pictureKey(a) === pictureKey(b), json([a, b])).toBe(diffLooks(a, b).length === 0);
+    }
   });
 });

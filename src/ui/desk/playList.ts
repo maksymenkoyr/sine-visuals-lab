@@ -7,7 +7,7 @@
  * The list is rebuilt only when the rows themselves change, so a button under
  * the pointer is not replaced between its press and its release.
  */
-import { diffLooks, dropRowText, takeRow, type LookRow } from "../../net/lookDiff.ts";
+import { diffLooks, dropRowText, takeRow, type EntryReading, type LookRow } from "../../net/lookDiff.ts";
 import type { OutputState } from "../../net/outputSync.ts";
 import { SCENE_SETTINGS_KEY } from "../../render/sceneSettings.ts";
 
@@ -16,6 +16,8 @@ export interface PlayListDeps {
   countEl: HTMLElement;
   /** bridge.looks(); both null while no output is open. */
   looks(): { next: OutputState | null; live: OutputState | null };
+  /** What a stored entry draws, as the bridge compares looks by it. */
+  reading: EntryReading;
   /** bridge.sendState(state, glideMs). */
   send(state: OutputState, glideMs?: number): void;
   /** How long a sent change takes to land, from the PLAY LANDS chips; 0 for Cut. */
@@ -111,7 +113,7 @@ export function createPlayList(deps: PlayListDeps): { tick(nowMs: number): void;
       if (nowMs - lastReadMs < READ_MS) return;
       lastReadMs = nowMs;
       looks = deps.looks();
-      rows = looks.next && looks.live ? diffLooks(looks.next, looks.live) : [];
+      rows = looks.next && looks.live ? diffLooks(looks.next, looks.live, deps.reading) : [];
       const key = JSON.stringify(rows);
       if (key === shownKey) return;
       shownKey = key;
