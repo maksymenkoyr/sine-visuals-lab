@@ -1005,7 +1005,7 @@ reference-measurement workflow used by later scenes.
     p95 0.99 → 1.01 in silence; hits a minute 400 → 392 on the song, 0 → 0
     in silence.
 
-- 2026-12-22 — Finishing pass, on the owner's word about all their scenes:
+- 2026-12-22 (#895) — Finishing pass, on the owner's word about all their scenes:
   "some controls are unneded. some have bad range either to narrow or to wide
   and default setup is behind". Loud passages filled the frame with one flat
   cyan; the target was the silent look, thin glowing threads on black, only
@@ -1059,11 +1059,11 @@ reference-measurement workflow used by later scenes.
   `tools/gpu-bench.mjs` at 1920x1080, eight interleaved runs on a busy machine:
   median 5.0 ms before, 4.9 ms after, with single runs from 3.3 to 8.4 ms, so no
   difference that this could measure.
-- 2026-12-23 — Two blind judges, shown both versions unlabelled, chose the new
+- 2026-12-23 (#895) — Two blind judges, shown both versions unlabelled, chose the new
   look, 88 % sure each. A third scored both on the bar in
   `docs/scene-factory.md`: 22 of 32 before, 30 after. What the old one did
   better: its colours swung further within a second.
-- 2026-12-23 — Beat flash never flashes more than three times in a second; past
+- 2026-12-23 (#895) — Beat flash never flashes more than three times in a second; past
   that a big flashing area can trigger seizures. The fast check now plays each scene
   a kick every 0.3 s as well, and there more than a quarter of the frame flashed 5.5
   times a second before this round and 3.5 times after it. Now it is 3, also with a
