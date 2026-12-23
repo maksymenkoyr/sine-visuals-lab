@@ -67,17 +67,17 @@ import { advanceSparkleHits, createSparkleHits, EFFECT_GRAIN, EFFECT_PRISM, EFFE
 // its own. A clean, isolated hit still reads as exactly one full old-style
 // ring; a busy driver naturally ducks itself — it can't rise as far between
 // hits that arrive faster than it can fall back — so it reads as lighter,
-// denser rings rather than a stack of identical ones. Wave speed/Wave fade/
-// Ring width (waveSpeed/waveFade/ringWidth) tune the emitted rings
-// themselves — how fast they travel, how fast they fade, how wide each one
-// is; Ring style (ringStyle) instead picks what a ring *is* — Bump's own
+// denser rings rather than a stack of identical ones. Wave speed
+// sets how fast they travel; how fast they fade and how wide each one is
+// are WAVE_FADE and RING_WIDTH below; Ring style (ringStyle) instead picks what a ring *is* — Bump's own
 // gaussian crest, Wave's crest-plus-trailing-trough (net zero height, so a
 // dense train stays visible as alternating rings instead of piling into a
 // flat plateau), or Merge (folds emissions that land close together into
 // one stronger ring instead of changing the shape at all) — see
 // rippleEmitter.ts's own `RingStyle` section; the emission and profile-building logic live in the `extraUniforms`
 // closure below. uFlash is a brightness punch, and uLevelGlow is how far the
-// whole pool brightens with its source (Level by default). It used to be
+// pool brightens with its source (Level by default); in
+// Shades both land mostly on the filaments (musicLight). It used to be
 // a fixed brightening on uEnergy that no setting could turn off (#449).
 // uDrift is the base wander speed (its own JS-side accumulator — driven by
 // driftRatePerSec below, not a shader uniform driving the rate directly).
@@ -162,6 +162,11 @@ const RIPPLE_CEIL_MAX = 1.5;
 // closure below) — carried over from the old ring pool's RIPPLE_DROP_AMP,
 // same reasoning: a drop should read as a bigger strike than a plain beat.
 const RIPPLE_DROP_AMP = 1.8;
+// rippleDecayFor's and rippleWidthFor's 0..1 inputs. WAVE_FADE is low enough
+// that a ring still reads at the edge of the frame; RING_WIDTH only shows for
+// Random spot and Merge, since Center narrows a dense train by itself.
+const WAVE_FADE = 0.3;
+const RING_WIDTH = 0.5;
 
 // uFog's two endpoints (see focusSharp below). CRISP is deliberately *below*
 // today's old fixed floor of 4 (uFocus's floor used to bottom out there) —
@@ -210,15 +215,19 @@ const DENSITY_SPAN_OCTAVES = 3.2;
 // span alone gives — halved on the owner's ask that the slider read sparser
 // (2026-10-27).
 const DENSITY_FILAMENTS = 0.5;
+/** The finest mesh the slider or its reach can ask for, and Caustic density's
+ *  own maximum in the card: past it the filaments close over the dark water. */
+export const DENSITY_TOP = 0.6;
 
 /** Caustic density's target (advanceDensityFlow glides toward it): the
- *  slider lifted toward 1 by `reach` (Density reach) times its drive's
- *  reading — the slider exactly at reach 0 or drive 0, never outside 0..1
- *  (a patched source's weight can exceed 1). */
+ *  slider lifted toward DENSITY_TOP by `reach` (Density reach) times its
+ *  drive's reading — the slider exactly at reach 0 or drive 0, never outside
+ *  0..DENSITY_TOP (a patched source's weight can exceed 1, and a look saved
+ *  before the slider was shortened can hold more). */
 export function densityTargetFor(slider: number, reach: number, drive: number): number {
-  const s = Math.min(1, Math.max(0, slider));
+  const s = Math.min(DENSITY_TOP, Math.max(0, slider));
   const d = Number.isFinite(drive) ? drive : 0;
-  return Math.min(1, Math.max(0, s + (1 - s) * reach * d));
+  return Math.min(DENSITY_TOP, Math.max(0, s + (DENSITY_TOP - s) * reach * d));
 }
 
 /** uFog (0..1) -> the sharpness the ridges sit at with no beat driving them.
@@ -267,17 +276,28 @@ const LEVEL_GLOW_EXP = 1.5;
 const BRIGHT_BASE = 0.35;
 const FLASH_GAIN = 1.5;
 const RING_BRIGHT_GAIN = 0.8;
+// In Shades, the share of the music's light (Level glow and Beat flash) that a
+// flat fill and the core of a filament each take. Even light turned a loud
+// passage into one bright sheet. Rainbow keeps an even 1, its old look.
+const MUSIC_LIGHT_FILL = 0.2;
+const MUSIC_LIGHT_LINE = 1.9;
+
+/** What Level glow and Beat flash are multiplied by at a pixel `line` close to
+ *  a filament's core (ridgeField's line, 0..1), in Shades. */
+export function musicLight(line: number): number {
+  return MUSIC_LIGHT_FILL + (MUSIC_LIGHT_LINE - MUSIC_LIGHT_FILL) * line;
+}
 
 /** The multiplier FRAG applies to `acc` before the dark-water floor: BRIGHT_BASE
- *  plus Level glow, Beat flash and the ripple crest. Each term is its slider
- *  times what it reads (`ring` is already the crest scaled by Beat ripple's
- *  own slider), so with those sliders at 0 the multiplier is BRIGHT_BASE and
- *  nothing in it moves with the music. FRAG computes the same sum from the
- *  same constants. Exported for tests/caustics.test.ts. */
-export function brightnessGain(levelGlow: number, levelDrive: number, flash: number, flashDrive: number, ring: number): number {
+ *  plus Level glow and Beat flash, both times `light` (musicLight, or 1 in
+ *  Rainbow), plus the ripple crest. Each term is its slider times what it reads
+ *  (`ring` is already the crest scaled by Beat ripple's own slider), so with
+ *  those sliders at 0 the multiplier is BRIGHT_BASE and nothing in it moves
+ *  with the music. FRAG computes the same sum from the same constants. Exported
+ *  for tests/caustics.test.ts. */
+export function brightnessGain(levelGlow: number, levelDrive: number, flash: number, flashDrive: number, ring: number, light = 1): number {
   return BRIGHT_BASE
-    + levelGlow * LEVEL_GLOW_GAIN * Math.pow(Math.max(levelDrive, 0), LEVEL_GLOW_EXP)
-    + flash * flashDrive * FLASH_GAIN
+    + light * (levelGlow * LEVEL_GLOW_GAIN * Math.pow(Math.max(levelDrive, 0), LEVEL_GLOW_EXP) + flash * flashDrive * FLASH_GAIN)
     + ring * RING_BRIGHT_GAIN;
 }
 
@@ -289,13 +309,16 @@ const COLOUR_RAINBOW = 2;
 // through x/(1+x)). Lower leaves every palette in its dark half, one dim
 // colour with no crests; picked by eye (the record's 2026-10-15 entry).
 const SHADE_GAIN = 2.0;
-// How far Spectral hue at 1 slides the mid-tones along the ramp.
-const CENTROID_SHADE_GAIN = 0.6;
 // Shades + accent: where on the ramp the accent band rises to full, and how
 // much of the accent it mixes in there.
 const ACCENT_BAND_LO = 0.55;
 const ACCENT_BAND_PEAK = 0.75;
 const ACCENT_MIX = 0.75;
+// Shades: how far a filament's core goes to white once it is as bright as the
+// ramp's top, so the brightest lines still stand off a wash of that colour.
+const CORE_WHITE = 0.7;
+// Shades: how white a Grain glint is, so it shows on a crest of any colour.
+const GLINT_WHITE = 0.9;
 
 // Rainbow: how hard the palette's cosine modulation damps where hue phase is
 // changing faster than a pixel can resolve smoothly (see the hueDamp
@@ -304,13 +327,6 @@ const ACCENT_MIX = 0.75;
 // across every palette rather than implicitly assuming uPalC == 1 (true
 // only for "neon" — see src/render/palette.ts's presets).
 const HUE_DAMP_K = 1.2;
-
-// How far uCentroid's swing around its own 0.5 midpoint (see
-// spectralCentroid.ts) can push huePhase at uCentroidHue = 1 — modest
-// against the acc*0.3 ridge term and uTime*0.02 drift already driving
-// huePhase, so it reads as a tint that leans with the mix's own brightness
-// rather than a competing color cycle.
-const CENTROID_HUE_GAIN = 0.5;
 
 // The treble-sparkle sub-params (see the sparkleBright..sparkleSustain
 // entries in SETTINGS above) each interpolate between two endpoints of what
@@ -366,11 +382,14 @@ export function sparkleBrightGain(sparkleBright: number): number {
   return sparkleBright * SPARKLE_BRIGHT_GAIN;
 }
 
-// Flare and Tighten, at a full slider and a full reading of their drives.
-// Flare: how much hotter a crest burns, on top of its own brightness raised
-// to FLARE_CURVE, so the brightest crests gain the most.
-const FLARE_GAIN = 0.7;
-const FLARE_CURVE = 1.8;
+// Flare: its gain, and the exponent that widens a line's core into the white
+// band a hat burns along it (a core alone is already near white when loud).
+const FLARE_GAIN = 1.4;
+const FLARE_WIDTH = 0.3;
+// The octaves whose filaments count as lines in ridgeField, and how much
+// thinner than the filament itself its core is.
+const LINE_OCTAVES = 3;
+const LINE_SHARP = 3.0;
 // Tighten: the ridge exponent is multiplied by exp(TIGHTEN_GAIN * reading).
 const TIGHTEN_GAIN = 1.25;
 // Contour: the light snaps to CONTOUR_STEPS flat levels of the Shades tone,
@@ -399,6 +418,17 @@ const RUN_IDLE_RATE = 0.6;
 const RUN_PUSH_RATE = 9.0;
 const RUN_BASE = 0.35;
 const RUN_GAIN = 2.2;
+// The net underneath, Shades only: a second, softer one, UNDER_SCALE times
+// larger, seen through the dark water and drifting its own way at UNDER_SPEED
+// of the main net's pace. It takes no light from the music, so the dark stays
+// dark on a hit. Drawn only where the main net's tone is under UNDER_TONE_HI.
+const UNDER_SCALE = 1.4;
+const UNDER_SPEED = 0.35;
+const UNDER_SHARP = 11.0;
+const UNDER_SHADE = 0.28;
+const UNDER_MIX = 0.22;
+const UNDER_TONE_LO = 0.1;
+const UNDER_TONE_HI = 0.4;
 // The ridge loop's octave count, and the flow multipliers FRAG applies per
 // use of the drift phase — named here because driftFlows has to reproduce
 // exactly the offsets the shader adds, one wrapped entry each. FLOW_X/FLOW_Y
@@ -413,12 +443,13 @@ const FLOW_OCTAVE_STEP = 0.2;
 const SPARKLE_FLOW = 2.0;
 // Layout of the uDriftFlow uniform array driftFlows fills: [x, y] pairs for
 // the forward warp sample and the backward one, then one pair per ridge
-// octave, then the scalar glint scroll.
+// octave, then the scalar glint scroll, then the pair for the net underneath.
 const FLOW_FWD = 0;
 const FLOW_BACK = 2;
 const FLOW_RIDGE = 4;
 const FLOW_SPARKLE = FLOW_RIDGE + 2 * RIDGE_OCTAVES;
-const DRIFT_FLOW_LEN = FLOW_SPARKLE + 1;
+const FLOW_UNDER = FLOW_SPARKLE + 1;
+const DRIFT_FLOW_LEN = FLOW_UNDER + 2;
 
 /** Fills `out` with every drift offset FRAG adds to a noise coordinate, each
  *  already wrapped by wrapFlow: the field is periodic in NOISE_PERIOD
@@ -444,6 +475,8 @@ export function driftFlows(phase: number, ridgePhase: number, out: Float32Array 
     out[FLOW_RIDGE + 2 * i + 1] = wrapFlow(ry * k);
   }
   out[FLOW_SPARKLE] = wrapFlow(phase * SPARKLE_FLOW);
+  out[FLOW_UNDER] = wrapFlow((-fx * UNDER_SPEED) / UNDER_SCALE);
+  out[FLOW_UNDER + 1] = wrapFlow((-fy * UNDER_SPEED) / UNDER_SCALE);
   return out;
 }
 
@@ -671,10 +704,13 @@ float noise(vec2 p) {
 // The ridges: RIDGE_OCTAVES octaves (iterations of them) of warped noise
 // sharpened into thin lines, summed. A function so the Prism sparkle effect
 // can sample the same field either side of a pixel; q comes back warped
-// (the glints sample there).
-float ridgeField(inout vec2 q, int iterations, float sharp, float ridgeGain, float densScale, float warpAmt, vec2 flowFwd, vec2 flowBack) {
+// (the glints sample there). line is how close the pixel sits to the centre of
+// one of the three biggest filaments, 0..1: acc can't tell a bright thread
+// from a bright wash, and a wash is what loud passages fill the frame with.
+float ridgeField(inout vec2 q, out float line, int iterations, float sharp, float ridgeGain, float densScale, float warpAmt, vec2 flowFwd, vec2 flowBack) {
   float acc = 0.0;
   float amp = 1.0;
+  line = 0.0;
     for (int i = 0; i < ${RIDGE_OCTAVES}; i++) {
       if (i >= iterations) break;
       float band = sampleBands(float(i) / ${RIDGE_OCTAVES}.0);
@@ -700,11 +736,23 @@ float ridgeField(inout vec2 q, int iterations, float sharp, float ridgeGain, flo
       // rendered line at least ~1px wide regardless of how sharp moves.
       // sharp / densScale: v changes densScale times faster across the screen,
       // so the same exponent would thin every filament by that factor.
-      float aaSharp = min(sharp / densScale, 0.3 / max(fwidth(v), 1e-4));
+      float aaCap = 0.3 / max(fwidth(v), 1e-4);
+      float aaSharp = min(sharp / densScale, aaCap);
+      if (i < ${LINE_OCTAVES}) line = max(line, pow(ridge, min(${LINE_SHARP.toFixed(1)} * sharp / densScale, aaCap)));
       acc += amp * (0.5 + band * 0.8) * pow(ridge, aaSharp) * ridgeGain;
       amp *= 0.6;
     }
   return acc;
+}
+
+// The net underneath (UNDER_*): two octaves over a fixed bend, 0..1. The turn
+// keeps the noise grid's straight runs from lying level with the frame.
+float underNet(vec2 q, vec2 flow) {
+  q = mat2(0.8, 0.6, -0.6, 0.8) * q;
+  q += 0.6 * sin(q.yx * 1.7 + vec2(1.3, 4.1)) + vec2(0.22, -0.22) * sin((q.x + q.y) * 3.1 + vec2(2.9, 0.6));
+  float a = 1.0 - abs(noise(q * 2.3 + flow + 17.0) * 2.0 - 1.0);
+  float b = 1.0 - abs(noise(q * 3.7 + flow + 29.0) * 2.0 - 1.0);
+  return min(pow(a, ${UNDER_SHARP.toFixed(1)}) + 0.35 * pow(b, ${UNDER_SHARP.toFixed(1)}), 1.0);
 }
 
 void main() {
@@ -858,7 +906,8 @@ void main() {
   // crispest Fog is the case to eyeball for it.
   float warpAmt = 0.45 * (1.0 + uTurbulence * turbulenceDrive(uMid) * 1.2);
   vec2 qRidges = q;
-  float acc = ridgeField(q, iterations, sharp, ridgeGain, densScale, warpAmt, flowFwd, flowBack);
+  float line;
+  float acc = ridgeField(q, line, iterations, sharp, ridgeGain, densScale, warpAmt, flowFwd, flowBack);
   // Prism: red and blue copies of the ridges, sampled either side of this
   // pixel; where a copy is brighter than the ridge here, its colour shows
   // as a fringe (added after the palette below). Costs two more passes of
@@ -869,12 +918,11 @@ void main() {
     vec2 prismOff = vec2(0.8, 0.6) * ${PRISM_REACH.toFixed(3)} * sparkleE;
     vec2 qR = qRidges + prismOff;
     vec2 qB = qRidges - prismOff;
-    prismR = max(ridgeField(qR, iterations, sharp, ridgeGain, densScale, warpAmt, flowFwd, flowBack) - acc, 0.0);
-    prismB = max(ridgeField(qB, iterations, sharp, ridgeGain, densScale, warpAmt, flowFwd, flowBack) - acc, 0.0);
+    float unusedLine;
+    prismR = max(ridgeField(qR, unusedLine, iterations, sharp, ridgeGain, densScale, warpAmt, flowFwd, flowBack) - acc, 0.0);
+    prismB = max(ridgeField(qB, unusedLine, iterations, sharp, ridgeGain, densScale, warpAmt, flowFwd, flowBack) - acc, 0.0);
   }
 
-  // Flare: the brightest crests gain the most; dim water stays dim.
-  acc += ${FLARE_GAIN.toFixed(2)} * uFlare * flareDrive(uHatPulse) * pow(max(acc, 0.0), ${FLARE_CURVE.toFixed(2)}) * smoothstep(0.45, 1.0, acc);
   // Run acts on the finished ridges here; Prism's fringes are added to the
   // colour below. Both read sparkleE, so at Sparkle 0 or between hits they
   // leave the pool exactly as it is.
@@ -913,10 +961,11 @@ void main() {
   }
   float sparkleFreq = mix(${SPARKLE_GRAIN_FREQ_LO.toFixed(1)}, ${SPARKLE_GRAIN_FREQ_HI.toFixed(1)}, uSparkleGrain);
   float sparkleGain = uSparkleBright * ${SPARKLE_BRIGHT_GAIN.toFixed(1)};
+  float glint = 0.0;
   if (sparkleFx == ${EFFECT_GRAIN}) {
     float sparkleNoise = noise(sparkleQ * sparkleFreq + sparkleFlow);
     float sparkleExp = mix(${SPARKLE_DENSITY_EXP_LO.toFixed(1)}, ${SPARKLE_DENSITY_EXP_HI.toFixed(1)}, uSparkleDensity);
-    acc += uSparkle * sparkleGlintDrive * crestGate * pow(sparkleNoise, sparkleExp) * sparkleGain;
+    glint = uSparkle * sparkleGlintDrive * crestGate * pow(sparkleNoise, sparkleExp) * sparkleGain;
   }
 
   // Soft center bloom on a kick, on top of the geometric bulge above.
@@ -925,10 +974,15 @@ void main() {
   // Level glow, Beat flash and the ripple crest: each is its slider times what
   // it reads (brightnessGain above), so with those sliders at 0 brightness
   // holds at the base.
-  float brightMul = ${BRIGHT_BASE.toFixed(2)}
-    + uLevelGlow * ${LEVEL_GLOW_GAIN.toFixed(2)} * pow(max(levelGlowDrive(uEnergy), 0.0), ${LEVEL_GLOW_EXP.toFixed(2)})
-    + uFlash * flashDrive(uBeatPulse) * ${FLASH_GAIN.toFixed(2)}
-    + ring * ${RING_BRIGHT_GAIN.toFixed(2)};
+  bool rainbow = uColourStyle > ${(COLOUR_RAINBOW - 0.5).toFixed(1)};
+  float level = uLevelGlow * ${LEVEL_GLOW_GAIN.toFixed(2)} * pow(max(levelGlowDrive(uEnergy), 0.0), ${LEVEL_GLOW_EXP.toFixed(2)})
+    + uFlash * flashDrive(uBeatPulse) * ${FLASH_GAIN.toFixed(2)};
+  float rest = ${BRIGHT_BASE.toFixed(2)} + ring * ${RING_BRIGHT_GAIN.toFixed(2)};
+  float musicLight = rainbow ? 1.0 : mix(${MUSIC_LIGHT_FILL.toFixed(2)}, ${MUSIC_LIGHT_LINE.toFixed(2)}, line);
+  float brightMul = rest + musicLight * level;
+  // For what sits beside a filament (Grain's glints, Prism's fringes): lit
+  // evenly, or the fills' cut would put them out.
+  float evenMul = rest + level;
   acc *= brightMul;
   // Dark-water floor: uFog=0 clips almost exactly today's old fixed cut
   // (0.08), so filaments read as bright threads on black water; uFog=1 clips
@@ -949,28 +1003,41 @@ void main() {
     ct = mix(ct, min(floor(tn) / ${(CONTOUR_STEPS - 1).toFixed(1)}, ${CONTOUR_TOP.toFixed(2)}), contourAmt);
     acc = ct / (1.0 - ct) / ${SHADE_GAIN.toFixed(2)};
   }
+  // The glints land after the steps: stepped with the light, every one of them
+  // would get its own white outline, which reads as static. Dark water gets
+  // none, or a loud passage peppers the black with specks.
+  glint *= smoothstep(0.04, 0.22, acc);
+  acc += glint * evenMul;
   // Prism's fringes (prismR/prismB above), lit like the ridges they split
   // off and in fixed prism colours rather than the palette's.
-  vec3 prism = (vec3(1.0, 0.25, 0.45) * prismR + vec3(0.35, 0.45, 1.0) * prismB) * ${PRISM_GAIN.toFixed(2)} * brightMul;
+  vec3 prism = (vec3(1.0, 0.25, 0.45) * prismR + vec3(0.35, 0.45, 1.0) * prismB) * ${PRISM_GAIN.toFixed(2)} * evenMul;
+  float tone = acc * ${SHADE_GAIN.toFixed(2)};
+  tone = tone / (1.0 + tone);
+  // Flare burns the filaments' cores white and takes the brightest crests part
+  // of the way; the last factor keeps it off dark water.
+  float flare = uFlare * flareDrive(uHatPulse) * ${FLARE_GAIN.toFixed(2)} * (pow(line, ${FLARE_WIDTH.toFixed(2)}) + 0.35 * smoothstep(0.6, 0.95, tone));
+  flare = clamp(flare * smoothstep(0.2, 0.5, tone), 0.0, 1.0);
   vec3 col;
-  if (uColourStyle < ${(COLOUR_RAINBOW - 0.5).toFixed(1)}) {
+  if (!rainbow) {
     // Shades: brightness climbs the palette's ramp, so dim water takes its
     // dark end and crests its bright end, never a hue the ramp lacks.
-    // Spectral hue slides the mid-tones up or down the ramp; t*(1-t) keeps
-    // the black and the brightest crest where they are.
-    float x = acc * ${SHADE_GAIN.toFixed(2)};
-    float t = x / (1.0 + x);
-    t = clamp(t + (uCentroid - 0.5) * uCentroidHue * ${CENTROID_SHADE_GAIN.toFixed(2)} * t * (1.0 - t), 0.0, 1.0);
-    col = mix(uPalGround, palRamp(t), smoothstep(0.0, 0.25, t));
+    col = mix(uPalGround, palRamp(tone), smoothstep(0.0, 0.25, tone));
     if (uColourStyle > ${(COLOUR_SHADES + 0.5).toFixed(1)}) {
       // Shades + accent: a band just below the brightest crests takes the
       // accent, which only loud passages reach.
-      float band = smoothstep(${ACCENT_BAND_LO.toFixed(2)}, ${ACCENT_BAND_PEAK.toFixed(2)}, t) * (1.0 - smoothstep(0.86, 0.98, t));
+      float band = smoothstep(${ACCENT_BAND_LO.toFixed(2)}, ${ACCENT_BAND_PEAK.toFixed(2)}, tone) * (1.0 - smoothstep(0.86, 0.98, tone));
       col = mix(col, uPalAccent, band * ${ACCENT_MIX.toFixed(2)});
     }
+    col = mix(col, vec3(1.0), ${CORE_WHITE.toFixed(2)} * line * smoothstep(0.7, 0.92, tone));
+    if (tone < ${UNDER_TONE_HI.toFixed(2)}) {
+      float under = underNet(p / ${UNDER_SCALE.toFixed(2)}, vec2(uDriftFlow[${FLOW_UNDER}], uDriftFlow[${FLOW_UNDER + 1}]));
+      col += palRamp(${UNDER_SHADE.toFixed(2)}) * ${UNDER_MIX.toFixed(2)} * under * (1.0 - smoothstep(${UNDER_TONE_LO.toFixed(2)}, ${UNDER_TONE_HI.toFixed(2)}, tone));
+    }
+    col = mix(col, vec3(1.0), ${GLINT_WHITE.toFixed(2)} * smoothstep(0.05, 0.4, glint));
     // Screen the fringes over the shade: col is already in 0..1.
     col = 1.0 - (1.0 - col) * (1.0 - prism / (1.0 + prism));
     col = mix(col, vec3(1.0), contourRim * ${CONTOUR_RIM_MIX.toFixed(2)});
+    col = mix(col, vec3(1.0), flare);
     outColor = vec4(col, 1.0);
     return;
   }
@@ -999,13 +1066,13 @@ void main() {
   // fastest channel wraps sooner than a shared scalar constant can account
   // for. fwidth/exp are componentwise on vec3 in GLSL ES 3.00, so each
   // channel damps on its own actual wrap rate.
-  float huePhase = acc * 0.3 + uTime * 0.02 - bassBulge * 0.15
-    + (uCentroid - 0.5) * uCentroidHue * ${CENTROID_HUE_GAIN.toFixed(2)};
+  float huePhase = acc * 0.3 + uTime * 0.02 - bassBulge * 0.15;
   vec3 hueArg = 6.28318 * (uPalC * huePhase + uPalD);
   vec3 hueDamp = exp(-${HUE_DAMP_K.toFixed(2)} * fwidth(hueArg) * fwidth(hueArg));
   col = (uPalA + uPalB * cos(hueArg) * hueDamp) * acc + prism;
   col = col / (1.0 + col); // tonemap — the shader had no ceiling before, so bright hits clipped flat
   col = mix(col, vec3(1.0), contourRim * ${CONTOUR_RIM_MIX.toFixed(2)});
+  col = mix(col, vec3(1.0), flare);
 
   outColor = vec4(col, 1.0);
 }
@@ -1145,12 +1212,12 @@ float softCeil(float x, float knee, float ceil) {
         // Beat ripple: age every ring already in flight first, so a ring
         // emitted below starts this frame at age 0 instead of ageing before
         // its own first sample (see rippleEmitter.ts's tick's own doc
-        // comment). Wave speed/Wave fade/Ring width are resolved into one
-        // params object shared by tick and buildProfile below.
+        // comment). One params object is shared by tick
+        // and buildProfile below.
         const rippleParams: RippleProfileParams = {
-          decayPerSec: rippleDecayFor(getSetting("waveFade")),
+          decayPerSec: rippleDecayFor(WAVE_FADE),
           speedUnitsPerSec: rippleSpeedFor(getSetting("waveSpeed")),
-          widthGaussianW: rippleWidthFor(getSetting("ringWidth")),
+          widthGaussianW: rippleWidthFor(RING_WIDTH),
         };
         const ringStyle = ringStyleFor(getSetting("ringStyle"));
         const ringOrigin = ringOriginFor(getSetting("ringOrigin"));
@@ -1199,7 +1266,7 @@ float softCeil(float x, float knee, float ceil) {
         // Rings that come close together are drawn narrower so they stay
         // separate instead of summing to a flat plateau (rippleEmitter.ts's
         // Auto-narrowing comment). Merge already spaces its rings out by
-        // combining close ones, so it keeps the plain Ring width.
+        // combining close ones, so it keeps the plain RING_WIDTH.
         advanceRingRate(ringRate, anim.dtSec, emitted);
         if (ringOrigin === "spot") {
           // Auto-narrowing is for a train of evenly spaced rings; each spot's
