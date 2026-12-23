@@ -28,7 +28,7 @@
 
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { FeatureExtractor } from "../../src/audio/features.ts";
@@ -150,10 +150,16 @@ function entry(id: string, kind: FeedEntry["kind"], rows: Row[], bpm: number): F
   return { id, kind, frames: rows.length, bpm: Math.round(bpm), kicks, loud };
 }
 
+/** Whole or not at all: a scene check in another worktree may be reading. */
+function put(file: string, content: Buffer | string): void {
+  writeFileSync(`${file}.${process.pid}`, content);
+  renameSync(`${file}.${process.pid}`, file);
+}
+
 function save(dir: string, id: string, rows: Row[]): void {
   const all = new Float32Array(rows.length * FIELDS.length);
   rows.forEach((r, i) => all.set(r, i * FIELDS.length));
-  writeFileSync(join(dir, `${id}.f32`), Buffer.from(all.buffer));
+  put(join(dir, `${id}.f32`), Buffer.from(all.buffer));
 }
 
 const outDir = opt("--out") ?? join(cacheDir("tempo-tracks"), "..", "scene-check", "feeds");
@@ -201,6 +207,8 @@ function spawnSong(n: number): Promise<FeedEntry> {
 
 async function build(): Promise<void> {
   mkdirSync(outDir, { recursive: true });
+  // Taken before the songs are heard: one that changes meanwhile is heard again next time.
+  const recordings = recordingsKey();
   const quiet = hear(new Float32Array(QUIET_SEC * SR));
   save(outDir, "quiet", quiet);
   const entries: FeedEntry[] = [entry("quiet", "quiet", quiet, 0)];
@@ -221,8 +229,7 @@ async function build(): Promise<void> {
     save(outDir, "synthetic-120", rows);
     entries.push(entry("synthetic-120", "synthetic", rows, 120));
   }
-  writeFileSync(indexPath, JSON.stringify({ version: FEED_VERSION, recordings: recordingsKey(), fps: FEED_FPS, fields: FIELDS, feeds: entries }));
-  for (const file of readdirSync(outDir)) if (file.endsWith(".f32") && !entries.some((e) => file === `${e.id}.f32`)) rmSync(join(outDir, file));
+  put(indexPath, JSON.stringify({ version: FEED_VERSION, recordings, fps: FEED_FPS, fields: FIELDS, feeds: entries }));
   console.log(`${count === 0 ? "no local songs, one synthetic feed; " : ""}wrote ${entries.length} feeds to ${outDir}`);
 }
 

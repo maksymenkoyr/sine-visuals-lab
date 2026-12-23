@@ -33,7 +33,8 @@ already under it: older directions still hold unless a newer one replaces them.
    measures and looks after every change. Look at its sheet yourself, and at
    full size with `--stills 2,12,22`: teeth on edges, steps in a gradient, speckle
    and a first second of noise don't show on a sheet.
-5. `npm run scene-check -- <id> --only scene --at scene-<id> --against origin/main`.
+5. `npm run scene-check -- <id> --only scene --at <branch> --against origin/main`,
+   `<branch>` being the one the builder returned.
    Nothing may get worse that the plan didn't mean to change. A default you doubt
    needs no edit to try: `--set <key>=<value>,<key>=<value>` draws the scene with
    other values, on its own sheet. Then the real-song table of

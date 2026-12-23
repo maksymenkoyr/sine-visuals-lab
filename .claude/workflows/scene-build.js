@@ -19,7 +19,8 @@ export const meta = {
 //         scenes: [{ id, steer, notes, from }] }
 // steer: the owner's own words; notes: whoever runs the line; from: for a second
 // round, the branch the first one ended on. The builder goes on from there, on
-// `<from>-2`, because the first branch is still checked out in its worktree.
+// `<from>-2`, because the first branch is still checked out in its worktree, and
+// takes in `base` again for a newer scene-check.
 
 const { scenes, base, reports } = args
 
@@ -46,7 +47,7 @@ const build = ({ id, steer, notes, from }) =>
     `Row 3 (Opus 5.6 · medium): a build that needs an eye for the picture at every step; not row 4 because each change has to be looked at and judged, not only applied.\n\n` +
       `You finish one scene of a browser music visualizer: "${id}". You are in a fresh git worktree of the repo.\n\n` +
       `SET UP\n` +
-      `1. \`pwd\` and remember it; work only there. \`git merge --ff-only ${from ?? base}\`, then \`git checkout -b ${from ? `${from}-2` : `scene-${id}`}\`. If node_modules is missing, symlink the main checkout's (\`git worktree list\`, first line).\n` +
+      `1. \`pwd\` and remember it; work only there. \`git merge --ff-only ${from ?? base}\`, then \`git checkout -b ${from ? `${from}-2` : `scene-${id}`}\`${from ? `, then \`git merge --no-edit ${base}\` (in a conflict outside the scene's own files take ${base}'s side)` : ''}. If node_modules is missing, symlink the main checkout's (\`git worktree list\`, first line).\n` +
       `2. Read docs/scene-factory.md (the rules for controls and the bar) and the header of tools/scene-check.mjs.\n` +
       `3. \`mkdir -p ${reports}/before && cp -R ${reports}/now/${id} ${reports}/before/\` unless before/${id} exists. Look at before/${id}/moments.jpg.\n` +
       `4. Read ${reports}/plans/${id}.json. \`plan\` is the list of changes three agents weighed, in the order to build them, with what each rests on and the check that proves it. \`keep\` is what the owner asked for, approved, or turned down the opposite of: a control named there may change its range, default or place, and must still do its job.\n` +

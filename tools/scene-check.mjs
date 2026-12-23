@@ -304,16 +304,19 @@ async function takeStills(pool, scene, feeds, settleSec, dir, warm, set) {
     { names: at.map((s) => `${s}s`), req: { sec: at[at.length - 1] + 0.2, shots: at } },
     { names: ["silence"], req: { feed: "quiet", sec: 4.2, shots: [4] } },
   ];
+  rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
   const results = await pool.all(
     jobs.map(({ names, req }) => async (p) => {
       const r = await p.run({ ...run, ...req, keep: "stills" });
+      const missing = [];
       for (let i = 0; i < names.length; i++) {
         const picture = await p.photo("stills", i);
         if (picture) save(join(dir, `${names[i]}.jpg`), picture);
+        else missing.push(names[i]);
       }
       await p.drop(["stills"]);
-      return r;
+      return { error: r.error ?? (missing.length ? `no picture at ${missing.join(", ")}: the song is over by then` : null) };
     }),
     warm,
   );
@@ -535,6 +538,11 @@ function pickSongs({ dir, index }) {
   return { dir, songs, sweep, synthetic: songs.some((s) => s.kind === "synthetic") };
 }
 
+function lastReport(label, id) {
+  const file = join(outRoot, label, id, "report.json");
+  return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
+}
+
 /** Measures the scenes of the app in `checkout` into `label`'s folder. `like`:
  *  the reports of the version these are compared with, swept the same way. */
 async function checkAll(checkout, label, wanted, feeds, like = null) {
@@ -571,20 +579,18 @@ async function checkScenes(pool, checkout, label, wanted, feeds, like) {
     // Thrown away: a scene's first run in a page can hold a black frame while its shaders compile.
     const warm = (p) => p.run({ scene: scene.id, feed: feeds.sweep.id, from: feeds.sweep.sweepFrom, sec: 0.6, settleSec: 0.2 });
     // A run of one half keeps the other half's last result; `at` says how old each is.
-    const last = existsSync(join(dir, "report.json")) ? JSON.parse(readFileSync(join(dir, "report.json"), "utf8")) : {};
+    const last = lastReport(label, scene.id);
     if (stills) {
-      const errors = await takeStills(pool, scene, feeds, last.settleSec ?? STILL_SETTLE_SEC, join(dir, "stills"), warm, label === "tried" ? set : {});
+      const settleSec = last.settleSec ?? lastReport("now", scene.id).settleSec ?? STILL_SETTLE_SEC;
+      const errors = await takeStills(pool, scene, feeds, settleSec, join(dir, "stills"), warm, label === "tried" ? set : {});
       console.log(`${scene.id}: ${errors.join("; ") || `stills in ${join(dir, "stills")}`}`);
       reports.push({ id: scene.id, error: errors[0] });
       continue;
     }
-    const broken = (error) => {
-      console.log(`${scene.id}: does not draw: ${error}`);
-      reports.push({ id: scene.id, error });
-    };
     const profile = await profileScene(pool, scene, feeds, warm, like?.find((r) => r.id === scene.id)?.sweep ?? last.sweep);
     if (profile.error) {
-      broken(profile.error);
+      console.log(`${scene.id}: does not draw: ${profile.error}`);
+      reports.push({ id: scene.id, error: profile.error });
       continue;
     }
     const report = { id: scene.id, name: scene.name, stage: scene.stage, settleSec: profile.settleSec, sweep: profile.sweep, onSynthetic: feeds.synthetic, scene: last.scene, controls: last.controls, at: last.at ?? {} };
@@ -593,12 +599,8 @@ async function checkScenes(pool, checkout, label, wanted, feeds, like) {
       report.scene = await checkScene(pool, scene, feeds, profile, dir, warm, calmOnPurpose(checkout, scene.id), label === "tried" ? set : {});
       report.at.scene = now;
     }
-    if (only !== "scene") {
-      const fresh = await checkControls(pool, scene, profile, dir, warm);
-      if (fresh.error) {
-        broken(fresh.error);
-        continue;
-      }
+    const fresh = only === "scene" ? {} : await checkControls(pool, scene, profile, dir, warm);
+    if (fresh.controls) {
       report.controls = controlsNow(sweptControls(scene).map((s) => s.key), fresh.controls, last.controls);
       report.at.controls = now;
     }
@@ -610,10 +612,11 @@ async function checkScenes(pool, checkout, label, wanted, feeds, like) {
     const shown = [];
     if (report.at.scene === now) shown.push(`${SCENE_HEAD}\n${sceneLine(scene.id, report.scene)}`);
     if (report.at.controls === now) shown.push(controlsTable(report.controls));
+    if (fresh.error) shown.push(`Its controls were not measured: ${fresh.error}`);
     const { quality, values } = profile.sweep;
     const lower = quality === "high" && values === VALUES ? "" : `, controls swept on the ${quality} preset at ${values} values`;
     console.log(`\n# ${scene.name} (${scene.id}, ${scene.stage})\n${shown.join("\n\n")}\n${feeds.synthetic ? `${NO_SONGS}\n` : ""}(${Math.round((Date.now() - t0) / 1000)} s, drawn ${profile.settleSec} s before measuring${lower}, pictures in ${dir})`);
-    reports.push(report);
+    reports.push({ ...report, error: fresh.error });
   }
   return reports;
 }
@@ -637,27 +640,30 @@ async function onCheckout(ref, work) {
 }
 
 /** The two sheets of each scene under names that don't give the new one away.
- *  Pairs of other scenes from earlier runs stay in the file. */
+ *  A pair from an earlier run stays in the file until a new one replaces it. */
 function writePairs(ids) {
   const dir = join(outRoot, "pairs");
   const file = join(dir, "pairs.json");
   mkdirSync(dir, { recursive: true });
-  const pairs = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")).pairs.filter((p) => !ids.includes(p.id)) : [];
+  const pairs = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")).pairs : [];
+  const old = new Set(pairs);
   for (const id of ids) {
-    const [now, old] = [target, "against"].map((l) => join(outRoot, l, id));
-    if (!sheetsDrawn.has(now) || !sheetsDrawn.has(old)) {
-      console.log(`${id}: no pair for the judges, this run didn't draw both sheets`);
+    const earlier = pairs.findIndex((p) => p.id === id);
+    const [now, before] = [target, "against"].map((l) => join(outRoot, l, id));
+    if (!sheetsDrawn.has(now) || !sheetsDrawn.has(before)) {
+      console.log(`${id}: no new pair for the judges, this run didn't draw both sheets${earlier < 0 ? "" : "; the one in pairs.json is older"}`);
       continue;
     }
     const newIs = randomInt(2) ? "a" : "b";
     const [a, b] = ["a", "b"].map((side) => join(dir, `${id}-${side}.jpg`));
-    copyFileSync(join(newIs === "a" ? now : old, "moments.jpg"), a);
-    copyFileSync(join(newIs === "a" ? old : now, "moments.jpg"), b);
+    copyFileSync(join(newIs === "a" ? now : before, "moments.jpg"), a);
+    copyFileSync(join(newIs === "a" ? before : now, "moments.jpg"), b);
     const what = existsSync(planFile(id)) ? (JSON.parse(readFileSync(planFile(id), "utf8")).what ?? "") : "";
+    if (earlier >= 0) pairs.splice(earlier, 1);
     pairs.push({ id, what, a, b, newIs });
   }
   writeFileSync(file, JSON.stringify({ bar: join(ROOT, "docs/scene-factory.md"), pairs }, null, 1));
-  if (pairs.some((p) => ids.includes(p.id))) console.log(`\npairs for the judges: ${file}`);
+  if (pairs.some((p) => !old.has(p))) console.log(`\npairs for the judges: ${file}`);
 }
 
 function planFile(id) {
