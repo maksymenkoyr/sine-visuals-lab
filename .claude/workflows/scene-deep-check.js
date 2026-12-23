@@ -30,11 +30,12 @@ export const meta = {
 //
 // args: { scenes: ['caustics', 'sky'], reports: '<dir with one folder per scene>',
 //         repo: '<checkout to read>', steer: { sky: 'the owner\'s words, if any' },
+//         guide: '<checkout whose bar and scene-factory.md count, when repo is an older one>',
 //         notes: { sky: 'ideas from whoever runs the line, for Weigh alone' } }
 
-const { scenes, reports, repo, steer = {}, notes = {} } = args
-const BAR = `${repo}/docs/scene-bar.md`
-const LESSONS = `${repo}/docs/scene-factory.md`
+const { scenes, reports, repo, guide = repo, steer = {}, notes = {} } = args
+const BAR = `${guide}/docs/scene-bar.md`
+const LESSONS = `${guide}/docs/scene-factory.md`
 
 const KEEP = {
   type: 'object',

@@ -29,6 +29,7 @@ import {
   usedShare,
   wireWindow,
 } from "../tools/sceneCheckLib.mjs";
+import { hammer } from "../tools/scene-check/feedFormat.mjs";
 
 const HZ = 20;
 /** Middle grey-blue in the colour bytes: OKLab a and b at zero. */
@@ -109,9 +110,22 @@ describe("measuring one run", () => {
     const strobeUpTo = (edge: number) => flashes((t, x) => (x < edge && Math.floor(t * 8) % 2 ? 0.9 : 0.2));
     expect(strobeUpTo(0.3)).toBeGreaterThan(3); // hardly moves the frame's mean
     expect(strobeUpTo(0.1)).toBe(0);
+    expect(flashes((t) => (Math.floor(t * 6) % 2 ? 0.9 : 0.2))).toBe(3); // an even three a second, which is allowed
     expect(flashes((t, x) => 0.5 + 0.4 * Math.sin(x * 60 + t * 25))).toBe(0); // texture running past
     const flares = (t: number, x: number) => 0.2 + 0.7 * Math.exp((-(t % 0.25)) / (0.05 + 0.1 * x)); // each spot fades at its own pace
     expect(flashes(flares)).toBeGreaterThan(3);
+  });
+});
+
+describe("a song played with faster kicks", () => {
+  it("swaps the song's kicks for its own and keeps the off-beats", () => {
+    const at = (sec: number, hit: "kick" | "snare" | null) => {
+      const engine = { kick: hit === "kick" ? 1 : 0, snare: hit === "snare" ? 1 : 0, hat: 0, surge: hit ? 1 : 0, low: 0 };
+      return hammer({ onset: !!hit, pulseOnset: !!hit, bands: new Float32Array(24), song: { kick: hit === "kick" }, engine }, sec, 0.3);
+    };
+    expect(at(0.3, null)).toMatchObject({ onset: true, song: { kick: true }, engine: { kick: 2 } });
+    expect(at(0.4, "kick")).toMatchObject({ onset: false, song: { kick: false }, engine: { kick: 0, surge: 0 } });
+    expect(at(0.4, "snare")).toMatchObject({ onset: true, pulseOnset: true, engine: { kick: 0, snare: 1, surge: 1 } });
   });
 });
 

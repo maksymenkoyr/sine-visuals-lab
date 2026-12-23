@@ -286,11 +286,11 @@ function flashRate(samples, hz) {
       dir = 1;
       top = s;
     } else return;
-    turns.push(i / hz);
+    turns.push(i);
   });
   let best = 0;
   for (let i = 0, j = 0; j < turns.length; j++) {
-    while (turns[j] - turns[i] > 1) i++;
+    while (turns[j] - turns[i] >= hz) i++; // a second holds one of its two ends, or an even three would count as 3.5
     best = Math.max(best, j - i + 1);
   }
   return best / 2;

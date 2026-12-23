@@ -25,10 +25,10 @@ already under it: older directions still hold unless a newer one replaces them.
    what the last plan (`plans/<id>.json`) put off as "Next round:". At most
    three scenes a run: each takes three agents.
 3. `npm run scene-check -- --plans <the run's result file>` keeps each plan as
-   `plans/<id>.json`. Check it against the strips, and edit the file where you can
-   see it is wrong. Show the owner the list in a few lines and go on; they can
-   stop you. Only what is under `ask` waits for them, and the rest doesn't wait
-   for that.
+   `plans/<id>.json`, and the report it was made from in `before/<id>/`. Check the
+   plan against the strips, and edit the file where you can see it is wrong. Show
+   the owner the list in a few lines and go on; they can stop you. Only what is
+   under `ask` waits for them, and the rest doesn't wait for that.
 4. Run the workflow `scene-build` with `{ scenes: [{ id, steer, notes }], base,
    reports: "<cache>/scene-check" }`; `base` is a branch that has this check.
    Each scene gets a builder in its own worktree and branch (`scene-<id>`), which
@@ -49,7 +49,8 @@ already under it: older directions still hold unless a newer one replaces them.
    of the bar. Refused twice, the picture goes back to what it was and the control
    fixes stay. To raise a scene that passed, run steps 1 to 3 on it again, as it is
    on its branch and not in this checkout: `--at <branch>` in step 1, and in step 2
-   the `worktree` its builder returned as `repo`. Then step 4 with `from` that
+   the `worktree` its builder returned as `repo`, with this checkout as `guide`:
+   the bar and the lessons there may be newer. Then step 4 with `from` that
    branch and `replanned: true`.
 7. The record: what changed, what was cut and why, the numbers before and after,
    what was refused. Then `/finish-changes`, one draft per scene, with the

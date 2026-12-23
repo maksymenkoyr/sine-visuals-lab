@@ -40,14 +40,15 @@
 // like the rows of moments.jpg) and in silence. Teeth on an edge, steps in a
 // gradient and noise show only there. --plans takes
 // the result file of a scene-deep-check run apart into plans/<scene>.json,
-// which scene-build.js's builders read, so a plan can be edited in between.
+// which scene-build.js's builders read, so a plan can be edited in between, and
+// copies the report each plan was made from into before/<scene>/.
 //
 // More pages at once (--pages, default 2) finish sooner; pictures don't change,
 // but each holds a browser and a GPU context.
 
 import { spawnSync } from "node:child_process";
 import { randomInt } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -617,7 +618,7 @@ async function checkAll(checkout, label, wanted, feeds, like = null) {
 
 async function checkScenes(pool, checkout, label, wanted, feeds, like) {
   const reports = [];
-  const trial = label === "tried" ? { set, playedSec } : {};
+  const trial = label === "tried" ? { set, playedSec } : { playedSec }; // the other version of --against at the same moment of the song
   const [all] = await pool.all([(p) => p.scenes()]);
   if (all.error) throw new Error(all.error);
   const missing = (wanted ?? []).filter((id) => !all.some((s) => s.id === id));
@@ -729,6 +730,14 @@ function keepPlans(file) {
     if (!plan) continue;
     writeFileSync(planFile(id), JSON.stringify({ what: kept.what, plan, keep: kept.keeps, known_faults: kept.known_faults }, null, 1));
     console.log(planFile(id));
+    const [now, before] = ["now", "before"].map((label) => join(outRoot, label, id));
+    const drawn = statSync(join(now, "report.json"), { throwIfNoEntry: false });
+    if (!drawn || drawn.mtimeMs > statSync(file).mtimeMs) {
+      console.log(`${id}: ${before} left as it is, the report in now/ is not the one this plan was made from`);
+      continue;
+    }
+    rmSync(before, { recursive: true, force: true });
+    cpSync(now, before, { recursive: true });
   }
 }
 
@@ -739,6 +748,7 @@ async function main() {
   if (stray) fail(`no option ${stray}`);
   if (!ids.length && !flag("--all")) fail("name scenes (caustics sky) or pass --all");
   if (stills?.some((s) => !(s >= 0))) fail("--stills takes seconds: --stills 2,12");
+  if (args.includes("--played") && !(playedSec > 0)) fail("--played takes seconds: --played 120");
   const feeds = pickSongs(loadFeeds());
   const wanted = ids.length ? ids : null;
   const reports = at ? await onCheckout(at, (dir) => checkAll(dir, target, wanted, feeds)) : await checkAll(ROOT, target, wanted, feeds);
