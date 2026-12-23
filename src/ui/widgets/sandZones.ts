@@ -11,6 +11,7 @@ import {
 } from "../../render/scenes/chladniSand.ts";
 import { registerWidget, type WidgetCtx } from "./registry.ts";
 import { FONT_MONO, INPUT_GREEN, SCENE_VIOLET, withAlpha } from "../controlsTheme.ts";
+import { withHelpText } from "../helpTexts.ts";
 import { setHintText } from "../hintSwatches.ts";
 import { setLiveText } from "../liveText.ts";
 import { watchSize } from "../onScreen.ts";
@@ -129,7 +130,9 @@ registerWidget("sandZones", (container, section, ctx: WidgetCtx) => {
     h.setAttribute("aria-label", spec.label);
     h.setAttribute("aria-valuemin", String(spec.min));
     h.setAttribute("aria-valuemax", String(spec.max));
-    h.title = `${spec.label}: ${spec.description ?? ""}. Drag, or arrow keys; double-click resets.`;
+    withHelpText(spec.description ?? "", (text) => {
+      h.title = `${spec.label}: ${text}. Drag, or arrow keys; double-click resets.`;
+    });
     h.style.cssText = `position: absolute; top: 0; height: ${HEIGHT_PX}px; width: ${HANDLE_HIT_PX}px; margin-left: -${HANDLE_HIT_PX / 2}px; cursor: ew-resize; outline: none; border-radius: 3px;`;
     h.addEventListener("pointerdown", (e) => {
       e.preventDefault();

@@ -58,7 +58,9 @@ export interface SceneSetting {
    *  this names: if the value works the other way, name what grows ("Speed",
    *  not "Period") or invert the mapping. */
   label: string;
-  /** One-line plain-language note shown under the slider. Omit for no caption. */
+  /** One-line plain-language note shown under the slider. Omit for no caption.
+   *  To show it, take it through src/ui/helpTexts.ts: a build keeps the text
+   *  elsewhere. */
   description?: string;
   /** Optional section heading, from SETTING_GROUPS above. Consecutive
    *  settings sharing a group render under one heading in the device menu;
