@@ -1,3 +1,5 @@
+import { afterHelpTexts } from "./helpTexts.ts";
+
 /**
  * Row hints, shown beside the panel instead of unfolding inside it.
  *
@@ -33,8 +35,8 @@
  *
  * Like tooltip.ts it never runs on a timer or per tick: it fills and places
  * itself on the pointer/focus event, then again only when the source hint
- * changes (a MutationObserver on that one element while it shows) or
- * something scrolls or resizes.
+ * changes (a MutationObserver on that one element while it shows), when the
+ * settings' texts arrive (helpTexts.ts), or something scrolls or resizes.
  *
  * Motion (controlsTheme.ts's `.vc-row-hint-*`): out of hiding it slides from
  * the row's column; moving to a row in the same spot glides there and
@@ -155,13 +157,17 @@ function layer(): HTMLElement {
 const rowOf = (node: EventTarget | null): HTMLElement | null =>
   node instanceof Element ? node.closest<HTMLElement>(".vc-row") : null;
 
+/** Whether anything in a hint can be read right now: a slider's keeps its line
+ *  about Auto out of sight, and its own text may still be on the way. */
+const says = (hint: HTMLElement): boolean =>
+  Array.from(hint.childNodes).some((n) => n.textContent?.trim() && !(n instanceof HTMLElement && n.style.display === "none"));
+
 /** The row's own hint, not one inside a row nested in it, when it has
  *  anything to say right now. */
 function ownHint(row: HTMLElement): HTMLElement | null {
   for (const hint of row.querySelectorAll<HTMLElement>(".vc-hint")) {
     if (hint.closest(".vc-row") !== row) continue;
-    if (hint.hidden || hint.style.display === "none" || !hint.textContent?.trim()) return null;
-    return hint;
+    return hint.hidden || hint.style.display === "none" || !says(hint) ? null : hint;
   }
   return null;
 }
@@ -305,6 +311,8 @@ export function focusWithoutHint(el: HTMLElement): void {
 export function installRowHints(): void {
   if (installed) return;
   installed = true;
+  // The row under the cursor may have had nothing to say until now.
+  afterHelpTexts(update);
   document.addEventListener("pointerover", (e) => {
     if (e.pointerType === "touch") return;
     const row = rowOf(e.target);
