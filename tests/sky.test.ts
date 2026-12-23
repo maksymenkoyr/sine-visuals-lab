@@ -18,6 +18,10 @@ import {
   smoothCloudLight,
   warmedPhase,
   farCloudFlow,
+  farDrift,
+  FAR_CAMERA,
+  FAR_SCALE,
+  simSteps,
   FAR_FLOW_LEN,
   pickSwarmCenter,
   createWavePool,
@@ -177,6 +181,16 @@ describe("day cycle", () => {
     for (const phase of [0.26, 0.4, 0.74, 0.76, 0.9]) expect(warmedPhase(phase, 1)).toBe(phase);
     expect(sunElevation(warmedPhase(0.5, 1))).toBeGreaterThan(0.65);
     expect(warmedPhase(0.71, NaN)).toBe(0.71);
+  });
+
+  it("warmedPhase never jumps as the day drifts, however loud", () => {
+    let prev = warmedPhase(0.4, 1);
+    for (let phase = 0.4; phase < 0.8; phase += 0.001) {
+      const p = warmedPhase(phase, 1);
+      expect(p).toBeGreaterThanOrEqual(prev);
+      expect(p - prev).toBeLessThan(0.002);
+      prev = p;
+    }
   });
 
   it("nightSpeedup: normal pace while the sun is up, hurried once it's well below the horizon", () => {
@@ -446,6 +460,40 @@ describe("the sky's wind", () => {
   });
 });
 
+describe("the far clouds' wind", () => {
+  it("is slower on screen than the near clouds' everywhere, at every aspect", () => {
+    for (const aspect of [390 / 844, 1, 16 / 9, 32 / 9]) {
+      for (let y = 0; y <= 1; y += 0.1) {
+        // Undoes farCloudAt's own mapping from uv.x to the lattice.
+        const onScreen = (farDrift(1, aspect) * (y + FAR_CAMERA)) / (aspect * FAR_SCALE);
+        expect(onScreen).toBeGreaterThan(0.05);
+        expect(onScreen).toBeLessThan(0.5);
+      }
+    }
+  });
+});
+
+describe("simSteps", () => {
+  it("never takes more than three steps in a frame, opening or not, however slow the frame", () => {
+    for (const dt of [1 / 120, 1 / 60, 1 / 30, 0.1]) {
+      for (const flow of [0.5, 1.25, 2]) {
+        for (const opening of [false, true]) {
+          const s = simSteps(dt * flow, opening);
+          expect(s.steps).toBeLessThanOrEqual(3);
+          expect(s.dt).toBeLessThanOrEqual(1 / 30);
+        }
+      }
+    }
+  });
+
+  it("runs three times ahead while opening, and covers the time asked for after", () => {
+    const wantDt = 1.25 / 60;
+    expect(simSteps(wantDt, true).steps * simSteps(wantDt, true).dt).toBeCloseTo(3 * wantDt, 9);
+    expect(simSteps(wantDt, false)).toEqual({ steps: 1, dt: wantDt });
+    expect(simSteps(0.05, false).steps * simSteps(0.05, false).dt).toBeCloseTo(0.05, 9);
+  });
+});
+
 describe("smoothCloudLight", () => {
   it("starts on the target, rises faster than it falls, and settles on the target", () => {
     expect(smoothCloudLight(null, 0.7, 1 / 60)).toBe(0.7);
@@ -524,6 +572,13 @@ describe("wave pool", () => {
     const { prog, uploads } = fakeProgram();
     pool.upload(prog);
     expect(uploads.uBurstT0.every((t) => t === WAVE_DEAD_T0)).toBe(true);
+  });
+
+  it("drops waves started before the clock began again (an audio source change)", () => {
+    const pool = createWavePool();
+    for (let i = 0; i < MAX_WAVE_BURSTS; i++) pool.trigger(1000 + i, 1, i);
+    pool.tick(0.1);
+    expect(pool.alive()).toBe(0);
   });
 
   it("uploads a live wave's own t0, strength and seed", () => {
@@ -745,6 +800,7 @@ describe("blue-field sprites' clock", () => {
     expect(spriteSpeed(0)).toBe(1);
     expect(spriteSpeed(1)).toBeGreaterThan(spriteSpeed(0.5));
     expect(spriteSpeed(-1)).toBe(1);
+    expect(spriteSpeed(4)).toBe(spriteSpeed(1));
     expect(spriteSpeed(NaN)).toBe(1);
   });
 

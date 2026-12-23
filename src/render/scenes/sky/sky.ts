@@ -203,7 +203,7 @@ const SIM_STEPS_MAX = 2; // per frame: one step alone can't carry a fast Flow sp
 // The sky opens empty and a cloud takes seconds to grow, so for its first
 // moment the scene runs ahead of the clock.
 const OPENING_SEC = 2;
-const OPENING_PACE = 3;
+const OPENING_PACE = 3; // also the most sim steps a frame then: a slow device must not be loaded further
 const SKY_CURL = 0.55; // vorticity confinement (SimStepInputs.curl)
 
 // --- Ambient cloud drift (see file header). Many
@@ -255,7 +255,7 @@ const STAMP_JITTER = 0.17; // uv radius of that candidate ring
 // floaters. A plain ring of slots — the oldest is always the one
 // overwritten, and the shader retires any wave older than SWEEP_SEC on its
 // own, so nothing needs expiring here. ---
-export const MAX_SWEEPS = 3;
+export const MAX_SWEEPS = 8; // enough for a wire on the finest Beat grid; fewer cut off rings still in view
 const SWEEP_SEC = 1.0; // slow enough that a few dashes at a time are seen lit, still a ripple
 // At most one event per beat — the hold both scene listeners share: the
 // light sweep and the floater brush stamp land on the same beat under Scene
@@ -317,6 +317,7 @@ const GOLDEN_PULL = 0.03; // days a full reading sinks it: enough for the defaul
 // at 0.45 to 0.65, so a verse stays pink and a loud passage goes gold.
 const GOLDEN_FROM = 0.3;
 const GOLDEN_FULL = 0.7;
+const GOLDEN_EASE_TO = 0.65; // the pull grows from nothing at noon to whole here, so a drifting sun never jumps
 const GOLDEN_ATTACK_SEC = 3;
 const GOLDEN_RELEASE_SEC = 7;
 
@@ -324,7 +325,8 @@ const GOLDEN_RELEASE_SEC = 7;
 export function warmedPhase(phase: number, reading: number): number {
   if (!(phase >= 0.5 && phase < GOLDEN_PHASE)) return phase;
   const x = Number.isFinite(reading) ? clamp01((reading - GOLDEN_FROM) / (GOLDEN_FULL - GOLDEN_FROM)) : 0;
-  return Math.min(GOLDEN_PHASE, phase + GOLDEN_PULL * x * x * (3 - 2 * x));
+  const a = clamp01((phase - 0.5) / (GOLDEN_EASE_TO - 0.5));
+  return Math.min(GOLDEN_PHASE, phase + GOLDEN_PULL * x * x * (3 - 2 * x) * a * a * (3 - 2 * a));
 }
 
 /** Sun elevation, -1..1, at a day phase (0 midnight, 0.25 sunrise, 0.5
@@ -369,9 +371,10 @@ const SPRITE_SURGE = 2.5; // extra speed at a jack reading of 1, on top of the s
 /** The sprite clock's speed multiplier at a jack reading: 1 (the steady
  *  pace) at 0, so an unplugged jack leaves the sprites darting at their own
  *  pace rather than freezing; up to 1 + SPRITE_SURGE as the beat pulse
- *  peaks. Negative or NaN readings count as 0. */
+ *  peaks. Negative or NaN readings count as 0, and a stronger wire adds
+ *  nothing past 1: any faster and the specks only flicker. */
 export function spriteSpeed(drive: number): number {
-  const d = Number.isFinite(drive) ? Math.max(0, drive) : 0;
+  const d = Number.isFinite(drive) ? clamp01(drive) : 0;
   return 1 + SPRITE_SURGE * d;
 }
 
@@ -399,8 +402,9 @@ function clamp01(v: number): number {
 // a loud song left its slider next to nothing to do.
 const SKY_DRIVE_LIFT = 0.5;
 const CLOUD_LIGHT_LIFT = 0.4;
-// Seconds Cloud light's reading takes to rise and to fall back, so the
-// clouds breathe with a passage instead of flickering with each note.
+// Seconds the readings of Cloud light and Flow speed take to rise and to fall
+// back, so the clouds breathe with a passage. Loudness itself follows the bass
+// drum closely, and unsmoothed it shoves the wind on every kick.
 const CLOUD_LIGHT_ATTACK_SEC = 0.4;
 const CLOUD_LIGHT_RELEASE_SEC = 1.5;
 
@@ -427,6 +431,14 @@ export function smoothCloudLight(prev: number | null, target: number, dtSec: num
 export function flowPace(amount: number): number {
   const a = Number.isFinite(amount) ? clamp01(amount) : 0;
   return 4 * a * a;
+}
+
+/** The sim steps one frame takes to cover `wantDt` seconds, and each one's
+ *  length. While the sky opens, a slow frame falls behind rather than step more. */
+export function simSteps(wantDt: number, opening: boolean): { steps: number; dt: number } {
+  const total = opening ? wantDt * OPENING_PACE : wantDt;
+  const steps = opening ? OPENING_PACE : wantDt > SIM_DT_MAX ? SIM_STEPS_MAX : 1;
+  return { steps, dt: Math.min(SIM_DT_MAX, total / steps) };
 }
 
 /** How long a floater wave stays, in seconds, at a Sustain setting: squared,
@@ -608,7 +620,7 @@ export interface WavePool {
   /** Starts a wave at screen uv (x, y) living `life` seconds (default
    *  WAVE_LIFE_SEC), reusing a dead slot or displacing the oldest live one. */
   trigger(nowSec: number, strength: number, seed: number, x?: number, y?: number, life?: number): void;
-  /** Retires every wave older than its own life. */
+  /** Retires every wave older than its own life, or started ahead of `nowSec`. */
   tick(nowSec: number): void;
   /** How many waves are currently live. */
   alive(): number;
@@ -649,15 +661,27 @@ export const CLOUD_FLOW_LEN = CLOUD_FBM_OCTAVES * 4;
 // bank near the horizon, one fbm lookup on a plane seen in perspective. ---
 /** uFarFlow layout: the sideways drift offset of each fbm octave. */
 export const FAR_FLOW_LEN = CLOUD_FBM_OCTAVES;
-const FAR_WIND = 12; // lattice units the far plane moves per uv the near clouds' wind blows; about a quarter of their pace on screen
+export const FAR_CAMERA = 0.35;
+export const FAR_SCALE = 5;
+// The far plane's screen speed over the near clouds' is FAR_PACE * (uv.y +
+// FAR_CAMERA): a quarter at mid-frame, under a half at the top.
+const FAR_PACE = 0.3;
 
-/** Fills `out` with the far layer's drift per fbm octave, wrapped the way
- *  cloudNoiseFlows wraps its own. */
-export function farCloudFlow(wind: number, out: Float32Array = new Float32Array(FAR_FLOW_LEN)): Float32Array {
-  const w = Number.isFinite(wind) ? wind : 0;
+/** Lattice units the far plane moves when the near clouds' wind blows `dWind`
+ *  uv. The plane is laid out in the room's own proportions (`roomAspect`), the
+ *  wind in uv, so without the aspect a portrait screen's far clouds would
+ *  overtake the near ones. */
+export function farDrift(dWind: number, roomAspect: number): number {
+  return dWind * FAR_PACE * FAR_SCALE * roomAspect;
+}
+
+/** Fills `out` with the far layer's offset per fbm octave once it has drifted
+ *  `drift` lattice units, wrapped the way cloudNoiseFlows wraps its own. */
+export function farCloudFlow(drift: number, out: Float32Array = new Float32Array(FAR_FLOW_LEN)): Float32Array {
+  const d = Number.isFinite(drift) ? drift : 0;
   let scale = 1;
   for (let k = 0; k < CLOUD_FBM_OCTAVES; k++) {
-    out[k] = wrapFlow(-w * FAR_WIND * scale);
+    out[k] = wrapFlow(-d * scale);
     scale *= CLOUD_FBM_LACUNARITY;
   }
   return out;
@@ -723,7 +747,9 @@ export function createWavePool(): WavePool {
     },
     tick(nowSec): void {
       for (const b of bursts) {
-        if (b.t0 !== WAVE_DEAD_T0 && nowSec - b.t0 > b.life) {
+        // A start ahead of the clock is one from before an audio source change,
+        // which starts the clock again.
+        if (b.t0 !== WAVE_DEAD_T0 && (nowSec - b.t0 > b.life || nowSec < b.t0)) {
           b.t0 = WAVE_DEAD_T0;
           b.strength = 0;
         }
@@ -917,8 +943,8 @@ const float CLOUD_SHADOW_K2 = 0.52;
 // edge of the frame), so its cloudlets shrink and flatten toward the horizon.
 // The colour stays most of the way to the sky's own, or the layer reads as
 // dirt on the gradient.
-const float FAR_CAMERA = 0.35;
-const float FAR_SCALE = 5.0;
+const float FAR_CAMERA = ${FAR_CAMERA.toFixed(3)};
+const float FAR_SCALE = ${FAR_SCALE.toFixed(3)};
 const float FAR_VEIL = 0.15; // opacity high in the frame
 const float FAR_BANK = 0.45; // and near the horizon
 const float FAR_TINT = 0.35; // from the sky behind it toward the near clouds' lit colour
@@ -935,7 +961,6 @@ const float BRUSH_R_CORE = 0.03;
 const float BRUSH_R_IN = 0.22;
 const float BRUSH_R_OUT = 0.34;
 const float BRUSH_BASE = 0.5;
-const float BRUSH_GAIN = 1.9; // opacity at Centre bowtie = 1
 const float BRUSH_AMT_MAX = 2.5;
 const float BRUSH_SWELL = 1.0; // extra opacity the beat swell (uBrushSwell) adds at its peak
 // Haidinger's brush is a yellow bowtie with faint blue in the gaps between
@@ -1095,7 +1120,10 @@ float fbm2(vec2 p, vec2 o0, vec2 o1, vec2 o2) {
 
 // A shadow tap eased to stay inside the frame: past the sim's walls the dye
 // reads as nothing, which drew a lit stripe down the side of a cloud there.
-vec2 insideFrame(vec2 uv) {
+// The left side eases in only as the light comes from there, before noon.
+vec2 insideFrame(vec2 uv, vec2 lightDir) {
+  float left = 0.01 + 0.12 * exp((uv.x - 0.13) / 0.12);
+  uv.x = mix(uv.x, left, step(uv.x, 0.13) * smoothstep(0.0, 0.2, -lightDir.x));
   return mix(uv, 0.99 - 0.12 * exp(-(uv - 0.87) / 0.12), step(0.87, uv));
 }
 
@@ -1484,8 +1512,8 @@ void main() {
   // the sun passes under the horizon between sunset and sunrise it swings
   // back through overhead, so cloud shading never jumps.
   vec2 lightDir = normalize(vec2(-cos(dayAngle) * 0.8, 0.85));
-  float sunNear = max(decodeDye(texture(uDye, insideFrame(uv + lightDir * CLOUD_SHADOW_TAP1))).x, 0.0);
-  float sunFar = max(decodeDye(texture(uDye, insideFrame(uv + lightDir * CLOUD_SHADOW_TAP2))).x, 0.0);
+  float sunNear = max(decodeDye(texture(uDye, insideFrame(uv + lightDir * CLOUD_SHADOW_TAP1, lightDir))).x, 0.0);
+  float sunFar = max(decodeDye(texture(uDye, insideFrame(uv + lightDir * CLOUD_SHADOW_TAP2, lightDir))).x, 0.0);
   float shadow = exp(-CLOUD_SHADOW_K1 * sunNear - CLOUD_SHADOW_K2 * sunFar);
   // Thin, barely-there cloud is sunlit through, never shadowed — without
   // this, half-faded puffs blend a shadow tone into the sky and read as
@@ -1511,7 +1539,7 @@ void main() {
   float daylight = smoothstep(-0.1, 0.25, lightE);
   // Each beat's light-wave sweep also swells the bowtie (uBrushSwell), so
   // the brush breathes with the beat instead of sitting below notice.
-  float brushAmt = clamp(uBrushOpacity * BRUSH_GAIN * (BRUSH_BASE + BRUSH_SWELL * uBrushSwell) * radial * abs(lobe) * daylight * (1.0 - 0.75 * cloudAlpha), 0.0, BRUSH_AMT_MAX);
+  float brushAmt = clamp(uBrushOpacity * (BRUSH_BASE + BRUSH_SWELL * uBrushSwell) * radial * abs(lobe) * daylight * (1.0 - 0.75 * cloudAlpha), 0.0, BRUSH_AMT_MAX);
   color = max(color + brushLift * brushAmt, 0.0);
 
   // 3b. Blue-field sprites (see the SPRITE_CELL comment): bright specks
@@ -1632,6 +1660,8 @@ function createSkyScene(): Scene {
   let openT = 0;
   let flowT = 0; // the cloud texture's own clock, run at flowPace
   let windX = 0; // how far the wind has carried the cloud sources, uv
+  let farX = 0; // and the far clouds, lattice units (farDrift)
+  let flowDrive: number | null = null;
   let cloudLightDrive: number | null = null;
   let goldenDrive: number | null = null;
   let brushPhase = 0;
@@ -1683,6 +1713,8 @@ function createSkyScene(): Scene {
       openT = 0;
       flowT = 0;
       windX = 0;
+      farX = 0;
+      flowDrive = null;
       cloudLightDrive = null;
       goldenDrive = null;
       brushPhase = 0;
@@ -1716,7 +1748,10 @@ function createSkyScene(): Scene {
         Math.max(1, gl.drawingBufferHeight),
         MIRROR_OFF,
       );
-      if (!sameSimSize(wantSize, sim.size)) sim.resize(wantSize);
+      if (!sameSimSize(wantSize, sim.size)) {
+        sim.resize(wantSize);
+        openT = 0; // the resize empties the sky
+      }
 
       // Each amount below is its own slider lifted toward 1 by its own
       // drive's reading (liftByDrive) — identity at drive 0, so an unplugged
@@ -1727,18 +1762,21 @@ function createSkyScene(): Scene {
       // default too (drives.ts's header's "Nothing plugged in" paragraph).
       const coverSlider = resolveSceneSetting(ID, settingFor("cloudCover"));
       const cloudCoverAmount = liftByDrive(coverSlider, drives.value("cloudCover", anim.sectionIntensity));
-      const flowSpeedAmount = liftByDrive(resolveSceneSetting(ID, settingFor("flowSpeed")), drives.value("flowSpeed", levelOf(frame)));
+      flowDrive = smoothCloudLight(flowDrive, drives.value("flowSpeed", levelOf(frame)), dt);
+      const flowSpeedAmount = liftByDrive(resolveSceneSetting(ID, settingFor("flowSpeed")), flowDrive);
       const clearSky = clamp01(coverSlider / CLOUD_COVER_OFF); // the slider's 0 is a clear sky however loud the song
 
       const pace = flowPace(flowSpeedAmount);
       flowT += dt * pace;
-      windX += dt * WIND_UV_PER_SEC * pace;
+      const blown = dt * WIND_UV_PER_SEC * pace;
+      windX += blown;
+      farX += farDrift(blown, (gl.drawingBufferWidth * viewport.h) / Math.max(1, gl.drawingBufferHeight * viewport.w));
 
       // Each source's own wandering and puffing run on a real-time clock,
       // deliberately not audio-reactive (see file header).
-      const opening = openT < OPENING_SEC ? OPENING_PACE : 1;
+      const opening = openT < OPENING_SEC;
       openT += dt;
-      ambientT += dt * opening;
+      ambientT += opening ? dt * OPENING_PACE : dt;
       cloudCentres.length = 0;
       for (let i = 0; i < DRIFTER_SEEDS.length; i++) {
         const seed = DRIFTER_SEEDS[i];
@@ -1764,11 +1802,10 @@ function createSkyScene(): Scene {
         if (s.dye > 0) cloudCentres.push(drifterCentres[i]);
       }
 
-      const wantDt = dt * (0.5 + 1.5 * flowSpeedAmount);
-      const steps = wantDt > SIM_DT_MAX ? SIM_STEPS_MAX : 1;
-      for (let i = 0; i < steps * opening; i++) {
+      const { steps, dt: stepDt } = simSteps(dt * (0.5 + 1.5 * flowSpeedAmount), opening);
+      for (let i = 0; i < steps; i++) {
         sim.step({
-          dt: Math.min(SIM_DT_MAX, wantDt / steps),
+          dt: stepDt,
           curl: SKY_CURL,
           dissipation: DYE_DISSIPATION,
           energy: 0, // adds to the curl only; the clouds answer to loudness through Flow speed
@@ -1838,7 +1875,7 @@ function createSkyScene(): Scene {
       const timeOfDay = resolveSceneSetting(ID, settingFor("timeOfDay"));
       const wrap = (v: number) => v - Math.floor(v);
       dayOffset = advanceDayOffset(dayOffset, dt, resolveSceneSetting(ID, settingFor("dayDrift")), wrap(timeOfDay + dayOffset));
-      const loudness = drives.value("cloudBrightness", levelOf(frame));
+      const loudness = clamp01(drives.value("cloudBrightness", levelOf(frame))); // past 1 a strong wire bleaches the clouds flat
       cloudLightDrive = smoothCloudLight(cloudLightDrive, loudness, dt);
       goldenDrive = smoothCloudLight(goldenDrive, loudness, dt, GOLDEN_ATTACK_SEC, GOLDEN_RELEASE_SEC);
       const dayPhase = warmedPhase(wrap(timeOfDay + dayOffset), goldenDrive);
@@ -1860,7 +1897,7 @@ function createSkyScene(): Scene {
       displayProg.setFv("uSweepSeed", sweepSeed);
       displayProg.setFv("uSweepAmp", sweepAmp);
       displayProg.setV4v("uCloudFlow", cloudNoiseFlows(flowT, cloudFlow));
-      displayProg.setV3v("uFarFlow", farCloudFlow(windX, farFlow));
+      displayProg.setV3v("uFarFlow", farCloudFlow(farX, farFlow));
       displayProg.setF("uFarCover", cloudCoverAmount * clearSky);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, sim.dyeTexture());

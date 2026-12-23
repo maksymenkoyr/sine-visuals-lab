@@ -38,8 +38,8 @@ export const SETTINGS: SceneSetting[] = [
     default: 0.5,
     auto: { tempo: 0.25 },
     // A plain All level default — the room's own energy nudges the fluid to
-    // roll a little faster (liftByDrive in render(), which is where the
-    // drive actually moves the fluid, through the sim's own dt/force — the
+    // roll a little faster (smoothed, then liftByDrive in render(), which is
+    // where the drive actually moves the fluid, through the sim's own dt/force — the
     // streak-wind formula in FRAG deliberately reads the slider alone; see
     // that formula's own comment).
     drive: { default: "anim.energy" },
@@ -185,9 +185,9 @@ export const SETTINGS: SceneSetting[] = [
     group: "Look",
     advanced: true,
     min: 0,
-    max: 1,
+    max: 2,
     step: 0.05,
-    default: 0.15,
+    default: 0.3,
     auto: { density: -0.2 },
   },
   {

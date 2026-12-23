@@ -23,9 +23,9 @@ its `gallery` record (`sky/card.ts`).
   drives it with. The file header walks through every part.
   - Clouds: `DRIFTER_SEEDS` sources sized by `drifterSigma`, placed by
     `driftCenter`, carried by the wind (`carriedX`, `flowPace`) and gated on
-    and off by `drifterPuff`, which Cloud cover opens; `smoothCloudLight` is
-    the loudness on them; the far layer is `farCloudFlow` and the shader's
-    `farCloudAt`; the shader's `cloudBumpedAt` is the one cloud
+    and off by `drifterPuff`, which Cloud cover opens; `smoothCloudLight` eases
+    the loudness on their light and pace; the far layer is `farDrift`,
+    `farCloudFlow` and the shader's `farCloudAt`; the shader's `cloudBumpedAt` is the one cloud
     field that both the cloud pass and the floaters' keep-off check read.
   - Floater stamps: `stepBrush` (the wandering spawn point), 
     `pickSwarmCenter` (nudges a stamp to the clearest spot near the
@@ -454,9 +454,9 @@ patch of floaters, the ring of light through them, the bowtie's swell).
   - Cut: Turbulence (0% change at every value; `SKY_CURL` holds it) and Brush
     move (it only moved where a patch lands; `BRUSH_STRIDE` holds it).
     Floater visibility merged into Floaters, which now sets how many and how
-    clear.
+    clear; a look saved with visibility at 0 shows its floaters again.
   - Behind advanced: Floater sustain, Floater glide, Centre bowtie (was Brush
-    opacity: twice the range, no wire, hidden by cloud) and Gradient dither,
+    opacity: twice the range on the same scale, no wire, hidden by cloud) and Gradient dither,
     which shows no change at any value; whether it goes is the owner's call.
   - Repaired: Cloud cover runs from a clear sky to a mostly covered one. Flow
     speed moves the clouds themselves on the streaks' wind, up to four times
@@ -497,18 +497,23 @@ patch of floaters, the ring of light through them, the bowtie's swell).
     | Frame used | Song against silence | After a kick | Lightness | Flashes/s | Verdict |
     |---|---|---|---|---|---|
     | 64% | 1.8x | +5% | 62% | 0 | moves 1.8 times as much with a song as in silence, wants 2; a kick adds 5% movement, wants 20% |
-    | 86% | 2.3x | +7% | 64% | 0 | pass (calm on purpose, so held to the loudness) |
+    | 86% | 2.7x | +7% | 64% | 0 | pass (calm on purpose, so held to the loudness) |
 
   - `tune-real.mjs` on a 117 BPM song, then silence: change median 0.68 and
     0.18, p95 1.35 and 0.24; 392 and 0 hits a minute.
   - GPU at 1920x1080, seven interleaved pairs on a busy machine: median 20.2
     ms before, 20.8 after (lowest 7.5 and 5.8), so about even: bare sky now
     skips the cloud noise. The opening two seconds cost more (three sim steps
-    a frame).
+    a frame, never more).
   - Two blind judges chose the new look (88% and 72% sure); a third scored it 26
     of 32 on the bar in `docs/scene-factory.md`, against 20. What the old one did
     better: it travelled further through the colours of a day, where this one
     keeps to one warm family while the song is loud.
+  - Review (2026-12-23): the far clouds had kept up with the near ones or passed
+    them; they now drift at 0.1 to 0.4 of that pace at every aspect. Flow speed's
+    loudness is smoothed like Cloud light's, so the wind no longer surges on a
+    kick. The evening pull starts from nothing at noon, the left edge lost its lit
+    stripe before noon, and a resize runs the opening again.
 
 ## Tuning notes
 
