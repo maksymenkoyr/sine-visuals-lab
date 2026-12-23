@@ -324,31 +324,56 @@ const stylesheet = `
 }
 /* What this device plays with (PLAY, CUE and their line, #outBar while .up) stays in reach beside the
  * open panel, since tuning and playing go together: in a row above it at a phone's width, in the
- * column left of it, or in the gap between two columns. A remote's room badge goes with it. */
-body:not(.desk):has(.vc-root.vc-open) #outState { white-space: normal; }
+ * column left of it, or in the gap between two columns. A remote's room badge goes with it. The line
+ * and the badge hold a name and a state of any length, so both wrap in the width they have. */
+body:not(.desk):has(.vc-root.vc-open) #outBar.up #outState {
+  display: -webkit-box !important; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+}
+body.controller:has(.vc-root.vc-open) #roomCode { border-radius: 10px; }
+@media (max-width: ${STACK_BELOW_PX}px) {
+  body:not(.desk):has(.vc-root.vc-open) #outState { text-align: left; }
+  body:not(.desk):has(.vc-root.vc-open) .outKey small { display: none; }
+}
 @media (max-width: 600px) {
-  body:not(.desk):has(#outBar.up) .vc-root.vc-open { top: 76px; max-height: calc(var(--vc-vh) - 76px - var(--bottom-rows)); }
+  body:not(.desk):is(.controller, :has(#outBar.up)) .vc-root.vc-open { top: 80px; max-height: calc(var(--vc-vh) - 80px - var(--bottom-rows)); }
   body:not(.desk):has(.vc-root.vc-open) #outBar {
-    top: 16px; left: 16px; right: 16px; transform: none;
+    top: 16px; left: 16px; right: 16px; width: auto; max-width: none; transform: none;
     display: grid; grid-template-columns: auto 1fr; align-items: center; justify-items: start; gap: 4px 12px;
   }
   body:not(.desk):has(.vc-root.vc-open) #outKeys { grid-row: 1 / span 2; }
-  body:not(.desk):has(.vc-root.vc-open) .outKey small { display: none; }
   body:not(.desk):has(.vc-root.vc-open) #deskBtn { display: none !important; }
   body.controller:has(.vc-root.vc-open) #outBar { right: 146px; }
-  body.controller:has(.vc-root.vc-open) #roomCode { top: 24px; }
+  body.controller:has(.vc-root.vc-open) #roomCode { top: 14px; }
 }
 @media (min-width: 601px) and (max-width: ${STACK_BELOW_PX}px) {
   body:not(.desk):has(.vc-root.vc-open) #outBar {
-    top: 140px; left: 16px; transform: none; align-items: flex-start; max-width: calc(100vw - 368px);
+    top: 148px; left: 16px; transform: none; align-items: flex-start; max-width: calc(100vw - 368px);
   }
-  body.controller:has(.vc-root.vc-open) #roomCode { top: 100px; left: 16px; right: auto; }
+  body.controller:has(.vc-root.vc-open) #roomCode { top: 100px; left: 16px; right: auto; max-width: calc(100vw - 390px); }
 }
 @media (min-width: ${STACK_BELOW_PX + 1}px) and (max-width: 1300px) {
   body:not(.desk):has(.vc-root.vc-open) #outBar { left: calc(50% + 32px); max-width: calc(100vw - 750px); }
 }
 @media (min-width: ${STACK_BELOW_PX + 1}px) {
-  body.controller:has(.vc-root.vc-open) #roomCode { left: calc(50% + 32px); right: auto; transform: translateX(-50%); }
+  body.controller:has(.vc-root.vc-open) #roomCode {
+    top: 56px; left: calc(50% + 32px); right: auto; transform: translateX(-50%); width: max-content; max-width: calc(100vw - 770px);
+  }
+}
+/* An unfolded Power card takes the top of that gap, so they stand at its bottom, and in a narrow
+ * window it takes the end of the scene's row too. */
+@media (min-width: ${STACK_BELOW_PX + 1}px) and (max-width: 1400px) {
+  body:not(.desk):has(.vc-root.vc-open .vc-cols-wrap:not(.vc-cols-folded) .vc-power-card:not(.vc-folded)) #outBar {
+    top: auto; bottom: calc(var(--bottom-rows) + 12px);
+  }
+  body:not(.desk):has(.vc-root.vc-open .vc-cols-wrap:not(.vc-cols-folded) .vc-power-card:not(.vc-folded)) :is(.outKey small, #deskBtn) {
+    display: none !important;
+  }
+  body.controller:has(.vc-root.vc-open .vc-cols-wrap:not(.vc-cols-folded) .vc-power-card:not(.vc-folded)) #roomCode {
+    top: auto; bottom: calc(var(--bottom-rows) + 168px);
+  }
+}
+@media (min-width: ${STACK_BELOW_PX + 1}px) and (max-width: 1140px) {
+  body:not(.desk):has(.vc-root.vc-open .vc-cols-wrap:not(.vc-cols-folded) .vc-power-card:not(.vc-folded)) #sceneBtn { visibility: hidden; }
 }
 
 /* Header margin and pad padding live here, not inline (controlsKit.ts createCard):

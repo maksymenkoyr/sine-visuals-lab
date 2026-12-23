@@ -5,11 +5,11 @@
 //
 //   npm run overlaps -- [--only 390x664,1024x768] [--shots <folder>]
 //
-// It looks as five visitors, because each has something of its own to fit: one who hasn't picked a
+// It looks as six visitors, because each has something of its own to fit: one who hasn't picked a
 // sound source (the card that asks for it), one with music on, a phone paired as a remote (PLAY and
-// the room badge), the room's owner, and one with a pop-out (CUE beside PLAY). The remote is looked at
-// before the owner lets it play, with a look it hasn't played yet, and after someone else played: that
-// is when the line under PLAY says most.
+// the room badge), the room's owner, the owner with a pop-out (CUE beside PLAY), and a screen that
+// only shows the room. The names and the badge are at their longest, and the panel is looked at with
+// its Power card folded and unfolded where that stands in a column of its own.
 //
 // It starts the app and, unless one runs already, the pairing Worker, on this machine only, and stops
 // both. The Worker gets an empty site and forgets its rooms.
@@ -72,17 +72,43 @@ function findOverlaps() {
 
 let faults = 0;
 
+async function measure(page, where) {
+  await sleep(150);
+  const found = await page.evaluate(findOverlaps);
+  faults += found.length;
+  for (const line of found) console.log(`${where}: ${line}`);
+  if (shots) await page.screenshot({ path: join(shots, `${where.replaceAll(/[ ,]+/g, "-")}.png`) });
+}
+
+/** Turns the Power card over, where it stands in a column of its own. False where it doesn't. A pop-out
+ *  has a second one; both unfolded fill the column, and nothing makes room for that. */
+const turnPower = (page) =>
+  page.evaluate(() => {
+    if (getComputedStyle(document.querySelector(".vc-root")).flexDirection === "column") return false;
+    const card = document.querySelector(".vc-power-card");
+    card.querySelector(card.classList.contains("vc-folded") ? ".vc-power-square" : ".vc-card-head").click();
+    return true;
+  });
+
 async function look(page, who, [width, height]) {
-  for (const open of [false, true]) {
-    await page.evaluate((want) => {
+  const where = `${width}x${height}, ${who}, panel`;
+  const setPanel = (open) =>
+    page.evaluate((want) => {
       if (!!document.querySelector(".vc-root.vc-open") !== want) document.getElementById("menuBtn")?.click();
     }, open);
-    await sleep(150);
-    const found = await page.evaluate(findOverlaps);
-    faults += found.length;
-    const where = `${width}x${height}, ${who}, panel ${open ? "open" : "closed"}`;
-    for (const line of found) console.log(`${where}: ${line}`);
-    if (shots) await page.screenshot({ path: join(shots, `${where.replaceAll(/[ ,]+/g, "-")}.png`) });
+  await setPanel(false);
+  await measure(page, `${where} closed`);
+  await setPanel(true);
+  await measure(page, `${where} open`);
+  if (!(await turnPower(page))) return;
+  await measure(page, `${where} and Power open`);
+  await turnPower(page);
+}
+
+async function everySize(page, who) {
+  for (const [width, height] of sizes) {
+    await page.setViewportSize({ width, height });
+    await look(page, who, [width, height]);
   }
 }
 
@@ -114,53 +140,67 @@ const pressPalette = (page, nth) =>
     swatches[n].click();
   }, nth);
 
-async function asRemote(browser, origin) {
-  const laptop = await (await browser.newContext({ ignoreHTTPSErrors: true, permissions: ["microphone"] })).newPage();
-  await laptop.goto(`${origin}/#/v/${SCENE}`, { waitUntil: "load" });
-  const room = await laptop.waitForFunction(() => JSON.parse(localStorage.getItem("svl.hostRoom") ?? "null"));
-  const { room: code, roomKey } = await room.jsonValue();
-  const phone = await (await browser.newContext({ ...devices["iPhone 13"], deviceScaleFactor: 1, defaultBrowserType: undefined, ignoreHTTPSErrors: true })).newPage();
-  // A phone goes full screen on its first tap, and a full-screen window can't be resized.
-  await phone.addInitScript(() => {
-    Element.prototype.requestFullscreen = () => Promise.reject(new Error("not while it is measured"));
-  });
-  await phone.goto(`${origin}/?room=${code}&role=controller&k=${roomKey}#/v/${SCENE}`, { waitUntil: "load" });
-  await phone.locator("#menuBtn").waitFor();
-  await sleep(SETTLE_MS);
+/** Names a device in the owner's Room view, at the longest a name can be. */
+async function rename(laptop, device, name) {
+  await laptop.getByRole("button", { name: device }).first().click();
+  await laptop.getByLabel("Device name").fill(name);
+  await laptop.getByLabel("Device name").press("Enter");
+}
 
-  const everySize = async (who, page = phone) => {
-    for (const size of sizes) {
-      await page.setViewportSize({ width: size[0], height: size[1] });
-      await look(page, who, size);
-    }
+async function inARoom(browser, origin) {
+  const open = async (options) => {
+    const page = await (await browser.newContext({ ignoreHTTPSErrors: true, reducedMotion: "reduce", ...options })).newPage();
+    // A phone goes full screen on its first tap, and a full-screen window can't be resized.
+    await page.addInitScript(() => {
+      Element.prototype.requestFullscreen = () => Promise.reject(new Error("not while it is measured"));
+    });
+    return page;
   };
-  await everySize("a remote that may not play");
+  const { defaultBrowserType: _, ...iPhone } = devices["iPhone 13"];
+  const [laptop, phone, screen] = [
+    await open({ permissions: ["microphone"] }),
+    await open({ ...iPhone, deviceScaleFactor: 1 }),
+    await open({ ...iPhone, deviceScaleFactor: 1 }),
+  ];
+  await laptop.goto(`${origin}/#/v/${SCENE}`);
+  const stored = await laptop.waitForFunction(() => JSON.parse(localStorage.getItem("svl.hostRoom") ?? "null"));
+  const { room, roomKey } = await stored.jsonValue();
+  await phone.goto(`${origin}/?room=${room}&role=controller&k=${roomKey}#/v/${SCENE}`);
+  await phone.locator("#menuBtn").waitFor();
+  await screen.goto(`${origin}/?room=${room}&k=${roomKey}`);
+  await screen.locator("#menuBtn").waitFor();
+  await sleep(SETTLE_MS);
+  // The longest the badge can be, written in by hand: a laptop that goes quiet takes a while to show.
+  await phone.evaluate((code) => {
+    const badge = document.getElementById("roomCode");
+    badge.textContent = `remote · ${code} · waiting for laptop`;
+    Object.defineProperty(badge, "textContent", { set() {} });
+  }, room);
+  await Promise.all([everySize(phone, "a remote that may not play"), everySize(screen, "a screen of the room")]);
 
-  await laptop.locator("#roomCode, #panelBtn").first().click();
-  await laptop.getByRole("button", { name: /iPhone/ }).first().click();
+  await laptop.locator("#roomCode").click();
+  await rename(laptop, /^Mac/, "The living room's old projector!");
+  await rename(laptop, /^iPhone/, "A guest's phone by the dance bar");
   await laptop.getByRole("button", { name: "Can play" }).click();
-  await phone.locator("#goBtn").waitFor();
-  await pressPalette(phone, 4);
-  await everySize("a remote with a look to play");
-
   await laptop.keyboard.press("Escape");
   await laptop.locator("#menuBtn").click();
-  await pressPalette(laptop, 9);
-  await laptop.locator("#goBtn").click();
-  await phone.locator("#takeBtn").waitFor();
-  await everySize("a remote after someone else played");
-
   await pressPalette(laptop, 2);
+  await phone.locator("#goBtn").waitFor();
+  await pressPalette(phone, 4);
   await phone.locator("#goBtn").click();
   await laptop.locator("#takeBtn").waitFor();
-  await everySize("the owner of a room", laptop);
+  await pressPalette(phone, 6);
+  await Promise.all([everySize(phone, "a remote with a look to play"), everySize(laptop, "the owner of a room")]);
 
+  await laptop.setViewportSize({ width: 1280, height: 800 });
+  await laptop.locator("#goBtn").click();
+  await phone.locator("#takeBtn").waitFor();
   const popOut = laptop.waitForEvent("popup");
   await laptop.locator("#outBtn").click();
   await popOut;
   await laptop.getByRole("button", { name: "CLASSIC" }).click();
   await pressPalette(laptop, 5);
-  await everySize("with a pop-out", laptop);
+  await Promise.all([everySize(phone, "a remote after someone else played"), everySize(laptop, "the owner with a pop-out")]);
 }
 
 /** The pairing Worker, for as long as this runs. Returns what stops it. */
@@ -201,7 +241,7 @@ try {
   const worker = async () => {
     for (let size = waiting.shift(); size; size = waiting.shift()) await alone(browser, origin, size);
   };
-  await Promise.all([asRemote(browser, origin), ...Array.from({ length: PAGES_AT_ONCE }, worker)]);
+  await Promise.all([inARoom(browser, origin), ...Array.from({ length: PAGES_AT_ONCE }, worker)]);
 } finally {
   await browser.close();
   await server.close();
