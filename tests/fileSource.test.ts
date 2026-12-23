@@ -3,9 +3,12 @@ import { isSongFile, openSongs, songName, type SongEvents, type SongPlayer } fro
 
 // Node has no sound: enough of Audio, AudioContext and object URLs to follow
 // which song plays when. A file whose name says "broken" fails as one does
-// that the browser can't decode.
+// that the browser can't decode, and a "slow" one never gets loaded.
 
+/** The one that plays; any later one only tries a file. */
 let audio: FakeAudio;
+let audios: FakeAudio[];
+let refuse: boolean;
 let contexts: FakeContext[];
 let latencySec: number;
 const urls = new Map<string, File>();
@@ -19,25 +22,33 @@ class FakeAudio extends EventTarget {
   playing: string | null = null;
   constructor() {
     super();
-    audio = this;
+    audios.push(this);
+    audio = audios[0]!;
   }
   set src(url: string) {
     const file = urls.get(url)!;
     this.playing = file.name;
     this.error = null;
     this.ended = false;
-    this.duration = 100;
+    this.duration = NaN;
     this.currentTime = 0;
     queueMicrotask(() => {
-      if (this.playing !== file.name) return;
-      if (file.name.includes("broken")) this.error = {};
-      this.say(this.error ? "error" : "loadeddata");
+      if (this.playing !== file.name || file.name.includes("slow")) return;
+      if (file.name.includes("broken")) {
+        this.error = {};
+        this.say("error");
+        return;
+      }
+      this.duration = 100;
+      this.say("loadedmetadata");
+      this.say("loadeddata");
     });
   }
   say(type: string): void {
     this.dispatchEvent(new Event(type));
   }
   play(): Promise<void> {
+    if (refuse) return Promise.reject(Object.assign(new Error(), { name: "NotAllowedError" }));
     this.paused = false;
     this.ended = false;
     this.say("play");
@@ -84,11 +95,13 @@ function events() {
   return { onJump: vi.fn(), onChange: vi.fn(), onUnplayable: vi.fn(), onClose: vi.fn() } satisfies SongEvents;
 }
 
-/** Lets the songs that can't be played pass by. */
+/** Until every file has loaded or failed. */
 const settle = () => new Promise((done) => setTimeout(done));
 
 beforeEach(() => {
   contexts = [];
+  audios = [];
+  refuse = false;
   latencySec = 0;
   urls.clear();
   vi.stubGlobal("Audio", FakeAudio);
@@ -122,12 +135,18 @@ describe("what counts as a song", () => {
 });
 
 describe("playing songs", () => {
-  async function playing(...names: string[]): Promise<{ player: SongPlayer; on: ReturnType<typeof events> }> {
+  function open(...names: string[]): { player: SongPlayer; on: ReturnType<typeof events> } {
     const on = events();
-    const player = await openSongs(names.map((n) => file(n)), on);
-    player.listen();
-    on.onJump.mockClear();
-    return { player, on };
+    return { player: openSongs(names.map((n) => file(n)), on), on };
+  }
+
+  async function playing(...names: string[]): Promise<ReturnType<typeof open>> {
+    const opened = open(...names);
+    await settle();
+    expect(opened.on.onJump).toHaveBeenCalledTimes(1);
+    opened.on.onJump.mockClear();
+    opened.player.listen();
+    return opened;
   }
 
   it("plays them in order, and stays with the last one when it ends", async () => {
@@ -147,12 +166,57 @@ describe("playing songs", () => {
   it("plays an added song at once, and then what was still to come", async () => {
     const { player } = await playing("one.mp3", "two.mp3");
     player.add([file("new.mp3"), file("newer.mp3")]);
+    await settle();
     const heard = [player.state().name];
     while (player.state().at < player.state().of) {
       audio.end();
       heard.push(player.state().name);
     }
     expect(heard).toEqual(["new", "newer", "two"]);
+  });
+
+  it("goes on with the song that is on when an added one can't be played", async () => {
+    const { player, on } = await playing("one.mp3", "two.mp3");
+    audio.currentTime = 42;
+    player.add([file("broken.aiff")]);
+    await settle();
+    expect(on.onUnplayable).toHaveBeenCalledWith("broken");
+    expect(on.onJump).not.toHaveBeenCalled();
+    expect(player.state()).toMatchObject({ name: "one", at: 1, of: 2, playing: true, timeSec: 42 });
+    player.add([file("broken.aiff"), file("new.mp3")]);
+    await settle();
+    expect(player.state()).toMatchObject({ name: "new", at: 2, of: 3, playing: true });
+  });
+
+  it("ends up with the last one brought, also while the first is still loading", async () => {
+    const { player, on } = open("slow.mp3");
+    player.add([file("two.mp3")]);
+    player.add([file("three.mp3")]);
+    await settle();
+    expect(player.state()).toMatchObject({ name: "three", playing: true });
+    expect(on.onJump).toHaveBeenCalled();
+    expect(on.onClose).not.toHaveBeenCalled();
+  });
+
+  it("goes back to the first song when one brought while it was loading can't be played", async () => {
+    const { player, on } = open("slow.mp3");
+    player.add([file("broken.mp3")]);
+    await settle();
+    expect(player.state()).toMatchObject({ name: "slow", at: 1, of: 1, playing: true });
+    expect(on.onClose).not.toHaveBeenCalled();
+  });
+
+  it("is there for a tap where the browser refuses to start by itself and loads nothing", async () => {
+    refuse = true;
+    const { player, on } = open("slow.mp3");
+    await settle();
+    expect(on.onJump).toHaveBeenCalledTimes(1);
+    expect(player.state()).toMatchObject({ name: "slow", playing: false });
+    refuse = false;
+    player.toggle();
+    audio.say("loadeddata");
+    expect(player.state().playing).toBe(true);
+    expect(on.onJump).toHaveBeenCalledTimes(1);
   });
 
   it("leaves out what the browser can't play, wherever it is in the list", async () => {
@@ -165,12 +229,27 @@ describe("playing songs", () => {
     expect(player.state()).toMatchObject({ name: "one", at: 1, of: 1, playing: false });
   });
 
-  it("rejects when it can play none, and lets go of everything", async () => {
-    const on = events();
-    await expect(openSongs([file("broken.mp3"), file("broken too.mp3")], on)).rejects.toThrow("broken too");
+  it("closes when it can play none, and lets go of everything", async () => {
+    const { on } = open("broken.mp3", "broken too.mp3");
+    await settle();
     expect(on.onUnplayable).toHaveBeenCalledTimes(2);
+    expect(on.onJump).not.toHaveBeenCalled();
     expect(on.onClose).toHaveBeenCalledTimes(1);
     for (const context of contexts) expect(context.close).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens both contexts or neither", () => {
+    vi.stubGlobal(
+      "AudioContext",
+      class extends FakeContext {
+        constructor() {
+          if (contexts.length === 1) throw new Error("too many");
+          super();
+        }
+      },
+    );
+    expect(() => open("one.mp3")).toThrow("too many");
+    expect(contexts[0]!.close).toHaveBeenCalledTimes(1);
   });
 
   it("says when the sound jumped, and is heard through the same context after it", async () => {

@@ -34,6 +34,8 @@ const PICTURE_LAG_SEC = 0.07;
 const MAX_LATE_SEC = 0.5;
 /** Every change of the delay skips or repeats a bit of sound, so a small one isn't worth it. */
 const LATE_STEP_SEC = 0.02;
+/** A file that hasn't said by now whether it plays is taken for a slow one, not a broken one. */
+const TRIAL_MS = 2000;
 
 export function isSongFile(file: Pick<File, "name" | "type">): boolean {
   const name = file.name.toLowerCase();
@@ -56,19 +58,19 @@ export interface SongState {
 }
 
 export interface SongEvents {
-  /** The sound jumped: time to `listen()` again. */
+  /** The first song can be heard, or the sound jumped: time to `listen()`. */
   onJump(): void;
   /** Something in `state()` changed. */
   onChange(): void;
   /** The browser can't play this one, so it was left out. */
   onUnplayable(name: string): void;
-  /** The music is over for good: its handle was stopped, or none of the songs is left. */
+  /** The music is over for good: it was stopped, or none of the songs is left. */
   onClose(): void;
 }
 
 export interface SongPlayer {
   state(): SongState;
-  /** What the app hears from here on. Its `stop()` ends the music and lets go of the files. */
+  /** What the app hears from here on. The handle's `stop()` is the player's. */
   listen(): CaptureHandle;
   /** Plays these now; what was still to come follows them. */
   add(files: readonly File[]): void;
@@ -76,15 +78,38 @@ export interface SongPlayer {
   toggle(): void;
   seek(sec: number): void;
   next(): void;
+  /** Ends the music and lets go of the files. */
+  stop(): void;
+}
+
+/** Whether the browser can play this file, found out on the side. */
+function canPlay(file: File): Promise<boolean> {
+  const trial = new Audio();
+  const url = URL.createObjectURL(file);
+  return new Promise<boolean>((resolve) => {
+    trial.addEventListener("loadedmetadata", () => resolve(true));
+    trial.addEventListener("error", () => resolve(false));
+    setTimeout(resolve, TRIAL_MS, true);
+    trial.src = url;
+  }).finally(() => {
+    trial.removeAttribute("src");
+    trial.load();
+    URL.revokeObjectURL(url);
+  });
 }
 
 /** Call inside the tap or drop that brought the files, or the browser may keep
- *  them silent until `toggle()` is. Resolves once a song can be heard; rejects
- *  when the browser can play none. */
-export async function openSongs(files: readonly File[], on: SongEvents): Promise<SongPlayer> {
+ *  them silent until `toggle()` is. Throws when it opens no sound at all. */
+export function openSongs(files: readonly File[], on: SongEvents): SongPlayer {
   const audio = new Audio();
   const speakers = new AudioContext({ latencyHint: "playback" });
-  const ears = new AudioContext({ latencyHint: "interactive" });
+  let ears: AudioContext;
+  try {
+    ears = new AudioContext({ latencyHint: "interactive" });
+  } catch (err) {
+    void speakers.close(); // a page may have only so many
+    throw err;
+  }
   const letGo = [keepRunning(speakers), keepRunning(ears)];
   const song = speakers.createMediaElementSource(audio);
   const late = speakers.createDelay(MAX_LATE_SEC);
@@ -96,10 +121,23 @@ export async function openSongs(files: readonly File[], on: SongEvents): Promise
   let at = 0;
   let url = "";
   let ear: AudioNode | null = null;
+  let heard = false;
   let closed = false;
+  let adding = Promise.resolve();
 
-  // Refused without a tap, or overtaken by the next song: the bar's Play button is the way on.
-  const play = (): void => void audio.play().catch(on.onChange);
+  function firstHeard(): void {
+    if (heard) return;
+    heard = true;
+    on.onJump();
+  }
+
+  const play = (): void =>
+    void audio.play().catch((err: unknown) => {
+      // Refused without a tap, and a phone may read nothing of the file before one. The app takes
+      // the silent song as it is, so its bar is there and has the Play button.
+      if (err instanceof Error && err.name === "NotAllowedError") firstHeard();
+      on.onChange();
+    });
 
   function start(i: number): void {
     at = i;
@@ -113,7 +151,7 @@ export async function openSongs(files: readonly File[], on: SongEvents): Promise
 
   function go(i: number): void {
     start(i);
-    on.onJump();
+    if (heard) on.onJump();
   }
 
   function holdBack(): void {
@@ -121,7 +159,7 @@ export async function openSongs(files: readonly File[], on: SongEvents): Promise
     if (Math.abs(sec - late.delayTime.value) > LATE_STEP_SEC) late.delayTime.value = sec;
   }
 
-  function close(): void {
+  function stop(): void {
     if (closed) return;
     closed = true;
     audio.pause();
@@ -149,11 +187,18 @@ export async function openSongs(files: readonly File[], on: SongEvents): Promise
       ear?.disconnect();
       const sourceNode = ears.createMediaStreamSource(out.stream);
       ear = sourceNode;
-      return { kind: "file", context: ears, sourceNode, stream: out.stream, stop: close };
+      return { kind: "file", context: ears, sourceNode, stream: out.stream, stop };
     },
     add(more) {
-      list.splice(at + 1, 0, ...more);
-      go(at + 1);
+      // One after the other, so the last one brought is the one that ends up playing.
+      adding = adding.then(async () => {
+        const next = [...more];
+        // Tried first, so that one the browser can't play doesn't cut off the song that is on.
+        while (audio.duration > 0 && next.length > 0 && !(await canPlay(next[0]!))) on.onUnplayable(songName(next.shift()!.name));
+        if (closed || next.length === 0) return;
+        list.splice(at + 1, 0, ...next);
+        go(at + 1);
+      });
     },
     toggle() {
       if (audio.ended || audio.error) go(0);
@@ -168,6 +213,7 @@ export async function openSongs(files: readonly File[], on: SongEvents): Promise
     next() {
       if (at + 1 < list.length) go(at + 1);
     },
+    stop,
   };
 
   for (const type of ["play", "pause", "playing", "durationchange", "timeupdate"]) audio.addEventListener(type, on.onChange);
@@ -177,24 +223,21 @@ export async function openSongs(files: readonly File[], on: SongEvents): Promise
     if (at + 1 < list.length) go(at + 1);
     else on.onChange();
   });
-  return new Promise((resolve, reject) => {
-    audio.addEventListener("loadeddata", () => resolve(player), { once: true });
-    audio.addEventListener("error", () => {
-      if (closed) return;
-      const [bad] = list.splice(at, 1);
-      const name = songName(bad!.name);
-      on.onUnplayable(name);
-      if (list.length === 0) {
-        close();
-        // The way a pulled cable or an ended share says it (app.ts's attachCapture); stop() alone doesn't.
-        for (const track of out.stream.getTracks()) track.dispatchEvent(new Event("ended"));
-        reject(new Error(`This browser can't play ${name}`));
-      } else if (at < list.length) go(at);
-      else {
-        at = list.length - 1;
-        on.onChange();
-      }
-    });
-    start(0);
+  audio.addEventListener("loadeddata", firstHeard);
+  audio.addEventListener("error", () => {
+    if (closed) return;
+    const [bad] = list.splice(at, 1);
+    on.onUnplayable(songName(bad!.name));
+    if (list.length === 0) {
+      stop();
+      // The way a pulled cable or an ended share says it (app.ts's attachCapture); stop() alone doesn't.
+      for (const track of out.stream.getTracks()) track.dispatchEvent(new Event("ended"));
+    } else if (at < list.length || !heard) go(Math.min(at, list.length - 1));
+    else {
+      at = list.length - 1;
+      on.onChange();
+    }
   });
+  start(0);
+  return player;
 }

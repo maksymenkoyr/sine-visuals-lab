@@ -1907,7 +1907,9 @@ function swapAudioSource(next: AudioSourceChoice, restart = false): Promise<void
       handle.stop(); // switched to a feed's frames while the picker was open
       return;
     }
-    capture?.stop(); // what is live now: a song may have been dropped while the picker was open
+    // What is live now, and a song dropped while the picker was open: this is the later choice.
+    capture?.stop();
+    songs?.stop();
     attachCapture(handle); // also repaints the stop button, so its label names the new source
     setAudioSourceChoice(next);
     captureFailed = false;
@@ -1925,16 +1927,17 @@ function swapAudioSource(next: AudioSourceChoice, restart = false): Promise<void
 
 // ---- a song file as the source: the player is audio/fileSource.ts, what is seen of it ui/songBar.ts ----
 
+/** There from the drop on, so a second one joins it; the source only once it can be heard. */
 let songs: SongPlayer | null = null;
 
 const songBar = createSongBar({
-  player: () => songs,
-  onFiles: (files) => void playSongs(files),
+  player: () => (capture?.kind === "file" ? songs : null),
+  onFiles: playSongs,
   onStop: () => stopOwnCapture(),
 });
 
-/** Files dropped or picked. As with any other source, what was live goes on until the new one can be heard. */
-async function playSongs(files: File[]): Promise<void> {
+/** Files dropped or picked. */
+function playSongs(files: File[]): void {
   const found = files.filter(isSongFile);
   if (found.length === 0) {
     if (files.length > 0) deviceMenu?.say("Not a song file: mp3, m4a, wav, flac and ogg play here");
@@ -1949,12 +1952,8 @@ async function playSongs(files: File[]): Promise<void> {
     return;
   }
   try {
-    const player = await openSongs(found, {
-      onJump: () => {
-        if (!songs) return;
-        engineSource?.dispose();
-        attachCapture(songs.listen());
-      },
+    songs = openSongs(found, {
+      onJump: hearSong,
       onChange: () => songBar.refresh(),
       onUnplayable: (name) => deviceMenu?.say(`This browser can't play ${name}`),
       onClose: () => {
@@ -1962,23 +1961,28 @@ async function playSongs(files: File[]): Promise<void> {
         songBar.refresh();
       },
     });
-    const handle = player.listen();
-    if (!ownInput()) {
-      handle.stop(); // switched to a feed's frames meanwhile
-      return;
-    }
-    capture?.stop();
-    songs = player;
-    attachCapture(handle);
-    // Implicit starts (a tile tapped, a screen joining) leave a live source alone.
-    audioPromise = Promise.resolve();
-    captureFailed = false;
-    stoppedByUser = false;
-    updateMicPrompt();
-    songBar.refresh();
   } catch (err) {
-    console.error(err); // onUnplayable has said it
+    console.error(err);
+    deviceMenu?.say("The browser opened no sound for the song. Reload the page and try again");
   }
+}
+
+/** As with any other source, what was live goes on until the new one can be heard. */
+function hearSong(): void {
+  if (!songs) return;
+  if (!ownInput()) {
+    songs.stop(); // switched to a feed's frames meanwhile
+    return;
+  }
+  if (capture?.kind === "file") engineSource?.dispose();
+  else capture?.stop();
+  attachCapture(songs.listen());
+  // Implicit starts (a tile tapped, a screen joining) leave a live source alone.
+  audioPromise = Promise.resolve();
+  captureFailed = false;
+  stoppedByUser = false;
+  updateMicPrompt();
+  songBar.refresh();
 }
 
 /** Same words as the Source row's kind tag (INPUT_KIND_TEXT). No stored choice

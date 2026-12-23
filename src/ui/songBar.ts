@@ -94,6 +94,7 @@ const ICONS = {
 const HELD_MS = 500;
 
 export interface SongBarDeps {
+  /** Null while no song is the source. */
   player(): SongPlayer | null;
   /** Files dropped or picked, songs or not. */
   onFiles(files: File[]): void;
@@ -168,8 +169,8 @@ export function createSongBar(deps: SongBarDeps): SongBar {
   });
   document.body.append(bar, drop, picker);
 
-  /** Under a finger the line shows where it would jump to, and jumps once let go. */
-  let held = false;
+  /** The song whose line is under a finger: it shows where it would jump to, and jumps once let go. */
+  let held: string | null = null;
   function showTime(sec: number, lengthSec: number): void {
     const length = formatElapsed(lengthSec * 1000);
     setLiveText(time, `${formatElapsed(sec * 1000)} / ${length}`);
@@ -177,13 +178,16 @@ export function createSongBar(deps: SongBarDeps): SongBar {
     line.setAttribute("aria-valuetext", `${formatElapsed(sec * 1000)} of ${length}`);
   }
   line.addEventListener("input", () => {
-    held = true;
+    held = name.title;
     showTime(line.valueAsNumber, Number(line.max));
   });
+  const letGo = (): void => void (held = null);
   line.addEventListener("change", () => {
-    held = false;
+    letGo();
     deps.player()?.seek(line.valueAsNumber);
   });
+  // Let go where it was taken, or cancelled, a line sends no `change`. One that comes, comes first.
+  for (const type of ["pointerup", "pointercancel", "blur"]) window.addEventListener(type, () => setTimeout(letGo));
 
   let heldTimer = 0;
   const showDrop = (up: boolean): void => {
@@ -229,7 +233,7 @@ export function createSongBar(deps: SongBarDeps): SongBar {
         playBtn.setAttribute("aria-label", playBtn.title);
       }
       nextBtn.hidden = song.at === song.of;
-      if (held) return;
+      if (held === song.name) return;
       line.max = String(Math.max(1, Math.round(song.lengthSec)));
       line.value = String(song.timeSec);
       showTime(song.timeSec, song.lengthSec);
