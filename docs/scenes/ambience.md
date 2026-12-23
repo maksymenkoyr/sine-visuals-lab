@@ -1,28 +1,23 @@
 # Ambience (`ambience`)
 
-An homage to the visualizers that shipped with the old Windows Media Player:
-one hot colour on a near-black indigo ground, everything a soft flat glow,
-nothing lit or textured. A regular lattice of glowing discs that mostly
-lives as a sheet — rippling, bending, tumbling, stretched, seen in
-perspective from a camera that sweeps between poses on bar boundaries — but
-is really a set of dots free to take any formation (dot, line, sheet, tube,
-cube, tesseract). A musical hit sends a swell running along one row or
-column that balloons and merges the discs inside it into one blob. In
-development, on main.
+An homage to the visualizers that shipped with the old Windows Media Player.
+One great sheet of fine glowing dots rolls like a sea at night: dark
+blue-violet in the troughs, hot at the crests, a faint light behind its far
+edge. It bends, tilts and now and then turns right over, seen from a camera
+that sweeps between poses on bar boundaries. It is really a set of dots free
+to take any formation (dot, line, sheet, tube, cube, tesseract). A kick sends
+a thin ring of light and lift out across the sheet. Released.
 
 ## Where the code is
 
 - `src/render/scenes/ambience.card.ts` — the scene's card, loaded with the page: id, name, `SETTINGS`, the `gallery` record and `loadBody`. The body spreads the card, so the registered settings are the body's own objects.
 
-`src/render/scenes/ambience.ts` — the body, loaded after first paint. Discs are instanced quads drawn from an
-empty VAO (`gl_VertexID` for the corner, `gl_InstanceID` for the lattice
-cell) — the first `drawArraysInstanced` in the repo — needed because swells
-push a disc well past what `gl.POINTS` guarantees for point size. Discs
-composite with premultiplied "over" blending rather than additive, so two
-same-colour discs union into one flat shape instead of blooming white; the
-glow is a low-intensity skirt on the same sprite carrying its own alpha.
-There is no depth test — same-colour flat discs look identical whichever is
-in front, letting the sheet fold over itself.
+`src/render/scenes/ambience.ts` — the body, loaded after first paint; its header
+explains how it is built. Dots are instanced quads drawn from an empty VAO
+(`gl_VertexID` for the corner, `gl_InstanceID` for the lattice cell). They
+composite with premultiplied "over" blending, so crowded dots don't bloom white.
+There is no depth test: dots differ in colour by height, so `latticeOrder`
+has them drawn far to near.
 
 `formation(id)` blends two formations by a transition progress with a
 per-dot stagger, then `flip4` turns the sheet's plane into a fourth axis and
@@ -36,16 +31,23 @@ post pass. `createChoreographer` owns everything animated on the JS side:
 the camera/curvature/tumble/stretch pose, the flips, and the journeys
 (`JOURNEYS`, `OPENING_LEGS`) — sequences of formation legs timed in bars,
 started every few bars and on a section drop, and once at the start as the
-opening unfold. Swells are a small pool of travelling pulses
-(`createPulsePool`, `MAX_PULSES`, `PULSE_REFRACTORY_SEC`, `PULSE_TAIL`),
-each a row or column with a head position and strength, fired from anim's
-latched edges (see `renderLatch.ts`) rather than `FeatureFrame.onset`
-directly, since a render-capped tick can drop the raw flag. Colour is the
-active palette's hot stop (`HOT_T`, the magenta on the default palette) with
-a hue-preserving chroma push; the ground is a dark indigo tinted by the same
-colour, so another palette recolours the whole scene consistently. `dt`
+opening unfold. Rings are a small pool (`createRingPool`), each
+a radius and a strength, fired from anim's latched edges (see
+`renderLatch.ts`) rather than `FeatureFrame.onset` directly, since a
+render-capped tick can drop the raw flag. Colour is the palette's ramp by the
+dot's height, and the ground is the palette's own. `dt`
 comes from `anim.timeSec` deltas rather than `anim.dtSec`, same reasoning as
 `storm.ts` and `meshGrid.ts`. Tests: `tests/ambience.test.ts`.
+
+## Direction
+
+- 2026-12-22, the owner about all their scenes: "even thos i 'release' they are
+  quite unfinished. some controls are unneded. some have bad range either to
+  narrow or to wide and default setup is behind"; "delete useles controls". The
+  level to reach is a finished scene in commercial VJ software.
+- From the build days: dynamic sheet motion (flipping, stretching), more
+  transitions connected through a dot or a line, a 4D transition, and the
+  lattice as the whole scene.
 
 ## References
 
@@ -134,26 +136,73 @@ frames were pulled directly with `yt-dlp` and `ffmpeg` rather than through a
     p95 6.97 → 7.63 in silence; hits a minute 402 → 396 on the song, 0 → 0
     in silence.
 
+- 2026-12-23, the scene factory round. The scene was one flat pink on one flat
+  purple, hits swelled dots into blobs that hid the wave, and some poses were
+  edge-on. `npm run scene-check`, before and after:
+
+  | Scene | Frame used | Song against silence | After a kick | Lightness | Energy | Flashes/s | Verdict |
+  |---|---|---|---|---|---|---|---|
+  | before | 65% | 3.5x | +14% | 28% | 0.76 | 0 | a kick adds 14% movement, wants 20% |
+  | after | 80% | 4.0x | +27% | 26% | 0.73 | 0.5 | pass |
+
+  - Cut: Breathe and Motion streaks (nobody could see them move; today's values
+    are constants in the shader), Swell speed (the hit is a ring now) and Camera
+    drift (folded into Camera range, now Camera movement). 14 controls became
+    10, two of them advanced.
+  - Beat swell became Kick ring, on the kick alone. The key stays `swell`, but
+    its value means something new, so a saved look keeps the number and not the
+    picture. The range ends at 1.7 because at 2 a fast song made it flash 3.5
+    times a second.
+  - Colour goes by height, so the music heats the picture by raising the waves.
+    Wave height is wired to Level instead of a bass-and-mid mix of its own:
+    on the bass, the whole sheet pumped with the kick and hid the ring.
+  - The sheet is larger than the frame and has about sixteen times the dots.
+    Sheet density still multiplies the same base lattice, so an old value draws
+    the old number of dots, now over a larger sheet. Its square root also sets
+    the dots' share of the gap, or the middle of the slider looks all alike.
+  - The light behind the far edge stands in for the row of far hills that was
+    planned: the scene keeps to one sheet and one idea.
+  - Flip counts instead of rolling dice; Transitions at 0 means never; no pose
+    rests closer than `MIN_FACING` to edge-on; the cube and the tesseract fit in
+    the frame. In silence no flip and no journey begins, and the view wanders at
+    half speed. The first view comes with the opened sheet, and the opening is
+    twice as quick, so the first second is already a picture.
+  - Auto weights were rescaled wherever a range changed.
+  - Tried and taken out: a wave on the bass wire; Finish at 0.4, which lifted the
+    blacks (it rests at 0.2); a shorter ring, which was no clearer; Wave speed at
+    1, where the roll covered the kick (0.8).
+  - `tools/tune-real.mjs ambience`, a 121 BPM song for 30 s, then silence,
+    change in % of full scale per 100 ms, same machine and minute:
+
+    | build | song med | song p95 | silence med | silence p95 | hits in silence |
+    |---|---:|---:|---:|---:|---:|
+    | before | 9.10 | 15.66 | 3.77 | 8.96 | 0 |
+    | after | 9.79 | 17.06 | 3.23 | 4.82 | 0 |
+
 ## Tuning notes
 
-Premultiplied "over" blending (colour and alpha scaled together for fog, the
-row window, and the phase crossfade) is required for merged blobs to read as
-flat unions rather than rings — scaling alpha alone leaves dark rings, and a
-halo floor that doesn't reach zero at the quad edge shows as a faint box
-around each disc. Disc size is derived in world units from the lattice
-spacing and projected, with a pixel floor so far rows don't dissolve, so
-quality-tier lattice density changes (`gridDimsForQuality`) and the
-governor's render scale can't blow the sprites up or shrink them away.
+Premultiplied "over" blending needs colour and alpha scaled together for fog,
+the row window and the pixel floor: scaling alpha alone leaves dark rings, and a
+halo that doesn't reach zero at the quad edge shows as a faint box around each
+dot. Dot size is a share of the lattice spacing, projected, between a pixel
+floor and a share of the frame's height, so quality tiers
+(`gridDimsForQuality`) and the governor's render scale can't blow the dots up or
+lose them. A dot held up by the floor is dimmed to the light its true size would
+give, or the far rows fuse into a bright band. Dots never grow past touching.
 `SETTING_GROUPS` ordering (Form/Motion/Look/Camera/Post) is enforced
 contiguous by `tests/settingGroups.test.ts`, same constraint noted in the
 Kaleidoscope scene's record.
 
 ## Known issues and next steps
 
-The `glow` setting's description ("soft halo around every disc and comet")
-still refers to "comet" even though the comet/sunburst path was removed in
-the third pass — leftover wording from before that removal, not a live
-feature.
+- It costs about twice the GPU time it did: 0.23 to 0.44 ms a frame at 1080p on
+  an M1 Pro, the fastest runs of `tools/gpu-bench.mjs` (the machine was busy, so
+  medians swing). The dots are the cost: 0.38 ms at Sheet density 3, 0.25 at
+  1.5, and nothing measurable for the background. Writing the position code out
+  per frame state, so the compiler could lift the camera maths, saved nothing.
+- The far slope of a fold shows through the near one, because the sheet is only
+  dots. It reads as gauze; hiding it would need a depth pass.
+- The gallery picture is still the old look: `npm run gallery-stills` at release.
 
 ## Materials
 
