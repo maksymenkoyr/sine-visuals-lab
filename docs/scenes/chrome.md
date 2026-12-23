@@ -206,10 +206,10 @@ The silence row's change is the boil the scene has by design.
     | Frame used | Song against silence | After a kick | Light swings | Change in 10 s | Lightness | Energy | Flashes/s |
     |---|---|---|---|---|---|---|---|
     | 94% | 13.7x | +42% | 1.4x | 1.6 | 29% | 0.71 | 0 |
-    | 85% | 21.1x | +67% | 1.9x | 4.2 | 26% | 0.64 | 0 |
+    | 85% | 21.1x | +67% | 1.9x | 4.2 | 26% | 0.64 | 0.5 |
 
-  - tune-real, a 121 bpm song then silence, 20 s from 4 s: change median 5.27 and
-    p95 12.86 on the song, 0.29 and 0.32 in silence; 108 kicks a minute on the
+  - tune-real, a 121 bpm song then silence, 20 s from 4 s: change median 6.05 and
+    p95 14.39 on the song, 0.29 and 0.31 in silence; 102 kicks a minute on the
     song, no hit in silence.
   - Cost at 1920x1080 (`tools/gpu-bench.mjs`, medians of seven alternating runs on
     a GPU clocked down by other work, so only the comparison counts): 7.0 ms
