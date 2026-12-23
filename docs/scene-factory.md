@@ -35,7 +35,8 @@ It also plays the scene with a kick every 0.3 seconds, faster than any of its
 songs, and fails one that then flashes a quarter of the frame more than three
 times a second. It measures how far the light swings and how different the scene
 looks ten seconds later, and notes a scene that is below every finished one it was
-measured beside.
+measured beside. All of that is a song's first minute; `--played 120` shows the
+scene two minutes in, where the signals that settle slowly have sunk.
 The header of `tools/sceneCheckLib.mjs` defines every fault and holds every
 threshold. It also gives each scene an energy from 0 (calm) to 1 (intense), so
 something that picks scenes for the music can sort them without anyone's
@@ -101,11 +102,20 @@ off, because the surer picture changes came first and nobody came back. The deep
 check now keeps one place for it. What a plan still puts off starts with "Next
 round:" under `leave`; a second round begins there.
 
-Chrome went round again with that place kept. Both judges preferred the new
-picture and its mark rose by one point: the light still stood still and the
-arrangement still never changed. The plan had named no value for either, and had
-wired the change to a signal that doesn't change. Since then the fast check
-measures both, and a plan names the value to reach.
+Chrome went round again with that place kept, and its mark rose by one point: the
+light still stood still and the arrangement still never changed, because the plan
+had named no value for either. Since then the fast check measures both, and a plan
+names the value to reach. The four scenes furthest behind went round that way:
+
+| Scene | Light swings | Change in 10 s | Mark | Blind judges, how sure of the new one |
+|---|---|---|---|---|
+| Chrome | 1.3x to 1.9x | 1.7 to 4.2 | 22.5 to 27.5 | 72 and 82 |
+| Sky | 1.0x to 1.5x | 2.1 to 5.0 | 17 to 27 | 65 and 68 |
+| Physarum 2 | 1.4x to 1.9x | 2.4 to 4.1 | 19 to 24 | 82 and 82 |
+| LED Hearts | 1.3x to 1.9x | 2.0 to 3.4 | 21 to 23 | 72 and 62, so no clear difference |
+
+They hold 25.4 on average, and the finished scenes marked beside them 25. So a
+second round with a value to reach closes the gap the first one leaves.
 
 What it measured on the 22 scenes after their first round follows the blind marks,
 and says where the gap is widest: in the light.
@@ -124,11 +134,19 @@ Six songs, 14 to 45 seconds in, on 2026-12-23:
   over a second or more stands still. What glows rises at once and falls within
   half a second, and the dark stays dark.
 - No signal takes a scene anywhere in half a minute. Averaged over four seconds
-  the liveliest moves a quarter of its range, and Section stays near the top until
-  a break. Another arrangement needs the scene's own slow path through its
-  arrangements, moved on by the beats, and a signal only leans on it.
+  the liveliest moves a quarter of its range. Another arrangement needs the scene's
+  own slow path through its arrangements, moved on by the beats, and a signal only
+  leans on it.
+- Section is no measure of how loud a song is now. It stands near its top for the
+  first 40 seconds and on five of the six then sinks under 0.4 for good, though
+  they play on as loud. A scene that carries its light or its reach on it fades
+  while the song goes on. Run `--played 120` on every scene that reads it.
 - Light the kick carries goes back to loudness when no kick comes. With the
   control at 0, its wire out or a song without kicks, a scene that keeps the light
-  for the kick sits in the dark. Two flares stay a third of a second apart.
+  for the kick sits in the dark.
+- A flash belongs to the kick, not to any hit. A frame may flash three times a
+  second at most, so something has to give in a busy song, and on Any hit it is
+  the kicks: in one song the off-beats took every one of their flashes. Limit the
+  light itself, not the hits, or a soft hit costs the next strong one its flash.
 - An arrangement is whole at every setting. Half of one over half of another is
   neither, so a slider moves things and doesn't blend two kinds of picture.

@@ -8,6 +8,7 @@
 //   npm run scene-check -- caustics --only scene # just the scene measures (seconds)
 //   npm run scene-check -- caustics --controls grain,flare
 //   npm run scene-check -- caustics --set grain=0.4,flare=1   # as it looks with other values, into tried/
+//   npm run scene-check -- caustics --played 120    # as it looks two minutes into a song, into tried/
 //   npm run scene-check -- caustics --stills 2,12   # full-size pictures instead of measures
 //   npm run scene-check -- caustics --against origin/main   # this checkout beside another version
 //   npm run scene-check -- caustics --at scene-caustics --against origin/main   # another branch instead of this checkout
@@ -120,12 +121,14 @@ const opt = (n, d) => {
   const i = args.indexOf(n);
   return i >= 0 ? args[i + 1] : d;
 };
-const VALUED = new Set(["--only", "--controls", "--set", "--stills", "--at", "--against", "--pages", "--out", "--plans"]);
+const VALUED = new Set(["--only", "--controls", "--set", "--played", "--stills", "--at", "--against", "--pages", "--out", "--plans"]);
 const ids = args.filter((a, i) => !a.startsWith("--") && !VALUED.has(args[i - 1])).flatMap((a) => a.split(","));
 const onlyControls = opt("--controls", null)?.split(",") ?? null;
 const pages = Number(opt("--pages", "2"));
 const set = Object.fromEntries((opt("--set", "") || "").split(",").filter(Boolean).map((pair) => [pair.split("=")[0], Number(pair.split("=")[1])]));
-const trying = Object.keys(set).length > 0;
+/** Seconds the song has gone round before the scene draws. */
+const playedSec = Number(opt("--played", "0"));
+const trying = Object.keys(set).length > 0 || playedSec > 0;
 /** Where this run's pictures go: a trial never replaces the scene's own report. */
 const target = trying ? "tried" : "now";
 const only = trying ? "scene" : opt("--only", null);
@@ -262,8 +265,8 @@ async function profileScene(pool, scene, feeds, warm, sweep) {
   return { settleSec, sweepRun, sweep: { quality: sweepRun.quality, values }, songs: feeds.songs.map((f) => f.id), noise: lookNoise(seeds.map((s) => s.look)), base: seeds[0].metrics };
 }
 
-async function checkScene(pool, scene, feeds, profile, dir, warm, calm, set) {
-  const run = (o) => ({ scene: scene.id, settleSec: profile.settleSec, sec: SONG_SEC, hz: 20, size: SONG_SIZE, set, ...o });
+async function checkScene(pool, scene, feeds, profile, dir, warm, calm, trial) {
+  const run = (o) => ({ scene: scene.id, settleSec: profile.settleSec, sec: SONG_SEC, hz: 20, size: SONG_SIZE, ...trial, ...o });
   const jobs = [
     ...feeds.songs.map((f) => (p) => p.run(run({ feed: f.id, from: f.from }))),
     (p) => p.run(run({ feed: "quiet", from: 12 })),
@@ -271,7 +274,7 @@ async function checkScene(pool, scene, feeds, profile, dir, warm, calm, set) {
     (p) => p.run(run({ feed: feeds.loudest.id, from: feeds.loudest.from, sec: 6, kickEvery: FAST_KICK_SEC })),
     async (p) => {
       // One run on purpose: rows show whether the scene goes anywhere over a song.
-      const long = { scene: scene.id, feed: feeds.sweep.id, settleSec: profile.settleSec, hz: 4, size: SONG_SIZE, shotWidth: 480, set };
+      const long = { scene: scene.id, feed: feeds.sweep.id, settleSec: profile.settleSec, hz: 4, size: SONG_SIZE, shotWidth: 480, ...trial };
       const rows = [0, 10, 20, 30];
       const shots = rows.flatMap((s) => [0.1, 0.35, 0.7, 1.05].map((d) => s + d));
       const song = await p.run({ ...long, from: SHEET_FROM, sec: 31.25, shots, lookEvery: LOOK_SEC, keep: "song" });
@@ -309,8 +312,8 @@ async function checkScene(pool, scene, feeds, profile, dir, warm, calm, set) {
 }
 
 /** Pictures big enough to look at, one file each. */
-async function takeStills(pool, scene, feeds, settleSec, dir, warm, set) {
-  const run = { scene: scene.id, feed: feeds.sweep.id, from: SHEET_FROM, settleSec, hz: 2, size: STILL_SIZE, shotWidth: STILL_WIDTH, set };
+async function takeStills(pool, scene, feeds, settleSec, dir, warm, trial) {
+  const run = { scene: scene.id, feed: feeds.sweep.id, from: SHEET_FROM, settleSec, hz: 2, size: STILL_SIZE, shotWidth: STILL_WIDTH, ...trial };
   const at = [...stills].sort((a, b) => a - b);
   const jobs = [
     { names: ["open"], req: { settleSec: 0, sec: 1.2, shots: [1] } },
@@ -614,6 +617,7 @@ async function checkAll(checkout, label, wanted, feeds, like = null) {
 
 async function checkScenes(pool, checkout, label, wanted, feeds, like) {
   const reports = [];
+  const trial = label === "tried" ? { set, playedSec } : {};
   const [all] = await pool.all([(p) => p.scenes()]);
   if (all.error) throw new Error(all.error);
   const missing = (wanted ?? []).filter((id) => !all.some((s) => s.id === id));
@@ -631,7 +635,7 @@ async function checkScenes(pool, checkout, label, wanted, feeds, like) {
     const last = lastReport(label, scene.id);
     if (stills) {
       const settleSec = last.settleSec ?? lastReport("now", scene.id).settleSec ?? STILL_SETTLE_SEC;
-      const errors = await takeStills(pool, scene, feeds, settleSec, join(dir, "stills"), warm, label === "tried" ? set : {});
+      const errors = await takeStills(pool, scene, feeds, settleSec, join(dir, "stills"), warm, trial);
       console.log(`${scene.id}: ${errors.join("; ") || `stills in ${join(dir, "stills")}`}`);
       reports.push({ id: scene.id, error: errors[0] });
       continue;
@@ -645,7 +649,7 @@ async function checkScenes(pool, checkout, label, wanted, feeds, like) {
     const report = { id: scene.id, name: scene.name, stage: scene.stage, settleSec: profile.settleSec, sweep: profile.sweep, onSynthetic: feeds.synthetic, scene: last.scene, controls: last.controls, at: last.at ?? {} };
     const now = new Date().toISOString().slice(0, 16);
     if (only !== "controls" && !onlyControls) {
-      report.scene = await checkScene(pool, scene, feeds, profile, dir, warm, calmOnPurpose(checkout, scene.id), label === "tried" ? set : {});
+      report.scene = await checkScene(pool, scene, feeds, profile, dir, warm, calmOnPurpose(checkout, scene.id), trial);
       report.at.scene = now;
     }
     const fresh = only === "scene" ? {} : await checkControls(pool, scene, profile, dir, warm);

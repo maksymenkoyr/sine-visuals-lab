@@ -285,7 +285,8 @@ function breathe() {
  *  feed's clock), and optionally settleSec, fps (drawn frames; the music always
  *  ticks at the feed's own rate, and `hz` must divide it), hz, seed,
  *  set {key: value}, mute [keys], strong [keys: two full-weight wires on each], palette, quality (a preset of the app's), size [w, h],
- *  kickEvery (seconds: hammer() in place of the song's own kicks), shots [seconds into the window], shotWidth, keep (a name), mini (send a small copy out), lookEvery (seconds: also a look
+ *  kickEvery (seconds: hammer() in place of the song's own kicks), playedSec (seconds the song has gone round before the run draws: signals that settle over
+ *  minutes are then where a long song leaves them), shots [seconds into the window], shotWidth, keep (a name), mini (send a small copy out), lookEvery (seconds: also a look
  *  for each such stretch). */
 async function run(req) {
   const data = await feed(req.feed);
@@ -302,7 +303,8 @@ async function run(req) {
   const start = Math.round(req.from * FEED_FPS);
   const end = Math.min(frames, start + Math.round(req.sec * FEED_FPS));
   const drawFrom = Math.max(0, start - Math.round((req.settleSec ?? 1.5) * FEED_FPS));
-  const warmFrom = Math.max(0, drawFrom - WARM_SEC * FEED_FPS);
+  const warmFrom = req.playedSec ? drawFrom - Math.round(req.playedSec * FEED_FPS) : Math.max(0, drawFrom - WARM_SEC * FEED_FPS);
+  const clockFrom = Math.min(0, warmFrom); // the app's clock never runs below 0
   const samples = [];
   const level = [];
   const kicks = [];
@@ -336,7 +338,8 @@ async function run(req) {
       // The canvas is only sure to hold the picture right after a draw, so
       // samples and photographs wait for one.
       const draws = i >= drawFrom && (start - i) % drawEvery === 0;
-      const frame = frameAt(data, i, i * dt);
+      const row = ((i % frames) + frames) % frames;
+      const frame = frameAt(data, row, (i - clockFrom) * dt);
       if (req.kickEvery) hammer(frame, (i - warmFrom) * dt, req.kickEvery);
       player.tick(frame, clock.ms, draws ? "draw" : i >= drawFrom ? "hear" : "warm");
       mark = spend(i >= drawFrom ? "draw" : "warm", mark);
