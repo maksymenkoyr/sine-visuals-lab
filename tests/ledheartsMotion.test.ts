@@ -36,6 +36,7 @@ import {
   startRing,
   wrapSpin,
 } from "../src/render/scenes/ledhearts/motion.ts";
+import { createSectionIntensity } from "../src/render/sectionIntensity.ts";
 
 describe("LED Hearts zoom layers", () => {
   it("never pops: every layer's fade moves only a little per small step, across wraps too", () => {
@@ -188,6 +189,37 @@ describe("LED Hearts travel over a song", () => {
     expect(st.beats).toBeCloseTo(stopped, 3);
   });
 
+  it("keeps both ends through a long song at one loudness, and a break still draws it deeper", () => {
+    const st = createTravel();
+    const section = createSectionIntensity();
+    const play = (sec: number, level: number) => {
+      let [least, most, lean] = [1, -1, 0];
+      for (let i = 0; i < sec * 60; i++) {
+        section.advance(DT, level);
+        advanceTravel(st, DT, { bpm: 128, lock: 1, level, section: section.intensity });
+        [least, most, lean] = [Math.min(least, nearOf(st)), Math.max(most, nearOf(st)), Math.max(lean, st.lean)];
+      }
+      return { least, most, lean };
+    };
+    play(120, 0.7);
+    expect(section.intensity).toBeLessThan(0.1); // or this test proves nothing
+    const steady = play(90, 0.7);
+    expect(steady.most).toBeGreaterThan(0.9);
+    expect(steady.least).toBeLessThan(-0.9);
+    for (let i = 0; i < 20; i++) play(1, 0.7 + 0.1 * Math.sin(i));
+    play(8, 0.3);
+    play(12, 0.8);
+    expect(play(8, 0.3).lean).toBeGreaterThan(0.25);
+  });
+
+  it("holds the field where it is when the music stops", () => {
+    const st = createTravel();
+    for (let i = 0; i < 300; i++) advanceTravel(st, DT, song);
+    const near = nearOf(st);
+    for (let i = 0; i < 600; i++) advanceTravel(st, DT, { ...song, level: 0, section: Math.max(0, 1 - i / 120) });
+    expect(Math.abs(nearOf(st) - near)).toBeLessThan(0.15);
+  });
+
   it("holds the Hearts slider's share in the middle, giants at one end and a readable flock at the other", () => {
     expect(denseOf(0.2, 0, 0.1)).toBe(0.2);
     expect(denseOf(0.2, 0, 0.9)).toBe(0.2);
@@ -204,7 +236,7 @@ describe("LED Hearts light without kicks", () => {
     for (let i = 1, next = 0; i <= sec * 60; i++) {
       const landed = i / 60 >= next;
       if (landed) next += gap;
-      advanceCarry(st, 1 / 60, landed, amount);
+      advanceCarry(st, 1 / 60, landed ? 1 : 0, amount);
     }
     return st.share;
   };
@@ -223,12 +255,22 @@ describe("LED Hearts light without kicks", () => {
       for (let i = 1, next = 0; i <= 600; i++) {
         const landed = i / 60 >= next;
         if (landed) next += gap;
-        if (advanceCarry(st, 1 / 60, landed, 1)) n++;
+        if (advanceCarry(st, 1 / 60, landed ? 1 : 0, 1)) n++;
       }
       return n;
     };
     expect(flares(60 / 128)).toBe(22);
     for (const gap of [0.05, 0.15, 60 / 215, 60 / 190]) expect(flares(gap)).toBeLessThanOrEqual(30);
+  });
+
+  it("lets a strong kick light the wall right after a weak one, and weak ones leave the level its light", () => {
+    const st = createCarry();
+    expect(advanceCarry(st, 1 / 60, 0.1, 1)).toBe(true);
+    expect(advanceCarry(st, 0.15, 1, 1)).toBe(true);
+    expect(advanceCarry(st, 0.15, 1, 1)).toBe(false);
+    const weak = createCarry();
+    for (let i = 0; i < 600; i++) advanceCarry(weak, 1 / 60, i % 30 ? 0 : 0.1, 1);
+    expect(weak.share).toBe(0);
   });
 });
 

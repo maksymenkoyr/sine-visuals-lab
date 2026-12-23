@@ -108,8 +108,9 @@ const SPIN_SHARE = 0.15;
 const SPIN_SHARE_MAX = 0.75;
 const WOBBLE = 0.6;
 const WOBBLE_MAX = 1;
-/** How much further a hit swings the rocking hearts: with WOBBLE it ends about
- *  where MIN_WIDTH stops a heart, before the violet of a turning one. */
+/** How much further a hit swings the rocking hearts. WOBBLE and this are the most
+ *  they ever turn, whatever Spin says: about where MIN_WIDTH stops a heart, before
+ *  the violet of a turning one. */
 const SWING = 0.5;
 /** How narrow a turning heart gets, as a share of its width: any narrower
  *  and the LED grid draws it as a single violet line. */
@@ -249,7 +250,7 @@ vec4 layerLight(vec2 p, int k, bool halo, bool rings) {
   float angle = ringed ? atan(q.y, q.x) / TAU * around : 0.0;
   vec2 base = floor(q - 0.5);
   float spinShare = min(${SPIN_SHARE.toFixed(3)} * uTurning * uTurning, ${SPIN_SHARE_MAX.toFixed(3)});
-  float rock = min(${WOBBLE.toFixed(3)} * uTurning, ${WOBBLE_MAX.toFixed(3)}) + ${SWING.toFixed(3)} * uSwing;
+  float rock = min(min(${WOBBLE.toFixed(3)} * uTurning, ${WOBBLE_MAX.toFixed(3)}) + ${SWING.toFixed(3)} * uSwing, ${(WOBBLE + SWING).toFixed(3)});
   float soft = gEdge / scale + max(near, depth * depth) * gNearBlur;
   float hazeEfold = gHazeEfold * (1.0 + ${NEAR_HAZE.toFixed(2)} * depth * depth * gBlur) + ${KICK_HAZE.toFixed(3)} * uKickLight * depth;
   vec3 acc = vec3(0.0);

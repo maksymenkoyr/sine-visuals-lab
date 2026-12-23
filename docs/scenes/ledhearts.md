@@ -282,9 +282,12 @@ has by design.
     pink all the way; the Hearts slider is its middle.
     The other moves the point the zoom comes out of. Hearts keep their place and
     stream away from where the point is now, because moving whole layers with it
-    slides the wall sideways. A heart comes and goes by light (`COMES_IN`). The
-    section signal only leans on it: a break draws the field deeper. No control of
-    its own.
+    slides the wall sideways. A heart comes and goes by light (`COMES_IN`). A break
+    draws the field deeper. No control of its own.
+  - A break is how far Section falls below where it has just stood, not a low
+    Section: on five of the check's six songs it stands near 1 for the first 40 s and
+    then sinks below 0.4 for good, though they stay as loud. Read as it is, it took
+    the giant hearts away after a minute.
   - Light: a kick lights the hearts and their glow at once and falls within
     `LIGHT_TAU_SEC`, near hearts most, and the rest went down to make room; the
     farthest keep more of it (`REST_FAR`). It is on the Kick wire; Level brightness
@@ -310,14 +313,19 @@ has by design.
     changed less in ten seconds; a Level brightness that moved mostly the resting
     light, whose upper half then did nothing; near rings hanging back all the way,
     which piled up on one side.
+  - The review also found that picking Song changed the arrangement at once, that a
+    drop did so only through Drop wave's wire, that a weak kick put out the light of
+    a strong one right after it, that the field ran back when the music stopped, and
+    that at a high Spin a chord turned the rocking hearts violet. All fixed. The
+    kick's ring adds no flash even with a kick every 0.2 s.
   - The fast check:
 
     | | Frame used | Song against silence | After a kick | Light swings | Change in 10 s | Lightness | Energy | Flashes/s | Verdict |
     |---|---|---|---|---|---|---|---|---|---|
     | before | 80% | 4.9x | +22% | 1.3x | 2.0 | 20% | 0.69 | 0.5 | pass |
-    | after | 78% | 5.3x | +51% | 1.9x | 3.5 | 21% | 0.72 | 1.5 | pass |
-    | after, Layout on Song | 78% | 5.3x | +51% | 1.9x | 4.0 | 21% | 0.72 | 1.5 | pass |
-    | after, Layout on Rings | 96% | 5.0x | +35% | 2.0x | 2.6 | 29% | 0.84 | 2.5 | pass |
+    | after | 78% | 4.7x | +51% | 1.9x | 3.4 | 21% | 0.72 | 1.5 | pass |
+    | after, Layout on Song | 78% | 4.7x | +51% | 1.9x | 4.1 | 21% | 0.72 | 1.5 | pass |
+    | after, Layout on Rings | 96% | 4.4x | +35% | 2.0x | 2.6 | 29% | 0.84 | 2.5 | pass |
 
     It calls Song and Scatter the same: its five seconds end before Song's first change.
   - A frame at 1920x1080 takes 6.5 ms, 7.5 before (`tools/gpu-bench.mjs`, the middle

@@ -131,9 +131,14 @@ const LOCK_HELD = 0.35;
  *  start and stop. */
 export const PLAYING_LEVEL = 0.12;
 const PACE_TAU_SEC = 0.8;
-/** How far a break draws the field to its deep end, and how gradually. */
+/** How far a break draws the field to its deep end, and how gradually. Section
+ *  sinks by itself within a minute of steady music, so a break is how far it falls
+ *  below where it has just stood: up to BREAK_FROM is none, BREAK_FULL more is all. */
 const BREAK_LEAN = 0.6;
 const LEAN_TAU_SEC = 2.5;
+const STOOD_TAU_SEC = 5;
+const BREAK_FROM = 0.2;
+const BREAK_FULL = 0.4;
 /** How far the point the zoom comes out of wanders, as a share of the half-frame. */
 const POINT_REACH = [0.24, 0.2] as const;
 
@@ -142,20 +147,24 @@ export interface Travel {
   beats: number;
   /** 0 standing still, 1 moving with the music. */
   pace: number;
+  /** Where Section has just stood. */
+  stood: number;
   lean: number;
 }
 
 export function createTravel(): Travel {
-  return { beats: 0, pace: 0, lean: 0 };
+  return { beats: 0, pace: 0, stood: 0, lean: 0 };
 }
 
 export function advanceTravel(st: Travel, dtSec: number, music: { bpm: number; lock: number; level: number; section: number }): void {
   const playing = Math.min(1, Math.max(0, music.level) / PLAYING_LEVEL);
   st.pace += (playing - st.pace) * (1 - Math.exp(-dtSec / PACE_TAU_SEC));
   const held = music.lock > LOCK_HELD && music.bpm > 0;
-  st.beats += dtSec * st.pace * (held ? music.bpm / 60 : FREE_BEATS);
-  const lean = BREAK_LEAN * (1 - Math.min(1, Math.max(0, music.section)));
-  st.lean += (lean - st.lean) * (1 - Math.exp(-dtSec / LEAN_TAU_SEC));
+  const moved = dtSec * st.pace;
+  st.beats += moved * (held ? music.bpm / 60 : FREE_BEATS);
+  st.stood += (music.section - st.stood) * (1 - Math.exp(-moved / STOOD_TAU_SEC));
+  const lean = BREAK_LEAN * Math.min(1, Math.max(0, st.stood - music.section - BREAK_FROM) / BREAK_FULL);
+  st.lean += (lean - st.lean) * (1 - Math.exp(-moved / LEAN_TAU_SEC));
 }
 
 /** Where the field stands: 1 is a few giant hearts close by, 0 the reference's
@@ -210,6 +219,9 @@ export const KICKS_GONE_SEC = 2.5;
  *  than three times a second can trigger seizures, and hard techno has more kicks
  *  than that. */
 const LIGHT_GAP_SEC = 0.335;
+/** A kick smaller than this lights the wall by its size, but holds back none after
+ *  it and takes no light from the level. */
+const KICK_COUNTS = 0.3;
 const CARRY_RISE_SEC = 0.4;
 const CARRY_FALL_SEC = 1.5;
 
@@ -225,12 +237,14 @@ export function createCarry(): Carry {
   return { since: Number.POSITIVE_INFINITY, share: 0 };
 }
 
-/** `landed` is a kick in this frame, `amount` the Kick setting: at 0 no kick lights
- *  anything. Returns whether this one may light the wall. */
-export function advanceCarry(st: Carry, dtSec: number, landed: boolean, amount: number): boolean {
+/** `kick` is the size of one landing in this frame, 0 for none, and `amount` the
+ *  Kick setting: at 0 no kick lights anything. Returns whether this one may light
+ *  the wall. */
+export function advanceCarry(st: Carry, dtSec: number, kick: number, amount: number): boolean {
   st.since += dtSec;
-  const lights = landed && st.since >= LIGHT_GAP_SEC;
-  if (lights) st.since = 0;
+  const small = kick < KICK_COUNTS;
+  const lights = kick > 0 && (small || st.since >= LIGHT_GAP_SEC);
+  if (lights && !small) st.since = 0;
   const to = st.since < KICKS_GONE_SEC ? Math.min(1, Math.max(0, amount)) : 0;
   st.share += (to - st.share) * (1 - Math.exp(-dtSec / (to > st.share ? CARRY_RISE_SEC : CARRY_FALL_SEC)));
   return lights;
@@ -275,12 +289,17 @@ export function createLayout(target: number): Layout {
   };
 }
 
+/** An arrangement's turn on Song starts now. */
+export function startTurn(st: Layout): void {
+  st.sec = 0;
+  st.bars = 0;
+}
+
 /** `far` is farthestLayer() now. */
 export function changeLayout(st: Layout, target: number, far: number): void {
   if (target === st.target) return;
   st.target = target;
-  st.sec = 0;
-  st.bars = 0;
+  startTurn(st);
   for (let k = 0; k < LAYERS; k++) st.wait[(far + k) % LAYERS] = k * LAYER_WAIT_SEC;
 }
 

@@ -52,6 +52,7 @@ import {
   RINGS,
   SCATTER,
   startRing,
+  startTurn,
   wrapSpin,
 } from "./motion.ts";
 import { levelOf } from "../../signals.ts";
@@ -205,9 +206,10 @@ const scene = createFullscreenScene(card.id, card.name, FRAG, {
     beat = decay(beat, dt, BEAT_TAU_SEC);
     kickLight = decay(kickLight, dt, LIGHT_TAU_SEC);
     advanceRings(rings, dt);
-    const lights = advanceCarry(carry, dt, kick, getSetting("push"));
+    const size = kick ? drives.hitSize("push") : 0;
+    const lights = advanceCarry(carry, dt, size, getSetting("push"));
     if (kick) {
-      const kickLvl = drives.hitSize("push") * getSetting("push");
+      const kickLvl = size * getSetting("push");
       pushVel += PUSH_KICK * kickLvl;
       beat = Math.max(beat, Math.min(1, kickLvl));
       if (lights) kickLight = Math.max(kickLight, levelOff(kickLvl, 1, 0.4));
@@ -244,10 +246,12 @@ const scene = createFullscreenScene(card.id, card.name, FRAG, {
 
     const picked = getSetting("layout");
     layout ??= createLayout(picked === LAYOUT_SONG ? SCATTER : picked - 1);
-    const playing = levelOf(frame) > PLAYING_LEVEL;
-    const over = layoutIsOver(layout, dt, { playing, barPhase: anim.barPhase, lock: anim.tempoLock, drop });
-    if (picked !== LAYOUT_SONG) changeLayout(layout, picked - 1, far);
-    else if (over) changeLayout(layout, layout.target === SCATTER ? RINGED : SCATTER, far);
+    if (picked !== LAYOUT_SONG) {
+      changeLayout(layout, picked - 1, far);
+      startTurn(layout);
+    } else if (layoutIsOver(layout, dt, { playing: levelOf(frame) > PLAYING_LEVEL, barPhase: anim.barPhase, lock: anim.tempoLock, drop: anim.dropOnset })) {
+      changeLayout(layout, layout.target === SCATTER ? RINGED : SCATTER, far);
+    }
     advanceLayout(layout, dt);
     const turned = roll + dt * (ROLL * getSetting("turning") + ROLL_HIT * spinVel);
     roll = turned - Math.floor(turned / (2 * Math.PI)) * 2 * Math.PI;
