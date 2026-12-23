@@ -617,7 +617,7 @@ describe("the light on the clouds", () => {
     const none = { source: -1, t0: 0, size: 1 };
     expect(flashMayStart([none], 0, 1)).toBe(true);
     expect(flashMayStart([flash(10, 1), none], 10.3, 1)).toBe(false);
-    expect(flashMayStart([flash(10, 1), none], 10.34, 1)).toBe(true);
+    expect(flashMayStart([flash(10, 1), none], 10 + 20 / 60, 1)).toBe(true); // three a second, on whole frames
     expect(flashMayStart([flash(10, 0.1), none], 10.1, 1)).toBe(true);
     expect(flashMayStart([flash(10, 1), none], 10.1, 0.1)).toBe(true);
     expect(flashMayStart([none], 0, 0)).toBe(false); // no kick

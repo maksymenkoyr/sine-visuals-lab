@@ -663,8 +663,10 @@ const FLASH_DECAY_SEC = 0.5; // outlasts Cloud light's own fall, or the lit clou
 
 /** Seconds between two flashes at least: on a phone one lit cloud is a quarter of
  *  the frame, and that flashing more than three times a second can trigger
- *  seizures. A hit under FLASH_COUNTS is too weak to count or to hold one back. */
-const FLASH_GAP_SEC = 0.335;
+ *  seizures. A little under a third, or a steady 175 BPM would lose some to the
+ *  rounding of frames. A hit under FLASH_COUNTS is too weak to count or to hold one
+ *  back. */
+const FLASH_GAP_SEC = 0.33;
 const FLASH_COUNTS = 0.3;
 
 export interface CloudFlash {
