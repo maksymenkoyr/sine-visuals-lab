@@ -284,8 +284,8 @@ vec4 layerLight(vec2 p, int k, bool halo) {
     a *= 1.0 + ${BEAT_SWELL.toFixed(3)} * uBeat * depth;
     // Past here nothing of this heart shows; most of the frame is.
     float edge = ${HEART_REACH.toFixed(4)} * a + 1.4 * max(${SHADE.toFixed(3)} * a + gEdge / scale, halo ? 5.0 * hazeEfold / scale : soft);
-    float out2 = min(edge, limit);
-    if (dot(d, d) >= out2 * out2) continue;
+    float bound = min(edge, limit);
+    if (dot(d, d) >= bound * bound) continue;
     float rate = ${SPIN_RATE_UNIT.toFixed(3)} * (1.0 + floor(fract(h.y * 13.7) * 4.0))
       * (fract(h.y * 41.9) < 0.5 ? -1.0 : 1.0);
     float turn = uSpinPhase * rate + TAU * h.y;
@@ -375,7 +375,8 @@ void main() {
   vec4 dots = vec4(0.0);
   vec4 glow = vec4(0.0);
   for (int k = ${LAYERS - 1}; k >= 0; k--) {
-    if (dots.a < 0.995) {
+    // Two thirds of the wall is gaps, where no dot shows.
+    if (dotMask > 0.0 && dots.a < 0.995) {
       vec4 l = layerLight(dotCentre, k, false);
       dots += (1.0 - dots.a) * l;
     }
