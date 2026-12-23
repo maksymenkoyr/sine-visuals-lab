@@ -209,7 +209,7 @@ export const KICKS_GONE_SEC = 2.5;
 /** Seconds between two kicks' lights at least: much of the frame flashing more
  *  than three times a second can trigger seizures, and hard techno has more kicks
  *  than that. */
-export const LIGHT_GAP_SEC = 0.335;
+const LIGHT_GAP_SEC = 0.335;
 const CARRY_RISE_SEC = 0.4;
 const CARRY_FALL_SEC = 1.5;
 
