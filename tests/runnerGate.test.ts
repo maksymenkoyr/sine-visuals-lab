@@ -82,6 +82,11 @@ describe("judge", () => {
     expect(no({ commits: [...GOOD.commits, { sha: LATER, fromMain: true }] })).toEqual([]);
     expect(no({ record: null })).toEqual(["review", "scenes", "hearing"]);
   });
+
+  it("takes the last merge back without a record, once GitHub's checks pass", () => {
+    expect(no({ record: null, restores: true })).toEqual([]);
+    expect(no({ record: null, restores: true, checks: [] })).toEqual(["checks"]);
+  });
 });
 
 describe("the record", () => {

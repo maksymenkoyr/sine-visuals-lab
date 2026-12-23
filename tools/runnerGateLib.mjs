@@ -148,12 +148,14 @@ function scenesProblem(record, { scenes, shared }) {
  * Every rule's answer about a pull request, in the order they are printed: `{ rule, ok, say }`. It
  * may be merged when all are ok. `pr` is what tools/runner-gate.mjs gathers:
  *   state, draft, base, fork, behind, mergeState (GitHub's mergeStateStatus), files, sceneIds, record,
- *   commits [{ sha, fromMain }], checks [{ name, result }], required [name], issues [{ number, labels }]
+ *   commits [{ sha, fromMain }], checks [{ name, result }], required [name], issues [{ number, labels }],
+ *   restores: it leaves main exactly as it was before the last merge
  */
 export function judge(pr) {
   const touched = scenesTouched(pr.files, pr.sceneIds);
   const record = holds(pr.record, pr.commits) ? pr.record : null;
-  const recorded = (problem) => (record ? problem(record) : pr.record ? "its record is about an earlier commit" : "no record of it from /finish-changes");
+  // A merge that broke main is taken back at once: what comes back was on main already, so nothing in it is new to check.
+  const recorded = (problem) => (pr.restores ? "" : record ? problem(record) : pr.record ? "its record is about an earlier commit" : "no record of it from /finish-changes");
   const person = pr.issues.filter((i) => readLabels(i.labels).human).map((i) => `#${i.number}`);
   const owners = pr.files.flatMap((f) => OWNERS_FILES.filter(([path]) => path.test(f)).map(([, what]) => `${f} (${what})`));
   const blocked = { DIRTY: "it conflicts with main", BLOCKED: "GitHub's own rules hold it back", UNKNOWN: "GitHub hasn't worked out yet whether it merges: ask again" };

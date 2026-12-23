@@ -44,6 +44,8 @@ function gather(number) {
   );
   const api = (path, jq) => lines(gh("api", "--paginate", `repos/{owner}/{repo}/${path}`, "--jq", jq));
   const { baseRefName: base, headRefOid: head } = pr;
+  const treeOf = (commit) => api(`commits/${commit}`, ".commit.tree.sha")[0];
+  const [beforeLastMerge] = api(`commits/${base}`, ".parents[0].sha");
   return {
     title: pr.title,
     state: pr.state,
@@ -63,6 +65,7 @@ function gather(number) {
     required: base === "main" ? api("branches/main/protection/required_status_checks", ".contexts[]") : [],
     issues: pr.closingIssuesReferences.map((i) => ({ number: i.number, labels: labelsOf(i.number) })),
     record: newestRecord(pr.comments),
+    restores: treeOf(head) === treeOf(beforeLastMerge),
   };
 }
 

@@ -27,6 +27,7 @@ export interface PullRequest {
   required: string[];
   issues: { number: number; labels: string[] }[];
   record: RunnerRecord | null;
+  restores?: boolean;
 }
 export interface LogEntry {
   at: string;
