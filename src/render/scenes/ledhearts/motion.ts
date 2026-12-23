@@ -175,8 +175,8 @@ export function pointOf(st: Travel): [number, number] {
 
 /** How much bigger, in log-scale, the hearts are at the near end, and smaller at the
  *  deep end: any smaller and the farthest are single LEDs. */
-const NEAR_GROW = 0.45;
-const DEEP_SHRINK = 0.22;
+const NEAR_GROW = 0.5;
+const DEEP_SHRINK = 0.06;
 
 export function growOf(near: number): number {
   return near > 0 ? NEAR_GROW * near * near * (2 - near) : -DEEP_SHRINK * near * near * (2 + near);
@@ -185,12 +185,19 @@ export function growOf(near: number): number {
 /** The most places in a lattice that hold a heart: any fuller and they read as rows. */
 const DENSE_MAX = 0.75;
 
+/** Where in the depth (0 far to 1 near) the deep end is fullest: hearts still large
+ *  enough to read. Any farther and the wall fills with specks. */
+const FLOCK_AT = 0.42;
+const FLOCK_WIDTH = 0.3;
+
 /** The share of a layer's places that hold a heart, for `share` at the reference's
- *  field and the layer's own nearness `grow` (0 to 1). The near end thins the far
- *  layers for giants, the deep end the other way round: only so far, because a
- *  frame of nothing but giants or nothing but specks looked unfinished. */
-export function denseOf(share: number, near: number, grow: number): number {
-  return Math.min(DENSE_MAX, share * Math.exp(near * (-0.45 + 1.1 * grow)));
+ *  field and the layer's own nearness `depth` (0 to 1). The near end thins the far
+ *  layers for giants, the deep end thins the giants for a flock: only so far,
+ *  because a frame of nothing but either looked unfinished. */
+export function denseOf(share: number, near: number, depth: number): number {
+  const off = (depth - FLOCK_AT) / FLOCK_WIDTH;
+  const deep = 1.2 * Math.exp(-off * off) - 0.45 * depth;
+  return Math.min(DENSE_MAX, share * Math.exp(near > 0 ? near * (-0.15 + 0.6 * depth) : -near * deep));
 }
 
 /** A kick's light falls by e in this long. */

@@ -60,7 +60,7 @@ const NEAR_BLUR = 0.3;
 const NEAR_HAZE = 1.5;
 /** How much further, in half-heights, a full kick throws a near heart's haze: the
  *  outline stays sharp and only the light around it swells. */
-const KICK_HAZE = 0.04;
+const KICK_HAZE = 0.02;
 /** The heart's outline, in any unit: a lobe disc on each side and a small
  *  disc at the bottom tip, joined along their outer tangents. Only the tip is
  *  rounded: a rounded cleft fills in, and a heart a few LEDs tall then reads
@@ -305,7 +305,7 @@ vec4 layerLight(vec2 p, int k, bool halo, bool rings) {
 
     vec3 col = !ringed && fract(h2.y * 3.7) < ${ROSE_SHARE.toFixed(3)} ? ROSE : mix(HEART, NEAR, depth * (1.0 - 0.7 * inner));
     col = mix(col, FAR, (0.6 - 0.35 * uNear) * (1.0 - depth));
-    col = mix(col, DEEP, max(-uNear, 0.0) * mix(0.8, 0.15, depth));
+    col = mix(col, DEEP, max(-uNear, 0.0) * mix(0.8, 0.3, depth));
     if (ringed && ringRow > 0.5) col = mix(VIOLET, HEART, 0.35);
     col = mix(col, VIOLET, smoothstep(0.55, 0.95, 1.0 - abs(c)));
     col = mix(col, FADE_RED, near);

@@ -277,8 +277,9 @@ has by design.
   pink hearts: nothing new after half a minute, no other layout, a light that
   stands still.
   - Travel: two slow paths, moved on by beats (by time without a tempo) and still
-    in silence. One goes between a few giant hearts and a deep field of small violet
-    ones, with the near ones hot pink all the way; the Hearts slider is its middle.
+    in silence. One goes between a few giant hearts and a thick flock of violet ones,
+    fullest at a size that still reads as hearts (`denseOf`), with the near ones
+    pink all the way; the Hearts slider is its middle.
     The other moves the point the zoom comes out of. Hearts keep their place and
     stream away from where the point is now, because moving whole layers with it
     slides the wall sideways. A heart comes and goes by light (`COMES_IN`). The
@@ -289,10 +290,12 @@ has by design.
     farthest keep more of it (`REST_FAR`). It is on the Kick wire; Level brightness
     sets how strong it is on a loud song. Without kicks, with Kick at 0 or its wire
     out, the level lights the wall alone, as before this round.
-  - Two blind judges refused the first build of it: silence nearly died, giants were
-    cut off by the frame, the deep end was specks, and between two kicks many frames
-    were dim. So the giants grow less, the point stays nearer the middle, both ends
-    keep hearts of every size, and the resting light went up again.
+  - Blind judges sent it back twice. First: silence nearly died, giants were cut off
+    by the frame, and between two kicks many frames were dim. So the giants grow
+    less, the point stays nearer the middle, both ends keep hearts of every size, and
+    the resting light went up again. Then: a kick blew the near hearts into one mass,
+    and the deep end was specks. So a kick throws less haze, and the deep end is the
+    flock.
   - Near hearts are lit from the upper left, with a glint that slides as they turn.
   - The kick's ring and the drop's wave are hearts (`heartR`).
   - Layout: Scatter, Rings, or Song, which takes turns by bars and on a drop. Scatter
@@ -310,9 +313,9 @@ has by design.
     | | Frame used | Song against silence | After a kick | Light swings | Change in 10 s | Lightness | Energy | Flashes/s | Verdict |
     |---|---|---|---|---|---|---|---|---|---|
     | before | 80% | 4.9x | +22% | 1.3x | 2.0 | 20% | 0.69 | 0.5 | pass |
-    | after | 77% | 4.7x | +60% | 2.1x | 3.7 | 21% | 0.70 | 1.5 | pass |
-    | after, Layout on Song | 77% | 4.7x | +60% | 2.1x | 4.0 | 21% | 0.70 | 1.5 | pass |
-    | after, Layout on Rings | 96% | 4.7x | +38% | 2.2x | 3.2 | 29% | 0.85 | 2.5 | pass |
+    | after | 77% | 4.9x | +54% | 1.9x | 3.6 | 21% | 0.71 | 1.5 | pass |
+    | after, Layout on Song | 77% | 4.9x | +54% | 1.9x | 4.1 | 21% | 0.71 | 1.5 | pass |
+    | after, Layout on Rings | 96% | 4.9x | +36% | 2.0x | 2.6 | 29% | 0.84 | 2.5 | pass |
 
     It calls Song and Scatter the same: its five seconds end before Song's first change.
   - A frame at 1920x1080 takes 6.5 ms, 7.5 before (`tools/gpu-bench.mjs`, the middle

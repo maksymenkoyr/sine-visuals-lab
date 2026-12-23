@@ -78,13 +78,15 @@ const LEVEL_SWING = 0.14;
 const LEVEL_QUIET_ALONE = 0.48;
 /** How much more of the resting light the farthest hearts keep between two kicks:
  *  they are small and dim, and without them the wall looks empty then. */
-const REST_FAR = 0.9;
+const REST_FAR = 1.2;
+/** The depth from which on a heart is large enough to read as one. */
+const READS_AT = 0.3;
 const LEVEL_SWING_ALONE = 1.2;
 const LEVEL_UNPLUGGED = 0.6;
 /** What a full kick adds to it for a moment: in the nearest hearts, and the
  *  share of that the farthest get. */
 const KICK_LIGHT = 2.8;
-const KICK_LIGHT_FAR = 0.5;
+const KICK_LIGHT_FAR = 0.6;
 /** How far the nearest rings hang back; any further and they pile up on the far
  *  ones on one side. */
 const RINGS_LAG = 0.5;
@@ -269,7 +271,7 @@ const scene = createFullscreenScene(card.id, card.name, FRAG, {
       layerX[k] = layout.form[i] === RINGED ? x * follow : middleX[i];
       layerY[k] = layout.form[i] === RINGED ? y * follow : middleY[i];
       layerDense[k] = denseOf(getSetting("hearts"), near, depth);
-      layerLit[k] = level * (1 + REST_FAR * carry.share * (1 - depth)) + (layout.form[i] === RINGED ? RINGS_LIGHT : 1) * flash * (KICK_LIGHT_FAR + (1 - KICK_LIGHT_FAR) * depth);
+      layerLit[k] = level * (1 + REST_FAR * carry.share * Math.min(1, depth / READS_AT) * (1 - depth)) + (layout.form[i] === RINGED ? RINGS_LIGHT : 1) * flash * (KICK_LIGHT_FAR + (1 - KICK_LIGHT_FAR) * depth);
     }
     return {
       uLayerScale: layerScale,
