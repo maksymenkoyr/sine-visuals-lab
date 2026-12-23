@@ -146,13 +146,14 @@ describe("serialize / parse", () => {
   it("round-trips pads, palettes and the autopilot dials", () => {
     let doc = filled(2);
     doc = renamePad(doc, doc.pads[0]!.id, "Drop");
-    doc = withAutopilot(doc, { on: true, everyBars: 32, order: "shuffle" });
+    const dials = { on: true, plays: "scenes", everyBars: 32, order: "shuffle", unfinished: true } as const;
+    doc = withAutopilot(doc, dials);
     const back = parseSet(serializeSet(doc));
     expect(back.pads.map((p) => [p.id, p.name, p.paletteId, p.look.sceneId, p.look.manual])).toEqual(
       doc.pads.map((p) => [p.id, p.name, p.paletteId, p.look.sceneId, p.look.manual]),
     );
     expect(back.next).toBe(doc.next);
-    expect(back.autopilot).toEqual({ on: true, everyBars: 32, order: "shuffle" });
+    expect(back.autopilot).toEqual(dials);
   });
 
   it("reads anything unreadable as an empty Set", () => {
@@ -164,11 +165,27 @@ describe("serialize / parse", () => {
     const good = parsed.pads[0];
     parsed.pads.push({ id: "p99", name: "bad", palette: "neon", look: "###" });
     for (let i = 0; i < 20; i++) parsed.pads.push({ ...good, id: `q${i}` });
-    parsed.autopilot = { on: "yes", everyBars: 5, order: "sideways" };
+    parsed.autopilot = { on: "yes", plays: "tapes", everyBars: 5, order: "sideways", unfinished: 1 };
     const doc = parseSet(JSON.stringify(parsed));
     expect(doc.pads.length).toBeLessThanOrEqual(SET_MAX_PADS);
     expect(doc.pads.some((p) => p.id === "p99")).toBe(false);
-    expect(doc.autopilot).toEqual({ on: false, everyBars: AUTOPILOT_EVERY_DEFAULT, order: "inOrder" });
+    expect(doc.autopilot).toEqual({
+      on: false,
+      plays: "pads",
+      everyBars: AUTOPILOT_EVERY_DEFAULT,
+      order: "inOrder",
+      unfinished: false,
+    });
+  });
+
+  it("plays scenes until there are pads to walk, and a Set from before the choice keeps its pads", () => {
+    const before = (pads: number) => {
+      const parsed = JSON.parse(serializeSet(filled(pads)));
+      parsed.autopilot = { on: true, everyBars: 8, order: "inOrder" };
+      return parseSet(JSON.stringify(parsed)).autopilot.plays;
+    };
+    expect(parseSet(null).autopilot.plays).toBe("scenes");
+    expect([0, 1, 2, 3].map(before)).toEqual(["scenes", "scenes", "pads", "pads"]);
   });
 });
 

@@ -48,12 +48,15 @@ const FLOOR_DB = -85;
 const MIN_BEATS = 12;
 /** The slowest tempo the history has room for; slower ones are heard over fewer beats. */
 const SLOWEST_BEAT_SEC = 1.1;
+/** A beat with no tempo to take it from. */
+const NO_TEMPO_BEAT_SEC = 0.5;
 
 const SLOTS = Math.ceil(((BEFORE_BEATS + PART_BEATS) * SLOWEST_BEAT_SEC) / SLOT_SEC);
 
 export interface SongChangeDetector {
   /** One frame of the live analyser's bands. Returns the change heard on this
-   *  frame, or null. `beatSec` is the length of a beat. */
+   *  frame, or null. `beatSec` is the length of a beat, 0
+   *  when no tempo is known. */
   update(bandsDb: ArrayLike<number>, dtSec: number, beatSec: number): SongChange | null;
   /** Forget the song: the music stopped, or another one is starting. */
   reset(): void;
@@ -98,7 +101,7 @@ export function createSongChange(): SongChangeDetector {
   };
 
   function step(beatSec: number): SongChange | null {
-    const beat = Math.min(beatSec, SLOWEST_BEAT_SEC);
+    const beat = beatSec > 0 ? Math.min(beatSec, SLOWEST_BEAT_SEC) : NO_TEMPO_BEAT_SEC;
     if (filled * SLOT_SEC < MIN_BEATS * beat) return null;
 
     compare(DROP_BEATS, beat);

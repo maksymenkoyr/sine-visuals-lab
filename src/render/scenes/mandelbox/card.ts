@@ -129,6 +129,7 @@ export const SETTINGS: SceneSetting[] = [
 export const card: SceneCard = {
   id: "mandelbox",
   name: "Mandelbox Flight",
+  energy: 0.7,
   settings: SETTINGS,
 };
 

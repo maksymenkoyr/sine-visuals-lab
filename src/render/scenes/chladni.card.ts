@@ -436,6 +436,7 @@ export const SETTINGS: SceneSetting[] = [
 export const card: SceneCard = {
   id: "chladni",
   name: "Chladni",
+  energy: 0.8,
   settings: SETTINGS,
   panel: [
     {

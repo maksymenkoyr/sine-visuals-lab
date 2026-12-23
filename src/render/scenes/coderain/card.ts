@@ -129,6 +129,7 @@ export const SETTINGS: SceneSetting[] = [
 export const card: SceneCard = {
   id: "coderain",
   name: "Code Rain",
+  energy: 0.25,
   settings: SETTINGS,
   freeLook: true,
 };

@@ -17,6 +17,8 @@
  *   there (`glideMs`, ignored by the room's storage, relayed beside the
  *   patch) — but only within one scene: a scene change always switches at
  *   once, so a glide is never asked for when the patch names a scene.
+ *   `playScene` (Autopilot's change with the song) sends a scene and nothing
+ *   else, and there `glideMs` is how long the screens' crossfade takes.
  * - **Someone else plays.** A device that was *on air* (its look equals the
  *   Main that just got replaced) follows: `apply` shows the new Main, glide
  *   hint included, so a remote's panel always starts from what the screens
@@ -134,6 +136,12 @@ export interface MainPlay {
    *  for); null when there is nothing to send, Main isn't known yet or the
    *  socket is down. A glide is only asked for within one scene. */
   play(glideMs?: number): "sent" | "glide" | null;
+  /** The scene Main shows, our patches in flight included; null before it is
+   *  known or while it has none. */
+  mainScene(): string | null;
+  /** Changes only Main's scene, over `lengthMs`; this device's own look stays
+   *  its preview. The one patch with a scene that carries a length. */
+  playScene(scene: string, lengthMs: number): void;
   /** Drops this device's edits: applies Main, clears changedBy. */
   take(): void;
   status(): MainPlayStatus;
@@ -246,11 +254,11 @@ export function createMainPlay(opts: MainPlayOptions): MainPlay {
     if (!known) return null;
     const diff = diffLook(projected(), opts.capture());
     if (!diff) return null;
-    return sendPatch(diff, glideMs);
+    return sendPatch(diff, diff.scene === undefined ? glideMs : undefined);
   }
 
   function sendPatch(diff: LookPatch, glideMs?: number): "sent" | "glide" | null {
-    const glide = glideMs !== undefined && glideMs > 0 && diff.scene === undefined;
+    const glide = glideMs !== undefined && glideMs > 0;
     const n = seq + 1;
     const msg: LookClientMsg = { type: "lookPatch", n, ...diff };
     if (glide) msg.glideMs = Math.min(glideMs as number, LOOK_LIMITS.maxGlideMs);
@@ -371,6 +379,12 @@ export function createMainPlay(opts: MainPlayOptions): MainPlay {
     },
 
     play,
+
+    mainScene: () => (known ? projected().scene || null : null),
+
+    playScene(scene, lengthMs) {
+      if (known && projected().scene !== scene) sendPatch({ scene }, lengthMs);
+    },
 
     take() {
       const main = replica.doc();

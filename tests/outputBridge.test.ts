@@ -117,6 +117,33 @@ describe("outputBridge status and power", () => {
     expect(states[0].t === "state" && states[0].state.scene).toBe("mesh");
   });
 
+  it("goScene changes the output's scene alone, over a length, and leaves NEXT", () => {
+    const { bridge, posted, receive } = setup();
+    expect(bridge.liveScene()).toBeNull();
+    bridge.goScene("mesh", 900);
+    expect(posted).toEqual([]);
+    receive({ t: "hello", haveState: false });
+    expect(bridge.liveScene()).toBe("spectrum");
+    posted.length = 0;
+    bridge.goScene("mesh", 900);
+    const sent = posted.filter((m) => m.t === "state");
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ glideMs: 900, state: { scene: "mesh", palette: "neon" } });
+    expect(bridge.liveScene()).toBe("mesh");
+    expect(bridge.looks?.().next?.scene).toBe("spectrum");
+    expect(bridge.status().differs).toBe(true);
+  });
+
+  it("goScene waits out a held Cue", () => {
+    const { bridge, posted, receive } = setup();
+    receive({ t: "hello", haveState: false });
+    bridge.setCue(true);
+    posted.length = 0;
+    bridge.goScene("mesh", 900);
+    expect(posted).toEqual([]);
+    expect(bridge.liveScene()).toBe("spectrum");
+  });
+
   it("sendState posts a state message carrying the given state, only while an output is open", () => {
     const { bridge, posted, receive } = setup();
     const next = { scene: "mesh", palette: "mono", storage: {}, params: { sens: 1, exp: 1, smoothing: 1 } };

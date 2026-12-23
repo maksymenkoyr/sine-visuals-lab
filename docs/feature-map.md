@@ -170,10 +170,12 @@ Darker means more important.
     - ●●○ **Set card** — pads of Looks from any scene, fired by click or
       the number keys. For DJs · `src/ui/setCard.ts`,
       `src/render/sceneSet.ts`
-      - ●●○ **Autopilot** — fires the pads by itself on bar boundaries. For
-        hosts it is the closest thing to "just turn it on", but it needs
-        pads first; with none set up it would be Core ·
-        `src/render/setAutopilot.ts`
+      - ●●○ **Autopilot** — changes the scene by itself when the song
+        changes: a cut on a drop, a slow fade into a breakdown. For hosts:
+        one switch, nothing to set up first ·
+        `src/render/matchAutopilot.ts`, `src/audio/songChange.ts`
+        - ●○○ **Plays pads** — or it fires the pads every few bars, in order
+          or shuffled. For DJs · `src/render/setAutopilot.ts`
     - ●●○ **Overlay card** — a line of text and a logo over the visuals, on
       this screen, the pop-out and a paired TV. A DJ's name on the screen ·
       `src/ui/overlayCard.ts`, `src/render/overlayLayout.ts`

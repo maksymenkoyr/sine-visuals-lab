@@ -362,6 +362,26 @@ describe("play", () => {
     expect(lookMsgs(r)[1].scene).toBe("fluid");
   });
 
+  it("playScene changes Main's scene alone, with a length, and leaves this device's look", () => {
+    const main = doc("mesh", { "vibe.a": "1" });
+    const r = joined(main, { isOwner: true, look: doc("mesh", { "vibe.a": "2" }) });
+    expect(r.mp.mainScene()).toBe("mesh");
+    r.mp.playScene("sky", 900);
+    expect(lookMsgs(r)).toEqual([{ type: "lookPatch", n: 1, scene: "sky", glideMs: 900 }]);
+    expect(r.mp.mainScene()).toBe("sky"); // in flight counts as Main
+    expect(r.applied).toEqual([]);
+    expect(r.look).toEqual(doc("mesh", { "vibe.a": "2" }));
+    r.mp.playScene("sky", 900);
+    expect(lookMsgs(r)).toHaveLength(1);
+  });
+
+  it("playScene has nowhere to go before Main is known", () => {
+    const r = rig();
+    expect(r.mp.mainScene()).toBeNull();
+    r.mp.playScene("sky", 900);
+    expect(r.sent).toEqual([]);
+  });
+
   it("a hold of zero is a plain send", () => {
     const r = joined(doc("mesh"));
     r.look = doc("mesh", { "vibe.a": "1" });

@@ -101,6 +101,12 @@ export function createRoomBridge(opts: RoomBridgeOptions): RoomBridge {
       emitIfChanged();
       return result === "glide";
     },
+    liveScene: () => (opts.present() ? play.mainScene() : null),
+    goScene(scene, lengthMs) {
+      if (!opts.present() || !opts.mayPlay()) return;
+      play.playScene(scene, lengthMs);
+      emitIfChanged();
+    },
     update(nowMs) {
       play.tick(nowMs);
       // tick re-reads the look on its own clock, so onAir is never staler than that.
@@ -128,8 +134,8 @@ export function createRoomBridge(opts: RoomBridgeOptions): RoomBridge {
  *  only to those that can cue. The status says "open" while any is, "cue" while
  *  any is cued, "differs" while any shows something other than the preview and
  *  "canCue" while an open one can cue, "canPlay" while any open one can (or
- *  none is open, so the bar shows PLAY as it would alone); `changedBy` is the first one set. `take`
- *  reaches every output that has one. Frames, power and render readouts are
+ *  none is open, so the bar shows PLAY as it would alone); `changedBy` is the first one set, and so is
+ *  the live scene. `take` reaches every output that has one. Frames, power and render readouts are
  *  the first output's, the pop-out's. */
 export function combineBridges(bridges: [OutputBridge, ...OutputBridge[]]): OutputBridge {
   const [first] = bridges;
@@ -179,6 +185,16 @@ export function combineBridges(bridges: [OutputBridge, ...OutputBridge[]]): Outp
       let glided = false;
       for (const b of live()) glided = b.go(glideMs) || glided;
       return glided;
+    },
+    liveScene() {
+      for (const b of bridges) {
+        const scene = b.liveScene();
+        if (scene !== null) return scene;
+      }
+      return null;
+    },
+    goScene(scene, lengthMs) {
+      for (const b of live()) b.goScene(scene, lengthMs);
     },
     update(nowMs) {
       for (const b of bridges) b.update(nowMs);

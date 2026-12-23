@@ -85,6 +85,9 @@ this repo. `src/render/scenes/privateScenes.ts` has the contract.
    how it's counted and how to raise its major by hand.
 4. If it should degrade or disable below some hardware quality, set `minQuality`
    on the card — see `src/render/quality.ts` for what each preset means.
+   Set `energy` there too, how calm or how high the scene feels: Autopilot picks
+   scenes by it. Watch it beside the scenes whose number is near yours, on the
+   same song, and put it between them (`SceneCard` in `src/render/scene.ts`).
 5. If the scene needs data it can't compute (the dancers' captured moves are
    the precedent — `src/render/scenes/dancers/clipFormat.ts` and the library
    its `CLIP_LIBRARY_URL` names), generate it with a script under `tools/` and

@@ -113,6 +113,7 @@ const SETTINGS: SceneSetting[] = [
 export const card: SceneCard = {
   id: "cloud",
   name: "Cosmic Cloud",
+  energy: 0.45,
   settings: SETTINGS,
 };
 

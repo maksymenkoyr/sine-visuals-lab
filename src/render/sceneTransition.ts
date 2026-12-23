@@ -1,5 +1,6 @@
 import { registerSyncedStore } from "../net/syncedStores.ts";
-import type { CrossfadeOptions } from "./crossfade.ts";
+import { barLengthMs, type CrossfadeOptions } from "./crossfade.ts";
+import type { MatchReason } from "./matchAutopilot.ts";
 
 /**
  * How one scene gives way to the next: Cut or Fade, and for a Fade how many
@@ -8,6 +9,7 @@ import type { CrossfadeOptions } from "./crossfade.ts";
  * output (output.ts) and a room's TV (tv.ts) — through crossfadeOptions, so
  * the list, a Set pad, Autopilot, Play and a phone's pick all switch the same
  * way. Both start on the next beat (render/crossfade.ts has the timing).
+ * Autopilot following the song bends it to the moment (songTransition).
  *
  * Storage: one key, KEY, as JSON; absent means TRANSITION_DEFAULT, which is
  * what every scene change did before this setting existed. It changes how
@@ -102,4 +104,22 @@ export function crossfadeOptions(t: SceneTransition, floor: boolean, glideMs?: n
   if (glideMs !== undefined && glideMs > 0) return { lengthMs: glideMs };
   if (t.style === "cut") return { cut: true };
   return { bars: t.bars };
+}
+
+/** What a change made with the song uses (matchAutopilot.ts): a drop cuts, a
+ *  breakdown takes twice the picked Length, anything else the picked one. With
+ *  Cut picked everything cuts. */
+export function songTransition(why: MatchReason, picked: SceneTransition): SceneTransition {
+  if (why === "drop") return { ...picked, style: "cut" };
+  if (why === "breakdown") return { ...picked, bars: Math.min(2 * picked.bars, TRANSITION_BARS[TRANSITION_BARS.length - 1]!) };
+  return picked;
+}
+
+/** A length that is over within a frame. An output takes its crossfade's length
+ *  in ms (OutputBridge.goScene) and has no word for a cut. */
+const CUT_LENGTH_MS = 1;
+
+/** `t` as a crossfade length at `bpm` (0 with no tempo), for an output. */
+export function transitionLengthMs(t: SceneTransition, bpm: number): number {
+  return t.style === "cut" ? CUT_LENGTH_MS : t.bars * barLengthMs(bpm);
 }

@@ -37,6 +37,25 @@ describe("unitOfPath", () => {
   });
 });
 
+describe("a scene's energy", () => {
+  const picked = listScenes().filter((s) => !PAID_SCENE_IDS.has(s.id) && sceneStage(s.id) !== "draft");
+
+  it("is there for every scene Autopilot may pick, from 0 to 1", () => {
+    expect(picked.length).toBeGreaterThan(0);
+    for (const s of picked) {
+      expect(s.energy, `${s.id}: no energy on its card (src/render/scene.ts, SceneCard)`).toBeTypeOf("number");
+      expect(s.energy).toBeGreaterThanOrEqual(0);
+      expect(s.energy).toBeLessThanOrEqual(1);
+    }
+  });
+
+  it("gives the finished scenes both a calm one and a high one", () => {
+    const finished = picked.filter((s) => sceneStage(s.id) === "released").map((s) => s.energy!);
+    expect(Math.min(...finished)).toBeLessThanOrEqual(0.35);
+    expect(Math.max(...finished)).toBeGreaterThanOrEqual(0.75);
+  });
+});
+
 describe("bodyPathOfCard", () => {
   it("maps a file card to its file and a folder card to its index.ts", () => {
     expect(bodyPathOfCard("./storm.card.ts")).toBe("./storm.ts");

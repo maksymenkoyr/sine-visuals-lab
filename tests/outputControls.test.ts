@@ -55,6 +55,8 @@ function fakeBridge(init: Partial<OutputStatus>, withTake: boolean) {
     sendPower: () => {},
     sendEffects: () => {},
     outputStatus: () => null,
+    liveScene: () => null,
+    goScene: () => {},
     ...(withTake ? { take: () => void calls.push("take") } : {}),
   };
   return {

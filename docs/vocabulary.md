@@ -30,6 +30,7 @@ that reshapes an input node's value on its way to that one setting.
 | **reaction** | What a setting that acts once per hit does on each hit: a burst, a jump, a cut. Its graph draws a dot per reaction. The **Reaction** row under the graph picks **Flat** (every reaction full size) or **Sized** (as big as its hit stood out); a setting whose reaction has no size shows Sized greyed out. | trigger, event, fire | `SceneSetting.drive.hit`, `HitReadout` (`src/render/standout.ts`) |
 | **condition** | Under the gate mix ("Only when"), a wire whose input node opens the gate rather than moving the setting. The others **play**. | gate source, trigger | `DriveSource.when` |
 | **Shortest** / **Longest** / **Sink** / **On the beat** | Four rows right under the line of a setting that does one thing each time its wire climbs up through that line, such as Alien's Dance cut: **Shortest** is the least time between two reactions, **Longest** the most (it reacts by itself then), **Sink** how far the line drops between the two, and **On the beat** whether the reaction at Longest waits for a beat. They belong to the setting's own wire settings, not to the scene's sliders, and Reset to scene default puts them back. | cut slider, timer, trigger, wait | `SceneSetting.drive.trigger`, `src/render/lineTrigger.ts`, `getDriveTrigger` (`src/render/driveStore.ts`) |
+| **drop** / **breakdown** / **new part** | The three moments a song changes at, as Autopilot hears them while it plays scenes: the bass comes back, the bass leaves, or the sound turns into something else. The Drop input node is a reading of its own, with its own line, so its row can stay dark on a drop that Autopilot heard. | section change, phrase, transition | `SongChange` in `src/audio/songChange.ts` |
 | **meters** | The left column of cards that *show* the sound. A meter is a display; the input nodes in it are what you wire. | — | `METERS_COLUMN`, `src/ui/audioMeters.ts` |
 | **sound source** | The microphone, line input or shared tab the sound comes from. The only thing in the panel called a source. | — | `AudioSource` |
 
@@ -44,6 +45,14 @@ that reshapes an input node's value on its way to that one setting.
 | **only this** / **all back** | The **O** chip on a reactive setting's row (beside A and T), and a button in its wire panel, that switch off every other setting's reaction so only this one moves, then bring them back; a preview on this screen, the wires are kept. |
 | **receive** | What a setting does with its wires: "what this setting receives". |
 | **reset to scene default** | Throwing away the wires and going back to the scene's own starting state, built-in or wired. |
+
+## Autopilot
+
+| Say | Means | Don't say | In code |
+|---|---|---|---|
+| **Autopilot** | The app changes what is on by itself. One switch, in the Set card and on the desk. | auto mode (**Auto** is a setting that tunes itself), show mode | `AutopilotConfig` in `src/render/sceneSet.ts` |
+| **Plays** | What it changes: **Scenes**, when the song changes, or **Pads**, every few bars. | source, mode | `AutopilotPlays` |
+| **From** | The gallery sections its scenes come from: **Released**, or with **In development** added. | pool, unfinished | `AutopilotConfig.unfinished` |
 
 ## Why these words
 

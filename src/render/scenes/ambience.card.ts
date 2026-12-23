@@ -179,6 +179,7 @@ export const SETTINGS: SceneSetting[] = [
 export const card: SceneCard = {
   id: "ambience",
   name: "Ambience",
+  energy: 0.6,
   settings: SETTINGS,
 };
 

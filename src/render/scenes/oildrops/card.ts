@@ -157,6 +157,7 @@ const SETTINGS: SceneSetting[] = [
 export const card: SceneCard = {
   id: "oildrops",
   name: "Oil Drops",
+  energy: 0.55,
   settings: SETTINGS,
 };
 

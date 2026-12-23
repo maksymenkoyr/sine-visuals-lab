@@ -132,6 +132,14 @@ export interface OutputBridge {
   looks?(): { next: OutputState | null; live: OutputState | null };
   /** Sends `state` as the new program (CueController.goState). False while no output is open. */
   sendState?(state: OutputState, glideMs?: number): boolean;
+  /** The scene the output shows by itself (a held Cue aside). Null while none
+   *  is open, or before it is known. */
+  liveScene(): string | null;
+  /** Changes only the scene on the output, over `lengthMs`, and leaves this
+   *  window's own look alone: Autopilot's change with the song must not
+   *  touch what someone is lining up here. Does nothing while no output is
+   *  open or Cue is held. */
+  goScene(scene: string, lengthMs: number): void;
   /** Drop this device's unplayed edits and show what Main shows now (the room
    *  bridge's answer to `changedBy`). The pop-out has nothing to take. */
   take?(): void;
@@ -310,6 +318,13 @@ export function createOutputBridge(opts: OutputBridgeOptions): OutputBridge {
       if (!outputOpen) return { next: null, live: null };
       preview();
       return { next: cue.current(), live: cue.held() };
+    },
+    liveScene: () => (outputOpen ? (cue.held()?.scene ?? null) : null),
+    goScene(scene, lengthMs) {
+      const live = cue.held();
+      if (!outputOpen || !live || cue.cueOn()) return;
+      cue.goState({ ...live, scene }, lengthMs);
+      emitIfChanged();
     },
     sendState(state, glideMs) {
       if (!outputOpen) return false;
