@@ -51,15 +51,28 @@ const PHASE_MEMORY = 0.85;
 /** The phase search's step, in envelope samples. */
 const PHASE_STEP = 0.5;
 /**
- * When the half-beat positions carry nearly as many onsets as the beats (smoothed over
- * OFFBEAT_S), the beat is really twice as fast: drum & bass's snares fall between the beats of
- * the half tempo the autocorrelation prefers. Below OFFBEAT_OFF the tempo is reported as found.
- * A lower OFFBEAT_ON fixed more drum & bass but doubled hip-hop, pop and ambient through laptop
- * speakers, whose missing bass makes the off-beat hats look strong.
+ * The autocorrelation often prefers half the tempo of fast music, whose kicks and snares repeat
+ * every two beats at least as clearly as every beat. What is played between those long beats tells
+ * the two apart (offbeatShare): over OFFBEAT_ON the beat is twice as fast.
  */
-const OFFBEAT_ON = 0.75;
-const OFFBEAT_OFF = 0.55;
-const OFFBEAT_S = 2;
+const OFFBEAT_ON = 0.45;
+/** Under the share that doubled the tempo by this much, it goes back to the tempo as found. */
+const OFFBEAT_HYSTERESIS = 0.1;
+/**
+ * From RARE_BPM on it takes more: pop around 100 BPM is far more common than what it would double
+ * to. The line starts to rise at COMMON_BPM; a step would flip a song that sits right on it.
+ */
+const COMMON_BPM = 180;
+const RARE_BPM = 190;
+const OFFBEAT_ON_RARE = 0.75;
+/** The share is averaged over this long, so a half-speed section doesn't halve a fast song. */
+const OFFBEAT_S = 10;
+/** An average over less than this changes nothing: it restarts when the playing stops, on one reading. */
+const OFFBEAT_FIRM_S = 1;
+/** A tempo further than this from the one the average was taken at is another song. */
+const SAME_SONG_OCTAVES = 0.06;
+/** Weight of each half-beat further back in the share. */
+const OFFBEAT_MEMORY = 0.96;
 /** Periodicity (normalised autocorrelation at the beat) smoothed over CONFIDENCE_S decides presence. */
 const CONFIDENCE_S = 1;
 // Rooms with talking and no music reach between MUSIC_OFF and MUSIC_ON; music
@@ -111,6 +124,7 @@ export class TempoTracker {
   private readonly rate: number;
   private readonly flux: Float32Array;
   private readonly bass: Float32Array;
+  private readonly noHats: Float32Array;
   private count = 0;
   private newestTime = 0;
   private sinceUpdate = 0;
@@ -123,13 +137,20 @@ export class TempoTracker {
   private scratch: Float64Array;
   private readonly fluxWindow: Float32Array;
   private readonly bassWindow: Float32Array;
+  private readonly noHatsWindow: Float32Array;
   private readonly prefix: Float64Array;
   private readonly acf: Float64Array;
   private readonly phaseScores: Float64Array;
   private readonly barSums: Float64Array;
   private readonly barCounts: Float64Array;
+  /** Two neighbouring beats and the middles after them, in turn. */
+  private readonly combSums = new Float64Array(4);
+  private readonly combWeights = new Float64Array(4);
   private held = -1;
   private offbeat = 0;
+  /** Seconds the average holds, and the slower tempo it was taken at. */
+  private offbeatAge = 0;
+  private offbeatBpm = 0;
   private doubled = false;
   private smoothConfidence = 0;
   private fastConfidence = 0;
@@ -143,6 +164,7 @@ export class TempoTracker {
     const capacity = Math.ceil(WINDOW_S * rate);
     this.flux = new Float32Array(capacity);
     this.bass = new Float32Array(capacity);
+    this.noHats = new Float32Array(capacity);
     this.fft = new Fft(nextPowerOfTwo(2 * capacity));
     this.re = new Float64Array(this.fft.size);
     this.im = new Float64Array(this.fft.size);
@@ -153,6 +175,7 @@ export class TempoTracker {
     this.scratch = new Float64Array(states);
     this.fluxWindow = new Float32Array(capacity);
     this.bassWindow = new Float32Array(capacity);
+    this.noHatsWindow = new Float32Array(capacity);
     this.prefix = new Float64Array(capacity + 1);
     this.acf = new Float64Array(capacity);
     // The longest period the phase search sees is the slowest tempo's, refined outwards.
@@ -163,10 +186,11 @@ export class TempoTracker {
 
   /** Feeds one envelope sample (onsets.ts's OnsetSink.envelope); returns true when the state was refreshed. */
   // @per-frame
-  push(time: number, flux: number, low: number): boolean {
+  push(time: number, flux: number, low: number, hats: number): boolean {
     const at = this.count % this.flux.length;
     this.flux[at] = flux;
     this.bass[at] = flux * low;
+    this.noHats[at] = flux * (1 - hats);
     this.count++;
     this.newestTime = time;
     if (++this.sinceUpdate < UPDATE_HOPS) return false;
@@ -190,14 +214,11 @@ export class TempoTracker {
       const lag = this.refine(r, (60 * this.rate) / this.bpms[best]);
       // Kicks on beats 1 and 3 alone repeat every two beats, not every beat.
       periodicity = Math.max(0, sampleAt(r, lag), 2 * lag < r.length - 1 ? sampleAt(r, 2 * lag) : 0);
-      const ratio = this.findPhase(x, lag);
-      this.offbeat += (ratio - this.offbeat) * (1 - Math.exp(-dt / OFFBEAT_S));
-      const found = (60 * this.rate) / lag;
-      if (2 * found > MAX_BPM) this.doubled = false;
-      else if (this.offbeat > OFFBEAT_ON) this.doubled = true;
-      else if (this.offbeat < OFFBEAT_OFF) this.doubled = false;
-      // The fitted beat is a beat of the doubled grid too, so only the tempo changes.
-      st.bpm = this.doubled ? 2 * found : found;
+      const beat = this.findPhase(x, lag);
+      // The fitted beat is a beat of the doubled grid too, so only the period changes.
+      const period = this.pickOctave(beat, lag, dt);
+      this.findBar(beat, period);
+      st.bpm = (60 * this.rate) / period;
     }
     this.smoothConfidence += (periodicity - this.smoothConfidence) * (1 - Math.exp(-dt / CONFIDENCE_S));
     this.fastConfidence += (periodicity - this.fastConfidence) * (1 - Math.exp(-dt / FAST_S));
@@ -213,6 +234,7 @@ export class TempoTracker {
       this.musicTimer = 0;
       // Tempo evidence is kept, so music that resumes is found at the same tempo quickly.
       this.count = 0;
+      this.offbeatAge = 0;
       this.smoothConfidence = this.fastConfidence = 0;
       return;
     }
@@ -338,10 +360,7 @@ export class TempoTracker {
     return best;
   }
 
-  /**
-   * Finds the beat grid that best covers the onsets, and the bar position with the most bass.
-   * Returns how strong the half-beat positions are against the beats.
-   */
+  /** Finds the beat grid that best covers the onsets. Returns its newest beat's place in the window. */
   private findPhase(x: Float32Array, period: number): number {
     const st = this.state;
     const newest = x.length - 1;
@@ -367,11 +386,68 @@ export class TempoTracker {
     const a = scores[(k - 1 + steps) % steps];
     const c = scores[(k + 1) % steps];
     const denom = a - 2 * bestScore + c;
-    const offScore = scores[(k + Math.round(period)) % steps];
     if (denom < 0) bestPhase += (0.5 * PHASE_STEP * (a - c)) / denom;
-    const lastBeat = newest - bestPhase;
-    st.beatTime = this.newestTime - (newest - lastBeat) / this.rate;
+    st.beatTime = this.newestTime - bestPhase / this.rate;
+    return newest - bestPhase;
+  }
 
+  /**
+   * The period to report for one found at `period`: itself, or half of it when the middles of its
+   * beats are played like beats (see OFFBEAT_ON). A fast tempo found directly keeps the average
+   * going too, so the song stays fast when the autocorrelation falls back to its half.
+   */
+  private pickOctave(beat: number, period: number, dt: number): number {
+    const slow = (60 * this.rate) / period > MAX_BPM / 2 ? 2 * period : period;
+    const slowBpm = (60 * this.rate) / slow;
+    if (slowBpm < MIN_BPM) return period;
+    const share = this.offbeatShare(beat, slow);
+    const rare = Math.min(1, Math.max(0, (2 * slowBpm - COMMON_BPM) / (RARE_BPM - COMMON_BPM)));
+    const on = OFFBEAT_ON + (OFFBEAT_ON_RARE - OFFBEAT_ON) * rare;
+    if (Math.abs(Math.log2(slowBpm / this.offbeatBpm)) > SAME_SONG_OCTAVES) {
+      this.offbeatAge = 0;
+      // A line of its own, between the two, so the song before doesn't decide. The first song has to
+      // pass the full one: seconds into it, slow music can read this high.
+      this.doubled = this.offbeatBpm > 0 && share > on - OFFBEAT_HYSTERESIS / 2;
+    }
+    this.offbeatBpm = slowBpm;
+    this.offbeatAge = Math.min(OFFBEAT_S, this.offbeatAge + dt);
+    this.offbeat += ((share - this.offbeat) * dt) / this.offbeatAge;
+    if (this.offbeatAge >= OFFBEAT_FIRM_S) {
+      if (this.offbeat > on) this.doubled = true;
+      else if (this.offbeat < on - OFFBEAT_HYSTERESIS) this.doubled = false;
+    }
+    return this.doubled && slow === period ? period / 2 : period;
+  }
+
+  /**
+   * How strongly the middles of beats `period` apart are played, 0..1 of the beats themselves.
+   * Of two neighbouring middles the weaker counts twice: fast music puts something on both, while
+   * hip-hop, reggae and dembow put a full hit on one and leave the other empty. The stronger of the
+   * two combs half a period apart counts as the beats, since the grid of a fast tempo found directly
+   * starts on either.
+   */
+  private offbeatShare(beat: number, period: number): number {
+    const x = this.window(this.noHats, this.noHatsWindow);
+    const sums = this.combSums.fill(0);
+    const weights = this.combWeights.fill(0);
+    let w = 1;
+    for (let pos = beat, k = 0; pos >= 0; pos -= period / 2, k = (k + 1) % 4) {
+      sums[k] += w * sampleAt(x, pos);
+      weights[k] += w;
+      w *= OFFBEAT_MEMORY;
+    }
+    if (weights[3] === 0) return 0;
+    for (let k = 0; k < 4; k++) sums[k] /= weights[k];
+    const even = sums[0] + sums[2];
+    const odd = sums[1] + sums[3];
+    const weakest = even > odd ? Math.min(sums[1], sums[3]) : Math.min(sums[0], sums[2]);
+    const beats = Math.max(even, odd);
+    return beats > 0 ? (Math.min(even, odd) + weakest) / (1.5 * beats) : 0;
+  }
+
+  /** Finds the bar position with the most bass, in a bar of beats `period` apart. */
+  private findBar(lastBeat: number, period: number): void {
+    const st = this.state;
     const bass = this.window(this.bass, this.bassWindow);
     const perBar = this.beatsPerBar;
     const sums = this.barSums;
@@ -389,8 +465,7 @@ export class TempoTracker {
     for (let m = 0; m < perBar; m++) if (m !== best) runnerUp = Math.max(runnerUp, sums[m]);
     // Against the runner-up, not the mean: kicks on beats 1 and 3 alike say nothing about which is first.
     st.downbeatConfidence = sums[best] > 0 ? (sums[best] - runnerUp) / sums[best] : 0;
-    st.downbeatTime = this.newestTime - (newest - (lastBeat - best * period)) / this.rate;
-    return bestScore > 0 ? offScore / bestScore : 0;
+    st.downbeatTime = this.newestTime - (bass.length - 1 - (lastBeat - best * period)) / this.rate;
   }
 }
 

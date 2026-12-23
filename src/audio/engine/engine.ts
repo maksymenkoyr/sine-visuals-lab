@@ -93,8 +93,8 @@ export class AudioEngine implements OnsetSink {
     return r;
   }
 
-  envelope(time: number, flux: number, low: number): void {
-    this.tracker.push(time, flux, low);
+  envelope(time: number, flux: number, low: number, hats: number): void {
+    this.tracker.push(time, flux, low, hats);
   }
 
   hit(_time: number, kind: HitKind, strength: number): void {
