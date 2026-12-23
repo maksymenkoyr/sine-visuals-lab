@@ -365,8 +365,8 @@ finished scene in commercial VJ software (`docs/scene-factory.md`):
   | after | 60% | 5.8x | +25% | 22% | 0 | pass |
 
 - Real song against silence (`tools/tune-real.mjs echoes`, a 121 bpm song from 8 s
-  for 20 s, default settings): change median 10.28 / p95 13.46 on the song, 2.04
-  / 2.56 in silence, 5.3×; before, 1.93 / 3.09 and 0.37 / 0.60, 5.2×. No hits in
+  for 20 s, default settings): change median 9.52 / p95 13.79 on the song, 2.17
+  / 2.73 in silence, 5.0×; before, 1.93 / 3.09 and 0.37 / 0.60, 5.2×. No hits in
   silence.
 - `scripts/reaction.mjs` travel, all wires, Size 0.6, that song: Circle 58.9 →
   57.6, Cube 37.7 → 42.1, Tesseract 28.7 → 34.6. The three are closer than
