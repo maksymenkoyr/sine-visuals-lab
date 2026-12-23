@@ -21,6 +21,7 @@
     "tools/master-sweep.mjs",
     "tools/ref-hear.mjs",
     "tools/ref-shoot.mjs",
+    "tools/runner-gate.mjs",
     "tools/scene-page-media.mjs",
     "tools/tune-ab.mjs",
     "tools/tune-probe.mjs",
