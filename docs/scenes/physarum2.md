@@ -1206,6 +1206,8 @@ configs are used.
     ridges and grain. A Quality change no longer goes dark. A Sized hit's bloom
     shrinks with the hit. The Affinity pads move only the strain that jumped.
     Fast check after it: 2.2x, +30%, lightness 47%, 1.5 flashes a second, pass.
+    tune-real after it, the same song: change median 5.09 and p95 9.60 against 2.30
+    and 3.11 in silence; hits a minute 369 against 0.
   - Fast check with the light: 2.4x, +32%, lightness 48%, 1.5 flashes a second,
     pass. tune-real, a 121 BPM song then silence: change median 5.48 and p95
     9.99 against 2.24 and 2.94; hits a minute 429 against 0.
