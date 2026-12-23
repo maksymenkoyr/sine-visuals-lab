@@ -145,7 +145,7 @@ The silence row's change is the boil the scene has by design.
     ribbons (Swirl; Lines with Eddies). Looks saved before this version are not
     converted: they open as a different picture.
 
-- 2026-12-23, second round against the bar, built on the first (the entry above).
+- 2026-12-23 (#924), second round against the bar, built on the first (the entry above).
   Blind markers, twice, had given focus, depth, two things moving on their own,
   light swing, change after half a minute and another layout one point of two each.
   - Dome: the pool that circled the middle is now a raised dome of bare metal with
@@ -185,7 +185,7 @@ The silence row's change is the boil the scene has by design.
     one, and one lit more by its own light than by the lamps (each weaker, or
     counted as a flash).
 
-- 2026-12-23, third round, on the light and on another layout alone. Blind markers had
+- 2026-12-23 (#924), third round, on the light and on another layout alone. Blind markers had
   given both nothing in the two rounds before.
   - Light: the lamps rest lower and, while kicks land, loudness lifts them only part
     of the way. The rest is the kick's (`advanceBeat`): up within its frame by its
