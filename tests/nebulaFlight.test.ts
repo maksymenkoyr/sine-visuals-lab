@@ -14,7 +14,8 @@ import {
   pathUniforms,
   PERIOD,
   PERIOD_Z,
-  pickOpening,
+  openingAt,
+  OPENING_HOLD_MS,
 } from "../src/render/scenes/nebula/flight.ts";
 import { SETTINGS } from "../src/render/scenes/nebula/card.ts";
 import { buildStars, STAR_COUNT, STAR_STRIDE } from "../src/render/scenes/nebula/stars.ts";
@@ -46,7 +47,7 @@ describe("Nebula flight", () => {
     }
   });
 
-  it("opens every flight inside one repeat, never twice running at the same place", () => {
+  it("opens every flight inside one repeat, and at the same place for whoever mounts at about the same time", () => {
     for (const travel of OPENINGS) {
       const { pos } = camAt(createFlight(travel).travel);
       [PERIOD, PERIOD, PERIOD_Z].forEach((period, axis) => {
@@ -54,13 +55,11 @@ describe("Nebula flight", () => {
         expect(pos[axis]).toBeLessThan(period);
       });
     }
-    for (const r of [0, 0.37, 0.9999, 1]) {
-      for (let last = -1; last < OPENINGS.length; last++) {
-        const next = pickOpening(last, () => r);
-        expect(next).not.toBe(last);
-        expect(OPENINGS[next]).toBeDefined();
-      }
-    }
+    // The preview, the output window and a room's TV mount on their own, seconds apart.
+    const start = 4e5 * OPENING_HOLD_MS;
+    const seen = OPENINGS.map((_, k) => openingAt(start + k * OPENING_HOLD_MS));
+    expect([...seen].sort((a, b) => a - b)).toEqual([...OPENINGS]);
+    expect(openingAt(start + OPENING_HOLD_MS - 1)).toBe(seen[0]);
   });
 
   it("hands the shader an orthonormal view, rolled or not", () => {

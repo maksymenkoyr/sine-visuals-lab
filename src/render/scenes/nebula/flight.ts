@@ -102,10 +102,14 @@ export interface Flight {
  *  Anything that moves the gas or the path (volume.ts, PATH_*) needs a new look at them. */
 export const OPENINGS: readonly number[] = [0, 35, 50, 80, 160, 205, 215, 230, 255, 275];
 
-/** An index into OPENINGS that isn't `last`, so the scene never opens twice running on the same sky. */
-export function pickOpening(last: number, rand: () => number = Math.random): number {
-  const step = 1 + (Math.floor(rand() * (OPENINGS.length - 1)) % (OPENINGS.length - 1));
-  return last < 0 ? Math.floor(rand() * OPENINGS.length) % OPENINGS.length : (last + step) % OPENINGS.length;
+/** How long one opening is the current one. The preview, the output window and a room's TV each mount
+ *  their own copy of the scene, and only the wall clock is common to all three: long enough that a look
+ *  cued and then played opens on the same sky, except across a change. */
+export const OPENING_HOLD_MS = 5 * 60_000;
+
+/** Where a flight mounted at `nowMs` of wall time starts, as `travel`. */
+export function openingAt(nowMs: number): number {
+  return OPENINGS[Math.floor(nowMs / OPENING_HOLD_MS) % OPENINGS.length];
 }
 
 export function createFlight(travel = 0): Flight {

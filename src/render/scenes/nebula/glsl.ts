@@ -159,13 +159,14 @@ export const OCCLUDE = 0.3;
 const FLARE_GAIN = 1.6;
 /** A kick also lights pockets inside the clouds: how much their dim fill, their shells and their
  *  veins light up at Flare 1, and where a pocket starts and is full in the warp channels, which
- *  sit around 0.5 (reactions.ts picks the channel and its sign). Every cloud at once read as a flash
- *  of the frame; the pockets keep most of the gas and all of the sky dark. The light is the gas's own
- *  colour with only KICK_PALE of the pale vein colour in it: in the veins' own colour a hit bleached
- *  the biggest clouds. */
-const KICK_FILL = 7;
-const KICK_SHELLS = 11;
-const KICK_VEINS = 15;
+ *  sit around 0.5 (reactions.ts's patterns are the two channels and their mirrors). Every cloud at
+ *  once read as a flash of the frame; the pockets keep most of the gas and all of the sky dark. The
+ *  light is the gas's own colour with only KICK_PALE of the pale vein colour in it: in the veins' own
+ *  colour a hit bleached the biggest clouds. None of it takes the march's `heat`: heat rises with a
+ *  warp channel the pockets are picked by, so one pattern would light hot gas and its mirror cold. */
+const KICK_FILL = 8.75;
+const KICK_SHELLS = 8.25;
+const KICK_VEINS = 11.25;
 const KICK_PALE = 0.2;
 const POCKET_LOW = 0.44;
 const POCKET_HIGH = 0.58;
@@ -237,7 +238,7 @@ uniform float uShockAmp;
 uniform float uIgnite;
 uniform float uInnerLevel;
 uniform float uKick;
-uniform vec3 uKickPick;
+uniform vec4 uKickLit;
 uniform float uHistNew;
 uniform float uTiltLean;
 uniform sampler2D uAuxTex;
@@ -314,9 +315,9 @@ void main() {
 
   float th = mix(0.69, 0.55, uGas);
   float hot = 1.0 + ${f(FLARE_GAIN)} * uFlare * uKick;
-  float kickFill = ${f(KICK_FILL)} * uFlare * uKick;
-  float kickShells = ${f(KICK_SHELLS)} * uFlare * uKick;
-  float kickVeins = ${f(KICK_VEINS)} * uFlare * uKick;
+  float kickFill = ${f(KICK_FILL)} * uFlare;
+  float kickShells = ${f(KICK_SHELLS)} * uFlare;
+  float kickVeins = ${f(KICK_VEINS)} * uFlare;
   float bright = uGlow * (1.0 + ${f(GLOW_GAIN)} * glowDrive(uEnergy));
   float innerLit = uInner * (${f(1 - INNER_RESPONSE * INNER_HOME)} + ${f(INNER_RESPONSE)} * uInner) * uInnerLevel;
   float innerK = 1.0 + ${f(INNER_GAIN)} * innerLit;
@@ -423,7 +424,7 @@ void main() {
       float edge = clamp(${f(EDGE_RATE)} * dt / max(abs(de), 1e-3), ${f(EDGE_MIN)}, ${f(EDGE_MAX)});
       float burn = smoothstep(1.0, 1.3, heat);
       float pocket = 0.0;
-      if (uKick > 0.002) pocket = ${f(POCKET_REST)} + ${f(1 - POCKET_REST)} * smoothstep(${f(POCKET_LOW)}, ${f(POCKET_HIGH)}, dot(uKickPick, vec3(wv.zw, 1.0)));
+      if (uKick > 0.002) pocket = ${f(POCKET_REST)} * uKick + ${f(1 - POCKET_REST)} * min(dot(uKickLit, smoothstep(${f(POCKET_LOW)}, ${f(POCKET_HIGH)}, vec4(wv.z, 1.0 - wv.z, wv.w, 1.0 - wv.w))), 1.0);
       float shockHot = 1.0 + ${f(SHOCK_GAIN)} * front;
       vec3 emit = DUST * avg.x * ${f(BAND_GAIN[0])}
         + (mix(ROSE, FRINGE, burn) * avg.y * ${f(BAND_GAIN[1])}
@@ -432,8 +433,8 @@ void main() {
         + mix(body, BLUE, 0.7 * burn) * inside * ${f(FILL_GAIN)} * (1.0 + ${f(FILL_HOT)} * burn) * innerFill
         + mix(mix(VEIN, body, 0.4), WARM, 0.12 * innerLit) * (dot(avgS, SHELL_GAIN) * innerShells + avgV * ${f(VEIN_GAIN)} * smoothstep(-1.0, 1.0, e) * innerK) * heat * shockHot
         + SHOCK_WHITE * front * inside * ${f(SHOCK_BODY)}
-        + mix(body, VEIN, ${f(KICK_PALE)}) * pocket * (inside * ${f(FILL_GAIN)} * (1.0 + ${f(FILL_HOT)} * burn) * kickFill
-          + (dot(avgS, SHELL_GAIN) * kickShells + avgV * ${f(VEIN_GAIN)} * smoothstep(-1.0, 1.0, e) * kickVeins) * heat);
+        + mix(body, VEIN, ${f(KICK_PALE)}) * pocket * (inside * ${f(FILL_GAIN)} * kickFill
+          + dot(avgS, SHELL_GAIN) * kickShells + avgV * ${f(VEIN_GAIN)} * smoothstep(-1.0, 1.0, e) * kickVeins);
       // Ignite: the gas the front has crossed keeps burning, cooling from white to orange to deep red with distance behind it.
       if (sr < 0.0 && uIgnite > 0.002) {
         float cool = clamp(-sr / ${f(IGNITE_LEN)}, 0.0, 1.0);

@@ -39,12 +39,14 @@ describe("Nebula reactions", () => {
     const r = createReactions();
     run(r, 1);
     expect(r.kick).toBe(0);
-    expect(historyShare(r, 0.12)).toBeCloseTo(0.12);
+    expect(historyShare(r, 0.12, 1)).toBeCloseTo(0.12);
     const picks: number[] = [];
     for (let k = 0; k < 5; k++) {
       triggerKick(r, 0.8);
       picks.push(r.kickPick);
-      expect(historyShare(r, 0.12)).toBeGreaterThan(0.3);
+      expect(historyShare(r, 0.12, 1)).toBeGreaterThan(0.3);
+      // Flare 0 is off: a kick must not touch the picture through the resolve either.
+      expect(historyShare(r, 0.12, 0)).toBe(0.12);
       run(r, 2 * DT);
       expect(r.kick).toBeGreaterThan(0.7);
       expect(r.kick).toBeLessThanOrEqual(0.8);
@@ -52,6 +54,25 @@ describe("Nebula reactions", () => {
       expect(r.kick).toBeLessThan(0.05);
     }
     picks.slice(1).forEach((p, i) => expect(p).not.toBe(picks[i]));
+  });
+
+  it("leaves a fading kick's light in its own clouds when the next hit lands on top of it", () => {
+    const r = createReactions();
+    let worst = 0;
+    let brightest = 0;
+    // Hats at an eighth of a second, as a wire on Flare can send.
+    for (let k = 0; k < 160; k++) {
+      if (k % 7.5 < 1) triggerKick(r, 1);
+      const before = [...r.kickLit];
+      advanceReactions(r, DT, 0.5, 0.5);
+      r.kickLit.forEach((lit, i) => {
+        if (before[i] > 0) worst = Math.max(worst, 1 - lit / before[i]);
+        brightest = Math.max(brightest, lit);
+      });
+    }
+    // KICK_FALL's own step, and no more, is all a pattern ever loses in a frame.
+    expect(worst).toBeLessThan(0.12);
+    expect(brightest).toBeLessThanOrEqual(1);
   });
 
   it("starts a drop ahead of the camera and grows its front, the burn outlasting it", () => {

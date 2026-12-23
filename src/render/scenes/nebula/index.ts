@@ -56,9 +56,8 @@ import {
   createFlight,
   gasDriftRate,
   hueWander,
-  OPENINGS,
+  openingAt,
   pathUniforms,
-  pickOpening,
   type Flight,
 } from "./flight.ts";
 import { EXTRA_UNIFORMS, FOV_TAN, GAS_BODY, HIST_NEW, OCCLUDE, OUT_BODY, RESOLVE_BODY, T_MAX } from "./glsl.ts";
@@ -76,7 +75,6 @@ import {
   createReactions,
   historyShare,
   igniteAmp,
-  KICK_PICKS,
   shockAmp,
   shockUniforms,
   triggerKick,
@@ -141,8 +139,6 @@ function createNebulaScene(): Scene {
   // Baked once per mount; a bake that failed isn't retried every frame.
   let volume: WebGLTexture | null = null;
   let baked = false;
-  // The last mount's opening, kept across mounts.
-  let opening = -1;
   let flight: Flight = createFlight();
   let reactions: Reactions = createReactions();
   const shockAt = new Float32Array(4);
@@ -213,8 +209,7 @@ function createNebulaScene(): Scene {
       gl.vertexAttribPointer(1, 4, gl.FLOAT, false, STAR_STRIDE * 4, 16);
       gl.bindVertexArray(null);
       maxPointSize = gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE)[1];
-      opening = pickOpening(opening);
-      flight = createFlight(OPENINGS[opening]);
+      flight = createFlight(openingAt(Date.now()));
       reactions = createReactions();
       baked = false;
       histOk = false;
@@ -269,7 +264,7 @@ function createNebulaScene(): Scene {
       gasProg.setF("uShockAmp", setting("shock") * shockAmp(reactions));
       gasProg.setF("uIgnite", setting("shock") * igniteAmp(reactions));
       gasProg.setF("uKick", reactions.kick);
-      gasProg.setV3v("uKickPick", KICK_PICKS[reactions.kickPick]);
+      gasProg.setV4v("uKickLit", reactions.kickLit);
       gasProg.setF("uInnerLevel", reactions.inner);
       gasProg.setF("uTiltLean", reactions.tilt);
       gl.activeTexture(gl.TEXTURE0);
@@ -290,7 +285,7 @@ function createNebulaScene(): Scene {
       resolveProg.setV4v("uPrevCam", prevCam);
       resolveProg.setV2("uJitter", jitter[0], jitter[1]);
       resolveProg.setF("uFrameNoise", frameNoise);
-      resolveProg.setF("uHistNew", historyShare(reactions, HIST_NEW));
+      resolveProg.setF("uHistNew", historyShare(reactions, HIST_NEW, setting("flare")));
       resolveProg.setF("uHistOk", histOk ? 1 : 0);
       gl.bindTexture(gl.TEXTURE_2D, tgt.tex);
       resolveProg.setI("uGasTex", 0);

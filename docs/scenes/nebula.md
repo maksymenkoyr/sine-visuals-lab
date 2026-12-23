@@ -57,10 +57,11 @@ wheel over most of an hour. Released.
   `drives.hitSize`. `gasDrift` starts on an empty patch: no wire, the
   slider's pace, until one is plugged in (flight.ts's `gasDriftRate`).
 - `src/render/scenes/nebula/reactions.ts` — the JS-side state of Flare,
-  Twinkle, Drop shock, Inner light and Colour tilt: the kick's light and its
-  pattern (`KICK_PICKS`), the two flash slots, the burst's centre and
+  Twinkle, Drop shock, Inner light and Colour tilt: the kick's light in
+  each pocket pattern (`kickLit`), the two flash slots, the burst's centre and
   clock, and the two signals' swings.
-- `tests/nebulaReactions.test.ts` — Twinkle's slots and flash, the drop's
+- `tests/nebulaReactions.test.ts` — a kick's light and its patterns,
+  Twinkle's slots and flash, the drop's
   front and burn, the lean's direction, and bounded uniforms over a long
   session.
 
@@ -570,8 +571,9 @@ again on 11-10 on top of them, both below.
   - Gas drift's top half did nothing more, so it is gone. Colour drift and
     Twinkle reach further. Roll, Inner light, Twinkle, Colour drift and
     Colour tilt are behind Advanced; nine controls stay in plain view.
-  - Opening place. Each mount starts at one of `OPENINGS`, never the last
-    one again. Looked at every 5 units from 0 to 300 at rest, then twelve of
+  - Opening place. Each mount starts at one of `OPENINGS`; which one
+    follows the wall clock (`openingAt`), so the preview, the output window
+    and a room's TV open on the same sky. Looked at every 5 units from 0 to 300 at rest, then twelve of
     them for 24 s of a 121 BPM song. The ten kept, by `travel`:
     - 0: the old opening, a knotted column left and a wide lit wall right.
     - 35: a veined wall fills the left, one bright mound lower right.
@@ -603,6 +605,11 @@ again on 11-10 on top of them, both below.
     (it shifted Twinkle's random stars, so one slider changed the other's
     picture); Inner light with equal gain on shells and veins (milky at 2);
     travel 100 (one flat dark cone fills the opening) and 290 (too like 50).
+  - Review, 2026-12-23. The four patterns now add 0.018 to 0.021 to the frame's lightness (0.017 to 0.021 before), over the ten openings of a 121 BPM song.
+  - Each pattern keeps its own fading light, so fast hits no longer move it to other clouds, and at Flare 0 a kick changes nothing.
+  - Flare answers hits, not a level: a level wired to it flashes once each time it climbs, by default at full size.
+  - Looks saved before this pass may open as a different picture: Inner light, Glow and Drop shock have new ranges.
+  - One opening holds for `OPENING_HOLD_MS`: reopened within it, the scene starts at the same place.
 
 ## Tuning notes
 
@@ -680,8 +687,9 @@ again on 11-10 on top of them, both below.
 - In motion at Retina size: `node docs/scenes/nebula/scripts/clip.mjs <out.webm> --port P --wav tools/.cache/refs/violet-loop/audio.wav`
   (`--synthetic` for a drop about 13 s in). Stills at one spot of the
   flight need a fixed `createFlight(travel)` in index.ts for the run: the
-  opening is random, so `gpu-bench` costs differ from run to run too
-  unless it gets `--seed`.
+  opening follows the clock, so `gpu-bench` costs differ from one
+  `OPENING_HOLD_MS` to the next too, `--seed` or not. `scene-check`'s clock
+  stands still, so it always opens on 215.
 - Homebrew ffmpeg needs `DYLD_LIBRARY_PATH=/opt/homebrew/Cellar/x265/4.2/lib`;
   through `uv run` that only works as ffmpeg/ffprobe wrapper scripts on `PATH`.
 - A sampler named after a setting's uniform (`uGas`) fails to compile.
