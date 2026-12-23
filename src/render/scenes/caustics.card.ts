@@ -346,7 +346,7 @@ const SETTINGS: SceneSetting[] = [
   {
     key: "flash",
     label: "Beat flash",
-    description: "How hard the filaments light up on each beat — pick Level instead of Any hit for a long loud stretch to stay lit rather than flashing once",
+    description: "How hard the filaments light up on each kick — pick Level instead of Kick for a long loud stretch to stay lit rather than flashing once",
     group: "Look",
     min: 0,
     max: 1,
@@ -354,11 +354,9 @@ const SETTINGS: SceneSetting[] = [
     default: 0.55,
     // Same reasoning as ripple, for brightness punch instead of ring shape.
     auto: { attack: 0.3, pulse: 0.2, density: -0.15 },
-    // uBeatPulse directly — a plain Beat default. Used to be a continuous
-    // blend toward uEnergy via a separate "Flash from level" dial; that's
-    // now a discrete alternative source (Level) on this same picker
-    // instead of a second setting.
-    drive: { default: "feature.onset" },
+    // Kick, not Any hit: only three flashes a second may show (advanceFlash), and
+    // off-beat hits took them from the kicks, in one real song from every kick.
+    drive: { default: "anim.kickOnset" },
   },
   {
     key: "contour",

@@ -1353,7 +1353,7 @@ float softCeil(float x, float knee, float ceil) {
 
         return {
           uSparkleEnv: sparkleEnv,
-          uFlashLight: advanceFlash(flashState, anim.dtSec, drives.value("flash", anim.beatPulse)),
+          uFlashLight: advanceFlash(flashState, anim.dtSec, drives.value("flash", anim.song.kickPulse)),
           uSparkleRun: runPhase,
           uDriftFlow: driftFlows(densityFlow.phase, densityFlow.scaledPhase, flowBuf),
           uDensityLive: densityFlow.live ?? densityTarget,

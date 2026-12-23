@@ -1068,8 +1068,13 @@ reference-measurement workflow used by later scenes.
   check now plays each scene a kick every 0.3 s as well, and there more than a
   quarter of the frame flashed 5.5 times a second before this round and 3.5 times
   after it. A hit that comes too soon after the last flash lights nothing now; its
-  ring and swell still show it. That leaves 3. An ordinary song looks the same: 86%
-  of the frame used, 13.1x against silence, +22% after a kick.
+  ring and swell still show it. That leaves 3.
+- 2026-12-23 — Beat flash is wired to Kick, no longer to Any hit. With only three
+  flashes a second to give away, off-beat hits took them: over 40 s of the check's
+  six songs between 0% and 64% of the kicks lit the net, and in the 0% song it
+  flashed on every off-beat. On the Kick wire 98% or more do. Songs without kicks
+  have Level glow. Fast check: 85% of the frame used, 12.6x against silence, +24%
+  after a kick, light swings 1.7x, change in 10 s 5.8, 3 flashes a second.
 
 ## Tuning notes
 
