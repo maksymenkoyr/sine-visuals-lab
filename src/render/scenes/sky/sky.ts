@@ -332,15 +332,17 @@ const PATH_REST = 0.04; // the pace left in silence
 const PATH_LEVEL_ATTACK_SEC = 1;
 const PATH_LEVEL_RELEASE_SEC = 3;
 
+/** 0 in silence, 1 while music plays, from the eased loudness. */
+const awake = (level: number): number => (Number.isFinite(level) ? clamp01((level - 0.05) / 0.25) : 0);
+
 /** Beats the slow path moves in `dtSec`. A tempo is folded into 75..150, or a
  *  fast song would hurry the light through; `level` is the eased loudness. */
 export function pathBeats(dtSec: number, bpm: number, lock: number, level: number): number {
   let tempo = lock >= PATH_LOCK_MIN && Number.isFinite(bpm) && bpm > 20 ? bpm : PATH_FREE_BPM;
   while (tempo > 150) tempo /= 2;
   while (tempo < 75) tempo *= 2;
-  const awake = Number.isFinite(level) ? clamp01((level - 0.05) / 0.25) : 0;
   const dt = Number.isFinite(dtSec) ? Math.max(0, dtSec) : 0;
-  return (dt * tempo * Math.max(PATH_REST, awake)) / 60;
+  return (dt * tempo * Math.max(PATH_REST, awake(level))) / 60;
 }
 
 /** Where the path stands, 0..1, `beats` into a there-and-back of `cycle`:
@@ -356,12 +358,20 @@ const GOLDEN_PHASE = 0.737; // where the sun stands at the golden key (DAY_KEY_E
 const GOLDEN_PULL = 0.03; // days it sinks at most: enough for the default Time of day to arrive
 const GOLDEN_EASE_TO = 0.65; // the pull grows from nothing at noon to whole here, so a drifting sun never jumps
 const GOLDEN_GONE = 0.76; // and the gold in the sky is gone again by here, in the afterglow
-// Section only leans on the light's travel: a reading of this and up lets it go
-// all the way, none (or an unplugged jack) keeps the sky at Time of day.
+// Section only leans on the light's travel, by GOLDEN_LEAN at a reading of 0: it
+// sinks there within a minute of steady music, and the gold must not go with it.
 const GOLDEN_FULL_READING = 0.6;
+const GOLDEN_LEAN = 0.35;
 const GOLDEN_START = 0.3; // how warm a song makes the evening at the start of the path: silence is the cool one
 const GOLDEN_ATTACK_SEC = 1.5;
 const GOLDEN_RELEASE_SEC = 5;
+
+/** How far the light may travel: `reading` is what Time of day's wire reads, NaN
+ *  without one, and then, or in silence, the sky stays at Time of day. */
+export function goldenReach(reading: number, level: number): number {
+  if (!Number.isFinite(reading)) return 0;
+  return awake(level) * (1 - GOLDEN_LEAN + GOLDEN_LEAN * clamp01(reading / GOLDEN_FULL_READING));
+}
 
 /** How much of the golden light a day phase can take, 0..1. */
 export function goldenShare(phase: number): number {
@@ -650,6 +660,25 @@ const BANK_EASE_SEC = 4;
 const FLASH_SLOTS = 4;
 const FLASH_RISE_SEC = 0.06;
 const FLASH_DECAY_SEC = 0.5; // outlasts Cloud light's own fall, or the lit cloud is lost among bright ones
+
+/** Seconds between two flashes at least: on a phone one lit cloud is a quarter of
+ *  the frame, and that flashing more than three times a second can trigger
+ *  seizures. A hit under FLASH_COUNTS is too weak to count or to hold one back. */
+const FLASH_GAP_SEC = 0.335;
+const FLASH_COUNTS = 0.3;
+
+export interface CloudFlash {
+  /** Which cloud, -1 for none. */
+  source: number;
+  t0: number;
+  size: number;
+}
+
+/** Whether a hit of `size` may light a cloud `now`. */
+export function flashMayStart(flashes: readonly CloudFlash[], now: number, size: number): boolean {
+  if (size < FLASH_COUNTS) return size > 0;
+  return flashes.every((f) => f.source < 0 || f.size < FLASH_COUNTS || now - f.t0 >= FLASH_GAP_SEC);
+}
 
 /** A flash's strength `ageSec` after its kick. */
 export function flashAt(ageSec: number): number {
@@ -1031,7 +1060,8 @@ const vec3 SWEEP_TINT_C = vec3(0.82, 0.94, 1.00); // pale cyan, the midday horiz
 // through periwinkle to lavender-white, no warm tones. Its zenith and horizon
 // are solved (docs/scenes/sky/scripts/solve_key.py) so that after
 // SKY_SPREAD/SKY_LEVEL the top edge renders ~(0.24, 0.29, 0.68) and the
-// bottom ~(0.84, 0.86, 0.975); the horizon is capped at 1.
+// bottom ~(0.84, 0.86, 0.975); the horizon is capped at 1. DAY_DIM has since
+// taken both darker.
 const float DAY_KEY_E[4] = float[4](-0.02, 0.08, 0.25, 0.65);
 const float DAY_E_FLOOR = -0.02;
 const vec3 SKY_ZENITH[4] = vec3[4](
@@ -1056,6 +1086,7 @@ const float SKY_SPREAD = 0.6;
 const float SKY_LEVEL = 0.86;
 const float EVENING_LEVEL_HIGH = 0.60; // the same in the evening and at gold, at the top edge
 const float EVENING_LEVEL_LOW = 0.44; // and at the bottom, so a lit cloud is a highlight anywhere in the frame
+const float DAY_DIM = 0.5; // how much of that midday and the afterglow take: their clouds need a sky to stand off too
 const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 // The horizon-to-zenith gradient runs between these two heights, in screen
 // uv.y (0 bottom, 1 top): LO below 0 means the bottom edge already carries a
@@ -1176,6 +1207,7 @@ const float SPRITE_CYCLES_MIN = 48.0; // cycles per SPRITE_PERIOD_C, hashed per 
 const float SPRITE_CYCLES_MAX = 96.0;
 const float SPRITE_R_MIN = 0.0014; // head radius, screen p-units, growing with the setting (floored at SPRITE_MIN_PX)
 const float SPRITE_R_MAX = 0.0098;
+const float SPRITE_R_FIT = (1.0 - SPRITE_START_JITTER - SPRITE_PATH_MAX) * SPRITE_CELL; // the room a path leaves: any wider and a head is cut off at the 2x2 block's edge
 const float SPRITE_MIN_PX = 1.1;
 // The surge also swells the specks and brightens them, by these shares at its
 // peak: speed alone doesn't show on something a few pixels wide.
@@ -1189,8 +1221,9 @@ const float SPRITE_TAIL = 0.07; // tail length in path fractions at the steady p
 const float SPRITE_GAIN = 0.9; // peak brightening toward white at the head
 const float SPRITE_GAP_R = 0.07;
 const float SPRITE_OVER_CLOUD = 0.35; // how visible a sprite stays over solid cloud
-// The real ones need a bright field behind them. Over a dark sky they are stars,
-// and this sky has none: they fade out between these two brightnesses.
+// The real ones need a bright field behind them. Over a dark sky a few of them are
+// stars, and this sky has none: they fade out between these two brightnesses. The
+// higher Light specks is set, the less, because a busy field isn't stars.
 const float SPRITE_DARK = 0.28;
 const float SPRITE_LIGHT = 0.6;
 const vec3 SPRITE_TINT = vec3(0.97, 0.98, 1.0);
@@ -1505,7 +1538,7 @@ vec2 spriteArc(vec2 start, float h0, float bend, float len, float u) {
 float spritesAt(vec2 p, float amount, float surge) {
   float px = 1.0 / max(uResolution.y, 1.0);
   float fill = SPRITE_FILL * pow(amount, 1.4); // the low half stays sparse, or still frames look like stars
-  float r = max(mix(SPRITE_R_MIN, SPRITE_R_MAX, pow(amount, 1.4)), SPRITE_MIN_PX * px) * (1.0 + SPRITE_SURGE_R * surge);
+  float r = min(max(mix(SPRITE_R_MIN, SPRITE_R_MAX, pow(amount, 1.4)), SPRITE_MIN_PX * px) * (1.0 + SPRITE_SURGE_R * surge), SPRITE_R_FIT);
   vec2 base = floor(p / SPRITE_CELL - 0.5);
   float glow = 0.0;
   for (int j = 0; j <= 1; j++) {
@@ -1673,7 +1706,7 @@ void main() {
   vec3 skyMid = 0.5 * (zenith + horizon);
   vec3 midChroma = skyMid / max(dot(skyMid, LUMA), 1e-3);
   float skyLuma = max(dot(color, LUMA), 1e-3);
-  color = skyLuma * mix(midChroma, color / skyLuma, SKY_SPREAD) * mix(SKY_LEVEL, mix(mix(EVENING_LEVEL_LOW, SKY_LEVEL, uGolden * onSunSide), EVENING_LEVEL_HIGH, uv.y), mix(0.5, 1.0, dw[1] + dw[2]));
+  color = skyLuma * mix(midChroma, color / skyLuma, SKY_SPREAD) * mix(SKY_LEVEL, mix(mix(EVENING_LEVEL_LOW, SKY_LEVEL, uGolden * onSunSide), EVENING_LEVEL_HIGH, uv.y), mix(DAY_DIM, 1.0, dw[1] + dw[2]));
   color = max(mix(vec3(dot(color, LUMA)), color, mix(1.0, mix(EVENING_CHROMA, GOLD_CHROMA, uGolden), dw[1] + dw[2])), 0.0);
   color *= mix(mix(vec3(1.0), EVENING_TINT, dw[2]), GOLD_TOP_TINT, uGolden * smoothstep(0.1, 0.7, uv.y));
   color *= mix(1.0, mix(GOLD_DEEP, 1.0, onSunSide * lowInSky), uGolden);
@@ -1761,7 +1794,7 @@ void main() {
     float surge = (uSpriteSpeed - 1.0) / SPRITE_SURGE_C;
     float sprite = spritesAt(p, SPRITE_AMOUNT_TOP * pow(uSprites, SPRITE_AMOUNT_CURVE), surge) * smoothstep(SPRITE_GAP_R * 0.5, SPRITE_GAP_R * 1.5, r);
     float spriteA = clamp(sprite * SPRITE_GAIN * (1.0 + SPRITE_SURGE_GAIN * surge) * mix(1.0, SPRITE_OVER_CLOUD, cloudAlpha), 0.0, 1.0);
-    color = mix(color, SPRITE_TINT, spriteA * smoothstep(SPRITE_DARK, SPRITE_LIGHT, dot(color, LUMA)));
+    color = mix(color, SPRITE_TINT, spriteA * mix(smoothstep(SPRITE_DARK, SPRITE_LIGHT, dot(color, LUMA)), 1.0, uSprites));
   }
 
   // 4. Floater waves (see the file header): snap this pixel to a grid cell,
@@ -1883,7 +1916,7 @@ function createSkyScene(): Scene {
   let bankBeats = 0;
   let flashCount = 0;
   let flashLast = -1;
-  const flashes = Array.from({ length: FLASH_SLOTS }, () => ({ source: -1, t0: 0, size: 0 }));
+  const flashes: CloudFlash[] = Array.from({ length: FLASH_SLOTS }, () => ({ source: -1, t0: 0, size: 0 }));
   const flashBuf = new Float32Array(FLASH_SLOTS * 4);
   let brushPhase = 0;
   let dayOffset = 0;
@@ -2116,20 +2149,23 @@ function createSkyScene(): Scene {
       followBass(bassLight, lightReading, dt);
       lightHeard = smoothCloudLight(lightHeard, lightReading, dt, CLOUD_LIGHT_HEARD_SEC, CLOUD_LIGHT_HEARD_SEC);
       const cloudLight = resolveSceneSetting(ID, settingFor("cloudBrightness")) + cloudLightSwing(bassLight.light, lightHeard);
-      const lean = clamp01(drives.value("timeOfDay", anim.sectionIntensity) / GOLDEN_FULL_READING);
-      goldenDrive = smoothCloudLight(goldenDrive, lean, dt, GOLDEN_ATTACK_SEC, GOLDEN_RELEASE_SEC);
+      const reach = goldenReach(drives.value("timeOfDay", anim.sectionIntensity, Number.NaN), levelDrive);
+      goldenDrive = smoothCloudLight(goldenDrive, reach, dt, GOLDEN_ATTACK_SEC, GOLDEN_RELEASE_SEC);
       const golden = goldenDrive * (GOLDEN_START + (1 - GOLDEN_START) * pathAt(lightBeats, LIGHT_CYCLE_BEATS));
       const dayNow = wrap(timeOfDay + dayOffset);
       const dayPhase = warmedPhase(dayNow, golden);
 
       const flashAmount = resolveSceneSetting(ID, settingFor("cloudFlash"));
-      if (drives.fired("cloudFlash", anim.song.kickOnset) && flashAmount > 0) {
+      // A new audio source restarts the clock: a flash from before it would come again.
+      for (const f of flashes) if (anim.timeSec < f.t0) f.source = -1;
+      const flashSize = drives.fired("cloudFlash", anim.song.kickOnset) && flashAmount > 0 ? drives.hitSize("cloudFlash") : 0;
+      if (flashMayStart(flashes, anim.timeSec, flashSize)) {
         const source = pickFlash(drifterSplats, flashLast, flashCount);
         if (source >= 0) {
           const f = flashes[flashCount % FLASH_SLOTS];
           f.source = source;
           f.t0 = anim.timeSec;
-          f.size = drives.hitSize("cloudFlash");
+          f.size = flashSize;
           flashLast = source;
           flashCount++;
         }

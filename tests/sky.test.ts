@@ -22,6 +22,8 @@ import {
   pathAt,
   bankPlace,
   flashAt,
+  flashMayStart,
+  goldenReach,
   pickFlash,
   cloudLightSwing,
   createBassLight,
@@ -545,6 +547,17 @@ describe("the slow path", () => {
   });
 });
 
+describe("the evening's gold", () => {
+  it("stays through a long song, in which Section sinks, and is gone in silence and without a wire", () => {
+    expect(goldenReach(1, 0.5)).toBe(1);
+    expect(goldenReach(0, 0.5)).toBeGreaterThan(0.6);
+    expect(goldenReach(0, 0.5)).toBeLessThan(0.75); // a break still cools it
+    expect(goldenReach(1, 0)).toBe(0);
+    expect(goldenReach(NaN, 0.5)).toBe(0);
+    expect(goldenReach(1, NaN)).toBe(0);
+  });
+});
+
 describe("the light on the clouds", () => {
   it("swings both ways around the slider in a song, and an unplugged jack or silence leaves the slider alone", () => {
     expect(cloudLightSwing(0, 0)).toBeCloseTo(0, 12);
@@ -597,6 +610,17 @@ describe("the light on the clouds", () => {
     expect(flashAt(NaN)).toBe(0);
     expect(flashAt(0.06)).toBeCloseTo(1, 6);
     expect(flashAt(3)).toBeLessThan(0.01);
+  });
+
+  it("flashes at most three times a second, and a weak kick never costs a strong one its flash", () => {
+    const flash = (t0: number, size: number) => ({ source: 0, t0, size });
+    const none = { source: -1, t0: 0, size: 1 };
+    expect(flashMayStart([none], 0, 1)).toBe(true);
+    expect(flashMayStart([flash(10, 1), none], 10.3, 1)).toBe(false);
+    expect(flashMayStart([flash(10, 1), none], 10.34, 1)).toBe(true);
+    expect(flashMayStart([flash(10, 0.1), none], 10.1, 1)).toBe(true);
+    expect(flashMayStart([flash(10, 1), none], 10.1, 0.1)).toBe(true);
+    expect(flashMayStart([none], 0, 0)).toBe(false); // no kick
   });
 
   it("each kick lights a cloud in view, never the last one again", () => {

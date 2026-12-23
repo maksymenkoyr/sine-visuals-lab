@@ -553,13 +553,16 @@ the same beat. The scene was calm on purpose until 2026-12-23.
     beats, the clouds gather low and spread in 60 (Cloud bank, new), so the two
     fall out of step. Time of day and Cloud bank got a Section wire that only
     leans on it; unplugged, Time of day holds its light still. Silence nearly
-    stops both.
+    stops both. Section stands near 1 for the first 40 s of a song and then sinks,
+    though it stays as loud; read as it was, it took the gold away for the rest of
+    the song (`goldenReach`; `--played 120` shows a scene that late).
   - Darker evening and golden sky, so a lit cloud is a highlight: the owner asked
     for a darker sky twice. Level alone went to slate and brown, so the evening
     keeps its violet (`EVENING_CHROMA`) and a golden sky gets a plum top. The
     approved evening keeps its hour but is dimmer than it was, and the top at gold
     is darker than the "darkest it gets" of 2026-09-27: the owner should look at
-    both.
+    both. Midday and the afterglow take half of it (`DAY_DIM`): at noon the light
+    then swings 1.4x and ten seconds change 4.5, against 1.3x and 4.0 without.
   - Ranges: Floater sustain ends at 4 s instead of 8 (0.4 draws the old 0.35);
     Day drift starts at a ten-minute day instead of half an hour; Flow speed
     reaches 6 times the default pace instead of 4; Centre bowtie runs 0 to 1 and
@@ -576,6 +579,10 @@ the same beat. The scene was calm on purpose until 2026-12-23.
     small far clouds standing at mid-frame in the bank, which grew out of the
     large ones like thumbs; a far veil at 0.42, whose soft squares showed high in
     the frame; the bowtie at the plan's strength, a coloured cross over the scene.
+  - The review: a flash from before a change of audio source no longer comes back;
+    Cloud flash keeps the three a second too, on a phone one cloud is a quarter of
+    the frame; Light specks turned up shows over a dark sky again, where at its
+    default a few of them would be stars; its largest specks are no longer cut off.
   - `tune-real.mjs` on a 121 BPM song, then silence: change median 3.43 and 0.18,
     p95 16.04 and 0.23; 432 and 0 hits a minute.
   - GPU at 1920x1080 on a busy machine, eight interleaved rounds of 200 frames:
