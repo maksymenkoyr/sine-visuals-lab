@@ -240,9 +240,9 @@ void main() {
 const cells = createNoiseCells();
 
 export const cloudScene = createFullscreenScene(card.id, card.name, FRAG, {
-  settings: card.settings,
   beforeDraw: ({ gl }, prog) => cells.bind(gl, prog, 0),
   onDispose: ({ gl }) => cells.dispose(gl),
+  settings: card.settings,
   extraUniformDecls: `uniform float uChurnOffset[${CHURN_LEN}];\nuniform float uBoilDepth[${FBM_OCTAVES}];\nuniform float uFlareEnv;`,
   extraUniforms: (() => {
     const offsets = new Float32Array(CHURN_LEN);
