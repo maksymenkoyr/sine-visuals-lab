@@ -308,10 +308,19 @@ has by design.
     | after, Layout on Rings | 93% | 6.6x | +53% | 2.6x | 3.4 | 23% | 0.79 | 0 | pass |
 
     It calls Song and Scatter the same: its five seconds end before Song's first change.
-  - A frame at 1920x1080 on a busy machine, quickest of ten runs each: 6.7 ms, 4.0
-    before; the quickest in the later five pairs, after hearts out of reach were
-    skipped, 8.5 against 7.5. Measure again on a quiet one.
-@@TUNE@@
+  - A frame at 1920x1080 takes 6.5 ms, 7.5 before (`tools/gpu-bench.mjs`, the middle
+    of seven runs each, old and new in turn, on a shared machine). The first build
+    was well over a fifth dearer; it was earned back by drawing near to far, leaving
+    out hearts that can't show at a point and dots in the gaps, and keeping Rings out
+    of the scatter's path (`field`). Rings on screen were not measured.
+  - `tools/tune-real.mjs` on a real song at 121 BPM, then silence, 40 s from 4 s,
+    change in % of full scale per 100 ms:
+
+    | source | change med | change p95 | hits/min | drops/min |
+    |---|---:|---:|---:|---:|
+    | song | 16.21 | 26.72 | 408 | 2 |
+    | silence | 1.51 | 2.03 | 0 | 0 |
+
 ## Tuning notes
 
 - Hearts, LED glow and the ground decide the dark share, half of the look: check
