@@ -192,4 +192,4 @@ export function denseOf(share: number, near: number, grow: number): number {
 }
 
 /** A kick's light falls by e in this long. */
-export const LIGHT_TAU_SEC = 0.28;
+export const LIGHT_TAU_SEC = 0.25;

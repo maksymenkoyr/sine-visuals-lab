@@ -56,11 +56,11 @@ const RUSH_ROOM = 0.5;
  *  at the songs' own level was tried: the slider then did nothing on a steady
  *  song. With no wire the wall sits where a middling level would put it. */
 const LEVEL_QUIET = 0.22;
-const LEVEL_SWING = 0.2;
+const LEVEL_SWING = 0.12;
 const LEVEL_UNPLUGGED = 0.6;
 /** What a full kick adds to it for a moment: in the nearest hearts, and the
  *  share of that the farthest get. */
-const KICK_LIGHT = 1.9;
+const KICK_LIGHT = 2.2;
 const KICK_LIGHT_FAR = 0.25;
 /** The share of a kick's light that Level brightness holds back on a quiet song. */
 const KICK_LIGHT_LOUD = 0.45;

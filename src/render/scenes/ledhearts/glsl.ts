@@ -59,7 +59,7 @@ const NEAR_BLUR = 0.3;
 const NEAR_HAZE = 1.5;
 /** How much further, in half-heights, a full kick throws a near heart's haze: the
  *  outline stays sharp and only the light around it swells. */
-const KICK_HAZE = 0.05;
+const KICK_HAZE = 0.04;
 /** The heart's outline, in any unit: a lobe disc on each side and a small
  *  disc at the bottom tip, joined along their outer tangents. Only the tip is
  *  rounded: a rounded cleft fills in, and a heart a few LEDs tall then reads
@@ -153,7 +153,7 @@ const vec3 FAR = vec3(0.5, 0.17, 0.9);
 const vec3 DEEP = vec3(0.72, 0.2, 1.0);
 const vec3 NEAR = vec3(1.0, 0.13, 0.6);
 const vec3 WAVE_DOT = vec3(0.5, 0.05, 0.25);
-const vec3 RING_DOT = vec3(0.36, 0.036, 0.3);
+const vec3 RING_DOT = vec3(0.55, 0.055, 0.46);
 const vec3 HOT = vec3(1.0, 0.85, 0.97);
 const vec3 FADE_RED = vec3(1.0, 0.07, 0.3);
 const vec3 GROUND = vec3(0.005, 0.001, 0.0055);
@@ -249,7 +249,8 @@ vec4 layerLight(vec2 p, int k, bool halo) {
       * (fract(h.y * 41.9) < 0.5 ? -1.0 : 1.0);
     float turn = uSpinPhase * rate + TAU * h.y;
     // Most hearts face the viewer and only rock; a few turn all the way.
-    float c = cos(fract(h.y * 29.1) < spinShare ? turn : rock * sin(turn));
+    float facing = fract(h.y * 29.1) < spinShare ? turn : rock * sin(turn);
+    float c = cos(facing);
     float squash = max(abs(c), ${MIN_WIDTH.toFixed(3)});
     vec2 d = q - ctr;
     float reach = 1.0 - smoothstep(${HEART_REACH.toFixed(4)} * a, ${LOOKUP_REACH.toFixed(4)}, length(d));
@@ -268,7 +269,18 @@ vec4 layerLight(vec2 p, int k, bool halo) {
     col = mix(col, VIOLET, smoothstep(0.55, 0.95, 1.0 - abs(c)));
     col = mix(col, FADE_RED, near);
     float bright = mix(0.75, 1.1, fract(h.y * 3.3)) * mix(0.3, 1.45, depth) * (0.38 + 0.8 * inner) * uLayerLit[k];
-    col = mix(col, vec3(1.0, 0.8, 0.97), (0.1 + 0.45 * depth) * inner * (1.0 - near));
+    col = mix(col, vec3(1.0, 0.8, 0.97), (0.1 + 0.15 * depth) * inner * (1.0 - near));
+    if (!halo) {
+      // Lit from the upper left. Near hearts sit at the top of the tone curve, so
+      // the glint needs the darker side: light alone only makes them pastel.
+      vec2 e = vec2(d.x / squash, d.y) / a;
+      vec2 off = e - vec2(-0.45 + 0.45 * sin(facing), 0.42);
+      float lit = depth * (1.0 - near);
+      float glint = exp(-dot(off, off) / 0.05) * lit;
+      bright *= mix(1.0, clamp(0.85 + 0.45 * dot(e, vec2(-0.5, 0.75)), 0.5, 1.2), lit);
+      bright += 0.9 * glint * uLayerLit[k];
+      col = mix(col, HOT, 0.7 * glint);
+    }
     float wave = dropWave(heartR(ctr * scale + mid - gPoint));
     col = mix(col, vec3(1.0, 0.75, 0.95), clamp(wave * 0.5, 0.0, 0.6) * (0.15 + 0.85 * inner));
     bright *= 1.0 + 1.5 * wave / (1.0 + 0.8 * depth * wave);
