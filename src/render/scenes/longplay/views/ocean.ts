@@ -74,11 +74,16 @@ vec3 seaAt(vec2 p, float below, vec3 tint, vec3 lamp, float moonX, float glowX, 
   float n = fbm(s + vec2(0.35 * vnoise(s * 0.45 + uT * 0.10), 0.0));
   float f = n * 5.0;
   float fw = max(fwidth(f), 1e-4);
-  float lw = abs(fract(f) - 0.5) / fw * px / u;
+  float fine = u / px;                           // screen pixels in a 1080-line one
+  float refW = fw * min(fine, 1.0);              // fw as a 1080-line frame has it
+  float lw = abs(fract(f) - 0.5) / fw;           // screen pixels to the strand's middle
   float wide = mix(1.7, 0.45, smoothstep(-0.5, 1.4, lz));   // near strands thick, far ones thin
-  float line = 1.0 - smoothstep(wide, wide + 1.0, lw);
+  float hw = (wide + 0.5) * fine, soft = 0.5 * max(fine, 1.0);
+  float line = 1.0 - smoothstep(hw - soft, hw + soft, lw);
+  // strands a coarser frame can't hold apart keep the light they have at 1080 lines
+  line = mix(line, min((2.0 * wide + 1.0) * refW, 1.0), smoothstep(0.20, 0.45, fw - refW));
   // too dense to draw near the horizon: melt into their average
-  line = mix(line, 0.30, smoothstep(0.22, 0.55, fw));
+  line = mix(line, 0.30, smoothstep(0.22, 0.55, refW));
   float crest = smoothstep(0.45, 0.7, n) * smoothstep(0.42, 0.62, patchN);
 
   // the light's path on the water
@@ -86,13 +91,12 @@ vec3 seaAt(vec2 p, float below, vec3 tint, vec3 lamp, float moonX, float glowX, 
 
   // bands of light launched by hits, running in from the horizon
   float band = 0.0;
-  vec2 newest = newestLaunches();
   for (int i = 0; i < LAUNCH_SLOTS; i++) {
     float age = uLaunchAge[i];
     float at = O_BAND_START - flight(age, 0.9, O_BAND_RATE);
     if (at < -1.6) continue;
     float d = lz - at + 0.25 * (sw - 0.5);       // the swell bends the front
-    band += uLaunchAmp[i] * launchShare(age, newest) * (d < 0.0 ? exp(d / 0.05) : exp(-d / 0.30));
+    band += uLaunchAmp[i] * uLaunchShare[i] * (d < 0.0 ? exp(d / 0.05) : exp(-d / 0.30));
   }
 
   float bright = 0.75 + 1.5 * path + 3.8 * band;
@@ -111,7 +115,7 @@ vec3 viewColor(vec2 p) {
   vec3 tint = mix(O_BLUE, O_VIOLET, 0.55 * phrasePick(2.3));
   vec3 lamp = mix(O_AZURE, vec3(0.75, 0.45, 1.0), 0.8 * phrasePick(2.3));
   // where the light stands on the horizon; each phrase moves it
-  float moonX = (phrasePick(6.1) - 0.5) * 1.5 + 0.05 * sin(uT * 0.1);
+  float moonX = inFrame((phrasePick(6.1) - 0.5) * 1.5 + 0.05 * sin(uT * 0.1), 0.80, 0.17);
   float below = O_HORIZON - p.y;
   float glowX = exp(-abs(p.x - moonX) / 0.55);
   float breath = 0.9 + 0.1 * sin(uT * 0.5);

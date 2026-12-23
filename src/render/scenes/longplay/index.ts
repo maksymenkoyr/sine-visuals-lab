@@ -43,7 +43,8 @@ import { isProLocked, type SceneSetting } from "../../sceneSettings.ts";
 import { resolveSceneSetting } from "../../autoTune.ts";
 import type { Scene, SceneContext } from "../../scene.ts";
 import { PASSTHROUGH_DRIVES } from "../../drives.ts";
-import { LAUNCH_SLOTS, LONGPLAY_UNIFORMS_GLSL, viewFragBody } from "./glsl.ts";
+import { LONGPLAY_UNIFORMS_GLSL, viewFragBody } from "./glsl.ts";
+import { createLaunches, stepLaunches, type Launches } from "./launches.ts";
 import { createTour, mixWeight, stepTour, PHRASE_BEATS, type TourState } from "./tour.ts";
 import { TUNNEL_GLSL } from "./views/tunnel.ts";
 import { REACTOR_GLSL } from "./views/reactor.ts";
@@ -76,9 +77,6 @@ const VIEW_GLSL: Readonly<Record<string, string>> = {
 /** Each card chip with its shader; the chips' order is the tour order. */
 export const VIEWS: readonly ViewDef[] = VIEW_CHIPS.map((chip) => ({ ...chip, glsl: VIEW_GLSL[chip.name] }));
 
-/** Shortest gap between two launches — a fast hi-hat run mustn't stack a
- *  square per sixteenth. */
-const LAUNCH_MIN_GAP_SEC = 0.22;
 /** Flicker holds, log-uniform between the measured shortest and median-ish
  *  longest hold between hard cuts (alt-tunnel/alt-hud: 67–333 ms). */
 const FLICK_HOLD_MIN_SEC = 0.067;
@@ -97,15 +95,12 @@ const get = (key: string): number => resolveSceneSetting(ID, settingFor(key));
 const viewLocked = (i: number): boolean => isProLocked(VIEW_SPEC, i);
 
 // ---- per-frame shared state, uploaded to whichever children draw ----
-const launchAge = new Float32Array(LAUNCH_SLOTS).fill(1e3);
-const launchAmp = new Float32Array(LAUNCH_SLOTS);
-const launchSeed = new Float32Array(LAUNCH_SLOTS);
-let launchNext = 0;
-let lastLaunchSec = -1e3;
+let launches: Launches = createLaunches();
 let t = 0;
 let phrase = 0;
 let phraseN = 0;
 let phraseAge = 0;
+let phraseSec = 0;
 let lastPhraseIdx = -1;
 let flickMask = 0;
 let flickLeft = 0;
@@ -115,15 +110,12 @@ let lastTimeSec = -1;
 let tour: TourState = createTour(0);
 
 function resetState(): void {
-  launchAge.fill(1e3);
-  launchAmp.fill(0);
-  launchSeed.fill(0);
-  launchNext = 0;
-  lastLaunchSec = -1e3;
+  launches = createLaunches();
   t = 0;
   phrase = 0;
   phraseN = 0;
   phraseAge = 0;
+  phraseSec = 0;
   lastPhraseIdx = -1;
   flickMask = 0;
   flickLeft = 0;
@@ -141,16 +133,10 @@ function step(anim: Anim, drives: Drives): void {
   const speed = get("speed");
   t += dt * speed;
 
-  for (let i = 0; i < LAUNCH_SLOTS; i++) launchAge[i] += dt * Math.max(speed, 0.05);
   const launch = get("launch");
   const launchFired = drives.fired("launch", anim.onset);
-  if (launch > 0.02 && launchFired && anim.timeSec - lastLaunchSec >= LAUNCH_MIN_GAP_SEC) {
-    launchAge[launchNext] = 0;
-    launchAmp[launchNext] = launch * drives.hitSize("launch");
-    launchSeed[launchNext] = Math.random();
-    launchNext = (launchNext + 1) % LAUNCH_SLOTS;
-    lastLaunchSec = anim.timeSec;
-  }
+  const fire = launch > 0.02 && launchFired ? launch * drives.hitSize("launch") : 0;
+  stepLaunches(launches, dt, speed, fire, Math.random);
 
   const phraseIdx = Math.floor(anim.beats / PHRASE_BEATS);
   const flicker = get("flicker");
@@ -158,11 +144,13 @@ function step(anim: Anim, drives: Drives): void {
     phrase = 1;
     phraseN += 1;
     phraseAge = 0;
+    phraseSec = 0;
     if (flicker > 0.02) strobeUntilBeat = anim.beats + STROBE_BEATS;
   }
   lastPhraseIdx = phraseIdx;
   phrase *= Math.exp(-dt / PHRASE_DECAY_SEC);
   phraseAge += dt * speed;
+  phraseSec += dt;
   strobe = anim.beats < strobeUntilBeat ? flicker * Math.pow(1 - anim.beatPhase, 6) : 0;
 
   flickLeft -= dt;
@@ -180,7 +168,6 @@ function step(anim: Anim, drives: Drives): void {
   }
 
   tour = stepTour(tour, {
-    timeSec: anim.timeSec,
     dtSec: dt,
     beats: anim.beats,
     pick: get("view"),
@@ -193,12 +180,14 @@ function step(anim: Anim, drives: Drives): void {
 
 const extraUniforms = () => ({
   uT: t,
-  uLaunchAge: launchAge,
-  uLaunchAmp: launchAmp,
-  uLaunchSeed: launchSeed,
+  uLaunchAge: launches.age,
+  uLaunchAmp: launches.amp,
+  uLaunchShare: launches.share,
+  uLaunchSeed: launches.seed,
   uPhrase: phrase,
   uPhraseN: phraseN,
   uPhraseAge: phraseAge,
+  uPhraseSec: phraseSec,
   uFlickMask: flickMask,
   uStrobe: strobe,
 });

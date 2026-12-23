@@ -52,7 +52,7 @@ vec3 viewColor(vec2 p) {
   p.x = abs(p.x);
   float r = length(p);
   float a = atan(p.y, p.x);
-  float hit = flashDrive(uBeatPulse) * uFlash;
+  float hit = flashHit();
   float kick = 1.0 + 0.18 * hit;
   vec2 q = wedge8(p / kick);
   float rq = r / kick;
@@ -66,14 +66,13 @@ vec3 viewColor(vec2 p) {
   vec3 rings = vec3(0.0);
   float thrown = 0.0;
   float burstNow = 0.0;
-  vec2 newest = newestLaunches();
   for (int i = 0; i < LAUNCH_SLOTS; i++) {
     float age = uLaunchAge[i];
     float fade = uLaunchAmp[i] * exp(-age * 1.5) * smoothstep(3.0, 1.6, 0.16 * exp(age * 2.1));
     if (fade < 0.01) continue;
     bool burst = uLaunchSeed[i] > 0.67;
     if (burst) burstNow = max(burstNow, uLaunchAmp[i] * exp(-age * 2.6));
-    fade *= launchShare(age, newest);
+    fade *= uLaunchShare[i];
     float lead = 0.16 * exp(age * 2.1);
     float dl = r - lead;
     if (dl > 0.55) continue;                     // nothing of it reaches this far ahead

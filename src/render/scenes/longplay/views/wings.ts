@@ -59,9 +59,9 @@ vec3 wPick(float n) {
 
 vec3 viewColor(vec2 p) {
   vec2 q = vec2(abs(p.x), p.y);
-  // Continuous across a phrase start (uPhraseN steps up as uPhraseAge
+  // Continuous across a phrase start (uPhraseN steps up as uPhraseSec
   // resets), then glides one whole step.
-  float morph = uPhraseN - 1.0 + smoothstep(0.0, W_MORPH_SEC, uPhraseAge);
+  float morph = uPhraseN - 1.0 + smoothstep(0.0, W_MORPH_SEC, uPhraseSec);
 
   // The silhouette, like a moth or a ribcage: a centre column with a dark
   // dome rising from the bottom, a dark channel either side, then a rounded
@@ -74,7 +74,7 @@ vec3 viewColor(vec2 p) {
   // Each phrase picks how much of the wings shows — full, small and high,
   // or the centre column alone on black — and glides there from the last
   // phrase's pick; the reference swings that far between phrases.
-  float km = smoothstep(0.0, W_MORPH_SEC, uPhraseAge);
+  float km = smoothstep(0.0, W_MORPH_SEC, uPhraseSec);
   vec3 pick = mix(wPick(uPhraseN - 1.0), wPick(uPhraseN), km);
   vec2 lc = vec2(0.42 + 0.54 * pick.y, 0.08 + pick.z);
   vec2 lr = vec2(0.57, 0.98) * pick.y;

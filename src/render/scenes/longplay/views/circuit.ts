@@ -39,9 +39,9 @@ float cEdge(float d) { return stroke(d, 1.9) + 0.08 * uGlow * glow(d, 10.0); }
 float cDash(float along, float period) { return step(0.45, fract(along / period)); }
 
 vec3 viewColor(vec2 p) {
-  float lift = uFlash * flashDrive(uBeatPulse);
+  float lift = flashHit();
   // The camera: zoom runs one way for a phrase, then the other.
-  float s = uPhraseN - 1.0 + smoothstep(0.0, C_ZOOM_SEC, uPhraseAge);
+  float s = uPhraseN - 1.0 + smoothstep(0.0, C_ZOOM_SEC, uPhraseSec);
   float zl = 0.32 * abs(mod(s, 2.0) - 1.0) - 0.12;
   vec2 cam = vec2(0.0, 0.06 * sin(uT * 0.05));
 

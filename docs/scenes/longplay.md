@@ -19,10 +19,12 @@ Some views are Pro content and locked outside a dev build. Released.
   one over it during a mix. The header has the sync mapping.
 - `src/render/scenes/longplay/tour.ts` — which view shows and when it mixes:
   a pure state machine (`stepTour`, `nextOpenView`, `mixWeight`).
+- `src/render/scenes/longplay/launches.ts` — what each hit sends out: how far it
+  has flown, and its share of the light (only the newest runs at full).
 - `src/render/scenes/longplay/glsl.ts` — what every view shares: the uniforms
-  index.ts uploads, pixel-sized `stroke`/`glow`/`halo`, `layerOn` for the flicker
-  mask, `launchShare` (only the newest launch runs at full light), `phrasePick`
-  (a value per phrase, gliding), `fbm`, and `viewFragBody`, which wraps a view in a `main()` applying
+  index.ts uploads, `stroke`/`glow`/`halo` in pixels of a 1080-line frame, `layerOn`
+  for the flicker mask, `flashHit` (Flash's reading, levelling off on a strong wire),
+  `phrasePick` (a value per phrase, gliding), `inFrame`, `fbm`, and `viewFragBody`, which wraps a view in a `main()` applying
   the onset flash and strobe by the view's own `FLASH_W`/`STROBE_W`.
 - `src/render/scenes/longplay/views/*.ts` — one file per view, each exporting
   `vec3 viewColor(vec2 p)` in half-height units, with its measured numbers in
@@ -31,7 +33,7 @@ Some views are Pro content and locked outside a dev build. Released.
   `setProUnlocked`); `SceneSetting.proOptions` and `isProLocked` in
   `src/render/sceneSettings.ts` are the lock, and `createPickerRow`'s
   `pro`/`locked` (`src/ui/controlsKit.ts`) draw it.
-- `tests/longplay.test.ts` — the tour and the Pro lock.
+- `tests/longplay.test.ts` — the tour, the launches' light and the Pro lock.
 - Drives: Launch and Flash both default to the onset (`feature.onset`).
 
 ## References
@@ -253,14 +255,14 @@ Some views are Pro content and locked outside a dev build. Released.
   - **Controls**: Lift deleted (it worked in one locked view; saved looks load
     without it), Flash took its job there. Glow gained a wide falloff, Flicker
     dips a layer to a quarter and no longer removes it, Flash's gain is larger.
-    Launch 0–1.5, default 1. Speed 0.25–2. Hold 0.25–5, default 1, advanced.
+    Launch 0–1.5, default 1. Speed 0–2. Hold 0.25–5, default 1, advanced.
     The scene opens on Reactor: clearest centre and the calmest silence of the
     two red views. No resting Finish: at 0.3 two blind judges saw no difference,
     at 0.9 both preferred the picture without (deeper reds, crisper lines).
   - Fast check, before: frame used 49%, song against silence 99.0x, after a kick
     +39%, lightness 4%, 0 flashes/s, "uses 49% of the frame, wants 60%; black
-    for 1.9 s". After: frame used 78%, song against
-    silence 27.2x, after a kick +20%, lightness 31%, 1 flash/s, pass.
+    for 1.9 s". After: frame used 75%, song against
+    silence 30.2x, after a kick +21%, lightness 28%, 1 flash/s, pass.
   - Frame cost at 3840x2160 (`tools/gpu-bench.mjs`, eight interleaved pairs on a
     busy machine, medians, before → after): Tunnel 2.6 → 11 ms (it drew nothing
     between hits before), Reactor 5.3 → 8.3 ms, Ocean 15.5 → 14.9 ms. The
@@ -273,6 +275,11 @@ Some views are Pro content and locked outside a dev build. Released.
     stack of equal rings filled the frame; Tunnel and Ocean keep it); every launch at full light (same fault in
     Tunnel); hard cloud bands across the moon (read as a striped planet); the
     plan's four drifting copies of the gear outline (the shaft does that job).
+  - After a review: strokes, glows and Ocean's strands keep their 1080-line size
+    on every quality tier and in small tiles (they grew as the frame shrank). A
+    strong Flash wire levels off. Phrase glides and launch light run in real
+    seconds, so Speed goes to 0. On a narrow screen the moon and Tunnel's far end
+    stay in the frame. Chip dips dark in its own colour. Old saved looks may differ.
 
 ## Tuning notes
 
@@ -283,8 +290,8 @@ Some views are Pro content and locked outside a dev build. Released.
   calm look.
 - `FLASH_W` is kept low where a launch lights the scene itself: a bigger
   whole-frame flash hides the square or ring that carries the hit.
-- `launchShare` keeps the hit readable on a fast song. Raise the older launches'
-  share and Tunnel and Reactor turn into a stack of equal outlines.
+- `STEPPED_BACK` (`launches.ts`) keeps the hit readable on a fast song. Raise it and
+  Tunnel and Reactor turn into a stack of equal outlines.
 - `cast` is a reserved word in GLSL ES 3.0; the scene goes black if it is used.
 - Above Ocean's horizon `below` is negative: clamp it before any division or
   exp, or a row of black pixels appears in the sky.

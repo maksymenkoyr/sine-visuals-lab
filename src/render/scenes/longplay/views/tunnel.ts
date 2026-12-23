@@ -32,6 +32,7 @@ vec3 viewColor(vec2 p) {
   // The far end's place on the screen: a new one each phrase, and a slow
   // sway of its own.
   vec2 s = (vec2(phrasePick(3.1), phrasePick(8.7)) - 0.5) * vec2(0.95, 0.40);
+  s.x = inFrame(s.x, 0.475, 0.17);
   s += vec2(0.07 * sin(uT * 0.23), 0.04 * sin(uT * 0.31 + 1.0));
 
   // The four walls of a square corridor whose far end sits at s, solved for
@@ -45,7 +46,7 @@ vec3 viewColor(vec2 p) {
   float v = mix(rel.x, rel.y, onSide);           // -1..1 across this wall
   float l = log(h / T_FAR);
   // The walls travel, and a hit shoves them a little toward the viewer.
-  float drift = T_DRIFT * uT + 0.12 * uFlash * flashDrive(uBeatPulse);
+  float drift = T_DRIFT * uT + 0.12 * flashHit();
   float z = l - drift;                           // depth that travels with the walls
 
   // How deep in the haze: 0 far, 1 at the screen's edge.
@@ -95,18 +96,17 @@ vec3 viewColor(vec2 p) {
 
   // 1: the squares in flight — a hot square and the light it carries along
   // the walls; it cools from white to red on its way out
-  vec2 newest = newestLaunches();
   vec3 flown = vec3(0.0);
   for (int i = 0; i < LAUNCH_SLOTS; i++) {
     float age = uLaunchAge[i];
     float lh = 0.35 + flight(age, 0.75, T_ZOOM);
     float hh = T_FAR * exp(lh);
     if (hh > 4.0 || abs(l - lh) > 1.4) continue;   // past the screen, or its light is under one step here
-    float amp = uLaunchAmp[i] * launchShare(age, newest) * exp(-age * 0.7) * smoothstep(4.0, 2.2, hh);
+    float amp = uLaunchAmp[i] * uLaunchShare[i] * exp(-age * 0.7) * smoothstep(4.0, 2.2, hh);
     float heat = exp(-age / 0.6);
     float d = h - hh;
     float w = mix(3.0, 15.0, smoothstep(0.05, 1.3, hh));
-    vec3 hue = mix(T_RED, T_GOLD, 0.10 + 0.90 * heat * launchShare(age, newest));
+    vec3 hue = mix(T_RED, T_GOLD, 0.10 + 0.90 * heat * uLaunchShare[i]);
     flown += (hue * 2.4 * stroke(d, w) + T_HOT * 2.6 * stroke(d, w * 0.4) * heat + T_RED * halo(d, 9.0) * 1.8 * smoothstep(0.0, 0.6, hh)) * amp;
     // the light trails behind the square, further than it reaches ahead
     float dl = l - lh;

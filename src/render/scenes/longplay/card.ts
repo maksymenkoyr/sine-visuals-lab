@@ -59,7 +59,7 @@ export const LONGPLAY_SETTINGS: SceneSetting[] = [
     label: "Speed",
     description: "How fast every view drifts, flies and grows",
     group: "Motion",
-    min: 0.25,
+    min: 0,
     max: 2,
     step: 0.05,
     default: 1,

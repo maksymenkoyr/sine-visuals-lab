@@ -59,9 +59,9 @@ vec3 viewColor(vec2 p) {
              * (1.0 - smoothstep(0.25, 0.32, length(fract(cq * 5.0) - 0.5)));
   vec3 coolCore = mix(K_RED * 0.45 + mix(K_ORANGE, K_WHITE, 0.5) * (1.0 - smoothstep(0.2, 0.5, length(cq))) * 1.6,
                        K_BLUE * 0.35 + mix(K_CYAN, vec3(0.3, 1.0, 0.6), hash21(floor(cq * 5.0))) * dots * 0.8, blue);
-  vec3 coreC = mix(coolCore, K_WHITE * 2.2, hot);
   // dipped, a white core would be a flat grey square: it cools to red instead
-  coreC = mix(K_RED * 1.6, coreC, smoothstep(0.25, 1.0, layerOn(0) * layerOn(2)));
+  vec3 hotCore = mix(K_RED * 1.6, K_WHITE * 2.2, smoothstep(0.25, 1.0, layerOn(0) * layerOn(2)));
+  vec3 coreC = mix(coolCore, hotCore, hot);
   vec3 halo = mix(coolLo, K_WHITE, hot) * glow(r - core, mix(6.0, 30.0, hot)) * (0.25 + 0.35 * hot) * uGlow;
   c += (coreC * inCore + halo * (1.0 - inCore)) * layerOn(0);
 
