@@ -12,7 +12,7 @@ import {
 } from "../src/render/scenes/longplay/tour.ts";
 import { createLaunches, LAUNCH_SLOTS, stepLaunches } from "../src/render/scenes/longplay/launches.ts";
 import { LONGPLAY_SETTINGS } from "../src/render/scenes/longplay/card.ts";
-import { VIEWS } from "../src/render/scenes/longplay/index.ts";
+import { flickerAt, VIEWS } from "../src/render/scenes/longplay/index.ts";
 import { getSceneSetting, isProLocked, setSceneSetting, type SceneSetting } from "../src/render/sceneSettings.ts";
 import { setProUnlocked } from "../src/render/pro.ts";
 
@@ -129,6 +129,14 @@ describe("longplay launches", () => {
     const s = createLaunches();
     for (let frame = 0; frame < 540; frame++) stepLaunches(s, DT, 0, frame === 0 ? 1 : 0, () => 0.5);
     expect(Math.max(...s.amp)).toBe(0);
+  });
+});
+
+describe("longplay flicker", () => {
+  it("is whole at any loudness a song has, and rests in silence", () => {
+    expect(flickerAt(0.5, 0)).toBe(0);
+    expect(flickerAt(0.5, 0.22)).toBe(0.5);
+    expect(flickerAt(0.5, 0.1)).toBeLessThan(0.25);
   });
 });
 

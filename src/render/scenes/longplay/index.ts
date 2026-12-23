@@ -34,7 +34,8 @@
 // - Flicker: the glitch layer is a timer — holds of 67–333 ms (the
 //   measured median holds between hard cuts), never on the beat — plus a
 //   strobe stretch of one flash per beat for a bar after a phrase start
-//   (Tunnel's measured ≈1-beat strobe). Each view picks which of its
+//   (Tunnel's measured ≈1-beat strobe). Both need sound (flickerAt): our beat
+//   count runs on in silence, where a lit view would blink. Each view picks which of its
 //   layers the mask may dip: a view the reference never hard-cuts
 //   (Wings, Circuit) gives it only a minor layer, since a big one dipping
 //   reads as a cut.
@@ -43,6 +44,7 @@ import { isProLocked, type SceneSetting } from "../../sceneSettings.ts";
 import { resolveSceneSetting } from "../../autoTune.ts";
 import type { Scene, SceneContext } from "../../scene.ts";
 import { PASSTHROUGH_DRIVES } from "../../drives.ts";
+import { levelOf } from "../../signals.ts";
 import { LONGPLAY_UNIFORMS_GLSL, viewFragBody } from "./glsl.ts";
 import { createLaunches, stepLaunches, type Launches } from "./launches.ts";
 import { createTour, mixWeight, stepTour, PHRASE_BEATS, type TourState } from "./tour.ts";
@@ -84,6 +86,15 @@ const FLICK_HOLD_MAX_SEC = 0.333;
 /** Strobe stretch after a phrase start, in beats. */
 const STROBE_BEATS = 4;
 const PHRASE_DECAY_SEC = 0.9;
+/** The loudness (levelOf) Flicker starts at, and where it is whole. A song's
+ *  quietest second reads above the second. */
+const FLICKER_FROM = 0.05;
+const FLICKER_FULL = 0.2;
+
+/** What the Flicker setting comes to at this loudness. */
+export function flickerAt(setting: number, level: number): number {
+  return setting * Math.min(1, Math.max(0, (level - FLICKER_FROM) / (FLICKER_FULL - FLICKER_FROM)));
+}
 
 function settingFor(key: string): SceneSetting {
   const s = LONGPLAY_SETTINGS.find((x) => x.key === key);
@@ -128,7 +139,7 @@ function resetState(): void {
 type Drives = NonNullable<Parameters<Scene["render"]>[5]>;
 type Anim = Parameters<Scene["render"]>[4];
 
-function step(anim: Anim, drives: Drives): void {
+function step(anim: Anim, drives: Drives, level: number): void {
   const dt = Math.min(anim.dtSec, 0.1);
   const speed = get("speed");
   t += dt * speed;
@@ -139,7 +150,7 @@ function step(anim: Anim, drives: Drives): void {
   stepLaunches(launches, dt, speed, fire, Math.random);
 
   const phraseIdx = Math.floor(anim.beats / PHRASE_BEATS);
-  const flicker = get("flicker");
+  const flicker = flickerAt(get("flicker"), level);
   if (lastPhraseIdx >= 0 && phraseIdx > lastPhraseIdx) {
     phrase = 1;
     phraseN += 1;
@@ -220,7 +231,7 @@ export const longPlayScene: Scene = {
     // A room's several viewports render the same frame more than once —
     // the state steps once per frame.
     if (anim.timeSec !== lastTimeSec) {
-      step(anim, drives);
+      step(anim, drives, levelOf(frame));
       lastTimeSec = anim.timeSec;
     }
     ensure(ctx, tour.cur);

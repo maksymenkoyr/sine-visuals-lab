@@ -280,6 +280,9 @@ Some views are Pro content and locked outside a dev build. Released.
     strong Flash wire levels off. Phrase glides and launch light run in real
     seconds, so Speed goes to 0. On a narrow screen the moon and Tunnel's far end
     stay in the frame. Chip dips dark in its own colour. Old saved looks may differ.
+    Flicker and its strobe rest in silence (`flickerAt`), where a view that is
+    now lit would blink: its darkest moments there read 0.13 of white against a
+    mean of 0.18, and 0.18 after. Songs are unchanged.
 
 ## Tuning notes
 

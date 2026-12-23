@@ -102,7 +102,7 @@ export const LONGPLAY_SETTINGS: SceneSetting[] = [
   {
     key: "flicker",
     label: "Flicker",
-    description: "How much of the picture dips dark for a few frames at a time, on its own timer",
+    description: "How much of the picture dips dark for a few frames at a time, on its own timer while there is sound",
     group: "Post",
     min: 0,
     max: 1,
