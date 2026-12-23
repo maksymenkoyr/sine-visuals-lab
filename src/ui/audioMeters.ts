@@ -203,9 +203,9 @@ import { isBandPicked, toggleBandPick } from "./bandPicks.ts";
  * the jack glows, brighter as its reading moves. A jack reads its signal's
  * own card's span chip (`monitor.card`), or the card it's mounted on when the
  * signal has no monitor. Each monitor row also carries its signal's heat on
- * the same span and refresh as the jack: a line row as the floor of its trace
- * lane, any other row as strips under it, one per signal jack on it, led by a
- * dot in the signal's colour. The Heat history card (its own span chip,
+ * the same span and refresh as the jack, as the floor of its lane or bar; the
+ * Beat rows, with several signals each, stack a strip per jack there. The Heat
+ * history card (its own span chip,
  * folded by default, last in the column) draws one strip per wired setting, from
  * deps.heatSettings, and one per signal jack.
  *
@@ -543,7 +543,7 @@ function createLineReadout() {
  *  trace on a fixed 0..1 scale that never rescales. `gateFloor` adds a second
  *  series, 0..1 for how closed the silence gate was, shaded along the bottom.
  *  The jack mounts through `mountJack`; `floor` is the strip under the trace
- *  where the caller puts the signal's heat (addHeatMonitorStrip). */
+ *  where the caller puts the signal's heat (heatFloorHosts). */
 function createLineRow(opts: {
   label: string;
   description: string;
