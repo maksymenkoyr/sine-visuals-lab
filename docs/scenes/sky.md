@@ -448,7 +448,7 @@ patch of floaters, the ring of light through them, the bowtie's swell).
     0.31 → 0.31 in silence; hits a minute 404 → 402 on the song, 0 → 0 in
     silence.
 
-- 2026-12-22 — Scene factory round, from "delete useless controls, some have
+- 2026-12-22 (#902) — Scene factory round, from "delete useless controls, some have
   a bad range, and the default setup is behind". 16 controls became 13, nine
   in plain view.
   - Cut: Turbulence (0% change at every value; `SKY_CURL` holds it) and Brush
