@@ -529,7 +529,7 @@ the same beat. The scene was calm on purpose until 2026-12-23.
     | Frame used | Song against silence | After a kick | Light swings | Change in 10 s | Lightness | Flashes/s |
     |---|---|---|---|---|---|---|
     | 86% | 2.7x | +7% | 1.0x | 2.1 | 64% | 0 |
-    | 82% | 12.6x | +50% | 1.6x | 5.1 | 54% | 2.5 |
+    | 82% | 11.3x | +49% | 1.5x | 5.0 | 55% | 2.5 |
 
   - No longer calm on purpose. The line that said the clouds never answer the
     kick is gone: Cloud flash and the bass take After a kick past the +20% every
@@ -539,7 +539,13 @@ the same beat. The scene was calm on purpose until 2026-12-23.
     inside a beat. The slider is now the light a silent sky rests at, and a song
     swings it both ways (`cloudLightSwing`). The lit side carries the swing and
     reaches deeper into a cloud as it brightens; the colour of the shade and the
-    sky hold, and the far layer swings along.
+    sky hold, and the far layer swings along. Between two notes a cloud stays a
+    violet shape: it first sank to near black, and both blind judges, who chose the
+    new picture all the same, said that looked like flashing.
+  - Never more than three flashes a second. Clouds fill more than a quarter of the
+    frame, and with a kick every 0.3 s their light flashed four times. When two dips
+    came close together, `followBass` leaves the next one out and the clouds stay lit
+    through that note.
   - Cloud flash (new): each kick lights one cloud from inside, never the same
     twice running. It outlasts the bass's own fall, or it was lost among clouds
     that were all bright.
@@ -593,7 +599,7 @@ the same beat. The scene was calm on purpose until 2026-12-23.
   (`EVENING_LEVEL_HIGH`, `EVENING_LEVEL_LOW`), how far down the clouds go between
   two notes (`CLOUD_DUSK`, `CLOUD_SHADE`), and how much of the frame is cloud.
   Two bass-heavy songs already flash 2.5 times a second against a limit of 3, so
-  don't shorten `CLOUD_LIGHT_RELEASE_SEC`.
+  after changing any of them, or `followBass`, look at Flashes/s.
 - The path starts at the spread, violet end on every mount, so a check over the
   first seconds never sees the bank or the gold; use `--stills 2,12,22,32`.
 - No `/tune sky` pass yet.

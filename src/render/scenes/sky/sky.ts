@@ -452,7 +452,7 @@ const SKY_DRIVE_LIFT = 0.5;
 // ways: up by LIFT on a full bass note, down by DIP between two. A kick's bass
 // rings between FROM and FULL, so the travel is all spent there.
 const CLOUD_LIGHT_LIFT = 0.6;
-const CLOUD_LIGHT_DIP = 0.5;
+const CLOUD_LIGHT_DIP = 0.42;
 const CLOUD_LIGHT_FROM = 0.36;
 const CLOUD_LIGHT_FULL = 0.85;
 const CLOUD_LIGHT_HEARD_SEC = 2; // how slowly the dip comes and goes with the reading, so silence has none
@@ -1129,9 +1129,9 @@ const float RIM_BRIGHT = 0.50;
 // The brightness of a cloud's lit side at Cloud light 0 and 1. The keys are
 // close to white already, so the room for a loud passage has to come from below.
 // Dusk leans to the sky's own violet: a neutral dim goes to dirty grey.
-const vec3 CLOUD_DUSK = vec3(0.15, 0.14, 0.28);
+const vec3 CLOUD_DUSK = vec3(0.27, 0.25, 0.41);
 const vec3 CLOUD_BRIGHT = vec3(1.24);
-const vec3 CLOUD_SHADE = vec3(0.31, 0.30, 0.47); // the shaded side holds still
+const vec3 CLOUD_SHADE = vec3(0.36, 0.34, 0.51); // the shaded side holds still
 // Bright light also reaches deeper into a cloud: the shade's exponent at Cloud light 0 and 1.
 const float SHADE_DUSK = 1.4;
 const float SHADE_BRIGHT = 0.38;
