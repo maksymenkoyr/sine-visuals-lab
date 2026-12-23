@@ -279,6 +279,8 @@ vec4 layerLight(vec2 p, int k, bool halo) {
       tilt = (fract(h2.x * 5.3) - 0.5) * 0.5;
       limit = ${LOOKUP_REACH.toFixed(4)};
     }
+    vec2 d = q - ctr;
+    if (dot(d, d) >= limit * limit) continue;
     a *= 1.0 + ${BEAT_SWELL.toFixed(3)} * uBeat * depth;
     float rate = ${SPIN_RATE_UNIT.toFixed(3)} * (1.0 + floor(fract(h.y * 13.7) * 4.0))
       * (fract(h.y * 41.9) < 0.5 ? -1.0 : 1.0);
@@ -287,7 +289,6 @@ vec4 layerLight(vec2 p, int k, bool halo) {
     float facing = fract(h.y * 29.1) < spinShare ? turn : rock * sin(turn);
     float c = cos(facing);
     float squash = max(abs(c), ${MIN_WIDTH.toFixed(3)});
-    vec2 d = q - ctr;
     float reach = 1.0 - smoothstep(${HEART_REACH.toFixed(4)} * a, limit, length(d));
     d = vec2(cos(tilt) * d.x - sin(tilt) * d.y, sin(tilt) * d.x + cos(tilt) * d.y);
     vec2 shape = heart(vec2(d.x / squash, d.y), a);

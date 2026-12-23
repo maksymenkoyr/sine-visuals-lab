@@ -76,6 +76,9 @@ const LEVEL_UNPLUGGED = 0.6;
  *  share of that the farthest get. */
 const KICK_LIGHT = 2.5;
 const KICK_LIGHT_FAR = 0.35;
+/** How far the nearest rings hang back; any further and they pile up on the far
+ *  ones on one side. */
+const RINGS_LAG = 0.5;
 /** Rings light twice as much of the wall, so a kick gives them less, or fast songs
  *  would flash three times a second. */
 const RINGS_LIGHT = 0.75;
@@ -248,7 +251,7 @@ const scene = createFullscreenScene(card.id, card.name, FRAG, {
       layerNear[k] = l.near;
       // Rings must stay round the point, which only leads them: the near ones
       // hang back, as the mouth of a tunnel does when its far end turns away.
-      const follow = 1 - depth;
+      const follow = 1 - RINGS_LAG * depth;
       layerX[k] = layout.form[i] === RINGED ? x * follow : middleX[i];
       layerY[k] = layout.form[i] === RINGED ? y * follow : middleY[i];
       layerDense[k] = denseOf(getSetting("hearts"), near, depth);
