@@ -142,10 +142,29 @@ export function chromeFlows(ph: number, out: Float32Array = new Float32Array(FLO
   return out;
 }
 
+/** `x` itself up to `from`, then easing towards `from + room`. A wire's reading
+ *  can reach 4, and a slider's typed value lies up to its own width past its end. */
+function ease(x: number, from: number, room: number): number {
+  return x <= from ? x : from + room * (1 - Math.exp((from - x) / room));
+}
+
+/** How far past a full loudness reading Flow still speeds up. */
+export const FLOW_ROOM = 0.5;
+/** The deepest twist: Swirl's top at a full bass reading, and how far past it
+ *  a stronger wire still goes. Far above, the warp folds the ribbons into
+ *  shreds. */
+export const TWIST_FULL = 1.2;
+export const TWIST_ROOM = 0.3;
+
+/** What the shader bends the metal by: Swirl times the bass swell, limited. */
+export function chromeTwist(swirl: number, swell: number): number {
+  return ease(swirl * swell, TWIST_FULL, TWIST_ROOM);
+}
+
 /** The flow phase's next value, integrated, so a change in Flow or in the
  *  loudness only ever changes the speed going forward. */
 export function advanceChromePhase(ph: number, dtSec: number, flow: number, reading: number): number {
-  return ph + Math.max(0, dtSec) * flow * (FLOW_REST + FLOW_LOUD * Math.max(0, reading));
+  return ph + Math.max(0, dtSec) * flow * (FLOW_REST + FLOW_LOUD * ease(Math.max(0, reading), 1, FLOW_ROOM));
 }
 
 /** The lamps' light at rest, as a share of full, the loudness that brings them
@@ -289,17 +308,21 @@ float lamp(vec2 e, vec2 at, vec2 along, vec2 halfSize, float grow, float soft) {
   float dist = length(max(b, 0.0)) + min(max(b.x, b.y), 0.0);
   float core = 1.0 - smoothstep(-soft * 0.5, soft, dist);
   // Satin spreads a lamp's light rather than adding to it.
-  float satin = 1.0 - uGloss;
+  float satin = clamp(1.0 - uGloss, 0.0, 1.0);
   return max(core * (1.0 - 0.45 * satin * satin), 0.45 * min(0.5 + satin * 1.7, 1.0) * exp(-max(dist, 0.0) * 9.0));
 }
 
 void main() {
   vec2 uv = roomUv(vUv);
   float aspect = uResolution.x / uResolution.y;
-  float scale = 4.5 * uZoom;
+  // Typed values reach past both sliders. At 0 eddies the slopes divide by
+  // zero; ribbons finer than both sliders' tops together break into moire.
+  float zoom = max(uZoom, 0.1);
+  float lines = min(uLines, 14.0 / zoom);
+  float scale = 4.5 * zoom;
   vec2 p = (uv - 0.5) * vec2(aspect, 1.0) * scale + 7.3;
 
-  float swirl = 0.9 * (1.0 + uSwirl * uBassSwell);
+  float swirl = 0.9 * (1.0 + uTwist);
   vec3 qx = fbm(p * 0.6, 0, 11u);
   vec3 qy = fbm(p * 0.6 + vec2(5.2, 1.3), 1, 23u);
   vec2 q = vec2(qx.x, qy.x) - 0.5;
@@ -346,8 +369,8 @@ void main() {
     float h = cell.x - 0.35;
     // The field's gradient per unit of p, through the warp.
     vec2 gh = cell.yz + swirl * 1.4 * 0.6 * (cell.y * qx.yz + cell.z * qy.yz);
-    float dens = uLines * mix(0.3, 1.35, m);
-    vec2 gx = gh * dens + h * uLines * 1.05 * gm;
+    float dens = lines * mix(0.3, 1.35, m);
+    vec2 gx = gh * dens + h * lines * 1.05 * gm;
     // Bands per pixel: ribbons under about four pixels fade before they shimmer.
     float perPx = length(gx) * pixScale;
     float relief = m * (1.0 - smoothstep(0.22, 0.4, perPx));
@@ -357,7 +380,7 @@ void main() {
     lit = mix(1.0, smoothstep(0.0, 0.5, band.x), relief);
     blur = min(0.07 * band.z * length(gx) * perPx * m, 0.6);
   }
-  slope += sw.yz * 0.14 * (1.0 + 0.6 * uSwirl * uBassSwell);
+  slope += sw.yz * 0.14 * (1.0 + 0.6 * uTwist);
   slope -= lean * 0.9;
   vec3 n = normalize(vec3(-slope, 1.0));
 
@@ -366,7 +389,8 @@ void main() {
   // and an opposite one in the second colour.
   // The view fans out a little, so even a flat pool runs from dark to lit.
   vec2 e = reflect(normalize(vec3(c * 0.35, -1.0)), n).xy;
-  float satin = 1.0 - uGloss;
+  // A typed Gloss may lie past 1, where an unclamped soft turns the lamps inside out.
+  float satin = clamp(1.0 - uGloss, 0.0, 1.0);
   // Never sharper than a pixel's worth of reflection, or tight ribbons sparkle.
   float soft = 0.012 + 0.28 * satin + 0.12 * satin * satin + blur;
   float keyLamp = lamp(e, vec2(-0.30, 0.36), vec2(0.77, 0.64), vec2(0.70, 0.045), 0.12 * crest, soft) * lit * uLamps;
@@ -404,7 +428,7 @@ void main() {
 
 export const chromeScene = createFullscreenScene(card.id, card.name, FRAG, {
   settings: card.settings,
-  extraUniformDecls: `uniform float uDrift[${FLOW_LEN}];\nuniform float uBandPhase;\nuniform float uOrbit;\nuniform vec4 uRing[${RING_COUNT}];\nuniform float uBassSwell;\nuniform float uLamps;\nuniform float uSwell[${SWELL_WAVES.length}];`,
+  extraUniformDecls: `uniform float uDrift[${FLOW_LEN}];\nuniform float uBandPhase;\nuniform float uOrbit;\nuniform vec4 uRing[${RING_COUNT}];\nuniform float uTwist;\nuniform float uLamps;\nuniform float uSwell[${SWELL_WAVES.length}];`,
   extraUniforms: (() => {
     const flowBuf = new Float32Array(FLOW_LEN);
     const swellBuf = new Float32Array(SWELL_WAVES.length);
@@ -421,7 +445,7 @@ export const chromeScene = createFullscreenScene(card.id, card.name, FRAG, {
       lamps = advanceLamps(lamps, anim.dtSec, drives.value("flow", levelOf(frame), 1)); // with no wire, fully lit
       const bandPhase = ph * BAND_RATE;
       const orbit = (ph * ORBIT_RATE) % (2 * Math.PI);
-      return { uDrift: chromeFlows(ph, flowBuf), uBandPhase: bandPhase - Math.floor(bandPhase), uOrbit: orbit, uRing: { vec4: ringBuf }, uBassSwell: swell, uLamps: lamps, uSwell: chromeSwells(ph, swellBuf) };
+      return { uDrift: chromeFlows(ph, flowBuf), uBandPhase: bandPhase - Math.floor(bandPhase), uOrbit: orbit, uRing: { vec4: ringBuf }, uTwist: chromeTwist(getSetting("swirl"), swell), uLamps: lamps, uSwell: chromeSwells(ph, swellBuf) };
     };
   })(),
 });

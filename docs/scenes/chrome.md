@@ -19,8 +19,8 @@ across it. Released.
   Every slope is analytic; `vnoise` says why.
 - The JS side, tested in `tests/chrome.test.ts`: `chromeFlows` and
   `chromeSwells` (wrapped drift), `advanceChromePhase` (Flow times its
-  loudness drive), `advanceSwell` (the smoothed bass) and `advanceRings` (the
-  kicks' ripples).
+  loudness drive), `advanceSwell` (the smoothed bass), `chromeTwist`
+  (Swirl times that bass, limited) and `advanceRings` (the kicks' ripples).
 - Shared systems: `noiseHash.ts` (`NOISE_HASH_GLSL` and `wrapFlow`; the
   shader never sees a growing phase, and the orbit angle is wrapped to one
   turn), the drives (`flow`, `swirl`, and `shine` as a hit driver), and the
@@ -135,6 +135,11 @@ The silence row's change is the boil the scene has by design.
     bare mirror; sines replaced them); normals from `dFdx` (a 2x2 mesh in the
     reflections); a broad key lamp (flat mint patches in the pools); ripples
     that grow from a point (they moved most after the kick was over).
+  - Review (2026-12-23): a wire stronger than full now levels off in Flow and
+    Swirl (`FLOW_ROOM`, `TWIST_ROOM`). Typed or old values past a slider's end no
+    longer invert the lamps (Gloss), fill the frame (Eddies 0) or shred the
+    ribbons (Swirl; Lines with Eddies). Looks saved before this version are not
+    converted: they open as a different picture.
 
 ## Tuning notes
 

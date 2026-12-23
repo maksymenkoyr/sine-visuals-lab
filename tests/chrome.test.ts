@@ -6,6 +6,7 @@ import {
   advanceSwell,
   chromeFlows,
   chromeSwells,
+  chromeTwist,
   createRings,
   FBM_OCTAVES,
   FLOW_LEN,
@@ -13,6 +14,7 @@ import {
   FLOW_OCTAVE_SPEEDUP,
   FLOW_OCTAVE_TURN,
   FLOW_REST,
+  FLOW_ROOM,
   FLOW_SITE_RATES,
   LAMP_REST,
   RING_COUNT,
@@ -23,7 +25,10 @@ import {
   SWELL_FALL_SEC,
   SWELL_RISE_SEC,
   SWELL_WAVES,
+  TWIST_FULL,
+  TWIST_ROOM,
 } from "../src/render/scenes/chrome.ts";
+import { card } from "../src/render/scenes/chrome.card.ts";
 import { NOISE_PERIOD, wrapFlow } from "../src/render/noiseHash.ts";
 
 describe("chrome lamps", () => {
@@ -90,12 +95,25 @@ describe("chrome flow phase", () => {
     expect(advanceChromePhase(3, -0.2, 1, 1)).toBe(3);
     expect(advanceChromePhase(3, 0.1, 1, -5)).toBeCloseTo(3 + 0.1 * FLOW_REST);
   });
+
+  it("gains only a little more from a wire stronger than full", () => {
+    const rate = (reading: number) => advanceChromePhase(0, 1, 1, reading);
+    expect(rate(2)).toBeGreaterThan(rate(1));
+    expect(rate(4)).toBeLessThanOrEqual(FLOW_REST + FLOW_LOUD * (1 + FLOW_ROOM));
+  });
 });
 
 describe("chrome bass swell", () => {
   it("rises fast and sinks slowly", () => {
     expect(advanceSwell(0, SWELL_RISE_SEC, 1)).toBeCloseTo(1 - 1 / Math.E);
     expect(advanceSwell(1, SWELL_FALL_SEC, 0)).toBeCloseTo(1 / Math.E);
+  });
+
+  it("twists by Swirl times the bass over the whole slider, and stops short of shreds on a strong wire", () => {
+    const top = card.settings?.find((s) => s.key === "swirl")?.max ?? 0;
+    for (const swirl of [0, 0.4, top]) for (const swell of [0, 0.5, 1]) expect(chromeTwist(swirl, swell)).toBeCloseTo(swirl * swell, 9);
+    expect(chromeTwist(0.4, 4)).toBeGreaterThan(TWIST_FULL);
+    expect(chromeTwist(top * 2, 4)).toBeLessThanOrEqual(TWIST_FULL + TWIST_ROOM);
   });
 });
 
