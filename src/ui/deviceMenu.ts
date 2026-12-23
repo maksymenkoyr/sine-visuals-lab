@@ -26,7 +26,7 @@ import { getWidget, type LinkedSetting, type WidgetCtx } from "./widgets/registr
 import { formatMixedSummary } from "./widgets/itemSelection.ts";
 import { levelOf, SIGNALS, type SignalId, type SignalSpec } from "../render/signals.ts";
 import { takeSettingMarks } from "../render/settingMarks.ts";
-import { NUM_BANDS, type FeatureFrame } from "../audio/types.ts";
+import { NUM_BANDS, type CaptureSourceKind, type FeatureFrame } from "../audio/types.ts";
 import { BAND_SPLIT } from "../audio/bandSplit.ts";
 import type { SilenceGateMarks, SilenceGateReading } from "../audio/silenceGate.ts";
 import type { OnsetDiag } from "../audio/onsetDiag.ts";
@@ -101,6 +101,7 @@ import type { OutputRenderStatus } from "../net/outputSync.ts";
 import { isFolded, setFolded, METERS_COLUMN } from "./panelFolds.ts";
 import type { PowerMode } from "../render/powerMode.ts";
 import type { QualityChoice } from "../render/qualityPref.ts";
+import type { SongState } from "../audio/fileSource.ts";
 import { DISPLAY_SHARE_GUIDE, type AudioSourceChoice, type SourceState } from "../audio/sourcePref.ts";
 import { inputKind, isInputHidden, INPUT_KIND_TEXT, type InputDeviceOption, type InputDevicePref, type InputKind } from "../audio/inputDevice.ts";
 import type { InputHealthReading } from "../audio/inputHealth.ts";
@@ -434,7 +435,7 @@ interface MenuItem {
   name: string;
 }
 
-export type AudioSource = "mic" | "display" | "remote" | "synthetic" | "none";
+type AudioSource = CaptureSourceKind | "remote" | "synthetic" | "none";
 
 interface InputDevicesState {
   /** Empty until the mic permission's first grant (the row shows one "Microphone" placeholder meanwhile). */
@@ -470,6 +471,10 @@ export interface DeviceMenuDeps {
   /** Mic-vs-screen state (src/audio/sourcePref.ts). Null on a renderer or the synthetic feed, which hides the Source row. */
   getSourceState: () => SourceState | null;
   onAudioSourceChange: (choice: AudioSourceChoice) => void;
+  /** Opens the file picker for a song. */
+  onSongPick: () => void;
+  /** The song file being played, null while none is. */
+  getSong: () => SongState | null;
   onStopAudio: () => void;
   /** Read on the row's own refresh timer, so src/app.ts answers from a cache, never a fresh enumerateDevices(). */
   getInputDevices: () => InputDevicesState;
@@ -650,6 +655,8 @@ export interface DeviceMenu {
   settingChanged(sceneId: string, key: string): void;
   /** The stem split runs only while this is true (src/render/stemReaders.ts). */
   isStemsRowOnScreen(): boolean;
+  /** One line over whatever is on the screen, the gallery too, for a few seconds. */
+  say(text: string): void;
 }
 
 // ---- styles --------------------------------------------------------------
@@ -1917,6 +1924,8 @@ function statusText(status: AudioStatus): string {
       return status.sampleRate ? `Mic live · ${Math.round(status.sampleRate / 1000)}k` : "Mic live";
     case "display":
       return status.sampleRate ? `Screen live · ${Math.round(status.sampleRate / 1000)}k` : "Screen live";
+    case "file":
+      return status.sampleRate ? `Song file · ${Math.round(status.sampleRate / 1000)}k` : "Song file";
     case "remote":
       return "Remote feed";
     case "synthetic":
@@ -5170,8 +5179,10 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
   const sourceStatusStyle = `margin-top: 6px; font: 400 11px/1.45 ${FONT_LABEL};`;
 
   const SVG_NS = "http://www.w3.org/2000/svg";
-  // A monitor glyph: Screen isn't a device, so it doesn't borrow the dot.
-  function buildScreenGlyph(): SVGSVGElement {
+  // A monitor and two notes: neither is a device, so neither borrows the dot.
+  const SCREEN_GLYPH = "M1.6 .6h10.8a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H1.6a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1zM7 8.6v1.8M4.3 10.4h5.4";
+  const SONG_GLYPH = "M5 8.9V1.6l6-1v7M5 8.9a1.6 1.4 0 1 1-3.2 0a1.6 1.4 0 1 1 3.2 0zM11 7.6a1.6 1.4 0 1 1-3.2 0a1.6 1.4 0 1 1 3.2 0z";
+  function buildGlyph(d: string): SVGSVGElement {
     const svg = document.createElementNS(SVG_NS, "svg") as SVGSVGElement;
     svg.setAttribute("width", "14");
     svg.setAttribute("height", "11");
@@ -5180,23 +5191,9 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
     svg.setAttribute("stroke", "currentColor");
     svg.setAttribute("stroke-width", "1.2");
     svg.style.flexShrink = "0";
-    const rect = document.createElementNS(SVG_NS, "rect");
-    rect.setAttribute("x", "0.6");
-    rect.setAttribute("y", "0.6");
-    rect.setAttribute("width", "12.8");
-    rect.setAttribute("height", "8");
-    rect.setAttribute("rx", "1");
-    const stand = document.createElementNS(SVG_NS, "line");
-    stand.setAttribute("x1", "7");
-    stand.setAttribute("y1", "8.6");
-    stand.setAttribute("x2", "7");
-    stand.setAttribute("y2", "10.4");
-    const base = document.createElementNS(SVG_NS, "line");
-    base.setAttribute("x1", "4.3");
-    base.setAttribute("y1", "10.4");
-    base.setAttribute("x2", "9.7");
-    base.setAttribute("y2", "10.4");
-    svg.append(rect, stand, base);
+    const path = document.createElementNS(SVG_NS, "path");
+    path.setAttribute("d", d);
+    svg.append(path);
     return svg;
   }
 
@@ -5210,9 +5207,9 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
     meter: HTMLSpanElement;
     segments: HTMLSpanElement[];
     tag: HTMLSpanElement | null;
-    /** null for the Screen row and the pre-permission placeholder. */
+    kind: "device" | "screen" | "file";
+    /** null for the Screen and Song file rows and the pre-permission placeholder. */
     deviceId: string | null;
-    isScreen: boolean;
     /** The chosen-but-absent device's row: dashed, fixed "not connected"
      *  sub-line. */
     isMissing: boolean;
@@ -5223,14 +5220,14 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
     meterKey?: string;
   }
 
-  function buildRow(kind: "device" | "screen"): SourceRowHandle {
+  function buildRow(kind: SourceRowHandle["kind"]): SourceRowHandle {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "vc-src-row"; // hover glow — controlsTheme.ts
     let dot: HTMLSpanElement | null = null;
     let glyph: SVGSVGElement | null = null;
-    if (kind === "screen") {
-      glyph = buildScreenGlyph();
+    if (kind !== "device") {
+      glyph = buildGlyph(kind === "screen" ? SCREEN_GLYPH : SONG_GLYPH);
     } else {
       dot = document.createElement("span");
       dot.style.cssText = sourceRowDotStyle;
@@ -5267,8 +5264,8 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
       meter,
       segments,
       tag,
+      kind,
       deviceId: null,
-      isScreen: kind === "screen",
       isMissing: false,
       isLive: false,
     };
@@ -5347,6 +5344,9 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
     const caption = document.createElement("div");
     caption.style.cssText = sourceScreenCaptionStyle;
     caption.textContent = "OR SHARE A TAB, WINDOW OR SCREEN";
+    const songCaption = document.createElement("div");
+    songCaption.style.cssText = sourceScreenCaptionStyle;
+    songCaption.textContent = "OR PLAY A SONG FROM THIS DEVICE";
 
     const guide = document.createElement("div");
     guide.style.cssText = sourceGuideStyle;
@@ -5429,6 +5429,14 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
       return row;
     }
 
+    function buildSongRow(): SourceRowHandle {
+      const row = buildRow("file");
+      row.name.textContent = "Song file";
+      row.btn.title = "Pick a song, or drop it anywhere on the page";
+      row.btn.addEventListener("click", () => deps.onSongPick());
+      return row;
+    }
+
     let rows: SourceRowHandle[] = [];
     let structureKey = "";
 
@@ -5451,20 +5459,14 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
           for (const o of shown) next.push(buildDeviceRow(o.deviceId, o.label));
           if (devices.missing) next.push(buildMissingRow(devices.missing));
         }
-        // Screen isn't an input, so Edit has nothing to do with it.
+        // Neither is an input, so Edit has nothing to do with them.
         if (canDisplay && !editing) next.push(buildScreenRow());
+        if (!editing) next.push(buildSongRow());
         rows = next;
         hiddenLine.textContent = `${hiddenCount} hidden — Edit to show`;
-        // The caption sits directly above the Screen row, marking it as not a device.
-        const children: Node[] = [];
-        for (const row of rows) {
-          if (row.isScreen) {
-            if (hiddenCount > 0) children.push(hiddenLine);
-            children.push(caption);
-          }
-          children.push(row.btn);
-        }
-        if (hiddenCount > 0 && !rows.some((r) => r.isScreen)) children.push(hiddenLine);
+        // A caption directly above a row marks it as not a device.
+        const children: Node[] = rows.flatMap((row) => (row.kind === "device" ? [row.btn] : [row.kind === "screen" ? caption : songCaption, row.btn]));
+        if (hiddenCount > 0) children.splice(rows.filter((r) => r.kind === "device").length, 0, hiddenLine);
         list.replaceChildren(...children);
       }
       editBtn.textContent = editing ? "Done" : "Edit";
@@ -5480,18 +5482,20 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
         if (state === null) return;
         const liveLabel = syncRowList();
         const devices = deps.getInputDevices();
+        const song = deps.getSong();
         for (const row of rows) {
           const isLive =
             state.live &&
-            (row.isScreen ? state.choice === "display" : state.choice === "mic" && row.name.textContent === liveLabel);
+            (row.kind === "device" ? state.choice === "mic" && row.name.textContent === liveLabel : state.choice === (row.kind === "file" ? "file" : "display"));
           row.isLive = isLive;
           row.idleTitle ??= row.btn.title;
-          row.btn.title = isLive && !editing ? "Listening — tap to disconnect" : row.idleTitle;
+          row.btn.title = !isLive || editing ? row.idleTitle : row.kind === "file" ? "Playing — tap to pick another song" : "Listening — tap to disconnect";
           // The missing and pre-permission rows' sub-lines are fixed at build
           // time; only a present device row's depends on live/default/kind.
           const label = row.name.textContent ?? "";
           const isHidden = row.deviceId !== null && !row.isMissing && isInputHidden(label);
-          if (!row.isScreen && !row.isMissing && row.deviceId !== null) {
+          if (row.kind === "file") setLiveText(row.sub, song?.name ?? "mp3, m4a, wav, flac or ogg, through this device's speakers");
+          if (row.kind === "device" && !row.isMissing && row.deviceId !== null) {
             const sub = editing
               ? isLive
                 ? "listening — can't hide"
@@ -5510,7 +5514,7 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
             setLiveText(row.sub, sub);
             row.sub.style.display = sub ? "block" : "none";
           }
-          row.btn.style.cssText = isLive ? sourceRowLiveStyle : row.isMissing || row.isScreen ? sourceRowDashedStyle : sourceRowStyle;
+          row.btn.style.cssText = isLive ? sourceRowLiveStyle : row.isMissing || row.kind !== "device" ? sourceRowDashedStyle : sourceRowStyle;
           if (editing && isHidden) row.btn.style.opacity = "0.45";
           if (row.dot) row.dot.style.cssText = isLive ? sourceRowDotLiveStyle : sourceRowDotStyle;
           if (row.glyph) row.glyph.style.color = isLive ? INPUT_GREEN : "rgba(255,255,255,0.55)";
@@ -5521,7 +5525,8 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
         // inputHealth.ts's reading takes over the status line when the live
         // input isn't ok. Not while editing (that owns the line) or when
         // nothing's live.
-        const warning = state.live && !editing ? inputHealthText(deps.getInputHealth() ?? { kind: "ok" }, state, liveLabel) : null;
+        // A song is as loud as it was made, and quiet where it is paused.
+        const warning = state.live && state.choice !== "file" && !editing ? inputHealthText(deps.getInputHealth() ?? { kind: "ok" }, state, liveLabel) : null;
         // Colour: .vc-src-status[data-warn] (controlsTheme.ts); removed, not
         // falsy, so its CSS rule doesn't match.
         if (warning) status.setAttribute("data-warn", warning.warn);
@@ -5532,9 +5537,13 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
             ? "Pick a source above"
             : warning
               ? warning.text
-              : state.choice === "display"
-                ? "Listening to screen share"
-                : `Listening to ${liveLabel ?? "the microphone"}`;
+              : state.choice === "file"
+                ? song?.playing
+                  ? "Playing a song file"
+                  : "The song is paused"
+                : state.choice === "display"
+                  ? "Listening to screen share"
+                  : `Listening to ${liveLabel ?? "the microphone"}`;
     }
 
     return {
@@ -6480,7 +6489,8 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
   // keyHints.ts's hover badge, hold-to-reveal keycaps and the mouse half of
   // light-suggestion tracking: one install for the panel's lifetime. A tip
   // stays longer than showToast's default.
-  installKeyHints((text) => showToast(text, 4000));
+  const say = (text: string): void => showToast(text, 4000);
+  installKeyHints(say);
 
   // What each button last painted: these also run on the slow tick and
   // re-assigning cssTexts is wasteful. null so the first paint writes.
@@ -6770,6 +6780,7 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
     },
     applyMidiCc: (target, cc) => midiCard?.applyCc(target, cc),
     isStemsRowOnScreen: () => isOpen && audioMeters.stemRowsOnScreen(),
+    say,
     update(
       frame: FeatureFrame | null,
       rawBands: Float32Array | null,

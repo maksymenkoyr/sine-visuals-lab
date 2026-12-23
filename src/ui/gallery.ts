@@ -11,6 +11,7 @@ import { BUILD_INFO, channelBadge, versionHint, versionHref, versionLabel } from
 import { sceneVersionOf } from "../render/sceneVersions.ts";
 import { bindHint, hideTooltip } from "./tooltip.ts";
 import { DISPLAY_SHARE_GUIDE, type AudioSourceChoice, type SourceState } from "../audio/sourcePref.ts";
+import type { CaptureSourceKind } from "../audio/types.ts";
 import { createBrandMark, BRAND_RED } from "./brandMark.ts";
 import { BANDS_AMBER, FONT_LABEL, FONT_MONO, INPUT_GREEN, SCENE_VIOLET, withAlpha } from "./controlsTheme.ts";
 import { GATE_TOLERANCE_MS, RENDER_FPS_CAP_FLOOR, createRenderGate, targetFrameIntervalMs } from "../render/framePace.ts";
@@ -46,8 +47,7 @@ export interface GalleryDeps {
   onDisabledPick: (sceneId: string, reason: string) => void;
   /** Whether this device can offer the Screen source at all — see
    *  src/audio/sourcePref.ts's displayCaptureSupported. Where it can't, the
-   *  masthead's sound-source picker shows the microphone alone, so it
-   *  never names an option a mobile visitor won't see. */
+   *  masthead's sound-source picker leaves it out. */
   canCaptureDisplay: () => boolean;
   /** Which source is live, if any — what the picker paints. Only `live` is ever painted as a highlight (see
    *  SourceState's doc comment in sourcePref.ts). Same signal drives the
@@ -65,6 +65,8 @@ export interface GalleryDeps {
    *  share picker leaves the old one in place); the picker then re-reads
    *  sourceState() rather than trusting what was clicked. */
   onSourceChoice: (next: AudioSourceChoice) => Promise<void>;
+  /** Opens the file picker, inside the click too. */
+  onSongPick: () => void;
 }
 
 export interface Gallery {
@@ -107,7 +109,7 @@ const stylesheet = `
 .gal-root {
   position: fixed; inset: 0; z-index: 15; overflow-y: auto; display: none;
   background: ${GROUND}; color: #fff; font-family: ${FONT_LABEL};
-  padding: 32px 56px 40px; box-sizing: border-box;
+  padding: 32px 56px calc(40px + var(--song-row)); box-sizing: border-box;
 }
 .gal-page { max-width: 1328px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
 .gal-mono { font: 400 10.5px ${FONT_MONO}; text-transform: uppercase; }
@@ -148,7 +150,7 @@ const stylesheet = `
   @keyframes gal-hint-shimmer { from { background-position: 100% 0; } to { background-position: 0 0; } }
   @keyframes gal-hint-nudge { 0%, 100% { transform: translateX(0); } 50% { transform: translateX(4px); } }
 }
-.gal-source-row { display: flex; gap: 4px; }
+.gal-source-row { display: flex; flex-wrap: wrap; gap: 4px; }
 .gal-src {
   display: flex; align-items: center; gap: 9px; padding: 10px 14px; text-align: left;
   border: 1px solid rgba(255,255,255,.16); border-radius: 3px; background: none;
@@ -159,7 +161,6 @@ const stylesheet = `
  * semantic (radio state for assistive tech). Live is the only state this
  * paints; anything else (idle) is the button's own plain default look. */
 .gal-src[data-state="live"] { border-color: ${withAlpha(INPUT_GREEN, 0.7)}; background: ${withAlpha(INPUT_GREEN, 0.12)}; }
-.gal-src[data-solo] { cursor: default; }
 .gal-src-dot { width: 5px; height: 5px; border-radius: 50%; border: 1px solid rgba(255,255,255,.45); box-sizing: border-box; flex: none; }
 .gal-src[data-state="live"] .gal-src-dot { background: ${INPUT_GREEN}; border-color: ${INPUT_GREEN}; }
 .gal-src-name { font: 400 13.5px ${FONT_LABEL}; }
@@ -252,7 +253,7 @@ const stylesheet = `
 .gal-foot-warn { flex-basis: 100%; text-transform: none; letter-spacing: .02em; }
 
 @media (max-width: ${NARROW_BELOW_PX}px) {
-  .gal-root { padding: 24px 16px 32px; }
+  .gal-root { padding: 24px 16px calc(32px + var(--song-row)); }
   .gal-page { gap: 16px; }
   /* No room for the label beside the mark and both options on a phone — the
    * hint takes its place on its own line above the buttons instead. */
@@ -456,34 +457,20 @@ export function createGallery(deps: GalleryDeps): Gallery {
   // lives here and nowhere else on the page.
   const mast = el("div", "gal-mast");
 
-  // Sound source: which capture is listening, and the way to start one. A radio pair where
-  // screen capture exists; the microphone alone, as a plain statement (no
-  // radio semantics, no hint — there's nothing to choose between), where it
-  // doesn't. canChoose is read once: display capture's availability never
-  // changes mid-session (same assumption refreshAudioPromptButtons in
-  // app.ts makes for the start prompt).
-  const canChoose = deps.canCaptureDisplay();
+  // Sound source: which one is live, and the way to start one.
   const source = el("div", "gal-source");
   const sourceTop = el("div", "gal-source-top");
   const sourceSlot = el("div", "gal-source-slot");
   const sourceLabel = el("div", "gal-mono gal-source-label", "Sound source");
   const sourceRow = el("div", "gal-source-row");
-  if (canChoose) {
-    sourceRow.setAttribute("role", "radiogroup");
-    sourceRow.setAttribute("aria-label", "Sound source");
-  }
-  const LIVE_LABEL = "LISTENING";
-  const sourceButtons = new Map<AudioSourceChoice, { btn: HTMLButtonElement; nameEl: HTMLElement; hintEl: HTMLElement; descriptor: string; title: string }>();
-  // Only where there's an actual choice to nudge toward — the solo path (no
-  // display capture) has nothing to pick between, so it keeps just the plain
-  // label, same as before this hint existed.
-  const sourceHint = canChoose ? el("div", "gal-mono gal-source-hint") : null;
-  if (sourceHint) {
-    sourceHint.append(
-      el("span", "gal-source-hint-text", "PICK A SOURCE TO START"),
-      el("span", "gal-source-hint-arrow", "›"),
-    );
-  }
+  sourceRow.setAttribute("role", "radiogroup");
+  sourceRow.setAttribute("aria-label", "Sound source");
+  const sourceButtons = new Map<CaptureSourceKind, { btn: HTMLButtonElement; nameEl: HTMLElement; hintEl: HTMLElement; descriptor: string; title: string }>();
+  const sourceHint = el("div", "gal-mono gal-source-hint");
+  sourceHint.append(
+    el("span", "gal-source-hint-text", "PICK A SOURCE TO START"),
+    el("span", "gal-source-hint-arrow", "›"),
+  );
   const refreshSource = (): void => {
     const state = deps.sourceState();
     for (const [choice, entry] of sourceButtons) {
@@ -493,10 +480,12 @@ export function createGallery(deps: GalleryDeps): Gallery {
       // doc comment in sourcePref.ts).
       const uiState: "live" | "idle" = choice === state.choice && state.live ? "live" : "idle";
       entry.btn.dataset.state = uiState;
-      if (canChoose) entry.btn.setAttribute("aria-checked", String(uiState === "live"));
-      entry.hintEl.textContent = uiState === "live" ? LIVE_LABEL : entry.descriptor;
-      // Tapping the live one disconnects it (src/app.ts's onSourceChoice).
-      if (canChoose) entry.btn.title = uiState === "live" ? "Listening — tap to disconnect" : entry.title;
+      entry.btn.setAttribute("aria-checked", String(uiState === "live"));
+      const onAir = choice === "file" ? "PLAYING" : "LISTENING";
+      entry.hintEl.textContent = uiState === "live" ? onAir : entry.descriptor;
+      // Tapping the live one disconnects it (src/app.ts's onSourceChoice), but a song's bar has its own stop.
+      const liveTitle = choice === "file" ? "Playing — tap to pick another song" : "Listening — tap to disconnect";
+      entry.btn.title = uiState === "live" ? liveTitle : entry.title;
       // The Mic button's own name is the CHOSEN input's kind ("Mic"/"Line
       // in"/"Loopback" — src/audio/inputDevice.ts), not a fixed "Microphone":
       // a picked USB interface or loopback driver should read as what it is
@@ -504,40 +493,34 @@ export function createGallery(deps: GalleryDeps): Gallery {
       // prompt use (see deps.micLabel's own doc comment).
       if (choice === "mic") entry.nameEl.textContent = deps.micLabel();
     }
-    if (sourceHint) {
-      // Both children live in .gal-source-slot's one grid cell — see that
-      // rule's own comment for why this toggle can't shift .gal-src's fixed
-      // position.
-      sourceSlot.toggleAttribute("data-prompting", !state.live);
-      sourceHint.setAttribute("aria-hidden", String(state.live));
-      sourceLabel.setAttribute("aria-hidden", String(!state.live));
-    }
+    // Both children live in .gal-source-slot's one grid cell — see that
+    // rule's own comment for why this toggle can't shift .gal-src's fixed
+    // position.
+    sourceSlot.toggleAttribute("data-prompting", !state.live);
+    sourceHint.setAttribute("aria-hidden", String(state.live));
+    sourceLabel.setAttribute("aria-hidden", String(!state.live));
   };
-  const addSource = (choice: AudioSourceChoice, name: string, descriptor: string, title?: string): void => {
+  const addSource = (choice: CaptureSourceKind, name: string, descriptor: string, title: string, onClick: () => void): void => {
     const btn = el("button", "gal-src");
     btn.type = "button";
-    if (title) btn.title = title;
+    btn.title = title;
     const hintEl = el("div", "gal-src-hint", descriptor);
     const text = el("div", "");
     const nameEl = el("div", "gal-src-name", name);
     text.append(nameEl, hintEl);
     btn.append(el("div", "gal-src-dot"), text);
-    if (canChoose) {
-      btn.setAttribute("role", "radio");
-      btn.addEventListener("click", () => void deps.onSourceChoice(choice).then(refreshSource, refreshSource));
-    } else {
-      btn.dataset.solo = "";
-      btn.tabIndex = -1;
-    }
-    sourceButtons.set(choice, { btn, nameEl, hintEl, descriptor, title: title ?? "" });
+    btn.setAttribute("role", "radio");
+    btn.addEventListener("click", onClick);
+    sourceButtons.set(choice, { btn, nameEl, hintEl, descriptor, title });
     sourceRow.appendChild(btn);
   };
+  const choose = (next: AudioSourceChoice) => (): void => void deps.onSourceChoice(next).then(refreshSource, refreshSource);
   // "Microphone" is only the initial paint — refreshSource() below repaints
   // it as the chosen input's own kind on every call, deps.micLabel() first.
-  addSource("mic", "Microphone", "ROOM AUDIO");
-  if (canChoose) addSource("display", "Share a tab", "CLEANER SIGNAL", DISPLAY_SHARE_GUIDE);
-  sourceSlot.appendChild(sourceLabel);
-  if (sourceHint) sourceSlot.appendChild(sourceHint);
+  addSource("mic", "Microphone", "ROOM AUDIO", "", choose("mic"));
+  if (deps.canCaptureDisplay()) addSource("display", "Share a tab", "CLEANER SIGNAL", DISPLAY_SHARE_GUIDE, choose("display"));
+  addSource("file", "Song file", "MP3 WAV FLAC", "Play a song from this device, or drop it anywhere on the page", deps.onSongPick);
+  sourceSlot.append(sourceLabel, sourceHint);
   sourceTop.append(sourceSlot, sourceRow);
   source.appendChild(sourceTop);
   // The channel badge beside the mark — only off stable (channelBadge() in

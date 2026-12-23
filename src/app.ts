@@ -30,7 +30,8 @@ import { createInputHealthTap, type InputHealthTap } from "./audio/inputHealthTa
 import { createInputHealth, mainsHumHz, type InputHealthReading, type InputMeasure } from "./audio/inputHealth.ts";
 import { FeatureExtractor } from "./audio/features.ts";
 import { createEngineSource, type EngineSource } from "./audio/engineSource.ts";
-import { NUM_BANDS, type CaptureHandle, type CaptureSourceKind, type FeatureFrame } from "./audio/types.ts";
+import { NUM_BANDS, type CaptureHandle, type FeatureFrame } from "./audio/types.ts";
+import { isSongFile, openSongs, type SongPlayer } from "./audio/fileSource.ts";
 import {
   getAudioSourceChoice as getStoredAudioSource,
   setAudioSourceChoice,
@@ -200,6 +201,7 @@ import {
 } from "./render/setAutopilot.ts";
 import { createMatch, peekMatch, stepMatch, type MatchMove, type MatchScene, type MatchState } from "./render/matchAutopilot.ts";
 import { songAheadText, songChangeText } from "./ui/songAheadText.ts";
+import { createSongBar } from "./ui/songBar.ts";
 import { createSongChange, type SongChange } from "./audio/songChange.ts";
 import { cancelLaunch, getLaunchOn, launchBeat, queueLaunch, takeDue, type QueuedLaunch } from "./render/launchQueue.ts";
 import { NO_EFFECTS } from "./render/heldEffects.ts";
@@ -294,7 +296,7 @@ import { ROSTER_WAIT_MS, hasNewRenderer, rendererIds, waitForRoster } from "./ne
 import { newKey } from "./net/pairing.ts";
 import { createJoinScreen, type AddScreenOutcome } from "./ui/joinScreen.ts";
 import { reportSceneRunning } from "./net/usage.ts";
-import { createDeviceMenu, isTypingTarget, type AudioSource, type DeviceMenu } from "./ui/deviceMenu.ts";
+import { createDeviceMenu, isTypingTarget, type DeviceMenu } from "./ui/deviceMenu.ts";
 import { browserMidiEnv, createMidiController } from "./ui/midiInput.ts";
 import { createRoomView, rejectText, type RoomInvite, type RoomView } from "./ui/roomView.ts";
 import { createGallery, type Gallery, type GallerySceneEntry } from "./ui/gallery.ts";
@@ -359,6 +361,7 @@ const audioPromptLabel = document.getElementById("audioPromptLabel") as HTMLSpan
 const audioPromptMicBtn = document.getElementById("audioPromptMicBtn") as HTMLButtonElement;
 const audioPromptMicLabel = document.getElementById("audioPromptMicLabel") as HTMLSpanElement;
 const audioPromptDisplayBtn = document.getElementById("audioPromptDisplayBtn") as HTMLButtonElement;
+const audioPromptSongBtn = document.getElementById("audioPromptSongBtn") as HTMLButtonElement;
 const audioPromptGuide = document.getElementById("audioPromptGuide") as HTMLParagraphElement;
 
 /** No new frame in this long -> the host is gone even if our own socket to the relay is still open. */
@@ -1495,8 +1498,7 @@ function resolveInitialSource(): AudioSourceChoice {
  *  swapAudioSource attaches before persisting, so the pref would flash the old
  *  choice for a tick. */
 function currentSourceState(): SourceState {
-  const liveChoice: AudioSourceChoice | null =
-    bandAnalyser && capture ? (capture.kind === "display" ? "display" : "mic") : null;
+  const liveChoice = bandAnalyser && capture ? capture.kind : null;
   return resolveSourceState({ liveChoice, preferredChoice: resolveInitialSource() });
 }
 
@@ -1637,10 +1639,6 @@ function stopOwnCapture(): void {
   onCaptureEnded(capture, false);
 }
 
-function captureAudioSource(kind: CaptureSourceKind): AudioSource {
-  return kind;
-}
-
 /** Builds the analysers off a fresh capture and listens for its track ending
  *  externally (Chrome's "Stop sharing", a revoked permission) instead of freezing
  *  at zero. Also where a swap re-attaches, so it resets inputHealth: readings must
@@ -1694,7 +1692,8 @@ function attachCapture(handle: CaptureHandle): void {
 function reportUsage(): void {
   if (!inViz) return;
   if (!ownInput()) reportSceneRunning(scene.id, "remote");
-  else if (capture) reportSceneRunning(scene.id, captureAudioSource(capture.kind) === "display" ? "display" : "mic");
+  // PRIVACY.md names every source that is counted, and a song file isn't one of them.
+  else if (capture && capture.kind !== "file") reportSceneRunning(scene.id, capture.kind);
 }
 
 /** The live capture's track ended on its own (Chrome's "Stop sharing", a revoked
@@ -1761,11 +1760,17 @@ function ensureAudio(explicit?: AudioSourceChoice): Promise<void> {
       audioPromise = null;
       return;
     }
+    // A song was dropped meanwhile, and it is the later choice.
+    if (capture) {
+      handle.stop();
+      return;
+    }
     attachCapture(handle);
     captureFailed = false;
   })();
   audioPromise = attempt.catch((err) => {
     console.error(err);
+    if (capture) return;
     captureFailed = true;
     audioPromise = null;
     gallery?.setError(captureErrorMessage(choice, err));
@@ -1896,14 +1901,13 @@ function swapAudioSource(next: AudioSourceChoice, restart = false): Promise<void
   // A restart queues behind a swap in flight rather than dropping: a second
   // device picked mid-swap is the one that has to end up live.
   if (swapPromise) return restart ? swapPromise.then(() => swapAudioSource(next, true)) : swapPromise;
-  const previous = capture;
   const attempt = (async () => {
     const handle = await startCapture(next);
     if (!ownInput()) {
       handle.stop(); // switched to a feed's frames while the picker was open
       return;
     }
-    previous?.stop();
+    capture?.stop(); // what is live now: a song may have been dropped while the picker was open
     attachCapture(handle); // also repaints the stop button, so its label names the new source
     setAudioSourceChoice(next);
     captureFailed = false;
@@ -1917,6 +1921,64 @@ function swapAudioSource(next: AudioSourceChoice, restart = false): Promise<void
       swapPromise = null;
     });
   return swapPromise;
+}
+
+// ---- a song file as the source: the player is audio/fileSource.ts, what is seen of it ui/songBar.ts ----
+
+let songs: SongPlayer | null = null;
+
+const songBar = createSongBar({
+  player: () => songs,
+  onFiles: (files) => void playSongs(files),
+  onStop: () => stopOwnCapture(),
+});
+
+/** Files dropped or picked. As with any other source, what was live goes on until the new one can be heard. */
+async function playSongs(files: File[]): Promise<void> {
+  const found = files.filter(isSongFile);
+  if (found.length === 0) {
+    if (files.length > 0) deviceMenu?.say("Not a song file: mp3, m4a, wav, flac and ogg play here");
+    return;
+  }
+  if (!ownInput() || syntheticFeed) {
+    deviceMenu?.say("This screen listens through another device: drop the song there");
+    return;
+  }
+  if (songs) {
+    songs.add(found);
+    return;
+  }
+  try {
+    const player = await openSongs(found, {
+      onJump: () => {
+        if (!songs) return;
+        engineSource?.dispose();
+        attachCapture(songs.listen());
+      },
+      onChange: () => songBar.refresh(),
+      onUnplayable: (name) => deviceMenu?.say(`This browser can't play ${name}`),
+      onClose: () => {
+        songs = null;
+        songBar.refresh();
+      },
+    });
+    const handle = player.listen();
+    if (!ownInput()) {
+      handle.stop(); // switched to a feed's frames meanwhile
+      return;
+    }
+    capture?.stop();
+    songs = player;
+    attachCapture(handle);
+    // Implicit starts (a tile tapped, a screen joining) leave a live source alone.
+    audioPromise = Promise.resolve();
+    captureFailed = false;
+    stoppedByUser = false;
+    updateMicPrompt();
+    songBar.refresh();
+  } catch (err) {
+    console.error(err); // onUnplayable has said it
+  }
 }
 
 /** Same words as the Source row's kind tag (INPUT_KIND_TEXT). No stored choice
@@ -1948,7 +2010,8 @@ function updateStopBtn(): void {
   // what's listening. No label yet (before a track's label settles) reads as "MIC".
   const label = liveInputLabel();
   const kind = label ? inputKind(label) : "mic";
-  stopBtn.textContent = capture?.kind === "display" ? "STOP SHARE" : `STOP ${INPUT_KIND_TEXT[kind].tag}`;
+  stopBtn.textContent =
+    capture?.kind === "display" ? "STOP SHARE" : capture?.kind === "file" ? "STOP SONG" : `STOP ${INPUT_KIND_TEXT[kind].tag}`;
 }
 
 function updateMicPrompt(): void {
@@ -2017,13 +2080,15 @@ function wireDeviceMenu(): void {
     // The column head's audio-source status. A page that follows another device
     // has no local analyser.
     getAudioStatus: () => ({
-      source: !ownInput() ? "remote" : syntheticFeed ? "synthetic" : capture ? captureAudioSource(capture.kind) : "none",
+      source: !ownInput() ? "remote" : syntheticFeed ? "synthetic" : (capture?.kind ?? "none"),
       sampleRate: capture?.context.sampleRate ?? null,
     }),
     // The Input card's Source row; null (row hidden) when following or on the
     // synthetic feed (see DeviceMenuDeps.getSourceState).
     getSourceState: () => (!ownInput() || syntheticFeed ? null : currentSourceState()),
     onStopAudio: () => stopOwnCapture(),
+    onSongPick: () => songBar.pick(),
+    getSong: () => songs?.state() ?? null,
     // With no capture yet the chip tap IS the explicit gesture: start fresh,
     // since swapAudioSource bails with nothing to swap out of. Stay synchronous
     // up to ensureAudio so a display choice keeps the tap's transient activation.
@@ -3256,6 +3321,7 @@ async function boot(): Promise<void> {
   refreshAudioPromptButtons(); // support never changes mid-session, so this runs once
   audioPromptMicBtn.addEventListener("click", () => void ensureAudio("mic"));
   audioPromptDisplayBtn.addEventListener("click", () => void ensureAudio("display"));
+  audioPromptSongBtn.addEventListener("click", () => songBar.pick());
 
   micPermission = await micPermissionReady;
   scenePicker = createScenePicker({
@@ -3282,6 +3348,7 @@ async function boot(): Promise<void> {
       canCaptureDisplay: () => displayCaptureSupported(),
       sourceState: () => currentSourceState(),
       micLabel: () => inputChoiceLabel(),
+      onSongPick: () => songBar.pick(),
       onSourceChoice: (next) => {
         // The live source tapped again disconnects it (stopOwnCapture).
         const state = currentSourceState();

@@ -43,7 +43,7 @@ flowchart LR
   gallery --> featured["Featured scenes"]
   gallery --> drafts["Draft scenes"]
 
-  view --> start["Start: mic or screen audio"]
+  view --> start["Start: mic, screen audio or a song"]
   view --> picture["The picture"]
   view --> corner["Corner controls"]
   view --> panel["Controls panel"]
@@ -94,17 +94,21 @@ Darker means more important.
   - ●●○ **Draft scenes** — rougher scenes, greyed out behind the gallery's
     draft toggle. Measured: more than half of all scene views land on drafts
     or scenes in development · `DRAFT_SCENE_IDS`
-  - ●○○ **Source picker** — Mic or Screen, chosen before a scene opens ·
-    `src/audio/sourcePref.ts`
+  - ●○○ **Source picker** — Mic, Screen or a song file, chosen before a scene
+    opens · `src/audio/sourcePref.ts`
   - ○○○ **Version label and channel badge** — Stable or Insiders, links to the
     version history · `src/version.ts`
 
 ### Scene view
 
-- ●●● **Start: mic or screen audio** — the start prompt opens the mic, or on a
-  desktop a shared tab's or screen's audio · `src/audio/capture.ts`
+- ●●● **Start: mic, screen audio or a song** — the start prompt opens the mic,
+  a song file, or on a desktop a shared tab's or screen's audio ·
+  `src/audio/capture.ts`
   - ●○○ **Input device** — which input "mic" means, e.g. a USB interface fed
     from a DJ mixer · `src/audio/inputDevice.ts`
+  - ●●○ **Song file** — plays songs from this device, picked or dropped
+    anywhere on the page, with a bar to pause, jump and skip; no permission to
+    give and no room noise · `src/audio/fileSource.ts`, `src/ui/songBar.ts`
 - ●●● **The picture** — the scene itself, drawn on live audio ·
   `src/render/sceneHost.ts`
   - ●●○ **Crossfades** — a scene change blends old into new, or cuts, starting
