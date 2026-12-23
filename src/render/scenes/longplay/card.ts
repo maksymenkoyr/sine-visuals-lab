@@ -52,6 +52,7 @@ export const LONGPLAY_SETTINGS: SceneSetting[] = [
     step: 0.25,
     default: 1,
     advanced: true,
+    masterScale: false,
   },
   // Motion
   {

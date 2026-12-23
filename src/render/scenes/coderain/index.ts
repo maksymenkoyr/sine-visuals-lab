@@ -376,7 +376,7 @@ function createCodeRainScene(): Scene {
       const colour = Math.round(resolveSceneSetting(ID, settingFor("colour")));
 
       // The fall clock, in rows at speed factor 1.
-      const level = rush > 0.001 ? drives.value("rush", levelOf(frame), 0.5) : 0.5;
+      const level = rush > 0.001 ? clamp01(drives.value("rush", levelOf(frame), 0.5)) : 0.5;
       fallClock += FALL_BASE * fall * Math.max(0.25, 1 + RUSH_GAIN * rush * (level - 0.5)) * (1 - HOLD * hold) * dt;
       hold *= Math.exp(-dt / HOLD_TAU);
       const landed = surge * (1 - Math.exp(-dt / SURGE_TAU));
