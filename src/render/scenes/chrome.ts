@@ -38,8 +38,9 @@
 // and a kick (Hit ripple, key `shine`) flares the lamps on the metal near the
 // domes for a moment (advanceBeat) and starts a ripple that bends and lights
 // it where its crest passes. The far metal and the dark take little of either,
-// and flares keep BEAT_GAP_SEC apart, because fast flashes over much of the frame
-// can trigger seizures. Each reads its drive, never a signal.
+// and no more than three flares a second show (../flashLimit.ts), because fast flashes
+// over much of the frame can trigger seizures. Each reads its drive, never a signal.
+import { createFlashLimit, limitFlashes } from "../flashLimit.ts";
 import { createFullscreenScene } from "../fullscreenScene.ts";
 import { NOISE_HASH_GLSL, NOISE_MASK, wrapFlow } from "../noiseHash.ts";
 import { card } from "./chrome.card.ts";
@@ -306,74 +307,72 @@ export function advanceSplit(split: number, dtSec: number, target: number): numb
   return to + (split - to) * Math.exp(-Math.max(0, dtSec) / SPLIT_SEC);
 }
 
-/** The lamps' light in silence, and at full loudness while kicks land, as shares
- *  of full. The rest belongs to the kick: loudness stays near its top through a
- *  mastered song, so a lamp that followed it alone stood still. */
+/** The lamps' light in silence, and at full loudness while kicks land and while none
+ *  do, as shares of full. While they land the rest is theirs: loudness stays near its
+ *  top through a mastered song, so a lamp that followed it alone stood still. While
+ *  none do it leaves a flare room to show, for the kick that ends a break. */
 export const LAMP_REST = 0.29;
 export const LAMP_LOUD = 0.46;
-/** Seconds the lamps take to rise and to sink. */
+export const LAMP_ALONE = 0.85;
+/** The loudness the lamps take with no wire on Flow. At full, a silent room would be
+ *  brighter than a song. */
+const LAMP_UNPLUGGED = 0.7;
+/** Seconds the lamps take to rise and to sink with loudness. */
 const LAMP_RISE_SEC = 0.25;
 const LAMP_FALL_SEC = 0.6;
 /** Above 1 keeps a verse dim. */
 const LAMP_CURVE = 2;
 
+const clamp01 = (v: number): number => Math.min(1, Math.max(0, v));
 const eased = (from: number, dtSec: number, to: number, riseSec: number, fallSec: number): number =>
   to + (from - to) * Math.exp(-Math.max(0, dtSec) / (to > from ? riseSec : fallSec));
 
-/** The lamps' light after `dtSec` of a loudness reading; `kicks` (BeatLight.share)
- *  is how much of the light the kicks carry now. */
-export function advanceLamps(light: number, dtSec: number, reading: number, kicks: number): number {
-  const top = 1 + (LAMP_LOUD - 1) * Math.min(1, Math.max(0, kicks));
-  return eased(light, dtSec, LAMP_REST + (top - LAMP_REST) * Math.min(1, Math.max(0, reading)) ** LAMP_CURVE, LAMP_RISE_SEC, LAMP_FALL_SEC);
+/** Loudness as the lamps follow it, 0 to 1, after `dtSec` of a reading. */
+export function advanceLoud(loud: number, dtSec: number, reading: number): number {
+  return eased(loud, dtSec, clamp01(reading) ** LAMP_CURVE, LAMP_RISE_SEC, LAMP_FALL_SEC);
+}
+
+/** The lamps' light. `kicks` (BeatLight.share) is how much of it the kicks carry now. */
+export function lampLight(loud: number, kicks: number): number {
+  const top = LAMP_ALONE + (LAMP_LOUD - LAMP_ALONE) * clamp01(kicks);
+  return LAMP_REST + (top - LAMP_REST) * loud;
 }
 
 /** The kick's own light: there within the frame, gone by e in this many seconds. */
 export const BEAT_FALL_SEC = 0.28;
 /** The most a harder kick, or a higher Hit ripple, adds. */
 const BEAT_MOST = 1.1;
-/** Seconds between two flares at least, so no song flashes the frame more than
- *  three times a second: a kick that lands sooner sends its ripple only. A little
- *  under a third, or a steady 175 BPM would lose some to the rounding of frames. */
-const BEAT_GAP_SEC = 0.33;
-/** A kick weaker than this is no flash: it lights by its size and holds nothing
- *  back, or it would cost a strong kick right after it its light. */
+/** A kick smaller than this lights the metal by its size, but takes no light from
+ *  loudness: it wouldn't give it back. */
 const KICK_COUNTS = 0.3;
 /** Seconds without a kick until loudness takes the light back: longer than the
  *  gap between kicks in a slow song. */
 export const KICKS_GONE_SEC = 2.5;
-const SHARE_RISE_SEC = 0.4;
+/** Seconds the kicks take to get it: soon, or the first ones after a break light
+ *  metal that is still lit. */
+const SHARE_RISE_SEC = 0.15;
 const SHARE_FALL_SEC = 1.5;
 
 export interface BeatLight {
   light: number;
-  /** Seconds since the last kick. */
+  /** Seconds since the last kick that counts. */
   since: number;
-  /** Seconds since the last flare that counts. */
-  flared: number;
   /** How much of the light the kicks carry, 0 to 1: none with Hit ripple at 0,
    *  its wire out or a song without kicks. */
   share: number;
 }
 
 export function createBeatLight(): BeatLight {
-  return { light: 0, since: Number.POSITIVE_INFINITY, flared: Number.POSITIVE_INFINITY, share: 0 };
+  return { light: 0, since: Number.POSITIVE_INFINITY, share: 0 };
 }
 
-/** The kick's light after `dtSec`; `kick` above 0 is one landing, times Hit ripple. */
+/** The kick's light after `dtSec`; `kick` above 0 is the size of one landing, and
+ *  `ripple` is Hit ripple. */
 export function advanceBeat(b: BeatLight, dtSec: number, kick: number, ripple: number): BeatLight {
   const dt = Math.max(0, dtSec);
-  b.light *= Math.exp(-dt / BEAT_FALL_SEC);
-  b.since += dt;
-  b.flared += dt;
-  if (kick > 0) {
-    b.since = 0;
-    if (kick < KICK_COUNTS) b.light = Math.max(b.light, kick);
-    else if (b.flared >= BEAT_GAP_SEC) {
-      b.light = Math.max(b.light, Math.min(BEAT_MOST, kick));
-      b.flared = 0;
-    }
-  }
-  b.share = eased(b.share, dt, b.since < KICKS_GONE_SEC ? Math.min(1, Math.max(0, ripple)) : 0, SHARE_RISE_SEC, SHARE_FALL_SEC);
+  b.light = Math.max(b.light * Math.exp(-dt / BEAT_FALL_SEC), Math.min(BEAT_MOST, kick * ripple));
+  b.since = kick >= KICK_COUNTS ? 0 : b.since + dt;
+  b.share = eased(b.share, dt, b.since < KICKS_GONE_SEC ? clamp01(ripple) : 0, SHARE_RISE_SEC, SHARE_FALL_SEC);
   return b;
 }
 
@@ -726,7 +725,7 @@ void main() {
 }
 `;
 
-const createState = () => ({ rings: createRings(), journey: createJourney(), split: 0, beat: createBeatLight(), swell: 0, lamps: LAMP_REST });
+const createState = () => ({ rings: createRings(), journey: createJourney(), split: 0, beat: createBeatLight(), flashes: createFlashLimit(), swell: 0, loud: 0 });
 let st = createState();
 
 export const chromeScene = createFullscreenScene(card.id, card.name, FRAG, {
@@ -755,12 +754,11 @@ export const chromeScene = createFullscreenScene(card.id, card.name, FRAG, {
       const hit = drives.fired("shine", anim.song.kickOnset);
       const kick = hit ? drives.hitSize("shine") : 0;
       advanceRings(st.rings, anim.dtSec, kick, domeBuf, ringBuf);
-      const ripple = getSetting("shine");
-      const beat = advanceBeat(st.beat, anim.dtSec, kick * ripple, ripple);
+      const beat = advanceBeat(st.beat, anim.dtSec, kick, getSetting("shine"));
       st.swell = advanceSwell(st.swell, anim.dtSec, Math.max(0, drives.value("swirl", anim.low)));
-      st.lamps = advanceLamps(st.lamps, anim.dtSec, drives.value("flow", levelOf(frame), 1), beat.share); // with no wire, as if at full loudness
+      st.loud = advanceLoud(st.loud, anim.dtSec, drives.value("flow", levelOf(frame), LAMP_UNPLUGGED));
       const bandPhase = ph * BAND_RATE;
-      return { uDrift: chromeFlows(ph, flowBuf), uBandPhase: bandPhase - Math.floor(bandPhase), uOrbit: orbitBuf, uRing: { vec4: ringBuf }, uDome: { vec4: domeBuf }, uPull: drawn.pull, uFoot: Math.max(0, drawn.foot), uBroad: smooth(Math.min(1, drawn.broad / BROAD_AT)), uSecond: drawn.second, uBeat: beat.light, uTwist: chromeTwist(getSetting("swirl"), st.swell), uLamps: st.lamps, uLampTurn: chromeLampTurns(ph, turnBuf), uSwell: chromeSwells(ph, swellBuf) };
+      return { uDrift: chromeFlows(ph, flowBuf), uBandPhase: bandPhase - Math.floor(bandPhase), uOrbit: orbitBuf, uRing: { vec4: ringBuf }, uDome: { vec4: domeBuf }, uPull: drawn.pull, uFoot: Math.max(0, drawn.foot), uBroad: smooth(Math.min(1, drawn.broad / BROAD_AT)), uSecond: drawn.second, uBeat: limitFlashes(st.flashes, anim.dtSec, beat.light), uTwist: chromeTwist(getSetting("swirl"), st.swell), uLamps: lampLight(st.loud, beat.share), uLampTurn: chromeLampTurns(ph, turnBuf), uSwell: chromeSwells(ph, swellBuf) };
     };
   })(),
 });

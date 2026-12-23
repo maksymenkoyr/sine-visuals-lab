@@ -3,7 +3,7 @@ import {
   advanceBeat,
   advanceChromePhase,
   advanceJourney,
-  advanceLamps,
+  advanceLoud,
   advanceRings,
   advanceSplit,
   advanceSwell,
@@ -31,9 +31,11 @@ import {
   FLOW_SITE_RATES,
   HOME,
   KICKS_GONE_SEC,
+  LAMP_ALONE,
   LAMP_LOUD,
   LAMP_REST,
   LAMP_SWINGS,
+  lampLight,
   PASSAGE_SEC,
   REST_SEC,
   RING_COUNT,
@@ -51,68 +53,64 @@ import { card } from "../src/render/scenes/chrome.card.ts";
 import { NOISE_PERIOD, wrapFlow } from "../src/render/noiseHash.ts";
 
 describe("chrome lamps", () => {
-  const after = (from: number, sec: number, reading: number, kicks = 1) => {
-    let l = from;
-    for (let t = 0; t < sec; t += 1 / 60) l = advanceLamps(l, 1 / 60, reading, kicks);
-    return l;
+  const DT = 1 / 60;
+  const settled = (reading: number, from = 0) => {
+    let loud = from;
+    for (let t = 0; t < 10; t += DT) loud = advanceLoud(loud, DT, reading);
+    return loud;
   };
-  /** A kick every `gap` seconds; the light's rises are the flares. */
-  const kicks = (gap: number, sec: number, ripple = 1, b = createBeatLight()) => {
-    let [flares, landed] = [0, 0];
+  /** `sec` seconds with a kick of `size` every `gap`. */
+  const kicks = (gap: number, sec: number, { size = 1, ripple = 1, b = createBeatLight() } = {}) => {
     for (let i = 1, next = 0; i <= sec * 60; i++) {
       const lands = i / 60 >= next;
-      if (lands) {
-        next += gap;
-        landed++;
-      }
-      const was = b.light;
-      advanceBeat(b, 1 / 60, lands ? ripple : 0, ripple);
-      if (b.light > was + 0.3) flares++;
+      if (lands) next += gap;
+      advanceBeat(b, DT, lands ? size : 0, ripple);
     }
-    return { b, flares, landed };
+    return b;
   };
 
   it("rest dim in silence, rise with a song and leave most of the light to the kicks", () => {
-    expect(after(LAMP_REST, 10, 0)).toBeCloseTo(LAMP_REST, 6);
-    expect(after(LAMP_REST, 10, 5)).toBeCloseTo(LAMP_LOUD, 6);
-    expect(after(LAMP_REST, 10, 0.6)).toBeGreaterThan(LAMP_REST + 0.03);
-    expect(after(LAMP_LOUD, 10, 0)).toBeCloseTo(LAMP_REST, 6);
+    expect(lampLight(settled(0), 1)).toBeCloseTo(LAMP_REST, 6);
+    expect(lampLight(settled(5), 1)).toBeCloseTo(LAMP_LOUD, 6);
+    expect(lampLight(settled(0.6), 1)).toBeGreaterThan(LAMP_REST + 0.03);
+    expect(lampLight(settled(0, 1), 1)).toBeCloseTo(LAMP_REST, 6);
     expect(LAMP_LOUD).toBeLessThan(0.5);
   });
 
-  it("follow loudness all the way when no kick carries the light", () => {
-    expect(after(LAMP_REST, 10, 1, createBeatLight().share)).toBeCloseTo(1, 6);
-    expect(kicks(0.5, 8).b.share).toBeGreaterThan(0.99);
-    expect(kicks(KICKS_GONE_SEC - 0.4, 12).b.share).toBeGreaterThan(0.95); // a slow song
-    expect(kicks(0.5, 8, 0).b.share).toBe(0); // Hit ripple at 0
-    const { b } = kicks(0.5, 8);
-    for (let t = 0; t < 10; t += 1 / 60) advanceBeat(b, 1 / 60, 0, 1);
+  it("follow loudness much further when no kick carries the light", () => {
+    expect(lampLight(settled(1), createBeatLight().share)).toBeCloseTo(LAMP_ALONE, 6);
+    expect(kicks(0.5, 8).share).toBeGreaterThan(0.99);
+    expect(kicks(KICKS_GONE_SEC - 0.4, 12).share).toBeGreaterThan(0.95); // a slow song
+    expect(kicks(0.5, 8, { ripple: 0 }).share).toBe(0);
+    expect(kicks(0.5, 8, { ripple: 0.25 }).share).toBeCloseTo(0.25, 2);
+    expect(kicks(0.5, 8, { size: 0.1 }).share).toBe(0); // too weak to give the light back
+    const b = kicks(0.5, 8);
+    for (let t = 0; t < 10; t += DT) advanceBeat(b, DT, 0, 1);
     expect(b.share).toBeLessThan(0.02); // a break
   });
 
+  it("leave the kick that ends a loud break room to flare, and the next one all of it", () => {
+    const b = createBeatLight();
+    const loud = settled(1);
+    const lit = () => lampLight(loud, b.share) + b.light;
+    const before = lit();
+    advanceBeat(b, DT, 1, 0.8);
+    expect(Math.min(1.15, lit()) - before).toBeGreaterThan(0.25);
+    for (let t = 0; t < 0.45; t += DT) advanceBeat(b, DT, 0, 0.8);
+    const between = lit();
+    advanceBeat(b, DT, 1, 0.8);
+    expect(Math.min(1.15, lit()) - between).toBeGreaterThan(0.4); // 0.46 in a steady song
+  });
+
   it("flare within the kick's own frame, by its size, and fall back fast", () => {
-    const flare = (kick: number) => advanceBeat(createBeatLight(), 1 / 60, kick, 1);
+    const flare = (kick: number, ripple = 1) => advanceBeat(createBeatLight(), DT, kick, ripple);
     expect(flare(0.8).light).toBeCloseTo(0.8);
-    expect(flare(0.4).light).toBeCloseTo(0.4);
+    expect(flare(0.2).light).toBeCloseTo(0.2);
+    expect(flare(1, 0.4).light).toBeCloseTo(0.4);
     expect(advanceBeat(flare(0.8), BEAT_FALL_SEC, 0, 1).light).toBeCloseTo(0.8 / Math.E);
     expect(flare(9).light).toBeLessThan(1.5);
     expect(flare(0).light).toBe(0);
-  });
-
-  it("flare on every kick up to dance tempos, and never more than three times a second", () => {
-    for (const bpm of [96, 128, 150, 172, 175, 178]) {
-      const { flares, landed } = kicks(60 / bpm, 10);
-      expect(flares, `${bpm} BPM`).toBe(landed);
-    }
-    for (const gap of [0.05, 0.15, 60 / 215, 60 / 190]) expect(kicks(gap, 10).flares).toBeLessThanOrEqual(30);
-  });
-
-  it("take a weak kick by its size, and never hold a strong one back for it", () => {
-    const b = createBeatLight();
-    expect(advanceBeat(b, 1 / 60, 0.2, 1).light).toBeCloseTo(0.2);
-    expect(advanceBeat(b, 0.15, 1, 1).light).toBeCloseTo(1);
-    expect(advanceBeat(b, 0.15, 1, 1).light).toBeLessThan(0.7); // too soon after a strong one
-    expect(kicks(0.5, 8, 0.25).b.share).toBeCloseTo(0.25, 2); // Hit ripple set low
+    expect(advanceBeat(flare(0.2), 0.15, 1, 1).light).toBeCloseTo(1); // never held back by a weak one
   });
 
   it("swing within their reach, each at its own pace", () => {
