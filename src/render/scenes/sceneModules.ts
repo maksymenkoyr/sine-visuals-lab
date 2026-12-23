@@ -7,9 +7,9 @@ import { lazyScene } from "../lazyScene.ts";
  * The contract: a scene is a **card** file, `src/render/scenes/<unit>.card.ts`
  * or `src/render/scenes/<unit>/card.ts`, and a **body** next to it, `<unit>.ts`
  * or `<unit>/index.ts` (src/render/lazyScene.ts has what the split is for).
- * The card exports `gallery` — a `SceneGallery`: which gallery section it sits
- * in and the day it was added — `card` (a `SceneCard`: id, name, minQuality,
- * settings, panel) and `loadBody` (`() => Promise<Scene>`, a dynamic `import()`
+ * The card exports `gallery` — a `SceneGallery`: its stage and the day it was
+ * added — `card` (a `SceneCard`: id, name, the `line` that tells a visitor what
+ * it is, minQuality, settings, panel) and `loadBody` (`() => Promise<Scene>`, a dynamic `import()`
  * of the body). The body exports the `Scene` (under any name) and spreads the
  * card into it, so the settings the registry holds and the ones the body
  * draws with are the same objects. A card never imports a body statically:
@@ -18,8 +18,8 @@ import { lazyScene } from "../lazyScene.ts";
  * `scenes/index.ts` loads every card with Vite's `import.meta.glob` and hands
  * them to `collectScenes`, which registers a proxy per card. A file that
  * exports no card (a body, or a helper such as `fluidSim.ts`) is passed over.
- * So adding a scene is adding its files, and moving it between gallery
- * sections edits only that scene's own card: parallel branches never meet in
+ * So adding a scene is adding its files, and moving it to another
+ * stage edits only that scene's own card: parallel branches never meet in
  * a shared registry.
  *
  * The build tools find scene modules the same way without running any code
@@ -35,8 +35,8 @@ import { lazyScene } from "../lazyScene.ts";
  * key per-scene versions use (`sceneMajors.json`, tools/sceneVersionLib.mjs's
  * header); it can differ from the scene's `id` (`kaleido` holds `kaleidoscope`).
  *
- * Order: newest `added` first, ties by id. The gallery keeps registration
- * order within each section, so that is the order a section shows. Paid
+ * Order: newest `added` first, ties by id. The home screen keeps registration
+ * order within a stage (src/ui/homeRows.ts). Paid
  * scenes come from ./private/ under their own contract (privateScenes.ts) and
  * register after these.
  *

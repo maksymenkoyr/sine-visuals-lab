@@ -13,6 +13,9 @@
 // stands now. The preview is only a preview: release.yml regenerates the list
 // from the commit it actually ships, so anything merged to main after this
 // PR opens is in it.
+//
+// It also says so when the home screen on main (src/ui/homePicks.ts) doesn't
+// have this release's news yet: they are written by hand and ship with it.
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
@@ -29,6 +32,9 @@ run("git", ["fetch", "--quiet", "--tags", "origin", "main", "production"]);
 const pkgMajor = Number(JSON.parse(readFileSync("package.json", "utf8")).version.split(".")[0]);
 const version = formatVersion(nextStable(latestRelease(lines(run("git", ["tag", "--merged", "origin/production"]))), pkgMajor));
 const label = run("node", ["tools/app-version.mjs", "label", "stable", version]);
+if (!run("git", ["show", "origin/main:src/ui/homePicks.ts"]).includes(`"New in ${version}"`)) {
+  console.error(`! src/ui/homePicks.ts on main has no news of ${version}: put the notes' headline and a picture there before this ships.`);
+}
 const preview = run("node", ["tools/release-notes.mjs", "--to", "origin/main"]);
 
 const notes = opts.notes

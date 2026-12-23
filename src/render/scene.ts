@@ -59,6 +59,9 @@ export interface PanelSection {
 export interface SceneCard {
   id: string;
   name: string;
+  /** What a visitor will see, in a few plain words. The home screen shows it
+   *  while the scene is recommended or the newest (src/ui/homeRows.ts). */
+  line?: string;
   /** 0 calm to 1 peak: how much the picture moves, and less so how bright and
    *  how full it is, ranked against the other scenes on the same nine seconds
    *  of a song. Measured, not judged (the table is in the pull request of
@@ -143,14 +146,14 @@ export interface Scene extends SceneCard {
   dispose(ctx: SceneContext): void;
 }
 
-/** Which gallery section a scene sits in: released (featured), in
- *  development, or draft. */
+/** How finished a scene is. The home screen (src/ui/homeRows.ts) and the scene
+ *  list group the scenes by it. */
 export type SceneStage = "released" | "development" | "draft";
 
 /** What a free scene's module says about its own place in the gallery,
  *  exported next to its scene as `gallery` — src/render/scenes/sceneModules.ts
  *  has the contract. `added` is the day the scene (its current picture) first
- *  landed, `YYYY-MM-DD`; each section lists the newest first. */
+ *  landed, `YYYY-MM-DD`; each row lists the newest first. */
 export interface SceneGallery {
   stage: SceneStage;
   added: string;

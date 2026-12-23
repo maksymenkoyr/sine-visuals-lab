@@ -649,6 +649,7 @@ const PANEL: readonly PanelSection[] = [
 export const card: SceneCard = {
   id: "physarum2",
   name: "Physarum 2",
+  line: "Slime mould in four glowing colours",
   energy: 0.75,
   settings: SETTINGS,
   panel: PANEL,

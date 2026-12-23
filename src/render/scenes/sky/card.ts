@@ -244,6 +244,7 @@ export const SETTINGS: SceneSetting[] = [
 export const card: SceneCard = {
   id: "sky",
   name: "Sky",
+  line: "Calm: soft clouds, drifting all day",
   energy: 0.15,
   settings: SETTINGS,
 };

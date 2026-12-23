@@ -9,13 +9,13 @@ import { collectScenes } from "./sceneModules.ts";
  * lightweight file under this directory: its id, settings and `gallery`
  * record, plus the import of its code — sceneModules.ts has the contract,
  * src/render/lazyScene.ts what the split is for). This file only collects
- * them, so adding a scene, or moving one between gallery sections, never
+ * them, so adding a scene, or moving one to another stage, never
  * edits it. A registered scene is a proxy until its code has loaded;
  * `preloadScenes` loads every body after the page's first paint.
  *
- * Registration order is display order within each gallery section
- * (listScenes() keeps Map insertion order; sceneStage(), below, picks the
- * section): newest first, from each scene's own `gallery.added`.
+ * Registration order is display order wherever scenes are listed by stage
+ * (listScenes() keeps Map insertion order; sceneStage(), below, has the
+ * stage): newest first, from each scene's own `gallery.added`.
  * Registering is also what lets vite-scene-links-plugin.ts print a scene's
  * link when you start `npm run dev` with its files changed, and what gives it
  * a version: vite-scene-versions-plugin.ts appends a call to this file's
@@ -29,9 +29,11 @@ const freeScenes = collectScenes(cards);
 for (const error of freeScenes.errors) console.warn(`[scenes] ${error}`);
 
 const stages = new Map<string, SceneStage>();
+const added = new Map<string, string>();
 for (const { scene, gallery } of freeScenes.scenes) {
   registerScene(scene);
   stages.set(scene.id, gallery.stage);
+  added.set(scene.id, gallery.added);
 }
 
 /** Free scenes by unit (sceneModules.ts's header), the key their versions
@@ -77,10 +79,14 @@ export function preloadScenes(): Promise<void> {
   });
 }
 
-/** Which gallery section a scene sits in: released (featured), in
- *  development, or draft — its own `gallery.stage`. */
+/** Released, in development or a draft: a free scene's own `gallery.stage`. */
 export function sceneStage(id: string): SceneStage {
   return stages.get(id) ?? "released";
+}
+
+/** The day a free scene was added, YYYY-MM-DD; null for a paid one. */
+export function sceneAdded(id: string): string | null {
+  return added.get(id) ?? null;
 }
 
 /** Scenes behind the gallery's "draft" toggle. */

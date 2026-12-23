@@ -20,23 +20,29 @@ import { selectDueTiles, type ScheduleCandidate } from "../render/previewSchedul
 import type { SceneStage } from "../render/scenes/index.ts";
 import { createPreviewBudgetController, type PreviewBudgetController } from "../render/previewBudget.ts";
 import { FLASH_WARNING } from "./flashWarning.ts";
-import { stillUrl } from "./galleryStills.ts";
-import { playingTile } from "./galleryPlay.ts";
+import { NEWS_PICTURE_URL, stillUrl } from "./galleryStills.ts";
+import { awayFromMiddle, playingTile } from "./galleryPlay.ts";
+import { tileByKey } from "./galleryKeys.ts";
+import { createGalleryRow, rowStyles, type GalleryRow } from "./galleryRow.ts";
+import { homePage, type HomeNews, type HomeRowId } from "./homeRows.ts";
+import { RECOMMENDED, RELEASE_NEWS } from "./homePicks.ts";
 
 export interface GallerySceneEntry {
   scene: Scene;
   /** Whether this device's GPU quality preset can run the scene fullscreen. */
   enabled: boolean;
-  /** Which section the tile sits in: Released (large tiles), In development
-   *  (small tiles, open), or Draft (small greyed tiles behind a fold) — see
-   *  sceneStage in scenes/index.ts. */
   stage: SceneStage;
+  /** The day it was added, YYYY-MM-DD; null for a paid scene. */
+  added: string | null;
+  paid: boolean;
   /** Shown on a disabled tile, e.g. "Needs a faster device". */
   reason?: string;
 }
 
 export interface GalleryDeps {
   scenes: () => GallerySceneEntry[];
+  /** They have been here before today's visit, so a release is news to them. */
+  returning: boolean;
   quality: () => QualitySettings;
   /** The real (mic-driven) frame, once audio is running — null before then,
    *  which is what makes tiles fall back to their synthetic groove. */
@@ -99,21 +105,21 @@ const GROUND = "#05070a";
 /** Below this the masthead stacks and the page gutters tighten. */
 const NARROW_BELOW_PX = 820;
 
-// The gallery design (option 1a of "Gallery & Scene", in the same Claude
-// Design project as the controls panel's "Viz Controls"): masthead with the
-// mark and the sound-source picker, a Released section of large
-// tiles, an In development section of small ones, a Draft section of small
-// greyed ones behind a fold, and a one-line footer.
+// The home screen: masthead with the mark and the sound-source picker, one big
+// card, rows of tiles that scroll sideways (galleryRow.ts), the drafts behind a
+// fold, and a one-line footer. homeRows.ts says which scene goes where.
 // A stylesheet rather than inline cssText because nearly every rule here
 // needs :hover, :focus-visible or a media query. Accents and fonts come from
 // controlsTheme.ts so the gallery and the panel can't drift apart.
 const stylesheet = `
+${rowStyles}
 .gal-root {
   position: fixed; inset: 0; z-index: 15; overflow-y: auto; display: none;
   background: ${GROUND}; color: #fff; font-family: ${FONT_LABEL};
   padding: 32px 56px calc(40px + var(--song-row)); box-sizing: border-box;
 }
 .gal-page { max-width: 1328px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
+.gal-rows { display: flex; flex-direction: column; gap: 26px; }
 .gal-mono { font: 400 10.5px ${FONT_MONO}; text-transform: uppercase; }
 
 .gal-mast { display: flex; align-items: center; justify-content: space-between; gap: 16px 32px; flex-wrap: wrap; }
@@ -173,9 +179,9 @@ const stylesheet = `
   background: rgba(232,50,42,.14); border: 1px solid ${withAlpha(BRAND_RED, 0.6)};
 }
 
-.gal-section { display: flex; flex-direction: column; gap: 14px; }
+.gal-section { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .gal-section-head { display: flex; align-items: center; gap: 14px; min-height: 26px; }
-.gal-section-name { letter-spacing: .16em; }
+.gal-section-name { letter-spacing: .16em; margin: 0; }
 .gal-rule { flex: 1; height: 1px; background: rgba(255,255,255,.1); }
 .gal-count { letter-spacing: .1em; color: rgba(255,255,255,.4); }
 .gal-fold {
@@ -187,59 +193,55 @@ const stylesheet = `
 .gal-fold:disabled { cursor: progress; opacity: .7; }
 .gal-fold-arrow { font-size: 8px; }
 
-.gal-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
-.gal-grid-small { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: 12px; }
+.gal-grid-small { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); gap: 12px; }
 
 .gal-tile {
-  display: block; width: 100%; padding: 0; text-align: left; font: inherit; color: #fff;
+  display: flex; flex-direction: column; justify-content: flex-start; align-items: stretch;
+  width: 100%; padding: 0; text-align: left; font: inherit; color: #fff;
   border: 1px solid rgba(255,255,255,.13); border-top-color: rgba(255,255,255,.22);
   border-radius: 3px; background: rgba(255,255,255,.025); overflow: hidden; cursor: pointer;
 }
 .gal-tile:hover, .gal-tile:focus-visible { border-color: ${BRAND_RED}; outline: none; }
-.gal-tile[data-stage="development"] { border-color: rgba(255,255,255,.1); background: rgba(255,255,255,.02); }
-.gal-tile[data-stage="development"]:hover, .gal-tile[data-stage="development"]:focus-visible { border-color: ${withAlpha(SCENE_VIOLET, 0.7)}; }
+.gal-tile[data-row="development"]:hover, .gal-tile[data-row="development"]:focus-visible { border-color: ${withAlpha(SCENE_VIOLET, 0.7)}; }
 /* Drafts read quieter than everything above them: grey caption and tag, and
  * a grey, dimmed picture that comes back to colour under the pointer. */
-.gal-tile[data-stage="draft"] { border-color: rgba(255,255,255,.07); background: rgba(255,255,255,.015); }
-.gal-tile[data-stage="draft"]:hover, .gal-tile[data-stage="draft"]:focus-visible { border-color: rgba(255,255,255,.4); }
-.gal-tile[data-stage="draft"] .gal-canvas, .gal-tile[data-stage="draft"] .gal-still { filter: grayscale(1) brightness(.6); transition: filter .2s ease; }
-.gal-tile[data-stage="draft"]:hover .gal-canvas, .gal-tile[data-stage="draft"]:focus-visible .gal-canvas,
-.gal-tile[data-stage="draft"]:hover .gal-still, .gal-tile[data-stage="draft"]:focus-visible .gal-still { filter: none; }
-.gal-tile[data-stage="draft"] .gal-cap-name { color: rgba(255,255,255,.55); }
-.gal-tile[data-stage="draft"] .gal-tag { color: rgba(255,255,255,.45); border-color: rgba(255,255,255,.2); }
+.gal-tile[data-row="draft"] { border-color: rgba(255,255,255,.07); background: rgba(255,255,255,.015); }
+.gal-tile[data-row="draft"]:hover, .gal-tile[data-row="draft"]:focus-visible { border-color: rgba(255,255,255,.4); }
+.gal-tile[data-row="draft"] .gal-canvas, .gal-tile[data-row="draft"] .gal-still { filter: grayscale(1) brightness(.6); transition: filter .2s ease; }
+.gal-tile[data-row="draft"]:hover .gal-canvas, .gal-tile[data-row="draft"]:focus-visible .gal-canvas,
+.gal-tile[data-row="draft"]:hover .gal-still, .gal-tile[data-row="draft"]:focus-visible .gal-still { filter: none; }
+.gal-tile[data-row="draft"] .gal-cap-name { color: rgba(255,255,255,.55); }
+.gal-tile[data-row="draft"] .gal-tag { color: rgba(255,255,255,.45); border-color: rgba(255,255,255,.2); }
 .gal-tile[data-disabled] { opacity: .45; }
 .gal-shot { position: relative; aspect-ratio: 16 / 9; background: ${GROUND}; }
 .gal-canvas, .gal-still { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-.gal-still { object-fit: cover; }
+.gal-canvas, .gal-still { object-fit: cover; }
 .gal-shot.is-live .gal-still { visibility: hidden; }
-.gal-shade { position: absolute; inset: 0; background: linear-gradient(to top, rgba(5,7,10,.7), transparent 40%); pointer-events: none; }
-.gal-over { position: absolute; left: 14px; right: 14px; bottom: 12px; display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; }
-/* Name + this scene's own version (src/render/sceneVersions.ts), on one row:
- * the name ellipsizes first, the version never truncates (gal-scene-ver is
- * flex:none). Named gal-scene-ver, not gal-ver, to stay clear of the
- * footer's own .gal-ver (the *build's* version link, below) — same class,
- * different element, would otherwise silently restyle one from the other. */
-.gal-name { font: 400 14px/1 ${FONT_LABEL}; min-width: 0; display: flex; align-items: baseline; gap: 8px; }
-.gal-name-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.gal-reason {
-  font: 400 11px ${FONT_MONO}; letter-spacing: .14em; flex: none; white-space: nowrap;
-  color: rgba(255,255,255,.7); border: 1px solid rgba(255,255,255,.3);
-  border-radius: 3px; padding: 5px 10px; background: rgba(5,7,10,.5);
+/* As high as leaves the Recommended row on the first screen; the picture is cut to fit. */
+.gal-big { flex-direction: row; text-decoration: none; box-sizing: border-box; }
+.gal-big .gal-shot { flex: 1; min-width: 0; aspect-ratio: auto; height: clamp(200px, 42vh, 400px); }
+.gal-big-text {
+  display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 14px;
+  flex: 0 0 40%; padding: 20px 44px; box-sizing: border-box;
 }
+.gal-big-label { letter-spacing: .16em; color: ${BANDS_AMBER}; }
+.gal-big-title { font: 500 clamp(26px, 3.1vw, 44px)/1.1 ${FONT_LABEL}; }
+.gal-big-line { font: 400 clamp(14px, 1.25vw, 17px)/1.45 ${FONT_LABEL}; color: rgba(255,255,255,.72); max-width: 34ch; }
+.gal-big-go { font: 400 14px ${FONT_LABEL}; border: 1px solid rgba(255,255,255,.4); border-radius: 3px; padding: 9px 16px; margin-top: 4px; }
+.gal-big:hover .gal-big-go, .gal-big:focus-visible .gal-big-go { border-color: #fff; }
+
 .gal-cap { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; }
+.gal-cap-line { font: 400 12px/1.35 ${FONT_LABEL}; color: rgba(255,255,255,.6); padding: 0 12px 11px; margin-top: -4px; }
+/* The name ellipsizes first, the scene's version beside it never does. */
 .gal-cap-name { font: 400 13px ${FONT_LABEL}; min-width: 0; display: flex; align-items: baseline; gap: 6px; }
 .gal-cap-name-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .gal-tag {
   font: 400 9.5px ${FONT_MONO}; letter-spacing: .12em; text-transform: uppercase; flex: none;
   color: ${SCENE_VIOLET}; border: 1px solid ${withAlpha(SCENE_VIOLET, 0.5)}; border-radius: 3px; padding: 2px 6px;
 }
-/* A scene's own version, small and dim beside its name — never truncated
- * (flex: none, so the name's ellipsis absorbs any overflow instead). A
- * "+dev" suffix (uncommitted changes to that scene) reads in BANDS_AMBER. */
-.gal-scene-ver {
-  font: 400 11px ${FONT_MONO}; letter-spacing: .06em; color: rgba(255,255,255,.75); flex: none;
-  text-shadow: 0 1px 3px rgba(0,0,0,.85); /* sits on a live preview, not a flat ground */
-}
+/* Not .gal-ver, which is the build's own version in the footer. A "+dev"
+ * suffix (uncommitted changes to that scene) reads in BANDS_AMBER. */
+.gal-scene-ver { font: 400 11px ${FONT_MONO}; letter-spacing: .06em; color: rgba(255,255,255,.5); flex: none; }
 .gal-scene-ver-dev { color: ${BANDS_AMBER}; }
 
 .gal-foot {
@@ -255,8 +257,16 @@ const stylesheet = `
 .gal-foot-warn { flex-basis: 100%; text-transform: none; letter-spacing: .02em; }
 
 @media (max-width: ${NARROW_BELOW_PX}px) {
-  .gal-root { padding: 24px 16px calc(32px + var(--song-row)); }
+  .gal-root { padding: 24px 16px calc(32px + var(--song-row)); --gal-bleed: 16px; }
   .gal-page { gap: 16px; }
+  .gal-rows { gap: 20px; }
+  .gal-big { flex-direction: column; }
+  .gal-big .gal-shot { flex: none; height: auto; aspect-ratio: 16 / 9; }
+  .gal-big-text { flex: none; gap: 7px; padding: 14px 16px 16px; }
+  .gal-big-title { font-size: 24px; }
+  .gal-big-line { max-width: none; }
+  /* The whole card is the button; on a phone that needs no saying twice. */
+  .gal-big-go { display: none; }
   /* No room for the label beside the mark and both options on a phone — the
    * hint takes its place on its own line above the buttons instead. */
   .gal-source-top { flex-direction: column; align-items: flex-start; gap: 6px; }
@@ -270,8 +280,6 @@ const stylesheet = `
   .gal-src { padding: 9px 8px; gap: 6px; }
   .gal-src-hint { letter-spacing: .06em; }
   .gal-source-hint { letter-spacing: .06em; }
-  .gal-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }
-  .gal-name { font-size: 13px; }
   /* A phone at arm's length: the fold is how the drafts are reached at all. */
   .gal-fold { min-height: 40px; padding: 8px 14px; }
 }
@@ -398,8 +406,8 @@ function tickIntervalMs(preset: QualityPreset): number {
  *  they can't be picked, so there's nothing to lose by starving them for
  *  budget the pickable tiles can use instead.
  *
- *  `noContention` is what keeps the common case — the default gallery's
- *  handful of featured tiles, comfortably inside the budget — identical to
+ *  `noContention` is what keeps the common case — a handful of tiles with no
+ *  still, comfortably inside the budget — identical to
  *  "draw everyone every tick": banding only exists to ration a budget that's
  *  actually scarce, and with room to spare there's nothing to ration. Without
  *  it, a 3-tile gallery with nothing hovered would throttle two of its three
@@ -413,8 +421,19 @@ function targetIntervalMsFor(t: Tile, isFocused: boolean, baseIntervalMs: number
     : baseIntervalMs * FAR_INTERVAL_MULT;
 }
 
+/** How a tile is drawn: the big card, in a row, or among the drafts. */
+type TilePlace = "big" | HomeRowId | "draft";
+
+const ROW_HEADS: Record<HomeRowId, { title: string; colour: string }> = {
+  recommended: { title: "Recommended", colour: BANDS_AMBER },
+  new: { title: "New", colour: "rgba(255,255,255,.8)" },
+  more: { title: "More scenes", colour: "rgba(255,255,255,.8)" },
+  development: { title: "In development", colour: SCENE_VIOLET },
+};
+
 interface Tile {
   scene: Scene;
+  btn: HTMLElement;
   canvas: HTMLCanvasElement;
   /** Where this tile's frames go; set to null if its scene fails to mount,
    *  which takes the tile out of the draw rotation. */
@@ -443,10 +462,9 @@ interface Tile {
    *  budget for tiles the user can actually pick. */
   enabled: boolean;
   /** This tile's last IntersectionObserver ratio (0..1) — drives both the
-   *  eligibility cutoff and the near/far priority split. Draft and
-   *  in-development tiles start at 0 (built below the fold or into a
-   *  still-collapsed section, before the observer's first callback can
-   *  fire); featured tiles start at 1. */
+   *  eligibility cutoff and the near/far priority split. The big card starts at
+   *  1, every other tile at 0: it may stand past the end of its row, or below
+   *  the fold, and the observer says so only a moment later. */
   visibleRatio: number;
 }
 
@@ -542,24 +560,11 @@ export function createGallery(deps: GalleryDeps): Gallery {
   const errorBanner = el("div", "gal-error");
   errorBanner.setAttribute("role", "alert");
 
-  const released = el("div", "gal-section");
-  const releasedHead = el("div", "gal-section-head");
-  const releasedName = el("div", "gal-mono gal-section-name", "Released");
-  releasedName.style.color = BANDS_AMBER;
-  const releasedCount = el("div", "gal-mono gal-count");
-  releasedHead.append(releasedName, el("div", "gal-rule"), releasedCount);
-  const grid = el("div", "gal-grid");
-  released.append(releasedHead, grid);
-
-  // Open like Released, but small tiles: scenes being worked on now.
-  const devSection = el("div", "gal-section");
-  const devHead = el("div", "gal-section-head");
-  const devName = el("div", "gal-mono gal-section-name", "In development");
-  devName.style.color = SCENE_VIOLET;
-  const devCount = el("div", "gal-mono gal-count");
-  devHead.append(devName, el("div", "gal-rule"), devCount);
-  const devGrid = el("div", "gal-grid-small");
-  devSection.append(devHead, devGrid);
+  const bigSlot = el("div", "");
+  const rowsEl = el("div", "gal-rows");
+  const rows = new Map<HomeRowId, GalleryRow>();
+  /** How far each row was scrolled when a scene was opened: Back finds it there. */
+  const leftAt = new Map<HomeRowId, number>();
 
   // Collapsed by default — see expandDrafts/collapseDrafts below. Built lazily
   // so a first-time visitor never pays for compiling the draft shaders.
@@ -623,7 +628,7 @@ export function createGallery(deps: GalleryDeps): Gallery {
   const browsers = el("div", "gal-foot-warn", `Runs in ${SUPPORTED_BROWSERS}.`);
   foot.append(versionLink, footLinks, browsers, flashWarn);
 
-  page.append(mast, errorBanner, released, devSection, draftSection, foot);
+  page.append(mast, errorBanner, bigSlot, rowsEl, draftSection, foot);
   root.appendChild(page);
   document.body.appendChild(root);
 
@@ -713,6 +718,19 @@ export function createGallery(deps: GalleryDeps): Gallery {
   root.addEventListener("focusout", () => {
     focusedTile = null;
   });
+  root.addEventListener("keydown", (e) => {
+    if (!e.key.startsWith("Arrow") || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    const from = (e.target as Element | null)?.closest<HTMLElement>(".gal-tile");
+    if (!from) return;
+    const placed = [...page.querySelectorAll<HTMLElement>(".gal-tile")]
+      .filter((tile) => tile.offsetParent !== null) // a folded draft has no place
+      .map((tile) => {
+        const r = tile.getBoundingClientRect();
+        return { tile, top: r.top, centerX: r.left + r.width / 2 };
+      });
+    e.preventDefault();
+    tileByKey(placed, from, e.key)?.focus();
+  });
 
   /** The one tile with no still that gets drawn every tick regardless of the
    *  shared budget — whichever the pointer is over, or, with no pointer
@@ -739,10 +757,36 @@ export function createGallery(deps: GalleryDeps): Gallery {
     return best;
   }
 
-  function buildTile(entry: GallerySceneEntry, i: number, into: HTMLElement): void {
+  /** The big card's words, beside its picture. */
+  function bigText(label: string, title: string, line: string | undefined, go: string): HTMLElement {
+    const text = el("div", "gal-big-text");
+    text.append(el("div", "gal-mono gal-big-label", label), el("div", "gal-big-title", title));
+    if (line) text.append(el("div", "gal-big-line", line));
+    text.append(el("div", "gal-big-go", go));
+    return text;
+  }
+
+  function buildNews(news: HomeNews): HTMLElement {
+    const card = el("a", "gal-tile gal-big");
+    card.href = news.href;
+    card.target = "_blank";
+    card.rel = "noopener";
+    const shot = el("div", "gal-shot");
+    if (NEWS_PICTURE_URL) {
+      const picture = el("img", "gal-still");
+      picture.alt = "";
+      picture.addEventListener("error", () => picture.remove());
+      picture.src = NEWS_PICTURE_URL;
+      shot.append(picture);
+    }
+    card.append(shot, bigText(news.label, news.title, news.line, "See what changed"));
+    return card;
+  }
+
+  function buildTile(entry: GallerySceneEntry, i: number, into: HTMLElement, place: TilePlace): void {
     const btn = el("button", "gal-tile");
     btn.type = "button";
-    btn.dataset.stage = entry.stage;
+    btn.dataset.row = place;
     if (!entry.enabled) btn.dataset.disabled = "";
 
     const shot = el("div", "gal-shot");
@@ -766,34 +810,20 @@ export function createGallery(deps: GalleryDeps): Gallery {
       shot.appendChild(still);
     }
 
-    const reason = entry.enabled ? null : (entry.reason ?? "Unavailable");
-    const verBadge = sceneVersionBadge(entry.scene.id);
-    if (entry.stage !== "released") {
-      // Small tile: the picture, then a caption bar with the name (plus its
-      // own version, if it has one) and a tag — "Draft" on a draft, nothing
-      // on a scene in development (its section heading says it), and the
-      // reason it can't run here on either when it can't.
+    if (place === "big") {
+      btn.classList.add("gal-big");
+      btn.append(shot, bigText("Newest scene", entry.scene.name, entry.scene.line, "Open"));
+    } else {
       const cap = el("div", "gal-cap");
       const capName = el("div", "gal-cap-name");
       capName.append(el("div", "gal-cap-name-text", entry.scene.name));
+      const verBadge = sceneVersionBadge(entry.scene.id);
       if (verBadge) capName.append(verBadge);
       cap.append(capName);
-      const tag = reason ?? (entry.stage === "draft" ? "Draft" : null);
+      const tag = entry.enabled ? (place === "draft" ? "Draft" : null) : (entry.reason ?? "Unavailable");
       if (tag) cap.append(el("div", "gal-tag", tag));
       btn.append(shot, cap);
-    } else {
-      // Large tile: the name (plus its own version) sits over the picture's
-      // darkened foot, joined by the reason when the scene can't run here.
-      // The whole tile is the call to action, so a runnable one carries no
-      // button of its own.
-      const over = el("div", "gal-over");
-      const nameRow = el("div", "gal-name");
-      nameRow.append(el("div", "gal-name-text", entry.scene.name));
-      if (verBadge) nameRow.append(verBadge);
-      over.append(nameRow);
-      if (reason) over.append(el("div", "gal-reason", reason));
-      shot.append(el("div", "gal-shade"), over);
-      btn.appendChild(shot);
+      if (place === "recommended" && entry.scene.line) btn.append(el("div", "gal-cap-line", entry.scene.line));
     }
 
     btn.addEventListener("click", () => {
@@ -803,7 +833,7 @@ export function createGallery(deps: GalleryDeps): Gallery {
     into.appendChild(btn);
     observer.observe(canvas);
     // No mount here: init() compiles the scene's shaders and seeds its
-    // buffers synchronously, and doing every released scene in the task that
+    // buffers synchronously, and doing several scenes in the task that
     // builds the gallery blocked first paint. tick() mounts them lazily, one
     // per tick, the first time each tile is due to play — a tile with a still
     // not until it is hovered, focused or nearest the middle (drawTo mounts
@@ -811,6 +841,7 @@ export function createGallery(deps: GalleryDeps): Gallery {
 
     const tile: Tile = {
       scene: entry.scene,
+      btn,
       canvas,
       sink: preview?.attach(canvas) ?? null,
       feed: createSyntheticFeed({ bpm: 116 + i * 4, phaseOffsetSec: i * 0.17 }),
@@ -821,10 +852,7 @@ export function createGallery(deps: GalleryDeps): Gallery {
       shot,
       live: false,
       enabled: entry.enabled,
-      // Small tiles may be built below the fold or into a still-collapsed
-      // (display: none) section — start at 0 so tick() never draws one in the
-      // brief window before the IntersectionObserver's first callback can fire.
-      visibleRatio: entry.stage === "released" ? 1 : 0,
+      visibleRatio: place === "big" ? 1 : 0,
     };
     still?.addEventListener("error", () => {
       still.remove();
@@ -868,7 +896,7 @@ export function createGallery(deps: GalleryDeps): Gallery {
         return;
       }
       const j = draftsBuiltCount;
-      buildTile(pendingDrafts[j], pendingDraftStartIndex + j, draftGrid);
+      buildTile(pendingDrafts[j], pendingDraftStartIndex + j, draftGrid, "draft");
       draftsBuiltCount = j + 1;
       updateToggleLabel();
       requestAnimationFrame(step);
@@ -897,8 +925,10 @@ export function createGallery(deps: GalleryDeps): Gallery {
 
   function buildTiles(): void {
     for (const t of tiles) observer.unobserve(t.canvas);
-    grid.innerHTML = "";
-    devGrid.innerHTML = "";
+    for (const row of rows.values()) row.destroy();
+    rows.clear();
+    bigSlot.innerHTML = "";
+    rowsEl.innerHTML = "";
     draftGrid.innerHTML = "";
     tiles = [];
     draftsBuilt = false;
@@ -912,18 +942,24 @@ export function createGallery(deps: GalleryDeps): Gallery {
     const entries = deps.scenes();
     preview?.setSize(PREVIEW_W, PREVIEW_H);
 
-    const featured = entries.filter((e) => e.stage === "released");
-    const developing = entries.filter((e) => e.stage === "development");
-    pendingDrafts = entries.filter((e) => e.stage === "draft");
-    pendingDraftStartIndex = featured.length + developing.length;
-
-    featured.forEach((entry, i) => buildTile(entry, i, grid));
-    developing.forEach((entry, j) => buildTile(entry, featured.length + j, devGrid));
-
-    releasedCount.textContent = sceneCount(featured.length);
-    released.style.display = featured.length > 0 ? "" : "none";
-    devCount.textContent = sceneCount(developing.length);
-    devSection.style.display = developing.length > 0 ? "" : "none";
+    const byId = new Map(entries.map((e) => [e.scene.id, e]));
+    const home = homePage(
+      entries.map((e) => ({ id: e.scene.id, stage: e.stage, added: e.added, enabled: e.enabled, paid: e.paid })),
+      RECOMMENDED,
+      { news: RELEASE_NEWS, returning: deps.returning, now: Date.now() },
+    );
+    if (home.big && "news" in home.big) bigSlot.append(buildNews(home.big.news));
+    else if (home.big) buildTile(byId.get(home.big.scene)!, 0, bigSlot, "big");
+    for (const { id, scenes } of home.rows) {
+      const { title, colour } = ROW_HEADS[id];
+      const row = createGalleryRow(title, colour, id === "recommended" ? "" : sceneCount(scenes.length));
+      rows.set(id, row);
+      rowsEl.append(row.el);
+      for (const scene of scenes) buildTile(byId.get(scene)!, tiles.length, row.strip, id);
+    }
+    pendingDrafts = home.drafts.map((id) => byId.get(id)!);
+    pendingDraftStartIndex = tiles.length;
+    bigSlot.style.display = home.big ? "" : "none";
     draftSection.style.display = pendingDrafts.length > 0 ? "" : "none";
     refreshSource();
     updateToggleLabel();
@@ -953,6 +989,7 @@ export function createGallery(deps: GalleryDeps): Gallery {
       );
       buildTiles();
       root.style.display = "block";
+      for (const [id, row] of rows) row.strip.scrollLeft = leftAt.get(id) ?? 0;
       visible = true;
       justShown = true;
       drawGate.reset();
@@ -966,6 +1003,7 @@ export function createGallery(deps: GalleryDeps): Gallery {
       // scene it needs, that single scene silently migrates off the preview
       // context — the other two stay mounted here and don't need their
       // shader recompiled the next time the gallery is shown.
+      if (visible) for (const [id, row] of rows) leftAt.set(id, row.strip.scrollLeft);
       visible = false;
       root.style.display = "none";
       // Cancel a draft build still in flight: its steps would keep building
@@ -1009,8 +1047,7 @@ export function createGallery(deps: GalleryDeps): Gallery {
           .filter((t) => t.still && t.enabled)
           .map((t) => {
             if (canHover) return { tile: t, centerDist: 0 };
-            const rect = t.canvas.getBoundingClientRect();
-            return { tile: t, centerDist: Math.abs(rect.top + rect.height / 2 - window.innerHeight / 2) };
+            return { tile: t, centerDist: awayFromMiddle(t.btn.getBoundingClientRect(), window.innerWidth, window.innerHeight) };
           }),
       });
       for (const t of tiles) {
@@ -1025,7 +1062,7 @@ export function createGallery(deps: GalleryDeps): Gallery {
 
       const ceiling = Math.min(BUDGET_CEILING_BY_PRESET[preset], eligible.length);
       const budget = budgetController.budgetFor(ceiling);
-      // The common case — a handful of featured tiles well inside the
+      // The common case — a handful of tiles well inside the
       // budget — skips banding (and the getBoundingClientRect reads in
       // pickFocusedTile) entirely: see targetIntervalMsFor's comment.
       const noContention = budget >= eligible.length;
@@ -1111,6 +1148,7 @@ export function createGallery(deps: GalleryDeps): Gallery {
 
     destroy(): void {
       observer.disconnect();
+      for (const row of rows.values()) row.destroy();
       preview?.dispose();
       root.remove();
     },

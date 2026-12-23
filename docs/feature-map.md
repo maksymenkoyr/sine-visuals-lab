@@ -40,7 +40,8 @@ flowchart LR
   app --> out["Other screens"]
   app --> engine["Engine"]
 
-  gallery --> featured["Featured scenes"]
+  gallery --> big["The big card"]
+  gallery --> featured["Recommended"]
   gallery --> drafts["Draft scenes"]
 
   view --> start["Start: mic, screen audio or a song"]
@@ -72,7 +73,7 @@ flowchart LR
   classDef depth fill:#cfe9fc,stroke:#8cc6ef,color:#08243a
   classDef hood fill:#eef1f4,stroke:#b9c2cb,color:#3a4652
 
-  class app,gallery,view,start,picture,featured,fs,analysis,auto core
+  class app,gallery,view,start,picture,big,featured,fs,analysis,auto core
   class drafts,out,popout,room,crossfade,fx,rec,corner,show,sceneList key
   class panel,soundIn,look,wires depth
   class engine,power,governor hood
@@ -84,12 +85,16 @@ Darker means more important.
 
 ### Gallery
 
-- ●●● **Gallery** — the first screen: a tile per scene, each playing a
-  synthetic demo feed until live audio starts · `src/ui/gallery.ts`
-  - ●●● **Featured scenes** — the Released section, shown first: the scenes
-    `sceneStage` calls released · `src/render/scenes/index.ts`
-  - ●●○ **In development scenes** — scenes being worked on now, shown open
-    below Released as small tiles · `sceneStage` (each scene's own
+- ●●● **Gallery** — the first screen: one big card, then rows of scenes that
+  scroll sideways. A tile plays a synthetic demo feed under the pointer until
+  live audio starts · `src/ui/gallery.ts`, and which scene goes where:
+  `src/ui/homeRows.ts`
+  - ●●● **The big card** — the newest scene, or for somebody who comes back
+    the news of the last release · `src/ui/homePicks.ts`
+  - ●●● **Recommended** — a few scenes picked by hand, each with a line that
+    says what it is · `RECOMMENDED` in `src/ui/homePicks.ts`
+  - ●●○ **New, More scenes, In development** — the rest, newest first, each
+    scene once; an empty row isn't there · `sceneStage` (each scene's own
     `gallery.stage`, `src/render/scenes/sceneModules.ts`)
   - ●●○ **Draft scenes** — rougher scenes, greyed out behind the gallery's
     draft toggle. Measured: more than half of all scene views land on drafts

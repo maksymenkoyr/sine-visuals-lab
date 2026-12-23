@@ -9,12 +9,19 @@
 // scene has no still here, ever (CLAUDE.md): its tile plays live as it did
 // before stills.
 
+// The picture of the last release's news (homePicks.ts) stands beside them, out
+// of the tool's way, and is left unpinned for the same reason: without it the
+// card still says everything.
+
 // no-inline: without it Vite folds the smallest stills into the entry chunk as
 // data URIs, which counts against the first-paint size budget.
-const STILLS = import.meta.glob<string>("./stills/*.webp", { eager: true, query: "?url&no-inline", import: "default" });
+const STILLS = import.meta.glob<string>(["./stills/*.webp", "./news/release.webp"], { eager: true, query: "?url&no-inline", import: "default" });
+
+export const NEWS_PICTURE_URL: string | undefined = STILLS["./news/release.webp"];
 
 const URL_BY_SCENE = new Map<string, string>();
 for (const [path, url] of Object.entries(STILLS)) {
+  if (url === NEWS_PICTURE_URL) continue;
   const file = path.slice(path.lastIndexOf("/") + 1);
   URL_BY_SCENE.set(file.slice(0, file.lastIndexOf(".")), url);
 }

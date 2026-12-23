@@ -129,6 +129,7 @@ export const SETTINGS: SceneSetting[] = [
 export const card: SceneCard = {
   id: "mandelbox",
   name: "Mandelbox Flight",
+  line: "A flight through an endless fractal",
   energy: 0.7,
   settings: SETTINGS,
 };
