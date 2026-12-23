@@ -34,7 +34,6 @@ import { METRONOME_BEATS_PER_BAR } from "../render/metronome.ts";
 import { SILENCE_GATE_MIN, type SilenceGateMarks, type SilenceGateReading } from "../audio/silenceGate.ts";
 import { DIAL_LABELS, MUSIC_DIALS, NEUTRAL, type MusicDial } from "../render/musicProfile.ts";
 import { verdictOf, type OnsetDiag, type OnsetVerdict } from "../audio/onsetDiag.ts";
-import { getHitShape, hitStandout } from "../audio/hitStrength.ts";
 import { HIT_DEFAULTS, REFRACTORY_S } from "../audio/engine/onsets.ts";
 import { RISE_K, RISE_WINDOW_S } from "../render/bandEnergy.ts";
 import {
@@ -569,6 +568,14 @@ function createRowName(text: string, style: string): HTMLButtonElement {
   return el;
 }
 
+/** What scrolls a monitor row: the meters column, or in the narrow layout, where
+ *  that column has no scrolling of its own (controlsTheme.ts), the whole panel. */
+function scrollerOf(el: HTMLElement): HTMLElement {
+  const column = el.closest<HTMLElement>(".vc-scroll")!;
+  if (getComputedStyle(column).overflowY !== "visible") return column;
+  return column.parentElement?.closest<HTMLElement>(".vc-scroll") ?? column;
+}
+
 interface TallRow {
   el: HTMLElement;
   name: HTMLButtonElement;
@@ -942,6 +949,7 @@ const HIT_FLASH_MS = 250;
 // stand-out of 1; HIT_STANDOUT_UNKNOWN stands in where none was recorded.
 const HIT_NOTE_ALPHA_MIN = 0.35;
 const HIT_STANDOUT_UNKNOWN = 0.6;
+const HIT_STUB_HEIGHT_PX = 8;
 // Fills are cached per step, so a frame of notes builds no colour strings.
 const HIT_STANDOUT_STEPS = 20;
 
@@ -971,7 +979,7 @@ const HIT_TRACKS: readonly HitTrackSpec[] = [
 ];
 // A track's series. MAIN is a hit track's verdict (CODE_OF_VERDICT, ordered so
 // the column store's max-hold keeps fired over blocked over gated) or Surge's
-// reading. STANDOUT is written only on a tick with a verdict, BEAT only on the tick a
+// reading. STANDOUT is written only on a fired tick, BEAT only on the tick a
 // metronome beat starts (2 on a bar's first), ANY is the Any track's verdict
 // for the guides through the instrument tracks, LEVEL an instrument's level.
 const HT_MAIN = 0;
@@ -1116,12 +1124,13 @@ function createHitTrack<S extends HitTrackSpec>(spec: S, index: number, mountJac
   let newestFiredTop = 0;
   const noteFills: string[] = [];
 
-  // A note says how far its hit stood out by its brightness, and in a tall lane by its height.
+  // A counted note says how far its hit stood out by its brightness, and in a
+  // tall lane by its height; one that didn't count is a stub there.
   function drawNote(x: number, code: number, standout: number): void {
     const { ctx } = ring;
     const nx = x - noteHalf;
     const stood = clamp(Number.isNaN(standout) ? HIT_STANDOUT_UNKNOWN : standout, 0, 1);
-    const noteTop = isTall ? Math.min(Math.round(yOf(stood)), h - 4) : 2;
+    const noteTop = !isTall ? 2 : code === 3 ? Math.min(Math.round(yOf(stood)), h - 4) : h - 1 - HIT_STUB_HEIGHT_PX;
     const noteH = h - 1 - noteTop;
     if (code === 3) {
       const q = isTall ? HIT_STANDOUT_STEPS : Math.round(stood * HIT_STANDOUT_STEPS);
@@ -1270,7 +1279,7 @@ function createHitTrack<S extends HitTrackSpec>(spec: S, index: number, mountJac
       const v = x <= len ? colAt(ring, x, HT_MAIN) : 0;
       const code = v >= 2.5 ? 3 : v >= 1.5 ? 2 : v >= 0.5 ? 1 : 0;
       if (code === runCode) {
-        if (code > 0) {
+        if (code === 3) {
           const s = colAt(ring, x, HT_STANDOUT);
           if (Number.isNaN(runStandout) || s > runStandout) runStandout = s;
         }
@@ -1278,7 +1287,7 @@ function createHitTrack<S extends HitTrackSpec>(spec: S, index: number, mountJac
       }
       if (runCode > 0) drawNote(x - 1, runCode, runStandout);
       runCode = code;
-      runStandout = code > 0 ? colAt(ring, x, HT_STANDOUT) : Number.NaN;
+      runStandout = code === 3 ? colAt(ring, x, HT_STANDOUT) : Number.NaN;
     }
     if (flash > 0 && !Number.isNaN(newestFiredX)) {
       ctx.fillStyle = `rgba(255,255,255,${flash.toFixed(2)})`;
@@ -1335,11 +1344,11 @@ function hitTrackNote(spec: HitTrackSpec): string {
   const what = capitalise(driveSourceDescription(spec.choice));
   if (!spec.lane) return `${what} The line across is where an Any hit fires.`;
   if (spec.lane === "beat") {
-    return `${what} The higher a note, the further the hit cleared its line. Hollow: too soon after the last one. Faint: the room was too quiet.`;
+    return `${what} The higher a note, the further the hit cleared its line. Short and hollow: too soon after the last one. Short and faint: the room was too quiet.`;
   }
   // Drop's mark is a constant; the song layer's follow the music (songLayer.ts markOf).
   return spec.song
-    ? `${what} It fires when its level, the filled floor, climbs past the dashed line, and the note is as high as the level was then. The line moves with the music, so older notes can stand under it.`
+    ? `${what} It fires when its level, the filled floor, climbs past a mark (the dashed line, on the device that hears the music). A note is as high as the level was then; the mark moves, so older notes can stand under it.`
     : `${what} The filled floor is its level, the dashed line its mark, and the note is as high as the level was then.`;
 }
 
@@ -1442,8 +1451,7 @@ function createHitsRoll(getSilenceGate: () => SilenceGateMarks, getMarks: () => 
         if (spec.lane === "beat") {
           fired = anyFired;
           code = anyCode;
-          // One that didn't count has no graded hit, only its reading over the line.
-          standout = fired ? anim.hitStrength.beat.standout : anyCode > 0 && beatDiag ? hitStandout(beatDiag.ratio, getHitShape().knee) : null;
+          standout = fired ? anim.hitStrength.beat.standout : null;
         } else {
           // The song layer gives an edge and a level, no verdict: a note is
           // either counted or absent, and stands as high as its level did.
@@ -1854,10 +1862,13 @@ export function createAudioMeters(deps: AudioMetersDeps): AudioMeters {
   // The one row open tall, forgotten on a reload.
   let tallRow: TallRow | null = null;
   function openTall(row: TallRow | null): void {
+    const top = row?.name.getBoundingClientRect().top ?? 0;
     tallRow?.setTall(false);
     tallRow = row;
     if (!row) return;
     row.setTall(true);
+    // An open row above has just shut: as far as the column can scroll, keep the pressed name under the pointer.
+    scrollerOf(row.el).scrollTop += row.name.getBoundingClientRect().top - top;
     row.el.scrollIntoView({ block: "nearest" });
   }
   /** Every monitor row goes through here: its floor takes its heat, its name opens it. */
@@ -2526,8 +2537,11 @@ export function createAudioMeters(deps: AudioMetersDeps): AudioMeters {
     soundSpectrumShown: () => !soundCard.fold?.isFolded() && soundOnScreen(),
     stemRowsOnScreen: () => !stemsCard.fold?.isFolded() && stemsOnScreen(),
     closeTallRow() {
-      // Out of sight, in a folded card or a hidden column, it isn't what Escape means.
-      if (!tallRow || tallRow.el.getClientRects().length === 0) return false;
+      if (!tallRow) return false;
+      // Folded away, hidden or scrolled off, it isn't what Escape means.
+      const row = tallRow.el.getBoundingClientRect();
+      const view = scrollerOf(tallRow.el).getBoundingClientRect();
+      if (row.height === 0 || row.bottom <= view.top || row.top >= view.bottom) return false;
       openTall(null);
       return true;
     },
