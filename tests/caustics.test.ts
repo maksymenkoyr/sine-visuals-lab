@@ -1,14 +1,17 @@
 import { describe, it, expect } from "vitest";
 import {
   advanceDensityFlow,
+  advanceFlash,
   advanceLoudSwell,
   advancePump,
   brightnessGain,
   causticDensityScale,
   causticsScene,
   createDensityFlowState,
+  createFlashState,
   createLoudSwellState,
   createPumpState,
+  FLASH_GAP_SEC,
   FRAG,
   DENSITY_GLIDE_SEC,
   DENSITY_TOP,
@@ -576,6 +579,47 @@ describe("caustic density adds filaments without zooming (#454)", () => {
     const b = driftFlows(sparse.phase, sparse.scaledPhase);
     for (const i of [0, 1, 2, 3, a.length - 1]) expect(a[i]).toBe(b[i]);
     expect(a[4]).not.toBe(b[4]);
+  });
+});
+
+describe("Beat flash's light (advanceFlash)", () => {
+  const DT = 1 / 60;
+  // Ten seconds of hits `every` seconds apart, each fading like a hit's pulse.
+  const flashes = (every: number) => {
+    const st = createFlashState();
+    let count = 0;
+    let before = 0;
+    let since = Number.POSITIVE_INFINITY;
+    for (let i = 0; i < 600; i++) {
+      since += DT;
+      if (Math.floor((i * DT) / every) !== Math.floor(((i - 1) * DT) / every)) since = 0;
+      const light = advanceFlash(st, DT, Math.exp(-since / 0.12));
+      if (light - before > 0.3) count++;
+      before = light;
+    }
+    return count / 10;
+  };
+
+  it("answers every hit of an ordinary song and never flashes more than three times a second", () => {
+    expect(flashes(0.5)).toBeCloseTo(2, 1);
+    for (const every of [0.34, 0.3, 0.25, 0.2, 0.15, 0.1]) {
+      expect(flashes(every), `a hit every ${every} s`).toBeLessThanOrEqual(3);
+      expect(flashes(every), `a hit every ${every} s`).toBeGreaterThan(1.5);
+    }
+  });
+
+  it("passes a level as it is, and catches up with one that jumped within the gap", () => {
+    const st = createFlashState();
+    for (let i = 0; i < 120; i++) {
+      const level = 0.5 + 0.4 * Math.sin(i * DT * 4);
+      expect(advanceFlash(st, DT, level)).toBe(level);
+    }
+    advanceFlash(st, DT, 0);
+    advanceFlash(st, FLASH_GAP_SEC, 0.8);
+    advanceFlash(st, DT, 0);
+    expect(advanceFlash(st, DT, 0.8)).toBeLessThan(0.1);
+    for (let i = 0; i < 60; i++) advanceFlash(st, DT, 0.8);
+    expect(advanceFlash(st, DT, 0.8)).toBe(0.8);
   });
 });
 

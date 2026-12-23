@@ -1063,6 +1063,13 @@ reference-measurement workflow used by later scenes.
   look, 88 % sure each. A third scored both on the bar in
   `docs/scene-factory.md`: 22 of 32 before, 30 after. What the old one did
   better: its colours swung further within a second.
+- 2026-12-23 — Beat flash never flashes more than three times a second
+  (`advanceFlash`); past that a big flashing area can trigger seizures. The fast
+  check now plays each scene a kick every 0.3 s as well, and there more than a
+  quarter of the frame flashed 5.5 times a second before this round and 3.5 times
+  after it. A hit that comes too soon after the last flash lights nothing now; its
+  ring and swell still show it. That leaves 3. An ordinary song looks the same: 86%
+  of the frame used, 13.1x against silence, +22% after a kick.
 
 ## Tuning notes
 
