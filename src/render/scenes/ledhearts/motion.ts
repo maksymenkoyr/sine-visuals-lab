@@ -198,10 +198,15 @@ export const LIGHT_TAU_SEC = 0.23;
 /** Seconds without a kick until the level takes the light back: longer than the
  *  gap between two kicks of a slow song. */
 export const KICKS_GONE_SEC = 2.5;
+/** Seconds between two kicks' lights at least: much of the frame flashing more
+ *  than three times a second can trigger seizures, and hard techno has more kicks
+ *  than that. */
+export const LIGHT_GAP_SEC = 0.335;
 const CARRY_RISE_SEC = 0.4;
 const CARRY_FALL_SEC = 1.5;
 
 export interface Carry {
+  /** Seconds since a kick last lit the wall. */
   since: number;
   /** How much of the light the kicks carry, 0 to 1. While they do, the wall is
    *  nearly dark between two of them; without any it must not stay so. */
@@ -213,11 +218,14 @@ export function createCarry(): Carry {
 }
 
 /** `landed` is a kick in this frame, `amount` the Kick setting: at 0 no kick lights
- *  anything. */
-export function advanceCarry(st: Carry, dtSec: number, landed: boolean, amount: number): void {
-  st.since = landed ? 0 : st.since + dtSec;
+ *  anything. Returns whether this one may light the wall. */
+export function advanceCarry(st: Carry, dtSec: number, landed: boolean, amount: number): boolean {
+  st.since += dtSec;
+  const lights = landed && st.since >= LIGHT_GAP_SEC;
+  if (lights) st.since = 0;
   const to = st.since < KICKS_GONE_SEC ? Math.min(1, Math.max(0, amount)) : 0;
   st.share += (to - st.share) * (1 - Math.exp(-dtSec / (to > st.share ? CARRY_RISE_SEC : CARRY_FALL_SEC)));
+  return lights;
 }
 
 /** The two arrangements. Rings run to the point the zoom comes out of. */

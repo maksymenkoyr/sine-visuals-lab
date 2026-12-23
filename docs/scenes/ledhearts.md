@@ -335,8 +335,9 @@ has by design.
 - The light swings only if the wall is nearly dark between two kicks. More resting
   light (`LEVEL_QUIET`, `LEVEL_SWING`) takes the swing away faster than more kick
   light brings it back.
-- Flashes: a kick at the near end lights the most of the wall. Check the flashes a
-  second when raising `KICK_LIGHT` or `NEAR_GROW`; Rings have `RINGS_LIGHT` for it.
+- Flashes: a kick at the near end lights the most of the wall, so `LIGHT_GAP_SEC`
+  keeps two of them apart. Check the flashes a second when raising `KICK_LIGHT` or
+  `NEAR_GROW`; Rings have `RINGS_LIGHT` for it.
 - Spin is wired to the Chord hit so it alternates with the kick instead of
   landing on the same beat.
 

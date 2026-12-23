@@ -199,12 +199,12 @@ const scene = createFullscreenScene(card.id, card.name, FRAG, {
     beat = decay(beat, dt, BEAT_TAU_SEC);
     kickLight = decay(kickLight, dt, LIGHT_TAU_SEC);
     advanceRings(rings, dt);
-    advanceCarry(carry, dt, kick, getSetting("push"));
+    const lights = advanceCarry(carry, dt, kick, getSetting("push"));
     if (kick) {
       const kickLvl = drives.hitSize("push") * getSetting("push");
       pushVel += PUSH_KICK * kickLvl;
       beat = Math.max(beat, Math.min(1, kickLvl));
-      kickLight = Math.max(kickLight, levelOff(kickLvl, 1, 0.4));
+      if (lights) kickLight = Math.max(kickLight, levelOff(kickLvl, 1, 0.4));
       startRing(rings, kickLvl);
     }
     spinVel = decay(spinVel, dt, SPIN_TAU_SEC);

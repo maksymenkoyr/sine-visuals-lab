@@ -213,6 +213,21 @@ describe("LED Hearts light without kicks", () => {
     expect(share(Infinity, 8, 1, { since: 0, share: 1 })).toBeLessThan(0.05);
     expect(share(0.5, 8, 0)).toBe(0); // Kick at 0
   });
+
+  it("flares with every kick up to dance tempos, and never more than three times a second", () => {
+    const flares = (gap: number): number => {
+      const st = createCarry();
+      let n = 0;
+      for (let i = 1, next = 0; i <= 600; i++) {
+        const landed = i / 60 >= next;
+        if (landed) next += gap;
+        if (advanceCarry(st, 1 / 60, landed, 1)) n++;
+      }
+      return n;
+    };
+    expect(flares(60 / 128)).toBe(22);
+    for (const gap of [0.05, 0.15, 60 / 215, 60 / 190]) expect(flares(gap)).toBeLessThanOrEqual(30);
+  });
 });
 
 describe("LED Hearts layouts", () => {
