@@ -25,6 +25,7 @@ import {
   spotStartsRing,
   tickRippleSpots,
 } from "./causticsRippleSpots.ts";
+import { createFlashLimit, limitFlashes } from "../flashLimit.ts";
 import { advanceStandout, advanceStandoutAmount, createStandoutState, standoutLine } from "../standout.ts";
 import { publishSettingMarks } from "../settingMarks.ts";
 import type { SceneContext } from "../scene.ts";
@@ -76,7 +77,7 @@ import { advanceSparkleHits, createSparkleHits, EFFECT_GRAIN, EFFECT_PRISM, EFFE
 // one stronger ring instead of changing the shape at all) — see
 // rippleEmitter.ts's own `RingStyle` section; the emission and profile-building logic live in the `extraUniforms`
 // closure below. uFlash is a brightness punch, at most three a second
-// (advanceFlash), and uLevelGlow is how far the
+// (limitFlashes), and uLevelGlow is how far the
 // pool brightens with its source (Level by default); in
 // Shades both land mostly on the filaments (musicLight). It used to be
 // a fixed brightening on uEnergy that no setting could turn off (#449).
@@ -302,42 +303,6 @@ export function brightnessGain(levelGlow: number, levelDrive: number, flash: num
   return BRIGHT_BASE
     + light * (levelGlow * LEVEL_GLOW_GAIN * Math.pow(Math.max(levelDrive, 0), LEVEL_GLOW_EXP) + flash * flashDrive * FLASH_GAIN)
     + ring * RING_BRIGHT_GAIN;
-}
-
-/** Seconds between two flashes at least: much of the frame flashing more than three
- *  times a second can trigger seizures, and a fast song has more hits than that. */
-export const FLASH_GAP_SEC = 0.335;
-/** How far a reading climbs in one frame when a hit lands. A level wired here climbs
- *  slower and passes as it is. */
-const FLASH_CLIMB = 0.12;
-/** How fast, per second, the light catches up with a reading it left out: slower
- *  than a hit fades, so that hit stays out, and quick enough for a level. */
-const FLASH_CATCH_UP = 1;
-
-export interface FlashState {
-  last: number;
-  light: number;
-  /** Seconds since the last flash. */
-  since: number;
-  /** The last hit came too soon and lights nothing. */
-  held: boolean;
-}
-
-export function createFlashState(): FlashState {
-  return { last: 0, light: 0, since: Number.POSITIVE_INFINITY, held: false };
-}
-
-/** Beat flash's light, from what its wire reads. */
-export function advanceFlash(st: FlashState, dtSec: number, reading: number): number {
-  st.since += dtSec;
-  if (reading - st.last > FLASH_CLIMB) {
-    st.held = st.since < FLASH_GAP_SEC;
-    if (!st.held) st.since = 0;
-  }
-  st.last = reading;
-  st.light = st.held ? Math.min(reading, st.light + dtSec * FLASH_CATCH_UP) : reading;
-  if (st.light === reading) st.held = false;
-  return st.light;
 }
 
 // The Colour setting's (colourStyle) options, by index.
@@ -1179,7 +1144,7 @@ export const causticsScene = createFullscreenScene(
     // scrolls by — its own clock, advanced here and wrapped before upload,
     // like the drift (this file's header).
     const sparkleHits = createSparkleHits();
-    const flashState = createFlashState();
+    const flashLimit = createFlashLimit();
     let runPhase = 0;
 
     return {
@@ -1197,7 +1162,7 @@ uniform sampler2D uRippleSpotTex;
 // Sparkle sustain's wash, and Run's band phase, wrapped JS-side.
 uniform float uSparkleEnv;
 uniform float uSparkleRun;
-uniform float uFlashLight; // what Beat flash reads, never flashing too often (advanceFlash)
+uniform float uFlashLight; // what Beat flash reads, never flashing too often (limitFlashes)
 // Linear interpolation into a profile array built by rippleEmitter.ts's
 // buildProfile — see FRAG's own comment above the Beat ripple block for how
 // these two feed the display.
@@ -1353,7 +1318,7 @@ float softCeil(float x, float knee, float ceil) {
 
         return {
           uSparkleEnv: sparkleEnv,
-          uFlashLight: advanceFlash(flashState, anim.dtSec, drives.value("flash", anim.song.kickPulse)),
+          uFlashLight: limitFlashes(flashLimit, anim.dtSec, drives.value("flash", anim.song.kickPulse)),
           uSparkleRun: runPhase,
           uDriftFlow: driftFlows(densityFlow.phase, densityFlow.scaledPhase, flowBuf),
           uDensityLive: densityFlow.live ?? densityTarget,

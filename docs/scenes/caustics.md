@@ -1063,18 +1063,23 @@ reference-measurement workflow used by later scenes.
   look, 88 % sure each. A third scored both on the bar in
   `docs/scene-factory.md`: 22 of 32 before, 30 after. What the old one did
   better: its colours swung further within a second.
-- 2026-12-23 — Beat flash never flashes more than three times a second
-  (`advanceFlash`); past that a big flashing area can trigger seizures. The fast
-  check now plays each scene a kick every 0.3 s as well, and there more than a
-  quarter of the frame flashed 5.5 times a second before this round and 3.5 times
-  after it. A hit that comes too soon after the last flash lights nothing now; its
-  ring and swell still show it. That leaves 3.
-- 2026-12-23 — Beat flash is wired to Kick, no longer to Any hit. With only three
-  flashes a second to give away, off-beat hits took them: over 40 s of the check's
-  six songs between 0% and 64% of the kicks lit the net, and in the 0% song it
-  flashed on every off-beat. On the Kick wire 98% or more do. Songs without kicks
-  have Level glow. Fast check: 85% of the frame used, 12.6x against silence, +24%
-  after a kick, light swings 1.7x, change in 10 s 5.8, 3 flashes a second.
+- 2026-12-23 — Beat flash never flashes more than three times in a second; past
+  that a big flashing area can trigger seizures. The fast check now plays each scene
+  a kick every 0.3 s as well, and there more than a quarter of the frame flashed 5.5
+  times a second before this round and 3.5 times after it. Now it is 3, also with a
+  kick every 0.2, 0.25, 0.3334 and 0.345 s.
+  - `src/render/flashLimit.ts` does it, for any scene: it holds the fourth flash of
+    a second down and leaves every other light alone. A first try kept two flashes
+    a third of a second apart; it cut a kick that climbs over several frames, let
+    fast swells through and skipped beats between 172 and 180 BPM.
+  - Beat flash is wired to Kick, no longer to Any hit. With three flashes a second to
+    give away, off-beat hits took them: 58% to 65% of the kicks in 40 s of the
+    check's six songs lit the net, and on the Kick wire 96% or more do. Songs without
+    kicks have Level glow.
+  - A look saved while Any hit was the default opens on Kick. Left as it was, it
+    would lose a third of its kicks.
+  - Fast check: 85% of the frame used, 12.6x against silence, +24% after a kick,
+    light swings 1.7x, change in 10 s 5.8.
 
 ## Tuning notes
 

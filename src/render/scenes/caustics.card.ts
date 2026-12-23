@@ -354,8 +354,8 @@ const SETTINGS: SceneSetting[] = [
     default: 0.55,
     // Same reasoning as ripple, for brightness punch instead of ring shape.
     auto: { attack: 0.3, pulse: 0.2, density: -0.15 },
-    // Kick, not Any hit: only three flashes a second may show (advanceFlash), and
-    // off-beat hits took them from the kicks, in one real song from every kick.
+    // Kick, not Any hit: only three flashes a second may show (limitFlashes), and
+    // off-beat hits take them from the kicks.
     drive: { default: "anim.kickOnset" },
   },
   {
