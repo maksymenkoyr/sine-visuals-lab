@@ -16,13 +16,13 @@
 export const LAYERS = 4;
 /** Log-scale between neighbouring layers. With LAYERS it spans the measured
  *  heart sizes, smallest to the near ones that fade out. */
-export const LAYER_STEP = 0.75;
+export const LAYER_STEP = 0.8;
 /** A layer's scale, in half-heights per lattice cell, when it wraps in. */
 export const MIN_SCALE = 0.07;
 /** Log-scale it takes a new layer to fade in. */
 const FADE_IN = 0.9;
 /** Log-scale over which a near layer fades out, at the top of the span. */
-const FADE_OUT = 0.9;
+const FADE_OUT = 0.5;
 /** Layer seeds wrap at this power of two: noiseHash's integer hash takes
  *  them as a uint, and a repeat after this many wraps is far past notice. */
 const SEED_WRAP = 1024;
@@ -53,6 +53,13 @@ export function layerAt(zoomLog: number, k: number): Layer {
     fade: fadeIn * (1 - near),
     near,
   };
+}
+
+/** The layer that is farthest right now; the rest follow in index order, each
+ *  nearer than the last. The shader needs them so, to draw near over far. */
+export function farthestLayer(zoomLog: number): number {
+  const step = Math.floor(zoomLog / LAYER_STEP) % LAYERS;
+  return (LAYERS - step) % LAYERS;
 }
 
 /** A value an event raised that sinks back to 0 with time constant `tauSec`. */

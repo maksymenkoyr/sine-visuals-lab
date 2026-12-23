@@ -4,8 +4,8 @@
 // ends inside the cells its lattice lookup reads (glsl.ts).
 
 import { describe, it, expect } from "vitest";
-import { A_MAX, HEART_REACH, LOOKUP_REACH } from "../src/render/scenes/ledhearts/glsl.ts";
-import { LAYER_STEP, LAYERS, MIN_SCALE, SPIN_RATE_UNIT, layerAt, wrapSpin } from "../src/render/scenes/ledhearts/motion.ts";
+import { A_MAX, BEAT_SWELL, HEART_REACH, LOOKUP_REACH } from "../src/render/scenes/ledhearts/glsl.ts";
+import { LAYER_STEP, LAYERS, MIN_SCALE, SPIN_RATE_UNIT, farthestLayer, layerAt, wrapSpin } from "../src/render/scenes/ledhearts/motion.ts";
 
 describe("LED Hearts zoom layers", () => {
   it("never pops: every layer's fade moves only a little per small step, across wraps too", () => {
@@ -40,6 +40,14 @@ describe("LED Hearts zoom layers", () => {
     }
   });
 
+  it("names the farthest layer, with the rest nearer in index order", () => {
+    for (const z of [0, 0.4, 1.7, 2.9, 123.45]) {
+      const far = farthestLayer(z);
+      const scales = Array.from({ length: LAYERS }, (_, k) => layerAt(z, (far + k) % LAYERS).scale);
+      for (let i = 1; i < LAYERS; i++) expect(scales[i]).toBeGreaterThan(scales[i - 1]);
+    }
+  });
+
   it("keeps seeds in the hash's range for any zoom", () => {
     for (const z of [-1e4, -3, 0, 7, 1e6]) {
       for (let k = 0; k < LAYERS; k++) {
@@ -64,7 +72,7 @@ describe("LED Hearts spin clock", () => {
 });
 
 describe("LED Hearts lattice lookup", () => {
-  it("fits the biggest heart inside the reach the 2×2 lookup sees, with room for its glow to fade", () => {
-    expect(HEART_REACH * A_MAX).toBeLessThan(LOOKUP_REACH - 0.15);
+  it("fits the biggest heart, swollen by a kick, inside the reach the 2×2 lookup sees, with room for its glow to fade", () => {
+    expect(HEART_REACH * A_MAX * (1 + BEAT_SWELL)).toBeLessThan(LOOKUP_REACH - 0.15);
   });
 });
