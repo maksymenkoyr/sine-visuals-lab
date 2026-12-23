@@ -273,7 +273,7 @@ has by design.
     minute; silence 2.59, 3.15 and none. One frame at 1920x1080 takes 7.0 ms, 7.7
     before the round (`tools/gpu-bench.mjs`, five runs each, old and new in turn).
 
-- 2026-12-23, second round. Blind agents had called a whole song one field of flat
+- 2026-12-23 (#926), second round. Blind agents had called a whole song one field of flat
   pink hearts: nothing new after half a minute, no other layout, a light that
   stands still.
   - Travel: two slow paths, moved on by beats (by time without a tempo) and still
