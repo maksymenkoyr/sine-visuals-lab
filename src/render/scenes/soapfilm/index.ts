@@ -19,6 +19,7 @@ import { NUM_BANDS } from "../../../audio/types.ts";
 import { resolveSceneSetting } from "../../autoTune.ts";
 import { PASSTHROUGH_DRIVES } from "../../drives.ts";
 import { createColorTarget, createFullscreenQuad, createProgram, destroyTarget, drawFullscreenQuad, type ColorTarget, type GLProgram } from "../../gl.ts";
+import { wrapFlow } from "../../noiseHash.ts";
 import type { Palette } from "../../palette.ts";
 import { paletteVecs } from "../../palette.ts";
 import type { Scene } from "../../scene.ts";
@@ -26,22 +27,25 @@ import { DRIVE_GLSL, settingUniformName, uploadCommonUniforms } from "../../scen
 import { levelOf } from "../../signals.ts";
 import { detectSimFormat } from "../fluidSim.ts";
 import { card, SETTINGS } from "./card.ts";
-import { buildRamp, edgeOf, RAMP_SIZE, SLIDE_MAX } from "./film.ts";
-import { BEAD_VERT, beadFrag, focusFrag, lightFrag } from "./glsl.ts";
+import { buildRamp, edgeOf, RAMP_SIZE, SLIDE_MAX, SLIDE_TOP } from "./film.ts";
+import { BEAD_VERT, beadFrag, focusFrag, lightFrag, SPARK_WRAP } from "./glsl.ts";
 import {
   advanceFilm,
   BEADS,
   createBeads,
   createFilmClock,
   curtainEdge,
+  drainShown,
   idlePatch,
   idlePunch,
   joltOf,
   PATCHES,
   PUNCHES,
+  readingOf,
   SPRAY,
   startTear,
   stepBeads,
+  stretchBeads,
   tearRadius,
   tearRim,
   throwSpray,
@@ -63,7 +67,14 @@ const SHOWN = 0.94;
 const STIR_REST = 0.18;
 const STIR_BASS = 0.89;
 /** The speed a kick's jet reaches, in film heights a second. */
-const PUNCH_SPEED = 6.5;
+const PUNCH_SPEED = 3.8;
+/** Where these stop, however strong the wire and however far past its end the slider: more stirring mixes
+ *  the levels until the horizon is gone, a harder kick or a wider tear throws the film out of the frame, and
+ *  brighter glints are only white. */
+const STIR_TOP = 2.2;
+const SWIRL_TOP = 3;
+const TEAR_TOP = 1.5;
+const RIPPLE_TOP = 3;
 const DRAG = 0.6;
 /** How fast parcels are put back at their height: the film sorting itself. */
 const LEVEL_RATE = 0.3;
@@ -117,7 +128,11 @@ function createSoapFilmScene(): Scene {
   let nextPunch = 0;
   let nextPatch = 0;
   let patchIn = 0;
+  /** The flow's own time, ahead by the warm-up. */
   let time = 0;
+  /** Seconds this scene has been drawn: `anim.timeSec` starts again when the audio source changes. */
+  let now = 0;
+  let beadAspect = 0;
   let lead = 0;
   let swell = 0.5;
   let shift = 0;
@@ -129,9 +144,8 @@ function createSoapFilmScene(): Scene {
   let ripple = 0;
   let lastTear = 0;
 
-  const drained = () => clock.drain * (1 - clock.flowIn);
   /** Height of the black's edge at x, 0..1 across the film. */
-  const edgeHeight = (x: number) => 1 - edgeOf(drained(), shift + tilt * (x - 0.5));
+  const edgeHeight = (x: number) => 1 - edgeOf(drainShown(clock), shift + tilt * (x - 0.5));
 
   function uploadRamp(gl: WebGL2RenderingContext, palette: Palette, room: boolean) {
     const want = room ? palette : "film";
@@ -167,7 +181,6 @@ function createSoapFilmScene(): Scene {
   function stepFilm(dt: number, stir: number, activity: number) {
     if (!sim) return;
     time += dt;
-    for (const k of punches) k.age += dt;
     for (const k of patches) k.age += dt;
     patchIn -= dt * activity;
     if (patchIn <= 0) {
@@ -190,6 +203,8 @@ function createSoapFilmScene(): Scene {
       curtain: curtainEdge(clock),
       tear: { x: clock.tearX * simAspect, y: clock.tearY, r, push: Math.max(0, r - lastTear) / Math.max(dt, 1e-4) },
     });
+    // After the step: it takes the punch's share from the age it starts at.
+    for (const k of punches) k.age += dt;
     clock.wipe = false;
     lastTear = r;
   }
@@ -222,7 +237,7 @@ function createSoapFilmScene(): Scene {
       punches = Array.from({ length: PUNCHES }, idlePunch);
       patches = Array.from({ length: PATCHES }, idlePatch);
       beads = [];
-      nextPunch = nextPatch = patchIn = time = lead = lampLevel = playing = ripple = lastTear = song = shift = tilt = 0;
+      nextPunch = nextPatch = patchIn = time = now = beadAspect = lead = lampLevel = playing = ripple = lastTear = song = shift = tilt = 0;
       swell = 0.5;
       phrase = -1;
       rampFor = null;
@@ -235,30 +250,34 @@ function createSoapFilmScene(): Scene {
       const h = gl.drawingBufferHeight;
       const aspect = Math.max(0.2, w / viewport.w / Math.max(1, h / viewport.h));
       const dt = Math.min(Math.max(anim.dtSec, 0), MAX_DT_SEC);
+      now += dt;
+      const zoom = Math.max(1, setting("zoom"));
 
       const level = levelOf(frame);
       playing = ease(playing, Math.min(1, level * 4), dt, 0.8);
-      lead = ease(lead, drives.value("slide", anim.lead), dt, 0.35);
-      const loud = drives.value("lamp", level, 0.5);
+      lead = ease(lead, readingOf(drives.value("slide", anim.lead)), dt, 0.35);
+      const loud = readingOf(drives.value("lamp", level, 0.5));
       lampLevel = ease(lampLevel, loud, dt, 0.18);
       // Both start at the first reading, or the scene would open with a swing.
       if (phrase < 0) phrase = song = loud;
       phrase = ease(phrase, loud, dt, PHRASE_SEC);
       song = ease(song, loud, dt, SONG_SEC);
-      const hats = drives.value("shimmer", anim.hats) * setting("shimmer");
+      const hats = Math.min(RIPPLE_TOP, readingOf(drives.value("shimmer", anim.hats)) * setting("shimmer"));
       ripple = Math.max(hats, ripple * Math.exp(-dt / 0.16));
 
       swell = ease(swell, Math.min(1, drives.value("swell", anim.sectionIntensity, 0.5)), dt, SWELL_SEC);
-      const reach = setting("swell") * (SWELL_ZOOM / Math.max(SWELL_ZOOM, setting("zoom")));
+      const reach = setting("swell") * (SWELL_ZOOM / Math.max(SWELL_ZOOM, zoom));
       shift = reach * (1 - 2 * swell) * (swell > 0.5 ? SWELL_RISE : SWELL_SINK);
-      tilt = reach * SWELL_TILT * Math.sin(anim.timeSec * 0.11);
+      tilt = reach * SWELL_TILT * Math.sin(now * 0.11);
 
       // Both every frame, unconditionally: fired() must see every frame.
       const kicked = drives.fired("swirl", anim.song.kickOnset);
       const dropped = drives.fired("tear", anim.dropOnset);
-      const swirl = kicked ? setting("swirl") * drives.hitSize("swirl") : 0;
-      const tear = dropped ? setting("tear") * drives.hitSize("tear") : 0;
+      const swirl = kicked ? Math.min(SWIRL_TOP, setting("swirl") * readingOf(drives.hitSize("swirl"))) : 0;
+      const tear = dropped ? Math.min(TEAR_TOP, setting("tear") * readingOf(drives.hitSize("tear"))) * Math.min(1, aspect) : 0;
       if (beads.length === 0) beads = createBeads(aspect, Math.random);
+      else if (aspect !== beadAspect) stretchBeads(beads, aspect / beadAspect);
+      beadAspect = aspect;
       if (swirl > 0) {
         const k = punches[nextPunch % PUNCHES];
         // Left, middle and right in turn, so no two kicks land in one place.
@@ -272,20 +291,23 @@ function createSoapFilmScene(): Scene {
         k.age = 0;
         nextPunch++;
       }
-      const shownY = SHOWN / setting("zoom");
+      const shownY = SHOWN / zoom;
       // Close up, the camera follows the black's edge, held a third from the top. It leaves Rise and fall out, or it would cancel it.
       const half = shownY / 2;
-      const midY = Math.min(1 - (1 - SHOWN) / 2 - half, Math.max((1 - SHOWN) / 2 + half, 0.5 + (1 - edgeOf(drained()) - 0.14 - 0.5) * Math.min(1, (setting("zoom") - 1) * 1.2)));
-      if (tear > 0) {
-        startTear(clock, tear, Math.random);
+      const midY = Math.min(1 - (1 - SHOWN) / 2 - half, Math.max((1 - SHOWN) / 2 + half, 0.5 + (1 - edgeOf(drainShown(clock)) - 0.14 - 0.5) * Math.min(1, (zoom - 1) * 1.2)));
+      // Only the simulation can cut the hole.
+      if (flows && tear > 0 && startTear(clock, tear, Math.random)) {
         throwSpray(beads, (clock.tearX - 0.5) / shownY * aspect + 0.5 * aspect, (clock.tearY - midY) / shownY + 0.5, Math.min(1.2, tear), Math.random);
       }
 
       if (flows) {
         const want = filmSizeFor(ctx.quality.detail, aspect);
-        const stir = setting("stir") * (STIR_REST + STIR_BASS * drives.value("stir", anim.low));
-        if (!sim || sim.size.filmW !== want.filmW || sim.size.filmH !== want.filmH) {
-          sim?.dispose();
+        const stir = Math.min(STIR_TOP, setting("stir") * (STIR_REST + STIR_BASS * readingOf(drives.value("stir", anim.low))));
+        if (sim && (sim.size.filmW !== want.filmW || sim.size.filmH !== want.filmH)) {
+          sim.resize(want, aspect);
+          simAspect = aspect;
+        }
+        if (!sim) {
           sim = createFilmSim(gl, quad, want, aspect);
           simAspect = aspect;
           for (let i = 0; i < WARM_STEPS; i++) stepFilm(STEP_MAX, WARM_STIR, 1);
@@ -314,7 +336,7 @@ function createSoapFilmScene(): Scene {
       const lampLight = setting("lamp") * (LAMP_REST + LAMP_SONG * lampLevel * swing);
       // The lamp is carried slowly round, so a minute later another part of the film is lit,
       // and hangs under the black's edge, where the gold is.
-      const turn = anim.timeSec * 0.09 + 0.6;
+      const turn = now * 0.09 + 0.6;
       const lampY = Math.min(0.3, Math.max(-0.3, (edgeHeight(0.5) - midY) / shownY - 0.16 + 0.06 * Math.cos(turn * 1.7)));
       const lampHalf = (0.4 + 0.15 * (1 - playing)) * Math.min(1, aspect);
       const lampSet = (p: GLProgram) => {
@@ -337,11 +359,16 @@ function createSoapFilmScene(): Scene {
       lightProg.setI("uRamp", 1);
       lightProg.setV2("uFilmSize", sim?.size.filmW ?? 1, sim?.size.filmH ?? 1);
       lightProg.setV3v("uView", [0.5, midY, shownY]);
-      lightProg.setF("uDrained", clock.drain);
-      lightProg.setF("uSlideBy", 1 + SLIDE_MAX * setting("slide") * lead);
+      // Without the simulation no parcel is marked fresh, so the whole film gets there at once.
+      lightProg.setF("uDrained", flows ? clock.drain : drainShown(clock));
+      lightProg.setF("uSlideBy", Math.min(SLIDE_TOP, 1 + SLIDE_MAX * setting("slide") * lead));
       lightProg.setV2("uShift", shift, tilt);
       lightProg.setF("uRipple", ripple);
-      lightProg.setF("uClock", anim.timeSec % 1000);
+      lightProg.setV3v("uGust", [wrapFlow(-2.3 * now), wrapFlow(0.9 * now), wrapFlow(0.7 * now)]);
+      lightProg.setF("uRipplePhase", (24 * now) % (2 * Math.PI));
+      lightProg.setF("uSparkClock", now % SPARK_WRAP);
+      lightProg.setF("uSway", 0.12 * Math.sin(now * 0.13));
+      lightProg.setV3v("uFold", [wrapFlow(0.05 * now), wrapFlow(-0.05 * now), wrapFlow(0.1 * now)]);
       punches.forEach((k, i) => joltBuf.set([k.x, k.y, joltOf(k), 0], i * 4));
       lightProg.setV4v("uJolt", joltBuf);
       lightProg.setV4("uRim", clock.tearX * aspect, clock.tearY, tearRadius(clock), tearRim(clock));
@@ -353,7 +380,7 @@ function createSoapFilmScene(): Scene {
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, light.tex);
       gl.generateMipmap(gl.TEXTURE_2D);
-      const lean = 0.95 + 0.25 * Math.sin(anim.timeSec * 0.037);
+      const lean = 0.95 + 0.25 * Math.sin(now * 0.037);
       focusProg.use();
       focusProg.setI("uLight", 0);
       focusProg.setV2("uLightSize", w, h);

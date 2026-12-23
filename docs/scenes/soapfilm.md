@@ -39,12 +39,14 @@ development, added 2026-12-23; not on main yet (issue #836).
 
 ## Measurements
 
-Second round, 2026-12-23, `npm run scene-check -- soapfilm`:
+Second round, 2026-12-23, `npm run scene-check -- soapfilm` (the last row: the
+scene line only; the other tables here are from before the review):
 
 | Scene | Frame used | Song against silence | After a kick | Lightness | Energy | Flashes/s | Verdict |
 |---|---|---|---|---|---|---|---|
 | before | 88% | 11.9x | +24% | 38% | 0.69 | 0 | pass |
 | now | 92% | 11.7x | +22% | 40% | 0.72 | 0 | pass |
+| after the review | 92% | 12.7x | +28% | 38% | 0.71 | 0 | pass |
 
 Every control "fine". Two blind judges, shown the first round and this one without
 being told which was which, both chose this one, 66% and 57% sure, which doesn't
@@ -133,6 +135,11 @@ Only the ratio means anything there: under half of Ember.
   at silence.
 - Tried and taken out: a filter on the velocity against the fur (it was not the
   cause), and fading the window where a fold squeezes it (jagged).
+- Review: a kick pushes equally hard at every frame rate, a resize or quality step keeps the film.
+  A drop doesn't jump the camera, tears less in portrait and waits for the last curtain. Lamp and
+  tilt run on the scene's own clock, readings past 1 saturate (`readingOf`), and the noise is
+  noiseHash.ts's, which made other folds (`LATTICE`). A look saved before this may open as a
+  different picture.
 
 First round, 2026-12-23:
 
@@ -194,7 +201,8 @@ First round, 2026-12-23:
 - Two screens of one room each run their own film, so a picture spread over
   several screens doesn't join.
 - Without fractional render targets (old TVs) a still-folding pattern stands
-  in: no swirls or tear. That path has not been run on such a device.
+  in: no swirls or tear, and a drop does nothing. That path was drawn on a
+  desktop by forcing it, never run on such a device.
 - The owner hasn't seen it yet.
 
 ## Materials
@@ -215,3 +223,4 @@ First round, 2026-12-23:
 
 - Branch `scene-soapfilm`: the first version, for #836.
 - Branch `scene-soapfilm-2`: the second round.
+- Branch `soapfilm-fixes`: the review's fixes.

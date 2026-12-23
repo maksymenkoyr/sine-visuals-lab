@@ -27,10 +27,14 @@
  * Buoyancy acts on how far a parcel is from the height it belongs at, not on
  * its thickness: a level film pushes nothing, so the pressure only has to
  * solve for what moves.
+ *
+ * `resize` keeps the film: the quality governor changes the grids while a slow
+ * device is already struggling, and a window is dragged through many widths.
  */
 
 import { createColorTarget, createProgram, destroyTarget, drawFullscreenQuad, type ColorTarget, type GLProgram } from "../../gl.ts";
-import { PATCHES, PUNCH_SEC, PUNCHES, type Patch, type Punch } from "./motion.ts";
+import { NOISE_HASH_GLSL, NOISE_MASK, wrapFlow } from "../../noiseHash.ts";
+import { PATCHES, PUNCHES, punchShare, type Patch, type Punch } from "./motion.ts";
 
 interface Tier {
   minDetail: number;
@@ -61,16 +65,17 @@ export function filmSizeFor(detail: number, aspect: number): FilmSize {
   return { velW: wide(t.velRows), velH: t.velRows, filmW: wide(t.filmRows), filmH: t.filmRows, jacobi: t.jacobi };
 }
 
+/** Which noise the film is folded by. Tuned: the folds decide how clearly a kick stands
+ *  out of the stirring, and scene-check's kick figure moves by half with this number alone. */
+const LATTICE = 14;
+/** Whatever grows with time goes through `wrapFlow` before it is added to `p` (noiseHash.ts). */
 export const NOISE_GLSL = `
-float hash21(vec2 p) {
-  p = fract(p * vec2(0.1031, 0.1030));
-  p += dot(p, p.yx + 33.33);
-  return fract((p.x + p.y) * p.x);
-}
+${NOISE_HASH_GLSL}
+float corner(vec2 cell) { return hashCell(cell, ${NOISE_MASK}, ${LATTICE}u); }
 float vnoise(vec2 p) {
   vec2 i = floor(p), f = fract(p);
   f = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
-  return mix(mix(hash21(i), hash21(i + vec2(1, 0)), f.x), mix(hash21(i + vec2(0, 1)), hash21(i + vec2(1, 1)), f.x), f.y);
+  return mix(mix(corner(i), corner(i + vec2(1, 0)), f.x), mix(corner(i + vec2(0, 1)), corner(i + vec2(1, 1)), f.x), f.y);
 }
 `;
 
@@ -81,8 +86,16 @@ out vec4 outColor;
 uniform vec2 uGrid;
 uniform float uAspect;
 uniform float uDt;
-uniform float uClock;
 `;
+
+/** The last film on a new grid. A narrower one is cut out of its middle, a wider one stretched. */
+const COPY_FRAG = `${HEAD}
+uniform sampler2D uFrom;
+uniform float uCut;
+uniform float uGain;
+void main() {
+  outColor = vec4(texture(uFrom, vec2(0.5 + (vUv.x - 0.5) * uCut, vUv.y)).rgb * uGain, 1.0);
+}`;
 
 const CARRY_FRAG = `${HEAD}
 uniform sampler2D uVel;
@@ -100,12 +113,13 @@ uniform float uStir;
 uniform float uDrag;
 uniform vec4 uPunch[${PUNCHES}];     // x, y in heights, size, speed added this step
 uniform vec4 uPunchDir[${PUNCHES}];
+uniform vec4 uDriftBig;   // how far the two noises of each size have moved
+uniform vec4 uDriftSmall;
 const float LEVEL_PULL = 5.0;
 // Two sizes of stirring: swirls about half a frame wide, and a third of that.
 float stream(vec2 p) {
-  float t = uClock;
-  float a = vnoise(p * 1.7 + vec2(0.13 * t, -0.07 * t)) - vnoise(p * 1.7 + vec2(31.4 - 0.09 * t, 17.0 + 0.11 * t));
-  float b = vnoise(p * 4.6 + vec2(7.0 - 0.21 * t, 0.17 * t)) - vnoise(p * 4.6 + vec2(0.19 * t, 53.0 + 0.23 * t));
+  float a = vnoise(p * 1.7 + uDriftBig.xy) - vnoise(p * 1.7 + uDriftBig.zw);
+  float b = vnoise(p * 4.6 + uDriftSmall.xy) - vnoise(p * 4.6 + uDriftSmall.zw);
   return a * 0.34 + b * 0.075;
 }
 void main() {
@@ -173,11 +187,12 @@ uniform float uFlowIn;    // fresh film from the edges, 0..1
 uniform float uCurtain;   // height of the falling fresh film's edge
 uniform vec4 uTear;       // x, y in heights, radius, push
 uniform vec4 uPatch[${PATCHES}]; // x, y in heights, radius, thinning per second
+uniform vec2 uStreakDrift;
 
 float streaks(vec2 p) {
   vec2 q = p + 0.12 * vec2(vnoise(p * 3.0 + 9.0), vnoise(p * 3.0 + 40.0));
-  float a = vnoise(q * vec2(5.0, 19.0) + vec2(0.0, 0.15 * uClock)) - 0.5;
-  float b = vnoise(q * vec2(13.0, 58.0) - vec2(0.2 * uClock, 0.0)) - 0.5;
+  float a = vnoise(q * vec2(5.0, 19.0) + vec2(0.0, uStreakDrift.x)) - 0.5;
+  float b = vnoise(q * vec2(13.0, 58.0) + vec2(uStreakDrift.y, 0.0)) - 0.5;
   return 0.5 + 0.7 * a + 0.75 * b;
 }
 vec4 cubic(vec2 uv) {
@@ -283,6 +298,8 @@ export interface FilmSim {
   readonly size: FilmSize;
   film(): WebGLTexture;
   step(s: FilmStep): void;
+  /** Carries the film and its flow over into grids of another size. */
+  resize(size: FilmSize, aspect: number): void;
   dispose(): void;
 }
 
@@ -291,28 +308,35 @@ interface Pair {
   write: ColorTarget;
 }
 
-export function createFilmSim(gl: WebGL2RenderingContext, quad: WebGLVertexArrayObject, size: FilmSize, aspect: number): FilmSim {
+export function createFilmSim(gl: WebGL2RenderingContext, quad: WebGLVertexArrayObject, firstSize: FilmSize, firstAspect: number): FilmSim {
+  let size = firstSize;
+  let aspect = firstAspect;
+  const copy = createProgram(gl, COPY_FRAG);
   const carry = createProgram(gl, CARRY_FRAG);
   const force = createProgram(gl, FORCE_FRAG);
   const divergence = createProgram(gl, DIVERGENCE_FRAG);
   const pressure = createProgram(gl, PRESSURE_FRAG);
   const project = createProgram(gl, PROJECT_FRAG);
   const film = createProgram(gl, FILM_FRAG);
-  const programs = [carry, force, divergence, pressure, project, film];
-  const targets: ColorTarget[] = [];
+  const programs = [copy, carry, force, divergence, pressure, project, film];
   const target = (w: number, h: number, internalFormat: number, format: number) => {
     const t = createColorTarget(gl, w, h, { internalFormat, format, type: gl.HALF_FLOAT, label: "soapfilm" });
-    targets.push(t);
     gl.bindFramebuffer(gl.FRAMEBUFFER, t.fbo);
     gl.clearColor(0, 0, 0, 1);
     gl.clear(gl.COLOR_BUFFER_BIT);
     return t;
   };
   const pair = (w: number, h: number, i: number, f: number): Pair => ({ read: target(w, h, i, f), write: target(w, h, i, f) });
-  const vel = pair(size.velW, size.velH, gl.RG16F, gl.RG);
-  const pres = pair(size.velW, size.velH, gl.R16F, gl.RED);
-  const div = target(size.velW, size.velH, gl.R16F, gl.RED);
-  const layer = pair(size.filmW, size.filmH, gl.RGBA16F, gl.RGBA);
+  const makeGrids = () => ({
+    vel: pair(size.velW, size.velH, gl.RG16F, gl.RG),
+    pres: pair(size.velW, size.velH, gl.R16F, gl.RED),
+    div: target(size.velW, size.velH, gl.R16F, gl.RED),
+    layer: pair(size.filmW, size.filmH, gl.RGBA16F, gl.RGBA),
+  });
+  const freeGrids = (g: ReturnType<typeof makeGrids>) => {
+    for (const t of [g.vel.read, g.vel.write, g.pres.read, g.pres.write, g.div, g.layer.read, g.layer.write]) destroyTarget(gl, t);
+  };
+  let grids = makeGrids();
   const swap = (p: Pair) => {
     [p.read, p.write] = [p.write, p.read];
   };
@@ -336,27 +360,52 @@ export function createFilmSim(gl: WebGL2RenderingContext, quad: WebGLVertexArray
   }
 
   gl.disable(gl.BLEND);
-  pass(film, layer.write, { uVel: vel.read.tex, uFilm: layer.read.tex }, (p) => {
+  pass(film, grids.layer.write, { uVel: grids.vel.read.tex, uFilm: grids.layer.read.tex }, (p) => {
     p.setF("uSeed", 1);
-    p.setF("uClock", 0);
+    p.setV2("uStreakDrift", 0, 0);
   });
-  swap(layer);
+  swap(grids.layer);
 
   return {
-    size,
-    film: () => layer.read.tex,
+    get size() {
+      return size;
+    },
+    film: () => grids.layer.read.tex,
+    resize(to, toAspect) {
+      const old = grids;
+      const cut = Math.min(1, toAspect / aspect);
+      // Pressure is counted in cells: the same flow needs more of it on a finer grid.
+      const finer = to.velH / size.velH;
+      size = to;
+      aspect = toAspect;
+      grids = makeGrids();
+      gl.disable(gl.BLEND);
+      const over = (from: ColorTarget, into: ColorTarget, gain: number) =>
+        pass(copy, into, { uFrom: from.tex }, (p) => {
+          p.setF("uCut", cut);
+          p.setF("uGain", gain);
+        });
+      over(old.layer.read, grids.layer.read, 1);
+      over(old.vel.read, grids.vel.read, 1);
+      over(old.pres.read, grids.pres.read, finer);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      freeGrids(old);
+    },
     step(s) {
+      const { vel, pres, div, layer } = grids;
+      const t = s.clock;
       gl.disable(gl.BLEND);
       pass(carry, vel.write, { uVel: vel.read.tex }, (p) => p.setF("uDt", s.dt));
       swap(vel);
       s.punches.forEach((k, i) => {
-        const on = k.age < PUNCH_SEC;
-        punchBuf.set([k.x, k.y, k.size, on ? (k.power * Math.min(s.dt, PUNCH_SEC - k.age)) / PUNCH_SEC : 0], i * 4);
+        punchBuf.set([k.x, k.y, k.size, k.power * punchShare(k.age, s.dt)], i * 4);
         dirBuf.set([k.dx, k.dy, 0, 0], i * 4);
       });
       pass(force, vel.write, { uVel: vel.read.tex, uFilm: layer.read.tex }, (p) => {
         p.setF("uDt", s.dt);
-        p.setF("uClock", s.clock);
+        p.setV4("uDriftBig", wrapFlow(0.13 * t), wrapFlow(-0.07 * t), wrapFlow(31.4 - 0.09 * t), wrapFlow(17 + 0.11 * t));
+        p.setV4("uDriftSmall", wrapFlow(7 - 0.21 * t), wrapFlow(0.17 * t), wrapFlow(0.19 * t), wrapFlow(53 + 0.23 * t));
         p.setF("uStir", s.stir);
         p.setF("uDrag", s.drag);
         p.setV4v("uPunch", punchBuf);
@@ -371,13 +420,13 @@ export function createFilmSim(gl: WebGL2RenderingContext, quad: WebGLVertexArray
       pass(project, vel.write, { uPressure: pres.read.tex, uVel: vel.read.tex });
       swap(vel);
       s.patches.forEach((k, i) => {
-        const t = k.age / k.life;
-        patchBuf.set([k.x, k.y, k.r, t < 1 ? k.depth * Math.sin(Math.PI * t) : 0], i * 4);
+        const lived = k.age / k.life;
+        patchBuf.set([k.x, k.y, k.r, lived < 1 ? k.depth * Math.sin(Math.PI * lived) : 0], i * 4);
       });
       pass(film, layer.write, { uVel: vel.read.tex, uFilm: layer.read.tex }, (p) => {
         p.setF("uSeed", 0);
         p.setF("uDt", s.dt);
-        p.setF("uClock", s.clock);
+        p.setV2("uStreakDrift", wrapFlow(0.15 * t), wrapFlow(-0.2 * t));
         p.setF("uLevel", s.level);
         p.setF("uStreaks", s.streaks);
         p.setF("uWipe", s.wipe ? 1 : 0);
@@ -394,7 +443,7 @@ export function createFilmSim(gl: WebGL2RenderingContext, quad: WebGLVertexArray
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     },
     dispose() {
-      for (const t of targets) destroyTarget(gl, t);
+      freeGrids(grids);
       for (const p of programs) p.dispose();
     },
   };

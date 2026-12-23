@@ -20,10 +20,14 @@
  * is then a slowly folding pattern made in the first draw (`FLOW` 0).
  */
 
+import { NOISE_MASK } from "../../noiseHash.ts";
 import { COMMON_UNIFORMS_GLSL, ROOM_UV_GLSL } from "../../sceneCommon.ts";
 import { MAX_NM, RAMP_SIZE, THICKNESS_GLSL } from "./film.ts";
 import { PUNCHES } from "./motion.ts";
 import { NOISE_GLSL } from "./sim.ts";
+
+/** Seconds after which `uSparkClock` starts again. */
+export const SPARK_WRAP = 64;
 
 /** Lamp and lens, shared by the film and the beads. */
 const LAMP_GLSL = `
@@ -77,7 +81,11 @@ uniform float uDrained;
 uniform float uSlideBy; // what Lead scales the thickness by
 uniform vec2 uShift;    // Rise and fall: how far down the black's edge is carried, and how much more from left to right
 uniform float uRipple;
-uniform float uClock;
+uniform vec3 uGust;     // Shimmer: how far its patches (x, y) and its sparks (z) have moved
+uniform float uRipplePhase;
+uniform float uSparkClock; // wraps at SPARK_WRAP
+uniform float uSway;    // how far the window has swung to the side
+uniform vec3 uFold;     // how far the noises of the still-standing film have moved (FLOW 0)
 uniform vec4 uJolt[${PUNCHES}]; // a kick's shove: x, y in film heights, how far it pushes
 uniform vec4 uRim;      // the tear: x, y in film heights, radius, strength
 
@@ -91,9 +99,8 @@ vec3 filmAt(vec2 uv) {
   return smoothRead(uFilm, uv, uFilmSize, 0.0).rgb + vec3(1.0 - uv.y, 0.0, 0.0);
 #else
   vec2 p = uv * vec2(uAspect, 1.0);
-  float t = uTime * 0.05;
-  vec2 w = 0.5 * vec2(vnoise(p * 1.6 + t), vnoise(p * 1.6 + 20.0 - t)) - 0.25;
-  vec2 q = p + w + 0.14 * vec2(vnoise((p + w) * 4.2 + t * 2.0), vnoise((p + w) * 4.2 + 60.0)) - 0.07;
+  vec2 w = 0.5 * vec2(vnoise(p * 1.6 + uFold.x), vnoise(p * 1.6 + 20.0 + uFold.y)) - 0.25;
+  vec2 q = p + w + 0.14 * vec2(vnoise((p + w) * 4.2 + uFold.z), vnoise((p + w) * 4.2 + 60.0)) - 0.07;
   return vec3(clamp(1.0 - q.y, 0.0, 1.0), 0.0, 0.5 + 0.6 * (vnoise(q * vec2(5.0, 24.0)) - 0.5));
 #endif
 }
@@ -134,10 +141,10 @@ void main() {
   // Hats: ripples in patches that travel, with sparks on them further down.
   float where = 0.0, ripple = 0.0;
   if (uRipple > 0.001) {
-    where = smoothstep(0.35, 0.6, vnoise(p * 2.6 + vec2(-2.3 * uClock, 0.9 * uClock)));
+    where = smoothstep(0.35, 0.6, vnoise(p * 2.6 + uGust.xy));
     // Along the film's own levels, so they bend with every fold, and gone well before they are as fine as the screen:
     // near that they draw moire.
-    float phase = parcel.r * 260.0 + 7.0 * vnoise(p * 5.0) + uClock * 24.0;
+    float phase = parcel.r * 260.0 + 7.0 * vnoise(p * 5.0) + uRipplePhase;
     ripple = sin(phase) * smoothstep(1.1, 0.45, fwidth(phase));
     // Past 1 only the light grows: deeper ripples turn into zebra stripes where two colours meet.
     nm *= 1.0 + 0.025 * min(uRipple, 1.0) * where * ripple;
@@ -157,7 +164,7 @@ void main() {
   // A window beside the lamp, mirrored in the film: a narrow bar in the lamp's own frame, bent far more by the folds
   // than the lamp is, so it curls and breaks up and is never a straight strip.
   float lc = cos(uLampAt.w), ls = sin(uLampAt.w);
-  vec2 pane = mat2(lc, ls, -ls, lc) * (p + (broad + 0.15 * slope) * 0.85 - uLampAt.xy) - vec2(0.12 * sin(uClock * 0.13), 0.1);
+  vec2 pane = mat2(lc, ls, -ls, lc) * (p + (broad + 0.15 * slope) * 0.85 - uLampAt.xy) - vec2(uSway, 0.1);
   vec2 past = abs(pane) - vec2(0.3, 0.035) + 0.03;
   float bar = smoothstep(0.04, -0.03, length(max(past, 0.0)) + min(max(past.x, past.y), 0.0) - 0.03);
   bar *= bar;
@@ -166,15 +173,18 @@ void main() {
   if (uRipple > 0.001) {
     // The folds flare, and on them one spark in every second cell, in its own place and time. Sparks cut out of the ripples themselves
     // stood in ranks and read as dashed lines.
-    vec2 g = at * 34.0 + vec2(0.0, 0.7 * uClock);
+    vec2 g = at * 34.0 + vec2(0.0, uGust.z);
     vec2 cell = floor(g);
-    float a = hash21(cell), b = hash21(cell + 17.3);
+    vec2 dice = hash2Cell(cell, ${NOISE_MASK}, 1u);
+    float a = dice.x, b = dice.y;
+    // Whole turns in SPARK_WRAP seconds, or every spark would jump when the clock wraps.
+    float rate = floor((0.8 + b) * ${SPARK_WRAP.toFixed(1)}) / ${SPARK_WRAP.toFixed(1)};
     vec2 off = fract(g) - 0.5 - 0.7 * (vec2(a, b) - 0.5);
     vec2 across = normalize(slope + vec2(1e-4, 2e-4));
     float longWay = dot(off, vec2(-across.y, across.x)), thin = dot(off, across);
     float size = 0.35 + 1.3 * fract(a * 7.3 + b * 3.1);
     float fold = smoothstep(0.12, 0.5, length(slope));
-    float spark = step(0.5, fract(a * 13.7 + b)) * (0.15 + fold) * exp(-(longWay * longWay * 70.0 + thin * thin * 520.0) / (size * size)) * pow(abs(sin(3.14159 * (a * 5.0 + uClock * (0.8 + b)))), 6.0);
+    float spark = step(0.5, fract(a * 13.7 + b)) * (0.15 + fold) * exp(-(longWay * longWay * 70.0 + thin * thin * 520.0) / (size * size)) * pow(abs(sin(3.14159 * (a * 5.0 + uSparkClock * rate))), 6.0);
     // Steeper than the slider: brightness rolls off, and even steps of it would all look alike past the middle.
     float glow = uRipple * (0.4 + 0.6 * uRipple);
     light = light * (1.0 + glow * (0.35 * where + 0.8 * fold * (0.35 + where))) + vec3(1.0, 0.95, 0.88) * 4.5 * glow * where * spark * (0.35 + lamp) * min(uLampLight, 1.2) * smoothstep(20.0, 90.0, nm);

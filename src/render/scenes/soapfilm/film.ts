@@ -41,6 +41,10 @@ const BAND_CURVE = 1.1;
 const EDGE_SOFT = 0.02;
 /** How much thicker Lead makes the film at the top of the slider's drive. */
 export const SLIDE_MAX = 0.5;
+/** The most Lead may multiply the thickness by. Colour slide gets there
+ *  at its top; a strong wire would go on until the bottom of the film lies at
+ *  MAX_NM, in one flat colour. */
+export const SLIDE_TOP = 1.75;
 
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
 const smooth = (a: number, b: number, x: number) => {

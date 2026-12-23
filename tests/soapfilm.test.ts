@@ -1,9 +1,9 @@
 // Soap Film's physics and clocks (src/render/scenes/soapfilm/film.ts, motion.ts).
 
 import { describe, expect, it } from "vitest";
-import { buildRamp, edgeOf, filmColor, MAX_NM, RAMP_SIZE, SLIDE_MAX, thicknessOf } from "../src/render/scenes/soapfilm/film.ts";
+import { buildRamp, edgeOf, filmColor, MAX_NM, RAMP_SIZE, SLIDE_MAX, SLIDE_TOP, thicknessOf } from "../src/render/scenes/soapfilm/film.ts";
 import { SETTINGS } from "../src/render/scenes/soapfilm/card.ts";
-import { advanceFilm, createFilmClock, curtainEdge, startTear, tearRadius } from "../src/render/scenes/soapfilm/motion.ts";
+import { advanceFilm, createFilmClock, curtainEdge, drainShown, punchShare, readingOf, startTear, tearRadius } from "../src/render/scenes/soapfilm/motion.ts";
 
 const spec = (key: string) => SETTINGS.find((s) => s.key === key)!;
 const SLIDES = [1, 1 + (SLIDE_MAX * spec("slide").max) / 2, 1 + SLIDE_MAX * spec("slide").max];
@@ -48,6 +48,10 @@ describe("the film's thickness", () => {
               expect(edge).toBeGreaterThan(0.1);
               for (const place of [0, edge / 2, edge]) expect(thicknessOf(place, marble, { drain, bands, slide, shift })).toBe(0);
             }
+  });
+
+  it("keeps the whole reach of Colour slide below the limit", () => {
+    expect(SLIDES[2]).toBeLessThanOrEqual(SLIDE_TOP);
   });
 
   it("never leaves the vivid orders", () => {
@@ -99,5 +103,50 @@ describe("the film's life", () => {
     expect(run(c, 2)).toBe(1);
     expect(tearRadius(c)).toBe(0);
     expect(c.drain).toBeLessThan(0.05);
+  });
+
+  it("shows the drain without a jump, whichever way fresh film comes", () => {
+    for (const torn of [false, true]) {
+      const c = createFilmClock();
+      c.drain = 0.98;
+      if (torn) startTear(c, 1, () => 0.5);
+      let last = drainShown(c);
+      let least = last;
+      for (let t = 0; t < 9; t += 1 / 60) {
+        advanceFilm(c, 1 / 60, 1, 1);
+        const shown = drainShown(c);
+        expect(Math.abs(shown - last)).toBeLessThan(0.04);
+        last = shown;
+        least = Math.min(least, shown);
+      }
+      expect(least).toBeLessThan(0.05);
+    }
+  });
+
+  it("lets the curtain land although hits keep asking for a new tear", () => {
+    const c = createFilmClock();
+    let wipes = 0;
+    for (let i = 0; i < 60 * 8; i++) {
+      if (i % 30 === 0) startTear(c, 1, () => 0.5);
+      advanceFilm(c, 1 / 60, 1, 1);
+      if (c.wipe) wipes++;
+    }
+    expect(wipes).toBeGreaterThanOrEqual(3);
+  });
+});
+
+describe("what the music sends", () => {
+  it("delivers a kick's whole push at every frame rate", () => {
+    for (const dt of [1 / 144, 1 / 60, 1 / 40, 1 / 30, 0.1]) {
+      let sum = 0;
+      for (let age = 0; age < 0.3; age += dt) sum += punchShare(age, dt);
+      expect(sum).toBeCloseTo(1, 6);
+    }
+  });
+
+  it("takes a reading as it is up to 1 and holds a stronger wire back", () => {
+    for (const x of [0, 0.4, 1]) expect(readingOf(x)).toBe(x);
+    expect(readingOf(2)).toBeGreaterThan(readingOf(1.2));
+    expect(readingOf(4)).toBeLessThanOrEqual(1.5);
   });
 });

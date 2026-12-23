@@ -2,7 +2,8 @@
  * Soap Film's clocks and events, kept out of the GL code: how far the film has
  * drained, the tear a drop makes, the kicks' punches, the thin patches that
  * let go below and rise, and the beads of water in front. Lengths are in film heights, times in
- * seconds, y up.
+ * seconds, y up. A drop's tear is made smaller on a frame narrower than
+ * high (index.ts), or it would empty a portrait screen.
  *
  * The film's life. `drain` climbs from 0 to 1 over DRAIN_SEC at Drain speed 1.
  * Then fresh film flows in from the edges over FLOW_IN_SEC, or, on a drop, a hole opens
@@ -10,7 +11,14 @@
  * way the simulation marks the parcels that are fresh, and when they cover
  * everything `drain` goes back to 0 and the marks are wiped in the same frame:
  * a fresh parcel already looks like one on a film with `drain` 0, so nothing jumps.
+ * What goes by the drain without a mark of its own (the camera, the lamp) reads
+ * `drainShown`, which gets there as the fresh film does.
  */
+
+/** Where a drive reading stops counting, however strong its wires: two sources at double weight read 4. */
+const STRONG_READING = 1.5;
+/** A drive reading as it is up to 1, then bending towards STRONG_READING. */
+export const readingOf = (x: number): number => (x <= 1 ? x : STRONG_READING - (STRONG_READING - 1) * Math.exp((1 - x) / (STRONG_READING - 1)));
 
 const DRAIN_SEC = 34;
 /** Share of the draining that goes on with no music. */
@@ -41,11 +49,15 @@ export function createFilmClock(): FilmClock {
   return { drain: DRAIN_START, flowIn: 0, tearAge: -1, tearX: 0.5, tearY: 0.5, tearSize: 0, wipe: false };
 }
 
-export function startTear(c: FilmClock, size: number, rand: () => number): void {
+/** False, and nothing torn, while the last tear's curtain is still coming down: a hit that repeats
+ *  faster than that would hold the film open and black. */
+export function startTear(c: FilmClock, size: number, rand: () => number): boolean {
+  if (c.tearAge >= 0) return false;
   c.tearAge = 0;
   c.tearX = 0.3 + 0.4 * rand();
   c.tearY = 0.4 + 0.15 * rand();
   c.tearSize = size;
+  return true;
 }
 
 export function advanceFilm(c: FilmClock, dt: number, speed: number, playing: number): void {
@@ -69,7 +81,7 @@ export function advanceFilm(c: FilmClock, dt: number, speed: number, playing: nu
     }
     return;
   }
-  c.drain = Math.min(1, c.drain + (dt * speed * (DRAIN_QUIET + (1 - DRAIN_QUIET) * playing)) / DRAIN_SEC);
+  c.drain = Math.min(1, c.drain + (dt * Math.max(0, speed) * (DRAIN_QUIET + (1 - DRAIN_QUIET) * playing)) / DRAIN_SEC);
   if (c.drain >= 1 && speed > 0) c.flowIn = 1e-4;
 }
 
@@ -93,6 +105,12 @@ export function curtainEdge(c: FilmClock): number {
   return 1.05 - 1.25 * t ** 1.3;
 }
 
+/** How drained the film in the frame is by now, 0..1: falls to 0 as fresh film comes in, by either way. */
+export function drainShown(c: FilmClock): number {
+  const down = Math.min(1, Math.max(0, 1 - curtainEdge(c)));
+  return c.drain * (1 - c.flowIn) * (1 - down * down * (3 - 2 * down));
+}
+
 /** One kick's push: a pair of counter-turning swirls either side of (x, y) and the jet between them along (dx, dy). */
 export interface Punch {
   x: number;
@@ -105,13 +123,15 @@ export interface Punch {
 }
 export const PUNCHES = 3;
 /** The push arrives over this long, so the film is moved, never snapped. */
-export const PUNCH_SEC = 0.04;
+const PUNCH_SEC = 0.04;
+/** The share of a punch's push that falls into the next `dt`. `age` is its age before that step, or the first share is lost. */
+export const punchShare = (age: number, dt: number): number => Math.max(0, Math.min(dt, PUNCH_SEC - age)) / PUNCH_SEC;
 
 /** How far a punch shoves the film around it outwards, in film heights: there
  *  within a few frames and slowly given back. The swirls take a beat to turn,
  *  and without this a kick is seen late. */
 export function joltOf(k: Punch): number {
-  return k.power * 0.012 * Math.min(1, k.age / 0.07) * Math.exp(-Math.max(0, k.age - 0.07) / 0.6);
+  return k.power * 0.0205 * Math.min(1, k.age / 0.07) * Math.exp(-Math.max(0, k.age - 0.07) / 0.6);
 }
 
 export const idlePunch = (): Punch => ({ x: 0, y: 0, dx: 0, dy: 1, power: 0, size: 0.1, age: 9 });
@@ -157,6 +177,11 @@ export function createBeads(aspect: number, rand: () => number): Bead[] {
       life: Infinity,
     };
   });
+}
+
+/** After a rotation or a resize the beads lie across the new width as they did across the old. */
+export function stretchBeads(beads: Bead[], by: number): void {
+  for (const b of beads) b.x *= by;
 }
 
 export function throwSpray(beads: Bead[], x: number, y: number, size: number, rand: () => number): void {
