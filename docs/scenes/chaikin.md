@@ -267,9 +267,9 @@ and `ours-chaikin/cells-ours.json`):
     interleaved, best of three on a busy machine: 3.9 → 4.6 ms. It was 5.5 ms
     until threads were left out of small cells and only the shortest thread per
     pixel was checked. Not measured since the corner change below.
-  - tune-real, a real song at 121 BPM for 30 s, then silence: change median
-    18.26, p95 24.73 on the song, 3.99 and 4.34 in silence; hits a minute 410
-    and 0; drops 2 and 0.
+  - tune-real, a real song at 121 BPM for 20 s, then silence: change median
+    18.38, p95 24.67 on the song, 3.94 and 4.43 in silence; hits a minute 429
+    and 0.
   - After review: on a portrait screen the eye wanders less, so it stays whole;
     kicks survive a change of audio source; a strong Fireflies wire no longer
     scrambles them. Edges goes to 0 again and hides the walls; creases inside

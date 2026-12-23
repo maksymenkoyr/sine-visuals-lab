@@ -11,7 +11,7 @@ type RGB = readonly [number, number, number];
  *  estimate from counting lines over r 0.3→0.02 (≈0.4) drew about half as
  *  many bands as the ref at the same size. The Stripes setting is
  *  `period = BASE_PERIOD / stripes`, so right = more stripes. */
-export const BASE_PERIOD = 0.22;
+const BASE_PERIOD = 0.22;
 
 /** The log-size one stripe period covers. Stripes has a floor because a typed
  *  custom value can be 0. */

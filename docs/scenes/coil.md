@@ -188,7 +188,8 @@ it and sends a ring of light to its rim. Released.
     note, New shape alike at 0 and 1, comes from its 5 s window: over 18 s the
     control is "fine".
   - `tune-real` (change per 100 ms, median / p95): 121 BPM song 8.4 / 19.3,
-    silence 1.05 / 1.35; 94 BPM song 7.1 / 20.0, silence 1.05 / 1.25.
+    silence 1.05 / 1.35; 94 BPM song 7.1 / 20.0, silence 1.05 / 1.25. After the
+    review's fixes the 121 BPM song gives 6.1 / 16.7, silence 0.7 / 0.9.
   - Tried and taken out: Finish at 0.5 (greys the ground and pinks the reds;
     0.25 kept, 0 has no halo); a dark rim by distance to the outer copy (its
     outline runs across the petals on top); grey shading (dirtied the whites);

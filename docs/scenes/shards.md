@@ -172,8 +172,8 @@ bpm, 13 beats):
     and 92 % sure); a third scored it 27 of 32 on the bar, against 22. What the
     old one did better: bolder jumps of camera and scale, and a silence that
     stayed bright and visibly turned.
-  - tune-real, a 117 bpm song then silence: change median 3.34 against 0.47,
-    p95 12.01 against 0.78 (15.4x); hits a minute 418 against 0, kicks 124
+  - tune-real, a 117 bpm song then silence: change median 3.08 against 0.55,
+    p95 9.42 against 0.67 (14.1x); hits a minute 390 against 0, kicks 99
     against 0.
   - GPU, `gpu-bench` at 3024x1890, nine interleaved rounds on a busy machine,
     median of the ratios to the old version: 1.0 with two samples (what a
