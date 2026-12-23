@@ -10,9 +10,11 @@ import {
   createFlight,
   gasDriftRate,
   hueWander,
+  OPENINGS,
   pathUniforms,
   PERIOD,
   PERIOD_Z,
+  pickOpening,
 } from "../src/render/scenes/nebula/flight.ts";
 import { SETTINGS } from "../src/render/scenes/nebula/card.ts";
 import { buildStars, STAR_COUNT, STAR_STRIDE } from "../src/render/scenes/nebula/stars.ts";
@@ -41,6 +43,23 @@ describe("Nebula flight", () => {
       expect(pos[1]).toBeLessThan(PERIOD);
       expect(pos[2]).toBeGreaterThanOrEqual(0);
       expect(pos[2]).toBeLessThan(PERIOD_Z);
+    }
+  });
+
+  it("opens every flight inside one repeat, never twice running at the same place", () => {
+    for (const travel of OPENINGS) {
+      const { pos } = camAt(createFlight(travel).travel);
+      [PERIOD, PERIOD, PERIOD_Z].forEach((period, axis) => {
+        expect(pos[axis]).toBeGreaterThanOrEqual(0);
+        expect(pos[axis]).toBeLessThan(period);
+      });
+    }
+    for (const r of [0, 0.37, 0.9999, 1]) {
+      for (let last = -1; last < OPENINGS.length; last++) {
+        const next = pickOpening(last, () => r);
+        expect(next).not.toBe(last);
+        expect(OPENINGS[next]).toBeDefined();
+      }
     }
   });
 

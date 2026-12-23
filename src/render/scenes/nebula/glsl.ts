@@ -47,8 +47,10 @@
  * the depth where the gas turns opaque, which stars.ts reads to hide the
  * stars behind it; its second attachment holds that light-weighted depth.
  *
- * Four music reactions ride on the march (reactions.ts holds their state): Inner light scales the
- * shells, veins and fill; Drop shock's front, a sphere around uShockAt, swells the gas it crosses
+ * The music's reactions ride on the march (reactions.ts holds their state): Flare lights pockets of
+ * the fill, shells and veins and whitens the edges on a kick, while OUT_BODY lifts the filaments and
+ * holds the glare back so the light doesn't flatten them; Inner light scales the shells, veins
+ * and, a little, the fill; Drop shock's front, a sphere around uShockAt, swells the gas it crosses
  * and multiplies the light of the rims, shells and veins there, and the gas behind it burns on as
  * embers; Colour tilt adds to the hue turn. Twinkle is in stars.ts.
  *
@@ -155,6 +157,19 @@ const ABSORB = 0.6;
 export const OCCLUDE = 0.3;
 /** How many times brighter the white-hot core burns on a full hit at Flare 1. */
 const FLARE_GAIN = 1.6;
+/** A kick also lights pockets inside the clouds: how much their dim fill, their shells and their
+ *  veins light up at Flare 1, and where a pocket starts and is full in the warp channels, which
+ *  sit around 0.5 (reactions.ts picks the channel and its sign). Every cloud at once read as a flash
+ *  of the frame; the pockets keep most of the gas and all of the sky dark. The light is the gas's own
+ *  colour with only KICK_PALE of the pale vein colour in it: in the veins' own colour a hit bleached
+ *  the biggest clouds. */
+const KICK_FILL = 7;
+const KICK_SHELLS = 11;
+const KICK_VEINS = 15;
+const KICK_PALE = 0.2;
+const POCKET_LOW = 0.44;
+const POCKET_HIGH = 0.58;
+const POCKET_REST = 0.15;
 /** How much brighter the whole cloud gets at full drive at Glow 1. */
 const GLOW_GAIN = 0.35;
 const EXPOSURE = 1.25;
@@ -162,27 +177,37 @@ const EXPOSURE = 1.25;
 const BLOOM_LODS = [2, 3.5];
 const BLOOM_FLOOR = 0.18;
 const BLOOM_GAIN = 0.8;
+/** On a hit at Flare 1: how far whatever is brighter than its surroundings gains, and how much of the
+ *  glare is held back. The light alone flattened the filaments it passed through. The gaps between
+ *  them never lose light for it, or the clouds would get a dark outline. */
+const KICK_CRISP = 1.1;
+const KICK_CLEAR = 0.4;
 /** Unsharp amount after the cubic scale-up, against four reads of the history `SHARP_R` history
  *  pixels off diagonally. Compared at Retina size (docs/scenes/nebula.md, 2026-11-07): less left the
  *  crinkles soft, more turned them crunchy. */
 const SHARPEN = 0.5;
 const SHARP_R = 1.5;
-/** Inner light: how many times brighter the shells and veins glow, and the dim fill, at full drive at
- *  Inner light 1. Most of it goes to the veins: lifting the fill as much turned the bodies milky in
- *  the prototype (docs/scenes/nebula.md, 2026-10-30). */
-const INNER_GAIN = 4.5;
-const INNER_FILL = 1.2;
+/** Inner light: how many times brighter the veins, the shells and the dim fill glow at full drive at
+ *  Inner light 1. Most of it goes to the veins: lifting the fill as much turned the bodies milky
+ *  (docs/scenes/nebula.md, 2026-10-30), and so do the shells where a ray runs along one. */
+const INNER_GAIN = 11;
+const INNER_SHELLS = 3;
+const INNER_FILL = 0.4;
+/** The slider bends upward around INNER_HOME, where it draws what a straight one would: straight, its
+ *  last third vanished in the tone map. */
+const INNER_RESPONSE = 0.75;
+const INNER_HOME = 0.6;
 /** Drop shock's front: its half-width (world units), how far it swells the gas (density units), how
  *  many times brighter the rims, shells and veins it crosses burn, and the light it gives the body. */
 const SHOCK_W = 0.22;
 const SHOCK_SWELL = 0.02;
 const SHOCK_GAIN = 6.0;
-const SHOCK_BODY = 0.3;
+const SHOCK_BODY = 0.08;
 /** Behind the front the gas keeps burning, cooling from white through orange to deep red over
  *  IGNITE_LEN world units: its gain on the rims and on the body. */
 const IGNITE_LEN = 4.0;
 const IGNITE_RIM = 2.5;
-const IGNITE_FILL = 0.6;
+const IGNITE_FILL = 0.25;
 /** Colour tilt: degrees of hue at a full lean at Colour tilt 1. */
 const TILT_DEG = 42;
 
@@ -211,6 +236,9 @@ uniform vec4 uShockAt;
 uniform float uShockAmp;
 uniform float uIgnite;
 uniform float uInnerLevel;
+uniform float uKick;
+uniform vec3 uKickPick;
+uniform float uHistNew;
 uniform float uTiltLean;
 uniform sampler2D uAuxTex;
 uniform sampler2D uHistTex;
@@ -285,10 +313,14 @@ void main() {
   vec2 here = vec2(pathX(0.0), pathY(0.0));
 
   float th = mix(0.69, 0.55, uGas);
-  float hot = 1.0 + ${f(FLARE_GAIN)} * uFlare * flareDrive(uKickPulse);
+  float hot = 1.0 + ${f(FLARE_GAIN)} * uFlare * uKick;
+  float kickFill = ${f(KICK_FILL)} * uFlare * uKick;
+  float kickShells = ${f(KICK_SHELLS)} * uFlare * uKick;
+  float kickVeins = ${f(KICK_VEINS)} * uFlare * uKick;
   float bright = uGlow * (1.0 + ${f(GLOW_GAIN)} * glowDrive(uEnergy));
-  float innerLit = uInner * uInnerLevel;
+  float innerLit = uInner * (${f(1 - INNER_RESPONSE * INNER_HOME)} + ${f(INNER_RESPONSE)} * uInner) * uInnerLevel;
   float innerK = 1.0 + ${f(INNER_GAIN)} * innerLit;
+  float innerShells = 1.0 + ${f(INNER_SHELLS)} * innerLit;
   float innerFill = 1.0 + ${f(INNER_FILL)} * innerLit;
 
   // Interleaved gradient noise: a per-pixel start offset that turns step banding into fine grain, moved
@@ -328,12 +360,12 @@ void main() {
     float fib = fine.x;
     float dens = textureLod(uVol, qw * BASE_SCALE, 0.0).r + ${f(DETAIL_AMP)} * (det - 0.5) + ${f(WRINKLE)} * (fib - 0.5);
     float fineD = 0.0;
-    if (uFine > 0.001 && dens > th + ${f(VOID_E * BAND)} - ${f(FINE_MAX)} * uFine) {
+    if (dens > th + ${f(VOID_E * BAND - FINE_MAX)}) {
       vec3 pq = qw * BASE_SCALE;
       float lt = log2(max(t, 0.05));
       float fa = textureLod(uVol, pq * FINE_A, lodA + lt).g - 0.5;
       float fb = textureLod(uVol, pq * FINE_B, lodB + lt).g - 0.5;
-      fineD = ${f(FINE_AMP)} * uFine * (fa + ${f(FINE_B_GAIN)} * fb);
+      fineD = ${f(FINE_AMP)} * (fa + ${f(FINE_B_GAIN)} * fb);
       dens += fineD;
     }
 
@@ -390,14 +422,18 @@ void main() {
       float inside = 0.5 * (fill + fillPrev);
       float edge = clamp(${f(EDGE_RATE)} * dt / max(abs(de), 1e-3), ${f(EDGE_MIN)}, ${f(EDGE_MAX)});
       float burn = smoothstep(1.0, 1.3, heat);
+      float pocket = 0.0;
+      if (uKick > 0.002) pocket = ${f(POCKET_REST)} + ${f(1 - POCKET_REST)} * smoothstep(${f(POCKET_LOW)}, ${f(POCKET_HIGH)}, dot(uKickPick, vec3(wv.zw, 1.0)));
       float shockHot = 1.0 + ${f(SHOCK_GAIN)} * front;
       vec3 emit = DUST * avg.x * ${f(BAND_GAIN[0])}
         + (mix(ROSE, FRINGE, burn) * avg.y * ${f(BAND_GAIN[1])}
           + mix(mix(HOT, body, 0.2), WARM, burn) * avg.z * ${f(BAND_GAIN[2])} * hot
           + mix(BLUE, body, 0.2) * avg.w * ${f(BAND_GAIN[3])}) * heat * edge * shockHot
         + mix(body, BLUE, 0.7 * burn) * inside * ${f(FILL_GAIN)} * (1.0 + ${f(FILL_HOT)} * burn) * innerFill
-        + mix(mix(VEIN, body, 0.4), WARM, 0.25 * innerLit) * (dot(avgS, SHELL_GAIN) * heat + avgV * ${f(VEIN_GAIN)} * heat * smoothstep(-1.0, 1.0, e)) * innerK * shockHot
-        + SHOCK_WHITE * front * inside * ${f(SHOCK_BODY)};
+        + mix(mix(VEIN, body, 0.4), WARM, 0.12 * innerLit) * (dot(avgS, SHELL_GAIN) * innerShells + avgV * ${f(VEIN_GAIN)} * smoothstep(-1.0, 1.0, e) * innerK) * heat * shockHot
+        + SHOCK_WHITE * front * inside * ${f(SHOCK_BODY)}
+        + mix(body, VEIN, ${f(KICK_PALE)}) * pocket * (inside * ${f(FILL_GAIN)} * (1.0 + ${f(FILL_HOT)} * burn) * kickFill
+          + (dot(avgS, SHELL_GAIN) * kickShells + avgV * ${f(VEIN_GAIN)} * smoothstep(-1.0, 1.0, e) * kickVeins) * heat);
       // Ignite: the gas the front has crossed keeps burning, cooling from white to orange to deep red with distance behind it.
       if (sr < 0.0 && uIgnite > 0.002) {
         float cool = clamp(-sr / ${f(IGNITE_LEN)}, 0.0, 1.0);
@@ -473,7 +509,7 @@ vec3 cubicRgb(sampler2D tex, vec2 uv) {
 const RECON_K = 2.5;
 /** How much of this frame goes into the history where one of its samples lands on the history
  *  pixel, and the share of that where none comes near: about the last eight frames are averaged. */
-const HIST_NEW = 0.12;
+export const HIST_NEW = 0.12;
 const HIST_FAR = 0.35;
 
 export const RESOLVE_BODY = `
@@ -524,7 +560,7 @@ void main() {
 
   // Held to what this frame shows around the pixel, so gas that moved off it doesn't trail behind.
   vec3 hist = clamp(cubicRgb(uHistTex, prevUv), lo, hi);
-  vec3 blend = mix(hist, cur, ${f(HIST_NEW)} * mix(${f(HIST_FAR)}, 1.0, near));
+  vec3 blend = mix(hist, cur, uHistNew * mix(${f(HIST_FAR)}, 1.0, near));
   // The history is 8-bit: rounding by a moving dither, not to nearest, lets it creep by less than a step a frame.
   float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))) + uFrameNoise) - 0.5;
   outColor = vec4(blend + n / 255.0, 1.0);
@@ -543,8 +579,11 @@ void main() {
   col = clamp(col + ${f(SHARPEN)} * (col - soft), 0.0, 1.0);
   // Glare from the gas target's mip chain (index.ts rebuilds it each frame): the reference's rims
   // and hot spots sit in a soft halo, glow e-fold about 10 px at 720p.
-  vec3 glow = 0.5 * (textureLod(uGasTex, vUv, ${f(BLOOM_LODS[0], 1)}).rgb + textureLod(uGasTex, vUv, ${f(BLOOM_LODS[1], 1)}).rgb);
-  glow = max(glow - ${f(BLOOM_FLOOR)}, 0.0) * ${f(BLOOM_GAIN)};
+  vec3 near = textureLod(uGasTex, vUv, ${f(BLOOM_LODS[0], 1)}).rgb;
+  vec3 wide = textureLod(uGasTex, vUv, ${f(BLOOM_LODS[1], 1)}).rgb;
+  float hit = min(uFlare * uKick, 1.0);
+  col = min(col + ${f(KICK_CRISP)} * hit * max(col - wide, 0.0), 1.0);
+  vec3 glow = max(0.5 * (near + wide) - ${f(BLOOM_FLOOR)}, 0.0) * (${f(BLOOM_GAIN)} * (1.0 - ${f(KICK_CLEAR)} * hit));
   col = 1.0 - (1.0 - col) * (1.0 - min(glow, 1.0));
   col *= 1.0 - 0.25 * dot(p, p);
   outColor = vec4(col, 1.0);

@@ -96,8 +96,20 @@ export interface Flight {
   churnClock: number;
 }
 
-export function createFlight(): Flight {
-  return { travel: 0, hueClock: 0, churnClock: 0 };
+/** Where a flight may start, as `travel`: each opens on a near cloud beside black sky and holds it for the
+ *  next half-minute. Picked by eye, listed one by one in docs/scenes/nebula.md (2026-12-22); the gas
+ *  repeats every PERIOD_Z, so two starts the same distance into a repeat open on much the same clouds.
+ *  Anything that moves the gas or the path (volume.ts, PATH_*) needs a new look at them. */
+export const OPENINGS: readonly number[] = [0, 35, 50, 80, 160, 205, 215, 230, 255, 275];
+
+/** An index into OPENINGS that isn't `last`, so the scene never opens twice running on the same sky. */
+export function pickOpening(last: number, rand: () => number = Math.random): number {
+  const step = 1 + (Math.floor(rand() * (OPENINGS.length - 1)) % (OPENINGS.length - 1));
+  return last < 0 ? Math.floor(rand() * OPENINGS.length) % OPENINGS.length : (last + step) % OPENINGS.length;
+}
+
+export function createFlight(travel = 0): Flight {
+  return { travel, hueClock: 0, churnClock: 0 };
 }
 
 /** Moves the camera on by one frame: `speed` world units per second along

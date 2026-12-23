@@ -1,9 +1,11 @@
 /**
- * Nebula's music reactions on the JS side: the state behind Twinkle, Inner light, Drop shock and
- * Colour tilt, which index.ts advances once a frame and turns into uniforms for glsl.ts and stars.ts.
+ * Nebula's music reactions on the JS side: the state behind Flare, Twinkle, Inner light, Drop
+ * shock and Colour tilt, which index.ts advances once a frame and turns into uniforms for glsl.ts and stars.ts.
  *
  * - Twinkle: each hat starts a flash in one of two slots, the older one, so a hat landing while the
  *   last flash fades doesn't cut it off. A slot's seed picks which stars it lights (stars.ts).
+ * - Flare: each kick starts a light that climbs in two frames and falls within half a beat,
+ *   in pockets inside the clouds; KICK_PICKS's patterns take turns.
  * - Drop shock: a drop fixes a burst centre ahead of the camera, in world units, and starts a clock.
  *   The shader gets the centre as an offset from the camera, so the distance flown never reaches it,
  *   and the front's radius. The front fades fast; the gas it crossed burns on for longer.
@@ -20,7 +22,7 @@
  *   rises above its usual level, so silence stays dark and a melody that swells still lights more.
  * - Colour tilt: below the centroid's usual level leans warm (+1), above leans cool (-1).
  *
- * The four were picked by the owner from a live prototype (docs/scenes/nebula.md, 2026-10-30).
+ * All but Flare were picked by the owner from a live prototype (docs/scenes/nebula.md, 2026-10-30).
  */
 
 /** Twinkle's rise and fall, in seconds. */
@@ -28,6 +30,21 @@ const TWINKLE_RISE = 0.012;
 const TWINKLE_FALL = 0.15;
 /** Seeds stay below this, so the float uniform carries them exactly. */
 const SEED_SPAN = 65536;
+
+/** Flare: how fast a kick's light climbs and falls, in seconds, and how long the resolve takes in
+ *  more of each new frame so the light arrives at once instead of over HIST_NEW's eight frames. */
+const KICK_RISE = 0.03;
+const KICK_FALL = 0.14;
+const KICK_HURRY_SEC = 0.25;
+const KICK_HIST_NEW = 0.45;
+/** The pocket patterns the kicks take in turn: weights of the warp's two channels and an offset, so each
+ *  is one channel or its mirror about the middle (glsl.ts's uKickPick). */
+export const KICK_PICKS: [number, number, number][] = [
+  [1, 0, 0],
+  [-1, 0, 1],
+  [0, 1, 0],
+  [0, -1, 1],
+];
 
 /** Drop shock: where the burst starts ahead of the camera, how far its front reaches and how fast it
  *  gets there (world units, seconds), how long the front stays lit, and how long the gas it crossed
@@ -120,6 +137,12 @@ interface TwinkleSlot {
 
 export interface Reactions {
   twinkle: [TwinkleSlot, TwinkleSlot];
+  /** Flare's light, 0..1, the size of the kick it climbs to, seconds since that kick, and which of
+   *  KICK_PICKS it lights. */
+  kick: number;
+  kickSize: number;
+  kickAge: number;
+  kickPick: number;
   /** Seconds since the last drop; Infinity before the first. */
   shockAge: number;
   /** The burst's centre in world units (flight.ts's cameraWorld frame). */
@@ -138,6 +161,10 @@ export function createReactions(): Reactions {
       { seed: 0, age: Infinity, size: 0 },
       { seed: 0, age: Infinity, size: 0 },
     ],
+    kick: 0,
+    kickSize: 0,
+    kickAge: Infinity,
+    kickPick: 0,
     shockAge: Infinity,
     shockCentre: [0, 0, 0],
     lead: createSwing(),
@@ -154,6 +181,13 @@ export function triggerTwinkle(r: Reactions, size: number, rand: () => number = 
   slot.size = Math.min(Math.max(size, 0), 1);
 }
 
+/** A kick: its light climbs from wherever the last one's has fallen to, in the next pattern. */
+export function triggerKick(r: Reactions, size: number): void {
+  r.kickPick = (r.kickPick + 1) % KICK_PICKS.length;
+  r.kickSize = Math.min(Math.max(size, 0), 1);
+  r.kickAge = 0;
+}
+
 /** Starts a burst `SHOCK_AHEAD` along `forward` (a unit vector) from the camera at `cam`. */
 export function triggerShock(r: Reactions, cam: readonly number[], forward: readonly number[]): void {
   r.shockCentre = [cam[0] + forward[0] * SHOCK_AHEAD, cam[1] + forward[1] * SHOCK_AHEAD, cam[2] + forward[2] * SHOCK_AHEAD];
@@ -164,6 +198,10 @@ export function advanceReactions(r: Reactions, dtSec: number, lead: number, cent
   r.twinkle[0].age += dtSec;
   r.twinkle[1].age += dtSec;
   r.shockAge += dtSec;
+  const climb = Math.min(Math.max(KICK_RISE - r.kickAge, 0), dtSec);
+  if (climb > 0) r.kick = Math.max(r.kick, Math.min(r.kick + (r.kickSize * climb) / KICK_RISE, r.kickSize));
+  r.kick *= Math.exp(-(dtSec - climb) / KICK_FALL);
+  r.kickAge += dtSec;
   const rise = Math.max(stepSwing(r.lead, lead, dtSec, INNER_SMOOTH_SEC), 0);
   r.inner = Math.max(r.lead.smooth ?? 0, 0) * (INNER_REST + (1 - INNER_REST) * rise);
   const lean = -stepSwing(r.centroid, centroid, dtSec, TILT_FOLLOW_SEC);
@@ -182,6 +220,12 @@ export function twinkleUniforms(r: Reactions, out = new Float32Array(4)): Float3
   out[2] = r.twinkle[1].seed;
   out[3] = flash(r.twinkle[1]);
   return out;
+}
+
+/** RESOLVE_BODY's `uHistNew`: how much of a new frame the history takes in; `rest` away from a kick. */
+export function historyShare(r: Reactions, rest: number): number {
+  const left = Math.max(1 - r.kickAge / KICK_HURRY_SEC, 0);
+  return rest + (KICK_HIST_NEW - rest) * Math.min(2 * left, 1) * r.kickSize;
 }
 
 /** The front's strength, 0..1: a fast attack, then a fade over SHOCK_LIFE. */

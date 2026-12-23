@@ -15,12 +15,12 @@
  * The look and the motion were measured from a silent Blender screensaver
  * (the `/ref` bundles `violet-filament` and `violet-loop`); nothing in it
  * reacts to sound, so every reaction here is this scene's own design: the
- * cloud glows brighter with the music's loudness (Glow), its edges flare on
- * hits (Flare), the flight speeds up as a section builds (Surge), the melody
+ * cloud glows brighter with the music's loudness (Glow), pockets inside it light up
+ * and its edges flare on kicks (Flare), the flight speeds up as a section builds (Surge), the melody
  * lights the gas from inside (Inner light), a drop sends a burning wave
  * through it (Drop shock), the colours lean with the sound's brightness
  * (Colour tilt), and the hats make the stars flash (Twinkle); reactions.ts
- * holds those four's state. Gas drift starts with no wire and takes one.
+ * holds the state of Flare and those four. Gas drift starts with no wire and takes one.
  * docs/scenes/nebula.md has the record: the measurements, the decisions,
  * and what is still to tune.
  */
@@ -56,10 +56,12 @@ import {
   createFlight,
   gasDriftRate,
   hueWander,
+  OPENINGS,
   pathUniforms,
+  pickOpening,
   type Flight,
 } from "./flight.ts";
-import { EXTRA_UNIFORMS, FOV_TAN, GAS_BODY, OCCLUDE, OUT_BODY, RESOLVE_BODY, T_MAX } from "./glsl.ts";
+import { EXTRA_UNIFORMS, FOV_TAN, GAS_BODY, HIST_NEW, OCCLUDE, OUT_BODY, RESOLVE_BODY, T_MAX } from "./glsl.ts";
 import {
   captureCamera,
   createCameraFrame,
@@ -72,9 +74,12 @@ import {
 import {
   advanceReactions,
   createReactions,
+  historyShare,
   igniteAmp,
+  KICK_PICKS,
   shockAmp,
   shockUniforms,
+  triggerKick,
   triggerShock,
   triggerTwinkle,
   twinkleUniforms,
@@ -136,6 +141,8 @@ function createNebulaScene(): Scene {
   // Baked once per mount; a bake that failed isn't retried every frame.
   let volume: WebGLTexture | null = null;
   let baked = false;
+  // The last mount's opening, kept across mounts.
+  let opening = -1;
   let flight: Flight = createFlight();
   let reactions: Reactions = createReactions();
   const shockAt = new Float32Array(4);
@@ -206,7 +213,8 @@ function createNebulaScene(): Scene {
       gl.vertexAttribPointer(1, 4, gl.FLOAT, false, STAR_STRIDE * 4, 16);
       gl.bindVertexArray(null);
       maxPointSize = gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE)[1];
-      flight = createFlight();
+      opening = pickOpening(opening);
+      flight = createFlight(OPENINGS[opening]);
       reactions = createReactions();
       baked = false;
       histOk = false;
@@ -229,8 +237,9 @@ function createNebulaScene(): Scene {
       cameraUniforms(flight, setting("spin"), cam);
       pathUniforms(flight, path);
       const camPos = cameraWorld(flight);
-      // fired() consumes the edge, so both are read every frame whatever their settings.
+      // fired() consumes the edge, so all are read every frame whatever their settings.
       if (drives.fired("twinkle", anim.song.hatOnset)) triggerTwinkle(reactions, drives.hitSize("twinkle"));
+      if (drives.fired("flare", anim.song.kickOnset)) triggerKick(reactions, drives.hitSize("flare"));
       if (drives.fired("shock", anim.dropOnset)) triggerShock(reactions, camPos, [cam[12], cam[13], cam[14]]);
       advanceReactions(reactions, dt, drives.value("inner", anim.lead), drives.value("tilt", anim.centroid));
       shockUniforms(reactions, camPos, shockAt);
@@ -259,6 +268,8 @@ function createNebulaScene(): Scene {
       gasProg.setV4v("uShockAt", shockAt);
       gasProg.setF("uShockAmp", setting("shock") * shockAmp(reactions));
       gasProg.setF("uIgnite", setting("shock") * igniteAmp(reactions));
+      gasProg.setF("uKick", reactions.kick);
+      gasProg.setV3v("uKickPick", KICK_PICKS[reactions.kickPick]);
       gasProg.setF("uInnerLevel", reactions.inner);
       gasProg.setF("uTiltLean", reactions.tilt);
       gl.activeTexture(gl.TEXTURE0);
@@ -279,6 +290,7 @@ function createNebulaScene(): Scene {
       resolveProg.setV4v("uPrevCam", prevCam);
       resolveProg.setV2("uJitter", jitter[0], jitter[1]);
       resolveProg.setF("uFrameNoise", frameNoise);
+      resolveProg.setF("uHistNew", historyShare(reactions, HIST_NEW));
       resolveProg.setF("uHistOk", histOk ? 1 : 0);
       gl.bindTexture(gl.TEXTURE_2D, tgt.tex);
       resolveProg.setI("uGasTex", 0);
@@ -304,6 +316,7 @@ function createNebulaScene(): Scene {
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, histOut.tex);
       outProg.setI("uHistTex", 0);
+      outProg.setF("uKick", reactions.kick);
       drawFullscreenQuad(gl, vao);
       gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, null);

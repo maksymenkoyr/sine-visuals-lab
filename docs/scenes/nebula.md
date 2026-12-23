@@ -3,13 +3,13 @@
 A slow flight through a glowing gas cloud: violet, blue and magenta masses
 whose crinkled edges burn white-blue with a red-orange fringe, fine veins
 and churning texture inside them, and dark voids full of stars ahead. The music brightens the cloud
-(Glow), flares its edges white on hits (Flare), speeds the flight up as a
+(Glow), lights pockets inside the clouds and burns their edges white on each kick (Flare), speeds the flight up as a
 section builds (Surge), lights the gas from inside with the melody (Inner
 light), sends a burning wave through it on a drop (Drop shock), leans the
 colours with how bright the sound is (Colour tilt) and makes the stars
 flash on the hats (Twinkle); in silence it only drifts, the gas slowly
 changing shape where it is (Gas drift), and its colours wander round the
-wheel over most of an hour. In development.
+wheel over most of an hour. Released.
 
 ## Where the code is
 
@@ -32,7 +32,8 @@ wheel over most of an hour. In development.
   side: the march's per-frame sub-pixel offsets and the last frame's camera
   as the resolve reads it (`HISTORY_SCALE`, `MAX_JUMP`).
 - `src/render/scenes/nebula/flight.ts` — the camera on the JS side: the
-  weaving path (`PATH_X`, `PATH_Y`, tunnel radius `PATH_R`), the roll
+  weaving path (`PATH_X`, `PATH_Y`, tunnel radius `PATH_R`), where a flight
+  may start (`OPENINGS`), the roll
   (`ROLL`), the colour wander (`HUE_WANDER`), the gas's own reshaping
   (`CHURN`, run by Gas drift) and the repeats every sampled
   field shares (`PERIOD`, `PERIOD_Z`). Nothing that grows reaches the GPU
@@ -48,16 +49,17 @@ wheel over most of an hour. In development.
 - `tests/nebulaHistory.test.ts` — the sub-pixel offsets, and a gas parcel
   reprojected to where the last camera saw it across the camera's wraps.
 - Drives (src/render/drives.ts): `glow` on `anim.energy`, `flare` on
-  `anim.kickOnset` (read as a level in GLSL), `surge` on
+  `anim.kickOnset`, `surge` on
   `anim.sectionIntensity` (read in JS through `drives.value`), `inner` on
   `anim.lead` and `tilt` on `anim.centroid` (both read in JS through
-  `drives.value`), `shock` on `anim.dropOnset` and `twinkle` on `anim.hats`
-  (both hit drivers read through `drives.fired`; Twinkle's flash is sized by
-  `drives.hitSize`). `gasDrift` starts on an empty patch: no wire, the
+  `drives.value`), `flare`, `shock` on `anim.dropOnset` and `twinkle` on `anim.hats`
+  are hit drivers read through `drives.fired`; Flare and Twinkle are sized by
+  `drives.hitSize`. `gasDrift` starts on an empty patch: no wire, the
   slider's pace, until one is plugged in (flight.ts's `gasDriftRate`).
-- `src/render/scenes/nebula/reactions.ts` — the JS-side state of Twinkle,
-  Drop shock and Colour tilt: the two flash slots, the burst's centre and
-  clock, the centroid's running mean and the lean.
+- `src/render/scenes/nebula/reactions.ts` — the JS-side state of Flare,
+  Twinkle, Drop shock, Inner light and Colour tilt: the kick's light and its
+  pattern (`KICK_PICKS`), the two flash slots, the burst's centre and
+  clock, and the two signals' swings.
 - `tests/nebulaReactions.test.ts` — Twinkle's slots and flash, the drop's
   front and burn, the lean's direction, and bounded uniforms over a long
   session.
@@ -533,15 +535,87 @@ again on 11-10 on top of them, both below.
   all of it reshaping; the owner hasn't seen it yet. Rebased on 11-10 onto
   the temporal resolve, which had moved its history by the flow too: it now
   follows the camera alone (history.ts's `prevCamUniforms`).
+- 2026-12-22 — Finishing pass, after the owner said of all their scenes that
+  "some controls are unneded", ranges are off and the "default setup is
+  behind". `npm run scene-check`, six real songs:
+
+  | | Frame used | Song against silence | After a kick | Lightness | Flashes/s |
+  |---|---|---|---|---|---|
+  | before | 99% | 3.5x | +4% | 43% | 0.5 |
+  | after | 99% | 3.9x | +21% | 42% | 0.5 |
+
+  - Flare. A kick only brightened rims that were already near white, and the
+    resolve spread it over eight frames. It now lights pockets inside the
+    clouds, picked from the warp channels the march already reads, so it
+    costs no texture read; the sky stays black. Four patterns take turns.
+    The resolve takes in more of each new frame for a quarter second after a
+    kick (`historyShare`), or the light arrives late and lingers.
+  - The kick's light is the gas's own deep colour with a little of the veins'
+    (`KICK_PALE`). In the veins' pale colour a hit bleached the biggest clouds;
+    with more of it in the veins and less in the fill it bleached them more,
+    because a ray crosses many veins. The body colour squared was too neon.
+    While a hit lasts, whatever is brighter than its surroundings gains
+    (`KICK_CRISP`) and the glare is held back (`KICK_CLEAR`); taking light from
+    the gaps too drew a dark outline round every cloud.
+  - Fine detail is cut: 0 to 2 changed 8% of the picture. Its default is
+    built in.
+  - Inner light. Its fill and the shells turned the bodies milky before the
+    veins showed. Most of the gain moved to the veins, the slider bends
+    upward so its last third still shows, and it rests lower.
+  - Glow rests lower, which leaves a kick room to swell; its range now runs
+    from a dim but whole nebula to just before the clouds wash out.
+  - Drop shock rests lower and ends before the wave goes flat; the wave puts
+    less light in the bodies (`SHOCK_BODY`, `IGNITE_FILL`), so the veins
+    still show inside the burning gas. It is still the Ignite wave.
+  - Gas drift's top half did nothing more, so it is gone. Colour drift and
+    Twinkle reach further. Roll, Inner light, Twinkle, Colour drift and
+    Colour tilt are behind Advanced; nine controls stay in plain view.
+  - Opening place. Each mount starts at one of `OPENINGS`, never the last
+    one again. Looked at every 5 units from 0 to 300 at rest, then twelve of
+    them for 24 s of a 121 BPM song. The ten kept, by `travel`:
+    - 0: the old opening, a knotted column left and a wide lit wall right.
+    - 35: a veined wall fills the left, one bright mound lower right.
+    - 50: a small bright cloud alone in the middle, walls at the edges.
+    - 80: violet wall left and blue bridge right, arched over black sky.
+    - 160: two smooth walls with a gap of stars down the middle.
+    - 205: a ragged ceiling of gas over an open, starry lower half.
+    - 215: a narrow dark canyon with a burning bright knot at its end.
+    - 230: streaks left, a long blue arm reaching up to the right.
+    - 255: a coral-like tangle left, black sky above, a cone right.
+    - 275: a tongue of gas hanging into the middle, a mound under it.
+  - GPU: old and new drawn on alternate frames in one page, median of the
+    paired ratios over 240 pairs: 0.99 and 1.01 at 1920x1080, 1.01 at
+    3024x1890, away from a kick (about 7.4 ms both). With the pocket code
+    always running, as during a kick: 1.01 to 1.02. Separate
+    gpu-bench runs that day swung threefold with the machine's load.
+  - A 121 BPM song, then silence (`tools/tune-real.mjs`): change median 5.87
+    and p95 9.62 per 100 ms against 2.02 and 2.60; 105 kicks a minute
+    against 0.
+  - Three rounds of two blind judges each, old and new unlabelled. The first
+    two versions tied. Of the last, both leaned to the new one, 58 % and 57 %
+    sure, which `docs/scene-factory.md` counts as no clear difference; a third
+    judge gave it 30 of 32 on the bar, against 28. It stays because the kick
+    was the fault: both named it as what they saw. What they still miss on a
+    hit: a little of the filaments' shading in the brightest clouds.
+  - Tried and taken out: pockets at the plan's first strength and edges (a
+    kick added 13%, and in some views no pocket fell on screen, so every
+    cloud now takes a small share, `POCKET_REST`); a random pattern per kick
+    (it shifted Twinkle's random stars, so one slider changed the other's
+    picture); Inner light with equal gain on shells and veins (milky at 2);
+    travel 100 (one flat dark cone fills the opening) and 290 (too like 50).
 
 ## Tuning notes
 
 - Judge the look at rest (ref-shoot on the silent bundle) against the
   reference first, then on a real song; synthetic kicks keep Flare firing.
+- Judge a kick on frames just before, 0.05 s and 0.12 s after it: the
+  check's own sheet is a third of a second apart and can miss it.
+- Inner light, Flare and Drop shock all light the inside of the clouds: more
+  fill in any of them flattens the others.
 - Matched statistics hid a worse picture twice (milky bodies, then glassy
   ones): compare side by side, then check the numbers.
 - Gas sets how much of the view is cloud; Roll how far the view swings;
-  Colour turn rotates every colour about the grey axis (0 is the
+  Colour turn rotates the gas's colours, not the stars', about the grey axis (0 is the
   reference's violet); Colour drift sets how fast the wander runs; Gas drift how fast the
   gas reshapes in place on its own (0 holds it still); a wire on it
   quickens that, by a level far more than by a hit, whose push is brief.
@@ -549,10 +623,9 @@ again on 11-10 on top of them, both below.
   frame change can't, since a slide moves as many pixels.
 - Inner light and Colour tilt swing against the song's own recent level,
   so judge them a half-minute into a song; at its start they ease in.
-- Fine detail sets how finely the edges crinkle and the bodies churn; 0 is
-  the smooth gas from before. Judge it on a Retina-sized frame at 1:1, in
-  motion as well as at rest: thumbnails hide it, and a single still of a
-  freshly mounted scene shows the grain the history hasn't averaged yet.
+- Judge the edges' crinkle on a Retina-sized frame at 1:1, in motion as
+  well as at rest: thumbnails hide it, and a single still of a freshly
+  mounted scene shows the grain the history hasn't averaged yet.
 
 ## Known issues and next steps
 
@@ -561,7 +634,11 @@ again on 11-10 on top of them, both below.
   violet.
 - Bodies sit a little darker and glassier than the reference's busy,
   streaky masses (p50 0.11–0.17 against 0.16–0.20).
-- The flight opens on the same stretch of gas on every mount.
+- The gas repeats every `PERIOD_Z`, so the ten openings are about six
+  layouts seen from different paths and rolls, not ten different clouds.
+- A kick reads less on fast songs: at 174 BPM the next one comes before the
+  light has fallen.
+- At Drop shock's top the front still crosses a big body as a pale disc.
 - No `auto` weight tables yet; every setting is manual.
 - The first frames after a mount or a resize are grainy until the history
   fills, about eight frames. Filmed at Flight speed 3.5, the edge of the
@@ -601,9 +678,10 @@ again on 11-10 on top of them, both below.
   then `scripts/lagcorr.py video` on the recording.
 - `node tools/gpu-bench.mjs --port P --scenes nebula,caustics --w 3024 --h 1890` for cost; `node tools/tune-real.mjs nebula --wav <song.wav> --port P` for song vs silence.
 - In motion at Retina size: `node docs/scenes/nebula/scripts/clip.mjs <out.webm> --port P --wav tools/.cache/refs/violet-loop/audio.wav`
-  (`--synthetic` for a drop about 13 s in). Before/after stills at one spot
-  of the flight took a temporary hook in index.ts that set `flight.travel`,
-  not kept in the code.
+  (`--synthetic` for a drop about 13 s in). Stills at one spot of the
+  flight need a fixed `createFlight(travel)` in index.ts for the run: the
+  opening is random, so `gpu-bench` costs differ from run to run too
+  unless it gets `--seed`.
 - Homebrew ffmpeg needs `DYLD_LIBRARY_PATH=/opt/homebrew/Cellar/x265/4.2/lib`;
   through `uv run` that only works as ffmpeg/ffprobe wrapper scripts on `PATH`.
 - A sampler named after a setting's uniform (`uGas`) fails to compile.
@@ -618,3 +696,5 @@ again on 11-10 on top of them, both below.
 - A sharper scale-up (#701, 2026-10-25).
 - A leaner march (2026-10-25): half the GPU time, same picture.
 - Finer gas (2026-11-07): fine detail at the edges and a temporal resolve.
+- Finishing pass (2026-12-22): kicks light the clouds from inside, ten
+  openings, Fine detail cut, ranges and defaults trimmed.

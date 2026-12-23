@@ -5,11 +5,13 @@ import { describe, it, expect } from "vitest";
 import {
   advanceReactions,
   createReactions,
+  historyShare,
   igniteAmp,
   SHOCK_AHEAD,
   SHOCK_RMAX,
   shockAmp,
   shockUniforms,
+  triggerKick,
   triggerShock,
   triggerTwinkle,
   twinkleUniforms,
@@ -31,6 +33,25 @@ describe("Nebula reactions", () => {
     expect(shockAmp(r)).toBe(0);
     expect(igniteAmp(r)).toBe(0);
     for (const v of shockUniforms(r, [0, 0, 0])) expect(Number.isFinite(v)).toBe(true);
+  });
+
+  it("lights a kick within two frames, in a new pattern each time, and lets it fall within half a second", () => {
+    const r = createReactions();
+    run(r, 1);
+    expect(r.kick).toBe(0);
+    expect(historyShare(r, 0.12)).toBeCloseTo(0.12);
+    const picks: number[] = [];
+    for (let k = 0; k < 5; k++) {
+      triggerKick(r, 0.8);
+      picks.push(r.kickPick);
+      expect(historyShare(r, 0.12)).toBeGreaterThan(0.3);
+      run(r, 2 * DT);
+      expect(r.kick).toBeGreaterThan(0.7);
+      expect(r.kick).toBeLessThanOrEqual(0.8);
+      run(r, 0.5);
+      expect(r.kick).toBeLessThan(0.05);
+    }
+    picks.slice(1).forEach((p, i) => expect(p).not.toBe(picks[i]));
   });
 
   it("starts a drop ahead of the camera and grows its front, the burn outlasting it", () => {
