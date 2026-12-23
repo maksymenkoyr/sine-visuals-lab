@@ -306,7 +306,7 @@ import { navigate, onRouteChange, seedHistory, currentRoute, type Route } from "
 import { createImmersiveMode, type ImmersiveMode } from "./ui/fullscreen.ts";
 import { createScenePicker, type ScenePickEntry, type ScenePicker } from "./ui/scenePicker.ts";
 import { requestWakeLock } from "./ui/wakeLock.ts";
-import { createFirstMinute, type FirstMinute, type HeardNow } from "./ui/firstMinute.ts";
+import type { FirstMinute, HeardNow } from "./ui/firstMinute.ts";
 import { noteKeyUse } from "./ui/keyHints.ts";
 import { handleSceneArrows } from "./ui/sceneArrows.ts";
 import { shouldTickInBackground, startBackgroundTick } from "./net/backgroundTick.ts";
@@ -383,6 +383,8 @@ let soloFallbackTriggered = false;
  *  `ownInput()`. Gate controller-only behavior on this flag alone. */
 let isController = false;
 const handheld = ["phone", "tablet"].includes(thisDevice().kind);
+/** Nobody else needs it. Where it doesn't load, the card every laptop gets asks instead. */
+const firstMinuteLoad = handheld ? import("./ui/firstMinute.ts").catch(() => null) : null;
 /** A controller on a phone or tablet that is one more screen of the room, not a
  *  remote: full quality, controls hidden until a tap (ui/fullscreen.ts
  *  `enterHidden`). The Room view's screen `off` makes it a remote
@@ -3142,26 +3144,6 @@ async function boot(): Promise<void> {
   fsBtn.addEventListener("click", () => immersive!.toggle());
   // A phone or iPad screen shows nothing but the picture until it is tapped.
   if (handheldScreen) immersive.enterHidden();
-  if (handheld && !isController && !syntheticFeed) {
-    firstMinute = createFirstMinute({
-      device: thisDevice().kind,
-      onGallery: bypassGallery ? null : () => navigate({ kind: "gallery" }, "push"),
-      onMic: () => {
-        // Safari keeps the screen on only when asked inside a tap.
-        void requestWakeLock();
-        void ensureAudio("mic");
-        updateMicPrompt();
-      },
-      onSong: () => {
-        void requestWakeLock();
-        songBar.pick();
-      },
-      onDemo: () => {
-        startAnswered = true;
-        updateMicPrompt();
-      },
-    });
-  }
 
   // The walk is a dev build's alone, the owner's call (docs/scenes/coderain.md):
   // a literal DEV check, so the deployed builds drop it. Ahead of
@@ -3384,6 +3366,28 @@ async function boot(): Promise<void> {
   audioPromptMicBtn.addEventListener("click", () => void ensureAudio("mic"));
   audioPromptDisplayBtn.addEventListener("click", () => void ensureAudio("display"));
   audioPromptSongBtn.addEventListener("click", () => songBar.pick());
+
+  const firstMinuteModule = isController || syntheticFeed ? null : await firstMinuteLoad;
+  if (firstMinuteModule) {
+    firstMinute = firstMinuteModule.createFirstMinute({
+      device: thisDevice().kind,
+      onGallery: bypassGallery ? null : () => navigate({ kind: "gallery" }, "push"),
+      onMic: () => {
+        // Safari keeps the screen on only when asked inside a tap.
+        void requestWakeLock();
+        void ensureAudio("mic");
+        updateMicPrompt();
+      },
+      onSong: () => {
+        void requestWakeLock();
+        songBar.pick();
+      },
+      onDemo: () => {
+        startAnswered = true;
+        updateMicPrompt();
+      },
+    });
+  }
 
   micPermission = await micPermissionReady;
   scenePicker = createScenePicker({
