@@ -1133,7 +1133,7 @@ configs are used.
   row, so one roll filled the card. `RANDOM_WIRE_SIGNALS` leaves `BAND_SIGNALS`
   out, as it already did Tempo and the dials. Wires already plugged stay until
   the next Random or a manual unplug; a band stays wireable by hand.
-- 2026-12-22 — Defaults and controls reworked for real music (scene factory).
+- 2026-12-22 (#903) — Defaults and controls reworked for real music (scene factory).
   The user's direction: "delete useles controls. some have bad range either to
   narrow or to wide and default setup is behind." Checked with
   `tools/scene-check.mjs` on six real songs (93 to 174 BPM) and silence:
@@ -1180,7 +1180,7 @@ configs are used.
     Switching faint. It compares averages, and these change the kind of net or
     only show after half a minute; their strips do show it, except Switching,
     whose steps are hard to tell apart.
-- 2026-12-23 — Light on the ink, and a dish that opens grown (scene factory).
+- 2026-12-23 (#903) — Light on the ink, and a dish that opens grown (scene factory).
   Two blind judges had picked the picture above over the old one, 72 % sure
   each, and a third gave both the same 22 points of 32: the new one read flat,
   and its first second and its silence as fine noise.
