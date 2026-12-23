@@ -530,7 +530,7 @@ the same beat. The scene was calm on purpose until 2026-12-23.
     | Frame used | Song against silence | After a kick | Light swings | Change in 10 s | Lightness | Flashes/s |
     |---|---|---|---|---|---|---|
     | 86% | 2.7x | +7% | 1.0x | 2.1 | 64% | 0 |
-    | 82% | 11.3x | +49% | 1.5x | 5.0 | 55% | 2.5 |
+    | 82% | 11.2x | +49% | 1.5x | 5.0 | 55% | 2.5 |
 
   - No longer calm on purpose. The line that said the clouds never answer the
     kick is gone: Cloud flash and the bass take After a kick past the +20% every
