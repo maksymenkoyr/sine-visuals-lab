@@ -465,6 +465,49 @@ const CLOUD_LIGHT_RELEASE_SEC = 0.36;
 const FLOW_ATTACK_SEC = 0.4;
 const FLOW_RELEASE_SEC = 1.5;
 
+// More than a quarter of the frame flashing over three times a second can trigger
+// seizures, and clouds fill more than that. So when two dips of the light began
+// within PAIR, the next one is left out and the clouds stay lit through that note.
+const DIPS_PAIR_SEC = 0.74;
+const DIP_HELD_SEC = 0.4; // how long at most, or a loud note before quiet ones would leave the light up
+const DIP_MIN = 0.05; // of the reading: a smaller wobble doesn't show as a dip
+
+export interface BassLight {
+  /** The bass as the clouds' light follows it, 0..1. */
+  light: number;
+  /** The highest or lowest it stood since it last turned. */
+  turn: number;
+  isDipping: boolean;
+  /** Seconds since the last two dips began, the older first, and since one was left out. */
+  dips: [number, number];
+  held: number;
+}
+
+export function createBassLight(): BassLight {
+  return { light: 0, turn: 0, isDipping: true, dips: [1e9, 1e9], held: 1e9 };
+}
+
+/** One step of the clouds' light toward the bass `reading`. */
+export function followBass(st: BassLight, reading: number, dtSec: number): void {
+  const to = Number.isFinite(reading) ? clamp01(reading) : 0;
+  const dt = Number.isFinite(dtSec) ? Math.max(0, dtSec) : 0;
+  st.dips = [st.dips[0] + dt, st.dips[1] + dt];
+  st.held += dt;
+  const next = smoothCloudLight(st.light, to, dt);
+  if (st.isDipping ? next > st.turn + DIP_MIN : next < st.turn - DIP_MIN) {
+    if (!st.isDipping) {
+      const isNew = st.held > DIP_HELD_SEC + dt;
+      if (isNew && st.dips[0] < DIPS_PAIR_SEC) st.held = 0;
+      if (st.held < DIP_HELD_SEC) return;
+      st.dips = [st.dips[1], 0];
+    }
+    st.isDipping = !st.isDipping;
+    st.turn = next;
+  }
+  st.turn = st.isDipping ? Math.min(st.turn, next) : Math.max(st.turn, next);
+  st.light = next;
+}
+
 /** What the music adds to the Cloud light slider: nothing with no reading, be
  *  it silence or an unplugged jack (`heard` is the reading eased over seconds). */
 export function cloudLightSwing(reading: number, heard: number): number {
@@ -1831,7 +1874,7 @@ function createSkyScene(): Scene {
   let windX = 0; // how far the wind has carried the cloud sources, uv
   let farX = 0; // and the far clouds, lattice units (farDrift)
   let flowDrive: number | null = null;
-  let cloudLightDrive: number | null = null;
+  let bassLight = createBassLight();
   let goldenDrive: number | null = null;
   let bankDrive: number | null = null;
   let levelDrive: number | null = null;
@@ -1893,7 +1936,7 @@ function createSkyScene(): Scene {
       windX = 0;
       farX = 0;
       flowDrive = null;
-      cloudLightDrive = null;
+      bassLight = createBassLight();
       goldenDrive = null;
       bankDrive = null;
       levelDrive = null;
@@ -2070,9 +2113,9 @@ function createSkyScene(): Scene {
       const wrap = (v: number) => v - Math.floor(v);
       dayOffset = advanceDayOffset(dayOffset, dt, resolveSceneSetting(ID, settingFor("dayDrift")), wrap(timeOfDay + dayOffset));
       const lightReading = clamp01(drives.value("cloudBrightness", anim.low)); // past 1 a strong wire bleaches the clouds flat
-      cloudLightDrive = smoothCloudLight(cloudLightDrive, lightReading, dt);
+      followBass(bassLight, lightReading, dt);
       lightHeard = smoothCloudLight(lightHeard, lightReading, dt, CLOUD_LIGHT_HEARD_SEC, CLOUD_LIGHT_HEARD_SEC);
-      const cloudLight = resolveSceneSetting(ID, settingFor("cloudBrightness")) + cloudLightSwing(cloudLightDrive, lightHeard);
+      const cloudLight = resolveSceneSetting(ID, settingFor("cloudBrightness")) + cloudLightSwing(bassLight.light, lightHeard);
       const lean = clamp01(drives.value("timeOfDay", anim.sectionIntensity) / GOLDEN_FULL_READING);
       goldenDrive = smoothCloudLight(goldenDrive, lean, dt, GOLDEN_ATTACK_SEC, GOLDEN_RELEASE_SEC);
       const golden = goldenDrive * (GOLDEN_START + (1 - GOLDEN_START) * pathAt(lightBeats, LIGHT_CYCLE_BEATS));

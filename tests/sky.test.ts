@@ -24,6 +24,8 @@ import {
   flashAt,
   pickFlash,
   cloudLightSwing,
+  createBassLight,
+  followBass,
   farCloudFlow,
   farDrift,
   FAR_CAMERA,
@@ -554,6 +556,40 @@ describe("the light on the clouds", () => {
       expect(cloudLightSwing(r, 0.5)).toBeGreaterThanOrEqual(prev);
       prev = cloudLightSwing(r, 0.5);
     }
+  });
+
+  /** Most times the light turned within a second, over notes `gap` apart, and
+   *  the share of its travel it uses. */
+  const turnsWith = (gap: number): { turns: number; travel: number } => {
+    const st = createBassLight();
+    const at: number[] = [];
+    let [rising, low, high, least, most] = [false, 1, 0, 1, 0];
+    for (let i = 0; i < 60 * 10; i++) {
+      followBass(st, Math.max(0.3, Math.exp(-((i / 60) % gap) / 0.12)), 1 / 60);
+      low = Math.min(low, st.light);
+      high = Math.max(high, st.light);
+      if (rising ? st.light < high - 0.1 : st.light > low + 0.1) {
+        rising = !rising;
+        low = high = st.light;
+        at.push(i);
+      }
+      if (i > 120) [least, most] = [Math.min(least, st.light), Math.max(most, st.light)];
+    }
+    return { turns: Math.max(...at.map((a) => at.filter((b) => b >= a && b < a + 60).length)), travel: most - least };
+  };
+
+  it("follows every note of a dance song, and never flashes more than three times a second", () => {
+    for (const bpm of [80, 100, 125, 140]) expect(turnsWith(60 / bpm).travel).toBeGreaterThan(0.3);
+    for (let gap = 0.08; gap < 0.7; gap += 0.01) expect(turnsWith(gap).turns).toBeLessThanOrEqual(6);
+  });
+
+  it("lets the light down again after one loud note among quiet ones", () => {
+    const st = createBassLight();
+    for (let i = 0; i < 60; i++) followBass(st, 1, 1 / 60);
+    for (let i = 0; i < 120; i++) followBass(st, 0.4, 1 / 60);
+    expect(st.light).toBeLessThan(0.45);
+    followBass(st, NaN, NaN);
+    expect(Number.isFinite(st.light)).toBe(true);
   });
 
   it("a kick's flash is up at once and gone within three seconds", () => {
