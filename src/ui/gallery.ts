@@ -213,6 +213,9 @@ ${rowStyles}
 .gal-tile[data-row="draft"] .gal-cap-name { color: rgba(255,255,255,.55); }
 .gal-tile[data-row="draft"] .gal-tag { color: rgba(255,255,255,.45); border-color: rgba(255,255,255,.2); }
 .gal-tile[data-disabled] { opacity: .45; }
+/* Its tag is a sentence: under the name, which has no room beside it. */
+.gal-tile[data-disabled] .gal-cap { flex-wrap: wrap; gap: 4px 10px; }
+.gal-tile[data-disabled] .gal-tag { flex: 0 1 auto; }
 .gal-shot { position: relative; aspect-ratio: 16 / 9; background: ${GROUND}; }
 .gal-canvas, .gal-still { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .gal-canvas, .gal-still { object-fit: cover; }
@@ -728,8 +731,10 @@ export function createGallery(deps: GalleryDeps): Gallery {
         const r = tile.getBoundingClientRect();
         return { tile, top: r.top, centerX: r.left + r.width / 2 };
       });
+    const to = tileByKey(placed, from, e.key);
+    if (!to) return; // the page scrolls, as it would without tiles
     e.preventDefault();
-    tileByKey(placed, from, e.key)?.focus();
+    to.focus();
   });
 
   /** The one tile with no still that gets drawn every tick regardless of the

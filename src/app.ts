@@ -306,7 +306,7 @@ import { navigate, onRouteChange, seedHistory, currentRoute, type Route } from "
 import { createImmersiveMode, type ImmersiveMode } from "./ui/fullscreen.ts";
 import { createScenePicker, type ScenePickEntry, type ScenePicker } from "./ui/scenePicker.ts";
 import { requestWakeLock } from "./ui/wakeLock.ts";
-import { isNextVisit, offerHomeScreen } from "./ui/homeScreen.ts";
+import { beenHere, offerHomeScreen } from "./ui/homeScreen.ts";
 import type { FirstMinute, HeardNow } from "./ui/firstMinute.ts";
 import { noteKeyUse } from "./ui/keyHints.ts";
 import { handleSceneArrows } from "./ui/sceneArrows.ts";
@@ -387,14 +387,14 @@ const handheld = ["phone", "tablet"].includes(thisDevice().kind);
 /** Nobody else needs it. Where it doesn't load, the card every laptop gets asks instead. */
 const firstMinuteLoad = handheld ? import("./ui/firstMinute.ts").catch(() => null) : null;
 const FIRST_MINUTE_WAIT_MS = 1500;
-/** Read before boot() puts a new room over it: it says when this browser was here last (ui/homeScreen.ts). */
-const lastRoomMadeAt = readSession("host", realStorage)?.ts;
+/** Read before boot() puts a new room over the one that says it. */
+const returning = beenHere(readSession("host", realStorage), Date.now());
 let galleryIsUp: (place: (card: HTMLElement) => void) => void = () => {};
-if (handheld && lastRoomMadeAt !== undefined) {
+if (handheld && returning) {
   const galleryUp = new Promise<(card: HTMLElement) => void>((resolve) => {
     galleryIsUp = resolve;
   });
-  offerHomeScreen(lastRoomMadeAt, galleryUp);
+  offerHomeScreen(galleryUp);
 }
 /** A controller on a phone or tablet that is one more screen of the room, not a
  *  remote: full quality, controls hidden until a tap (ui/fullscreen.ts
@@ -2511,7 +2511,7 @@ async function openHostRoom(): Promise<HostRoomSession> {
   const lockHeld = await takeHostRoomLock();
   const plan = planHostRoom(readSession("host", realStorage), Date.now(), lockHeld);
   if (plan.kind === "resume") return plan.session;
-  const session: HostRoomSession = { room: newRoomCode(), hostKey: newKey(), roomKey: newKey(), ts: Date.now() };
+  const session: HostRoomSession = { room: newRoomCode(), hostKey: newKey(), roomKey: newKey(), ts: Date.now(), ...(returning && { again: true }) };
   if (lockHeld) writeSession("host", session, realStorage);
   return session;
 }
@@ -3433,7 +3433,7 @@ async function boot(): Promise<void> {
   } else {
     gallery = createGallery({
       scenes: galleryEntries,
-      returning: lastRoomMadeAt !== undefined && isNextVisit(lastRoomMadeAt, Date.now()),
+      returning,
       quality: () => quality,
       liveFrame: () => lastVis,
       onPick: (id) => {

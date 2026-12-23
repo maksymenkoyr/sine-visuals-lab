@@ -436,7 +436,7 @@ export const SETTINGS: SceneSetting[] = [
 export const card: SceneCard = {
   id: "chladni",
   name: "Chladni",
-  line: "Sand that draws the notes it hears",
+  line: "Sand that draws what it hears",
   energy: 0.8,
   settings: SETTINGS,
   panel: [

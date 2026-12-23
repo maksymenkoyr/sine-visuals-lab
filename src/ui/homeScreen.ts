@@ -10,6 +10,8 @@
  * once (`beforeinstallprompt`), and that can come before the other file has.
  */
 
+import type { HostRoomSession } from "../net/sessions.ts";
+
 const STORAGE_KEY = "vibe.homeScreenOffered";
 /** A page loaded this long after the saved room was made is another visit, not a reload. */
 const NEXT_VISIT_MS = 60 * 60 * 1000;
@@ -19,8 +21,11 @@ export interface InstallPrompt extends Event {
   prompt(): Promise<unknown>;
 }
 
-export function isNextVisit(roomMadeAt: number, now: number): boolean {
-  return now - roomMadeAt > NEXT_VISIT_MS;
+/** Whether this browser was here on an earlier visit, by the room it saved last. A
+ *  visit that outlives the old room puts a new one over it, which then says so
+ *  itself: a reload mustn't make a first visit of it. */
+export function beenHere(room: HostRoomSession | null, now: number): boolean {
+  return room !== null && (room.again === true || now - room.ts > NEXT_VISIT_MS);
 }
 
 function alreadyOffered(): boolean {
@@ -39,10 +44,11 @@ export function rememberOffered(): void {
   }
 }
 
-/** Puts the card up through `show`, as soon as this visitor has a way and the gallery is there. */
-export function offerHomeScreen(roomMadeAt: number, show: Promise<(card: HTMLElement) => void>): void {
+/** For somebody who has `beenHere`: puts the card up through `show`, as soon as they have a
+ *  way and the gallery is there. */
+export function offerHomeScreen(show: Promise<(card: HTMLElement) => void>): void {
   const inApp = matchMedia("(display-mode: standalone)").matches || (navigator as { standalone?: boolean }).standalone === true;
-  if (inApp || !isNextVisit(roomMadeAt, Date.now()) || alreadyOffered()) return;
+  if (inApp || alreadyOffered()) return;
   const file = import("./homeScreenCard.ts").catch(() => null);
   const offer = async (prompt: InstallPrompt | null): Promise<void> => {
     const card = (await file)?.homeScreenCard(navigator, prompt);
