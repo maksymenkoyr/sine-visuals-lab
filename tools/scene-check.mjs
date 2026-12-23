@@ -706,7 +706,7 @@ function writePairs(ids) {
     if (earlier >= 0) pairs.splice(earlier, 1);
     pairs.push({ id, what, a, b, newIs });
   }
-  writeFileSync(file, JSON.stringify({ bar: join(ROOT, "docs/scene-factory.md"), pairs }, null, 1));
+  writeFileSync(file, JSON.stringify({ bar: join(ROOT, "docs/scene-bar.md"), pairs }, null, 1));
   if (pairs.some((p) => !old.has(p))) console.log(`\npairs for the judges: ${file}`);
 }
 

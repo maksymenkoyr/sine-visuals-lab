@@ -148,6 +148,23 @@ describe("comparing two runs", () => {
     expect(lookDistance(lines, dots).moved.some((m: string) => /lines|fine/.test(m))).toBe(false);
   });
 
+  it("keeps the shape of a colour that comes and goes with the beat", () => {
+    const [on] = twoColours((_, y) => y % 16 === 12 || y % 16 === 13);
+    const [off] = twoColours(() => false);
+    const seldom = lookOf([on, off, off, on, off], { hz: 5 });
+    const often = lookOf([on, off, on, off, on], { hz: 5 });
+    const change = lookDistance(seldom, often, seldom.map(() => 0));
+    expect(change.moved.some((m: string) => /lines|fine/.test(m))).toBe(false);
+  });
+
+  it("makes nothing of a shape whose hue the seeds never had", () => {
+    const without = lookOf(twoColours(() => false), { hz: HZ });
+    const lines = lookOf(twoColours((_, y) => y % 16 >= 11 && y % 16 < 13), { hz: HZ });
+    const dots = lookOf(twoColours((x, y) => y % 16 >= 11 && y % 16 < 15 && x % 8 < 4), { hz: HZ });
+    const change = lookDistance(lines, dots, lookNoise([without, without]));
+    expect(change.moved.some((m: string) => /lines|fine/.test(m))).toBe(false);
+  });
+
   it("asks a hue nobody can see for no shape", () => {
     const speck = lookOf(twoColours((x, y) => y === 12 && x < 9), { hz: HZ });
     const other = lookOf(twoColours((x, y) => x === 12 && y < 9), { hz: HZ });

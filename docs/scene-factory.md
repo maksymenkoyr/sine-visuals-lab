@@ -39,6 +39,9 @@ threshold. It also gives each scene an energy from 0 (calm) to 1 (intense), so
 something that picks scenes for the music can sort them without anyone's
 opinion.
 
+A scene that is calm on purpose says so in its record, on a line starting "Calm
+on purpose". It is then held to the loudness of the song instead of the kick.
+
 The deep check has eyes and the scene's history. It exists because each source
 alone is wrong in its own way: the numbers call a control strong that nobody
 would reach for, the eyes don't know the owner asked for it, and the record
@@ -49,7 +52,7 @@ against the numbers.
 The judges see two unlabelled pictures of the same scene, old and new, sides
 shuffled, and may only refuse. They can't invent a change, and they can't overrule
 what the owner made or asked for. A third agent, just as blind, scores both
-pictures on the bar below. It has no vote; it says how far the scene still is.
+pictures on the bar. It has no vote; it says how far the scene still is.
 
 ## Rules for controls
 
@@ -68,38 +71,11 @@ pictures on the bar below. It has no vote; it says how far the scene still is.
 
 ## The bar
 
-What finished scenes in commercial VJ software have in common, from studying
-public footage of fourteen of them. A scene that holds the bar misses no more
-than three of these, and never one in bold.
+`docs/scene-bar.md`: sixteen points that finished scenes have in common. It is a
+file of its own because the blind agents read it. The rest of this page says how
+our scenes did, so they never get it.
 
-1. A shape, axis or horizon the eye lands on, still there in a thumbnail.
-2. Depth: at least two planes, told apart by size, blur, haze or overlap.
-3. **Real darks.** The empty part is black or a graded tone, never mid-grey.
-4. **A highlight against them.** Something glows or glints.
-5. The frame is used on purpose: filled, or one subject in deliberate black.
-6. Surfaces are lit. A form has a gradient, a glint or a rim, so it reads as a
-   material and not as a flat fill.
-7. Detail at three sizes: a big shape, structure inside it, fine texture on that.
-8. A chosen palette: two or three families of hue and the dark.
-9. Any frozen frame could be a poster.
-10. **Two things that move on their own terms**, not one layer moving as a block.
-11. **A second later it is the same world, clearly moved**, not only brighter.
-12. The light swings widely over a few seconds of music.
-13. A hit lands on the shapes, and the dark stays dark.
-14. Half a minute later something has changed: colour, layout or form.
-15. More than one layout can be reached.
-16. The music moves two or more separate things, one fast and one slow.
-
-What a weak scene does instead: a flat empty backdrop, flat fills, one layer, a
-whole frame that only gets brighter, every hue at once, nothing new over a song,
-one size of detail, no focus, washed-out or muddy light, a bare diagram of the
-sound with no world around it, a first second of noise or black, a silence as busy
-as the song, the same composition ten seconds later.
-
-A scene that is calm on purpose says so in its record, on a line starting "Calm
-on purpose". It is then held to the loudness of the song instead of the kick.
-
-### How close the first run came
+## How close the first run came
 
 Measured on 2026-12-23. Blind agents scored each scene on the bar beside its old
 version and one of eight finished scenes, and once more beside another one. Of 32
@@ -129,7 +105,7 @@ arrangement still never changed. The plan had named no value for either, and had
 wired the change to a signal that doesn't change. Since then the fast check
 measures both and a plan names the value to reach.
 
-### Where light and change come from
+## Where light and change come from
 
 Six songs, 14 to 45 seconds in, on 2026-12-23:
 

@@ -6,7 +6,7 @@ export const meta = {
 }
 
 // The step of the line that changes code. A builder gets one scene, the plan
-// the deep check weighed, what must stay, and the bar (docs/scene-factory.md).
+// the deep check weighed, what must stay, and the bar (docs/scene-bar.md).
 // It works the way the plan can't: it sees its own result. After every change it
 // runs the fast check and looks at the sheet, and a change that didn't do what
 // its `check` promised comes out again.
@@ -49,8 +49,8 @@ const build = ({ id, steer, notes, from, replanned }) =>
       `You finish one scene of a browser music visualizer: "${id}". You are in a fresh git worktree of the repo.\n\n` +
       `SET UP\n` +
       `1. \`pwd\` and remember it; work only there. \`git checkout -b ${from ? `${from}-2 ${from}` : `scene-${id} ${base}`}\`${from ? `, then \`git merge --no-edit ${base}\` (in a conflict outside the scene's own files take ${base}'s side)` : ''}. If node_modules is missing, symlink the main checkout's (\`git worktree list\`, first line).\n` +
-      `2. Read docs/scene-factory.md (the rules for controls, the bar, and where light and change come from) and the header of tools/scene-check.mjs.\n` +
-      `3. \`mkdir -p ${reports}/before && cp -R ${reports}/now/${id} ${reports}/before/\` unless before/${id} exists. Look at before/${id}/moments.jpg.\n` +
+      `2. Read docs/scene-bar.md, docs/scene-factory.md (the rules for controls, and where light and change come from) and the header of tools/scene-check.mjs.\n` +
+      `3. \`mkdir -p ${reports}/before && ${replanned ? `rm -rf ${reports}/before/${id} && ` : ''}cp -R ${reports}/now/${id} ${reports}/before/\`${replanned ? ', so that before/ is the scene this plan was made from' : ` unless before/${id} exists`}. Look at before/${id}/moments.jpg.\n` +
       `4. Read ${reports}/plans/${id}.json. \`plan\` is the list of changes three agents weighed, in the order to build them, with what each rests on and the check that proves it; a control it adds is meant, any other isn't. \`keep\` is what the owner asked for, approved, or turned down the opposite of: a control named there may change its range, default or place, and must still do its job.\n` +
       `5. Read the scene's card and body in src/render/scenes/, and in docs/scenes/${id}.md the sections "Resume here", "Direction" and the newest decisions.\n\n` +
       (from && replanned ? `THIS SCENE HAS BEEN THROUGH THE LINE ONCE. The newest entry in its record says what was done. The plan is a new one, made from the scene as it is now: work through it.\n\n` : '') +

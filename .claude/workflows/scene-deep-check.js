@@ -15,7 +15,7 @@ export const meta = {
 //
 // - Keep reads the scene's record and code and never sees the numbers, so it
 //   reports what the owner asked for without arguing for or against a finding.
-// - Look sees only pictures, numbers and the bar (docs/scene-factory.md). It
+// - Look sees only pictures, numbers and the bar (docs/scene-bar.md). It
 //   doesn't know which control someone fought for, so "I can't see this do
 //   anything" is an observation.
 // - Weigh has both, and must say which of the three (numbers, eyes, record)
@@ -33,7 +33,8 @@ export const meta = {
 //         notes: { sky: 'ideas from whoever runs the line, for Weigh alone' } }
 
 const { scenes, reports, repo, steer = {}, notes = {} } = args
-const BAR = `${repo}/docs/scene-factory.md`
+const BAR = `${repo}/docs/scene-bar.md`
+const LESSONS = `${repo}/docs/scene-factory.md`
 
 const KEEP = {
   type: 'object',
@@ -171,7 +172,7 @@ const lookOnce = (id, again) =>
     `Row 5 (Sonnet 5.6 · medium): looking at some thirty pictures and judging what a viewer sees; not row 7 because it needs taste and comparison, which a sweep does not.\n\n` +
       `You judge one scene of a browser music visualizer from pictures. You have not seen its history and should not look for it: read only the files named here, by the full paths as written (they are not in the folder you start in).\n\n` +
       again +
-      `1. ${BAR}: the section "The bar", sixteen numbered properties of a finished scene.\n` +
+      `1. ${BAR}: sixteen numbered properties of a finished scene.\n` +
       `2. ${reports}/${id}/moments.jpg: the scene over half a minute of a song (rows are 10 s apart, columns a third of a second), and in silence in the last row. Look at it before anything else and write first_impression from it.\n` +
       `3. ${reports}/${id}/report.md: the measured numbers and what the fast check found.\n` +
       `4. Every picture in ${reports}/${id}/controls/: one strip per control. A row is one value, low to high; the yellow row is the default; "past the end" rows show what lies outside the slider; columns are the same three moments of the same song in every row. LOOK at every strip with the Read tool.\n\n` +
@@ -194,7 +195,7 @@ const weigh = (id, kept, seen) =>
       `- range: new min and max such that both ends are worth visiting and every step shows. Keep the default's picture where it is unless you also change the default.\n` +
       `- default: only where another value plainly makes a better first picture or a clearer answer to the music. Check the values together: two better defaults can be worse at once.\n` +
       `- picture: at most three, the ones that raise the scene most for the work. Concrete: what is drawn, where in the code, how bright, what moves it. Within the scene's own idea, never a new scene.\n` +
-      `- If the scene's line in report.md has a note about its light or about looking alike ten seconds later, or the pictures report scores 12, 14 and 15 all below 2, one of the three goes to that, and its check names the value "Light swings" or "Change in 10 s" has to reach: halfway to the finished scenes is a good round. Read "Where light and change come from" in ${BAR} before you say what moves it. Taking the scene to a framing, a scale, an arrangement or a light it can already be brought to by hand is not a new scene.\n` +
+      `- If the scene's line in report.md has a note about its light or about looking alike ten seconds later, or the pictures report scores 12, 14 and 15 all below 2, one of the three goes to that, and its check names the value "Light swings" or "Change in 10 s" has to reach: halfway to the finished scenes is a good round. Read "Where light and change come from" in ${LESSONS} before you say what moves it. Taking the scene to a framing, a scale, an arrangement or a light it can already be brought to by hand is not a new scene.\n` +
       `- Aim for a scene a person can learn in a minute: about eight controls in plain view, never more than twelve; what is worth keeping but rarely touched goes behind \`advanced\`.\n` +
       `- Every change names what it rests on and what the next scene-check run must show if it worked.\n` +
       `- leave: findings you don't act on, with the reason. One put off for room and not for taste starts with "Next round:". ask: only what undoes something the owner asked for.\n\n` +

@@ -311,9 +311,11 @@ const COLOUR_ROUNDING = 2 / 255 / AB_SCALE;
 
 /** Adds one picture's shape per hue to `out`: `amount`, `fine` (how much edge a
  *  given amount has, in doublings) and `lines` (how far its edges run one way:
- *  1 for straight lines, near 0 for dots). `fields` holds the picture once per
- *  hue. Only a colour of its own can tell these: four nets of lines hide one
- *  that turned into dots from anything measured over the whole picture. */
+ *  1 for straight lines, near 0 for dots), and in how many pictures the hue had
+ *  one (`seen`): a colour that comes and goes with the beat keeps its shape.
+ *  `fields` holds the picture once per hue. Only a colour of its own can tell
+ *  these: four nets of lines hide one that turned into dots from anything
+ *  measured over the whole picture. */
 function addShapes(fields, out) {
   const across = Math.floor(GRID.w / PATCH);
   const down = Math.floor(GRID.h / PATCH);
@@ -326,6 +328,7 @@ function addShapes(fields, out) {
     for (const v of f) amount += v / CELLS;
     out.amount[k] += amount;
     if (amount < HUE_STEP) continue;
+    out.seen[k]++;
     let edge = 0;
     xx.fill(0);
     yy.fill(0);
@@ -365,7 +368,8 @@ export function lookOf(samples, { hz, kicks = [] }) {
   const cols = new Float64Array(3);
   const scale = new Float64Array(4);
   const fields = new Float32Array(HUES * CELLS);
-  const shapes = { amount: new Float64Array(HUES), fine: new Float64Array(HUES), lines: new Float64Array(HUES) };
+  const perHue = () => new Float64Array(HUES);
+  const shapes = { amount: perHue(), seen: perHue(), fine: perHue(), lines: perHue() };
   let ringIn = 0;
   let ringOut = 0;
   let peak = 0;
@@ -421,6 +425,7 @@ export function lookOf(samples, { hz, kicks = [] }) {
   const per = (v) => v / count;
   // In full from one and a half steps on: a colony on a twentieth of the frame.
   const present = [...shapes.amount].map((v) => Math.min(1, Math.max(0, (per(v) / HUE_STEP - 1) * 2)));
+  const perSeen = (v, i) => v / Math.max(1, shapes.seen[i]);
   return [
     ["lightness", per(sumOf(lightBins, (v, i) => v * (i + 0.5) / 6)) / 0.02],
     ...[...lightBins].map((v, i) => [`light ${i}`, per(v) / 0.05]),
@@ -448,8 +453,8 @@ export function lookOf(samples, { hz, kicks = [] }) {
     // Units from Physarum 2 on 23 December 2026: with these, every control that
     // plainly redraws a colony passes the faint line (without shapes only one did),
     // and two seeds of one setting never do.
-    ...[...shapes.fine].map((v, i) => [`fine ${i}`, per(v) / 0.15, present[i]]),
-    ...[...shapes.lines].map((v, i) => [`lines ${i}`, per(v) / 0.03, present[i]]),
+    ...[...shapes.fine].map((v, i) => [`fine ${i}`, perSeen(v, i) / 0.15, present[i]]),
+    ...[...shapes.lines].map((v, i) => [`lines ${i}`, perSeen(v, i) / 0.03, present[i]]),
   ];
 }
 
@@ -487,9 +492,9 @@ function addScales(px, out) {
   }
 }
 
-/** How far apart two looks are in one property. A shape says something only
- *  where both have enough of its hue. */
-const partStep = ([, v, enough = 1], [, w, too = 1]) => Math.abs(v - w) * Math.min(enough, too);
+/** How much one property of two looks counts: a shape only as far as both have
+ *  its hue, everything else in full. */
+const weightOf = ([, , enough = 1], [, , too = 1]) => Math.min(enough, too);
 
 /** How far apart two looks are, in "just noticeable" steps, and the properties
  *  that moved most. `floor` is lookNoise()'s own spread per property. Without one
@@ -497,8 +502,8 @@ const partStep = ([, v, enough = 1], [, w, too = 1]) => Math.abs(v - w) * Math.m
  *  do, and they are left out. */
 export function lookDistance(a, b, floor) {
   const parts = a.map((p, i) => {
-    const d = p.length > 2 && !floor ? 0 : partStep(p, b[i]) - (floor?.[i] ?? 0);
-    return { name: p[0], d: Math.max(0, d), sign: Math.sign(b[i][1] - p[1]) };
+    const over = p.length > 2 && !floor ? 0 : Math.max(0, Math.abs(p[1] - b[i][1]) - (floor?.[i] ?? 0));
+    return { name: p[0], d: over * weightOf(p, b[i]), sign: Math.sign(b[i][1] - p[1]) };
   });
   const top = [...parts].sort((x, y) => y.d - x.d);
   // The three largest, not the mean of all: a control that only changes hue
@@ -507,11 +512,18 @@ export function lookDistance(a, b, floor) {
   return { distance, moved: top.filter((p) => p.d >= 1).slice(0, 4).map((p) => `${p.sign > 0 ? "+" : "-"}${p.name}`) };
 }
 
-/** Per property, how far apart several seeds of the same settings are. */
+/** The largest difference per property between several seeds of one setting.
+ *  Infinite for the shape of a hue the seeds don't share: nobody knows there how
+ *  much is chance, so lookDistance() leaves it out. */
 export function lookNoise(looks) {
-  return looks[0].map((_, i) => {
-    let d = 0;
-    for (let a = 0; a < looks.length; a++) for (let b = a + 1; b < looks.length; b++) d = Math.max(d, partStep(looks[a][i], looks[b][i]));
+  return looks[0].map((p, i) => {
+    let d = p.length > 2 ? Infinity : 0;
+    for (let a = 0; a < looks.length; a++)
+      for (let b = a + 1; b < looks.length; b++) {
+        if (!weightOf(looks[a][i], looks[b][i])) continue;
+        const step = Math.abs(looks[a][i][1] - looks[b][i][1]);
+        d = d === Infinity ? step : Math.max(d, step);
+      }
     return d;
   });
 }
@@ -533,7 +545,7 @@ export function changeOver(looks, apart) {
  *  the light at its highest over its lowest, `later` is changeOver() at ten
  *  seconds. Blind marks for the same points of the bar follow both. Less than
  *  the least is a note and no fault: a scene can be calm on purpose. */
-const FINISHED = { swing: { least: 1.8, middle: 2.5 }, later: { least: 2.4, middle: 4.8 } };
+const FINISHED = { swing: { least: 1.8, middle: 2.5 }, later: { least: 2.4, middle: 4.1 } };
 
 /** The pass rule for a scene (#866). The values are the plan's of 22 December
  *  2026; docs/scene-factory.md says what each one is for. */

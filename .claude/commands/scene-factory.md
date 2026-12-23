@@ -4,7 +4,8 @@ argument-hint: <sceneId>[,<sceneId>] [your direction in words] | new <idea>
 ---
 
 Take $ARGUMENTS through the line in `docs/scene-factory.md`. Read that file
-first: it holds the steps, the rules for controls and the bar.
+first: it holds the steps and the rules for controls. The bar is
+`docs/scene-bar.md`.
 
 **Direction.** Words after the scene id are the owner's direction. Write them,
 dated and in their own words, under "## Direction" in `docs/scenes/<id>.md` (add
@@ -46,8 +47,10 @@ already under it: older directions still hold unless a newer one replaces them.
    once, with their reasons as `notes` and `from: "scene-<id>"`, which puts the
    second round on `scene-<id>-2`; so does one that still misses a bold point
    of the bar. Refused twice, the picture goes back to what it was and the control
-   fixes stay. To raise a scene that passed, run steps 1 to 3 again on it, then
-   step 4 with `from` its branch and `replanned: true`.
+   fixes stay. To raise a scene that passed, run steps 1 to 3 on it again, as it is
+   on its branch and not in this checkout: `--at <branch>` in step 1, and in step 2
+   the `worktree` its builder returned as `repo`. Then step 4 with `from` that
+   branch and `replanned: true`.
 7. The record: what changed, what was cut and why, the numbers before and after,
    what was refused. Then `/finish-changes`, one draft per scene, with the
    before and after sheets in it.

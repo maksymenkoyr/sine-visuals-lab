@@ -45,8 +45,8 @@ Walk `docs/adding-a-scene.md` end to end for a new scene `$1`:
    loop's real-audio check (`tools/tune-real.mjs`): the scene must react to
    a real song and stay still in silence, apart from motion it has by design.
 9. `npm run scene-check -- $1`: the scene has to fill the frame, follow the
-   music and rest in silence, and no control may be dead. `docs/scene-factory.md`
-   has the bar it should reach, and `/scene-factory` takes it there.
+   music and rest in silence, and no control may be dead. `docs/scene-bar.md` is the
+   bar it should reach, and `/scene-factory` takes it there.
 10. Start the scene's record: copy `docs/scenes/_template.md` to
    `docs/scenes/$1.md` and fill in what's known — references (if `/ref` was
    run, its links, timestamps and bundle name), the first entries of

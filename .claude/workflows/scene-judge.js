@@ -31,7 +31,7 @@ export const meta = {
 // args: the pairs.json that run wrote. `what` is one or two sentences on what the
 // scene is meant to be, taken from its plan; write it yourself when it is empty
 // or when the new picture is meant to be something else.
-//   { bar: '<docs/scene-factory.md>', need: 65,
+//   { bar: '<docs/scene-bar.md>', need: 65,
 //     pairs: [{ id, what, a: '<sheet>', b: '<sheet>', newIs: 'a' | 'b' }] }
 
 const { pairs, bar, need = 65 } = args
@@ -83,7 +83,7 @@ const mark = async (pair) => {
     `Row 5 (Sonnet 5.6 · medium): scoring two pictures on sixteen written points; not row 7 because each point needs an eye for light and depth.\n\n` +
       `Two versions of one scene from a music visualizer. The scene is meant to be: ${pair.what}\n\n` +
       `First: ${pair.a}\nSecond: ${pair.b}\n\n` +
-      `Read the section "The bar" of ${bar}: ${POINTS} numbered points a finished scene holds. Then open both sheets with the Read tool. ${SHEET}\n\n` +
+      `Read ${bar}: ${POINTS} numbered points a finished scene holds. Then open both sheets with the Read tool. ${SHEET}\n\n` +
       `Score every point for both, one point at a time, from what is in the pictures: 0 missing, 1 partly, 2 there. Score each sheet on its own; a point can go to both or to neither. Be strict: "there" means a stranger would agree without being told. Open no other file. If anything told you which one is newer, set leaked.`,
     { label: `${pair.id} bar`, phase: 'Mark', agentType: 'Explore', model: 'sonnet', effort: 'medium', schema: MARKS },
   )
