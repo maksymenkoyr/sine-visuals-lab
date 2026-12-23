@@ -284,10 +284,12 @@ has by design.
     stream away from where the point is now, because moving whole layers with it
     slides the wall sideways. A heart comes and goes by light (`COMES_IN`). A break
     draws the field deeper. No control of its own.
-  - A break is how far Section falls below where it has just stood, not a low
-    Section: on five of the check's six songs it stands near 1 for the first 40 s and
-    then sinks below 0.4 for good, though they stay as loud. Read as it is, it took
-    the giant hearts away after a minute.
+  - A break is the kicks stopping: none for `KICKS_GONE_SEC` in a song that had them.
+    Two earlier rules read Section and failed. A low Section came after a minute of
+    most songs and stayed, though they were as loud. A fall of it below where it had
+    just stood missed the breaks: on 13 whole songs with 29 real ones it noticed 1,
+    and the kicks stopping noticed 21, leaning hardly at all in the steady parts
+    (0.05 of 1 on average).
   - Light: a kick lights the hearts and their glow at once and falls within
     `LIGHT_TAU_SEC`, near hearts most, and the rest went down to make room; the
     farthest keep more of it (`REST_FAR`). It is on the Kick wire; Level brightness
@@ -318,15 +320,20 @@ has by design.
     a strong one right after it, that the field ran back when the music stopped, and
     that at a high Spin a chord turned the rocking hearts violet. All fixed. The
     kick's ring adds no flash even with a kick every 0.2 s. A steady 172 to 180 BPM
-    lost some of its lights to the rounding of frames; it keeps them now.
+    lost some of its lights to the rounding of frames; it keeps them now. A last look
+    found that breaks went unnoticed (above), that weak kicks kept the level from
+    lighting the wall while they gave none back, and that the gap kept between two
+    lights let four into a second at a fast frame rate. `limitFlashes`
+    (`src/render/flashLimit.ts`) watches the light itself instead, and a kick it holds
+    down starts no ring and no beat of the near hearts either.
   - The fast check:
 
     | | Frame used | Song against silence | After a kick | Light swings | Change in 10 s | Lightness | Energy | Flashes/s | Verdict |
     |---|---|---|---|---|---|---|---|---|---|
     | before | 80% | 4.9x | +22% | 1.3x | 2.0 | 20% | 0.69 | 0.5 | pass |
-    | after | 78% | 4.7x | +51% | 1.9x | 3.4 | 21% | 0.72 | 1.5 | pass |
-    | after, Layout on Song | 78% | 4.7x | +51% | 1.9x | 4.1 | 21% | 0.72 | 1.5 | pass |
-    | after, Layout on Rings | 96% | 4.4x | +35% | 2.0x | 2.6 | 29% | 0.84 | 2.5 | pass |
+    | after | 78% | 4.9x | +49% | 2.0x | 3.4 | 21% | 0.73 | 1 | pass |
+    | after, Layout on Song | 78% | 4.9x | +49% | 2.0x | 4.1 | 21% | 0.73 | 1 | pass |
+    | after, Layout on Rings | 96% | 4.5x | +35% | 2.0x | 2.6 | 29% | 0.84 | 3 | pass |
 
     It calls Song and Scatter the same: its five seconds end before Song's first change.
   - A frame at 1920x1080 takes 3.7 ms, 4.4 before (`tools/gpu-bench.mjs`, the middle
@@ -340,8 +347,8 @@ has by design.
 
     | source | change med | change p95 | hits/min | kicks/min |
     |---|---:|---:|---:|---:|
-    | song | 19.62 | 30.42 | 444 | 111 |
-    | silence | 2.63 | 3.41 | 0 | 0 |
+    | song | 19.31 | 29.57 | 441 | 102 |
+    | silence | 2.61 | 3.45 | 0 | 0 |
 
 ## Tuning notes
 
@@ -356,9 +363,10 @@ has by design.
 - The light swings only if the wall is dim between two kicks. More resting
   light (`LEVEL_QUIET`, `LEVEL_SWING`) takes the swing away faster than more kick
   light brings it back.
-- Flashes: a kick at the near end lights the most of the wall, so `LIGHT_GAP_SEC`
-  keeps two of them apart. Check the flashes a second when raising `KICK_LIGHT` or
-  `NEAR_GROW`; Rings have `RINGS_LIGHT` for it.
+- Flashes: a kick at the near end lights the most of the wall. `limitFlashes` lets
+  three a second through and holds down the fourth. Check the flashes a second when
+  raising `KICK_LIGHT` or `NEAR_GROW`, on a phone's frame too; Rings have
+  `RINGS_LIGHT` for it.
 - Spin is wired to the Chord hit so it alternates with the kick instead of
   landing on the same beat.
 
