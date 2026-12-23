@@ -1160,8 +1160,8 @@ reference-measurement workflow used by later scenes.
   some material wants; it has only ever been checked on the synthetic feed
   (see below).
 - Random spot's `RIPPLE_SPOTS` and `SPOT_REACH` (`causticsRippleSpots.ts`) are
-  untuned first guesses, and its GPU cost hasn't been measured with
-  `tools/gpu-bench.mjs` yet.
+  untuned first guesses. It costs 4% more than Center: 3.17 ms a frame against
+  3.06 at 1920x1080 (four interleaved rounds of 200 frames, 2026-12-23).
 - Caustic density's glide (`DENSITY_GLIDE_SEC`) was picked for slider drags;
   nobody has yet watched a hit source patched onto Density reach with real music,
   so whether a hit source reads as too soft under the glide is still open.
