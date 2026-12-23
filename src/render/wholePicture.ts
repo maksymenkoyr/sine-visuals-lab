@@ -22,6 +22,7 @@ const LIFT = 0.5;
 const NEAR = 1e-3;
 
 const NAMES = Object.keys(WHOLE_SETTINGS) as WholeName[];
+const REST = Object.fromEntries(NAMES.map((name) => [name, WHOLE_SETTINGS[name].default])) as WholeLook;
 const drawing = lateModule("The Whole picture sliders", () => import("./wholePictureStage.ts"));
 
 /** Fetches what draws them, once. */
@@ -32,17 +33,15 @@ export function wholeLook(scene: Scene, drives: () => SceneDrives): WholeLook | 
   // A scene the registry didn't finish (a bare test scene) has none of them.
   if (!scene.settings?.includes(WHOLE_SETTINGS.symmetry)) return null;
   const wires = drives();
-  const look = {} as Record<WholeName, number>;
-  let moved = false;
+  let look: Record<WholeName, number> | null = null;
   for (const name of NAMES) {
     const spec = WHOLE_SETTINGS[name];
     const slider = resolveSceneSetting(scene.id, spec);
     const lift = LIFT * Math.min(1, Math.max(0, wires.value(spec.key, 0)));
     const value = slider + (spec.max - slider) * lift;
-    look[name] = value;
-    moved ||= Math.abs(value - spec.default) > NEAR;
+    if (Math.abs(value - spec.default) > NEAR) (look ??= { ...REST })[name] = value;
   }
-  return moved && drawing.now() ? look : null;
+  return look && drawing.now() ? look : null;
 }
 
 /** The stage that draws a look; there once wholeLook has given one. */

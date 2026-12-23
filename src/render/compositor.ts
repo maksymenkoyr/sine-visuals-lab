@@ -283,16 +283,17 @@ export function createCompositor(gl: WebGL2RenderingContext, opts: CompositorOpt
    *  (null = the canvas). False where this GPU can't build it: `into` is then
    *  untouched. */
   type Layer = (from: Target, into: Target | null) => boolean;
+  const NO_LAYERS: readonly Layer[] = [];
 
   /** What lies over `scene`'s own picture now, first to last. */
   function layersOf(f: CompositorFrame, scene: Scene): readonly Layer[] {
-    if (broken) return [];
+    let layers = NO_LAYERS;
+    if (broken) return layers;
     const drives = (): SceneDrives => drivesOf(f, scene);
-    const layers: Layer[] = [];
     const sliders = wholeBroken ? null : wholeLook(scene, drives);
-    if (sliders) layers.push((from, into) => drawWhole(f, scene, sliders, from, into));
+    if (sliders) layers = [(from, into) => drawWhole(f, scene, sliders, from, into)];
     const filter = filterLook(scene, drives);
-    if (filter && !brokenFilters.has(filter.name)) layers.push((from, into) => drawFilter(f, scene, filter, from, into));
+    if (filter && !brokenFilters.has(filter.name)) layers = [...layers, (from, into) => drawFilter(f, scene, filter, from, into)];
     return layers;
   }
 
@@ -324,11 +325,12 @@ export function createCompositor(gl: WebGL2RenderingContext, opts: CompositorOpt
     }
   }
 
-  /** A capture with `layers` over it. Each is drawn into the spare target, which is the capture from then on. */
-  function layered(cap: Target, layers: readonly Layer[]): Target {
-    for (const layer of layers) {
+  /** A capture with the first `count` of `layers` over it. Each is drawn into
+   *  the spare target, which is the capture from then on. */
+  function layered(cap: Target, layers: readonly Layer[], count = layers.length): Target {
+    for (let i = 0; i < count; i++) {
       const into = (spare = sized(spare));
-      if (!layer(cap, into)) continue;
+      if (!layers[i](cap, into)) continue;
       spare = cap;
       cap = into;
     }
@@ -470,8 +472,9 @@ export function createCompositor(gl: WebGL2RenderingContext, opts: CompositorOpt
           if (layers.length === 1) spare = freeTarget(gl, spare);
           capB = sized(capB);
           drawSceneInto(f, shown, capB);
-          capB = layered(capB, layers.slice(0, -1));
-          if (!layers[layers.length - 1](capB, null)) renderOne(f, shown);
+          const last = layers.length - 1;
+          capB = layered(capB, layers, last);
+          if (!layers[last](capB, null)) renderOne(f, shown);
           return { governable: true };
         }
         ensureProgram();
