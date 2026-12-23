@@ -366,14 +366,6 @@ const TEMPO_HINT =
 // the beat, as with Ctrl in app.ts.
 const tapStatusStyle = `font: 400 9.5px/1.2 ${FONT_MONO}; letter-spacing: 0.04em; color: rgba(255,255,255,0.7); white-space: nowrap;`;
 const tapRightStyle = `display: flex; align-items: center; gap: 8px;`;
-const rawSwitchStyle = `display: inline-flex; border: 1px solid rgba(255,255,255,0.18); border-radius: 4px; overflow: hidden;`;
-const rawSideStyle = `
-  font: 400 9.5px/1.2 ${FONT_MONO}; letter-spacing: 0.04em; color: rgba(255,255,255,0.55);
-  background: none; border: none; padding: 2.5px 7px; cursor: pointer;
-`;
-const rawSideLitStyle = `${rawSideStyle} color: #fff; background: rgba(255,255,255,0.16);`;
-const RAW_SWITCH_HINT =
-  "Raw: the sound as this device hears it, before any levelling. Processed: what moves the picture. It switches the spectrum and the readings in the cards below.";
 const SECTION_TRACE_HEIGHT_CSS_PX = 34;
 const DIAL_BAR_HEIGHT_CSS_PX = 44;
 const DIAL_BAR_WIDTH_CSS_PX = 10;
@@ -1740,9 +1732,21 @@ const dialLabelStyle = `font: 400 9px/1 ${FONT_MONO}; text-transform: uppercase;
 
 const capitalise = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 
-/** Raw | Processed: both states named, the one on screen lit. Starts on Processed. */
+const rawSwitchStyle = `display: inline-flex; border: 1px solid rgba(255,255,255,0.18); border-radius: 4px; overflow: hidden;`;
+const rawSideStyle = `
+  font: 400 9.5px/1.2 ${FONT_MONO}; letter-spacing: 0.04em; color: rgba(255,255,255,0.55);
+  background: none; border: none; padding: 2.5px 7px; cursor: pointer;
+`;
+const rawSideLitStyle = `${rawSideStyle} color: #fff; background: rgba(255,255,255,0.16);`;
+const RAW_SWITCH_HINT =
+  "Raw: the sound as this device hears it, before any levelling. Processed: what moves the picture. It switches the spectrum and the readings in the cards below.";
+
+/** Raw | Processed: both states named, the one on screen lit. Starts on
+ *  Processed. It stays when the Sound card folds, since the cards below keep
+ *  following it. */
 function createRawSwitch(onChange: (raw: boolean) => void): HTMLElement {
   const el = document.createElement("div");
+  el.className = "vc-stays";
   el.style.cssText = rawSwitchStyle;
   el.setAttribute("role", "group");
   el.setAttribute("aria-label", "What the spectrum shows");
