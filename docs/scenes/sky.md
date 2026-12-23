@@ -25,8 +25,9 @@ its `gallery` record (`sky/card.ts`).
   - Clouds: `DRIFTER_SEEDS` sources sized by `drifterSigma`, placed by
     `driftCenter`, carried by the wind (`carriedX`, `flowPace`) and gated on
     and off by `drifterPuff`, which Cloud cover opens; `bankPlace` gathers them
-    low; `cloudLightSwing` turns the bass into light, `pickFlash` and `flashAt`
-    are Cloud flash; `smoothCloudLight` eases the readings; the far layer is `farDrift`,
+    low; `cloudLightSwing` turns the bass into light; `flashMayStart`, `pickFlash`
+    and `flashAt` are Cloud flash; `smoothCloudLight` eases the readings; the far
+    layer is `farDrift`,
     `farCloudFlow` and the shader's `farCloudAt`; the shader's `cloudBumpedAt` is the one cloud
     field that both the cloud pass and the floaters' keep-off check read.
   - Floater stamps: `stepBrush` (the wandering spawn point), 
@@ -580,11 +581,16 @@ the same beat. The scene was calm on purpose until 2026-12-23.
     large ones like thumbs; a far veil at 0.42, whose soft squares showed high in
     the frame; the bowtie at the plan's strength, a coloured cross over the scene.
   - The review: a flash from before a change of audio source no longer comes back;
-    Cloud flash keeps the three a second too, on a phone one cloud is a quarter of
-    the frame; Light specks turned up shows over a dark sky again, where at its
-    default a few of them would be stars; its largest specks are no longer cut off.
-  - `tune-real.mjs` on a 121 BPM song, then silence: change median 3.52 and 0.19,
-    p95 16.37 and 0.24; 417 and 0 hits a minute.
+    Light specks turned up shows over a dark sky again, where at its default a few of
+    them would be stars; its largest specks are round, neither cut off nor cut in
+    half, and still have room to swell on the beat.
+  - Cloud flash keeps to three a second too. Each lights another cloud, so what
+    counts is how many start (`flashMayStart`). One lit cloud covered a third of a
+    phone's frame and under a tenth of a laptop's: wired off the beat at full, it came
+    to four a second there with the bass's own light. On a narrow frame it now lights
+    less (`FLASH_ASPECT`), and the count stays at three, 3.5 at one tempo.
+  - `tune-real.mjs` on a 121 BPM song, then silence: change median 3.81 and 0.18,
+    p95 15.33 and 0.24; 441 and 0 hits a minute.
   - GPU at 1920x1080 on a busy machine, eight interleaved rounds of 200 frames:
     median 11.7 ms before, 12.0 after, so about the same. The absolute figures are
     three times a quiet machine's.
