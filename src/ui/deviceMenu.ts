@@ -5603,7 +5603,7 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
   const sceneWidgetCardsHost = document.createElement("div");
   /** Every top-level card a Scene-setting row's pin can live in. */
   function pinnableCards(): HTMLElement[] {
-    return [sceneCard.el, ...sceneWidgetCardsHost.querySelectorAll<HTMLElement>(":scope > .vc-card")];
+    return [masterCard.el, sceneCard.el, ...sceneWidgetCardsHost.querySelectorAll<HTMLElement>(":scope > .vc-card")];
   }
   /** The currently `.vc-drive-pinned` row, wherever it lives. */
   function findPinnedRowEl(): HTMLElement | null {
@@ -6422,7 +6422,7 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
     soloOn = on;
     applySolo();
     if (!on) (narrowMQ.matches ? root : controlsCol).scrollTop += anchor.getBoundingClientRect().top - before;
-    slideFrom(sceneCard.el, before - anchor.getBoundingClientRect().top);
+    slideFrom(anchor.closest<HTMLElement>(".vc-card") ?? sceneCard.el, before - anchor.getBoundingClientRect().top);
     syncSoloEye(soloEyeEl);
     refreshCableVisibility();
     soloBtn.textContent = on ? "All  O" : "Solo  O";
@@ -6460,9 +6460,9 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
     root.classList.toggle("vc-solo", soloOn);
     if (!soloOn) return;
     // A pinned setting (its row plus its patch pane) alone stays, meters column
-    // included in what goes. The pinned row can live in the Scene card or a
-    // widget-mounted card (WidgetCtx.mountCard); whichever holds it is
-    // unfolded.
+    // included in what goes. The pinned row can live in the Scene card, a
+    // widget-mounted card (WidgetCtx.mountCard) or, for a shared slider, the
+    // Master card; whichever holds it is unfolded.
     const pinnedRow = findPinnedRowEl();
     const activeCard = pinnedRow?.closest<HTMLElement>(".vc-card") ?? sceneCard.el;
     if (activeCard.classList.contains("vc-folded")) activeCard.querySelector<HTMLButtonElement>(".vc-fold")?.click();

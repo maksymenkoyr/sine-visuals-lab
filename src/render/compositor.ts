@@ -2,7 +2,7 @@ import type { FeatureFrame } from "../audio/types.ts";
 import type { AnimFrame } from "./animClock.ts";
 import { createCrossfade, type Crossfade, type CrossfadeOptions, type CrossfadeView } from "./crossfade.ts";
 import type { SceneDrives } from "./drives.ts";
-import { createFullscreenQuad, createProgram, drawFullscreenQuad, type GLProgram } from "./gl.ts";
+import { createFullscreenQuad, createProgram, drawFullscreenQuad, type ColorTarget, type GLProgram } from "./gl.ts";
 import { effectLook, NO_EFFECTS, stepFade, type EffectLook, type HeldEffects } from "./heldEffects.ts";
 import type { Palette } from "./palette.ts";
 import { createPictureStage, FINISH_GLSL, glowLevels, type PictureStage } from "./pictureStage.ts";
@@ -187,6 +187,8 @@ export function createCompositor(gl: WebGL2RenderingContext, opts: CompositorOpt
   let stage: PictureStage | null = null;
   /** Our own GL objects could not be built here: effects off, crossfade a cut. */
   let broken = false;
+  /** Only the finish could not be built here: scenes show without it, the rest works. */
+  let finishBroken = false;
 
   function fail(err: unknown): void {
     if (!broken) console.warn("Compositor: effects and crossfades are off on this GPU:", err);
@@ -270,6 +272,22 @@ export function createCompositor(gl: WebGL2RenderingContext, opts: CompositorOpt
     part: Viewport;
   }
 
+  /** The finish's glow for a mix of `a` and `b`, or null where it can't be
+   *  built. That costs the finish and nothing else: blackout and the fades
+   *  run on the pass's own small program. */
+  function glowFor(house: HouseFinish, a: Target, b: Target, mix: number): ColorTarget | null {
+    try {
+      stage ??= createPictureStage(gl);
+      return stage.glow(a.tex, b.tex, mix, b.w, b.h, house.levels);
+    } catch (err) {
+      console.warn("Compositor: the finish is off on this GPU:", err);
+      finishBroken = true;
+      stage?.dispose();
+      stage = null;
+      return null;
+    }
+  }
+
   /** Mixes `a` -> `b` by `mix` (1 = only `b`) with `house`, `look`'s effects and `g`
    *  into `into` (null = the canvas), then puts the GL state back for the scenes. */
   function pass(into: Target | null, a: Target, b: Target, mix: number, look: EffectLook, g: PictureGrade, house: HouseFinish | null): void {
@@ -278,15 +296,14 @@ export function createCompositor(gl: WebGL2RenderingContext, opts: CompositorOpt
     gl.disable(gl.SCISSOR_TEST);
     gl.disable(gl.CULL_FACE);
     gl.colorMask(true, true, true, true);
-    if (house) stage ??= createPictureStage(gl);
-    const glow = house ? stage!.glow(a.tex, b.tex, mix, b.w, b.h, house.levels) : null;
+    const glow = house && glowFor(house, a, b, mix);
     gl.bindFramebuffer(gl.FRAMEBUFFER, into ? into.fbo : null);
     gl.viewport(0, 0, into ? into.w : gl.drawingBufferWidth, into ? into.h : gl.drawingBufferHeight);
     const p = program!;
     p.use();
-    p.setF("uFinish", house ? house.amount : 0);
-    if (house) {
-      p.setV2("uGrain", ...stage!.grain(b.h, house.nowMs));
+    p.setF("uFinish", glow ? house!.amount : 0);
+    if (house && stage) {
+      p.setV2("uGrain", ...stage.grain(b.h, house.nowMs));
       p.setV4("uPart", house.part.x, house.part.y, house.part.w, house.part.h);
     }
     p.setF("uMix", mix);
@@ -357,7 +374,7 @@ export function createCompositor(gl: WebGL2RenderingContext, opts: CompositorOpt
       const g = broken ? NEUTRAL_GRADE : grade;
       // While a blend waits for its beat the picture is the outgoing scene alone.
       const shown = !blend && transition && view ? transition.outgoing : f.scene;
-      const levels = broken ? 0 : glowLevels(f.ctx.quality.bloomPasses);
+      const levels = broken || finishBroken ? 0 : glowLevels(f.ctx.quality.bloomPasses);
       let amount = finishOf(shown, levels);
       if (blend && transition && view) amount = finishOf(transition.outgoing, levels) * (1 - view.mix) + amount * view.mix;
       const house: HouseFinish | null = amount > 0 ? { amount, levels, nowMs: f.nowMs, part: f.viewport } : null;

@@ -111,8 +111,10 @@ void main() {
   o = vec4(sqrt(mix(here * here, wide / 12.0, ${f(GLOW_SPREAD)})), 1.0);
 }`;
 
-/** For the compositor's own shader: `vec3 houseFinish(vec3 c)` and the uniforms it reads. */
+/** For the compositor's own shader: `vec3 houseFinish(vec3 c)` and the uniforms it reads.
+ *  The grain's hash needs whole 32-bit ints; a phone's default has 16 (noiseHash.ts). */
 export const FINISH_GLSL = `
+precision highp int;
 uniform float uFinish;
 uniform sampler2D uGlow;
 uniform vec2 uGrain; // its size in pixels, its turn
