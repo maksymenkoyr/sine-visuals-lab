@@ -16,10 +16,15 @@ describe("the slow path", () => {
   });
 
   it("only leans on its wire: not at all unplugged, under a quarter round at full, and never in a jump", () => {
-    expect(advanceLean(0, 1, PATH_LEAN_REST)).toBe(0);
-    expect(advanceLean(0, 100, 1)).toBeLessThan(0.25);
-    expect(advanceLean(0, 100, 0)).toBeCloseTo(-advanceLean(0, 100, 1), 9);
-    expect(advanceLean(0, 1 / 60, 1)).toBeLessThan(0.002);
+    expect(advanceLean(0, 1, PATH_LEAN_REST, 0.7)).toBe(0);
+    expect(advanceLean(0, 100, 1, 0.7)).toBeLessThan(0.25);
+    expect(advanceLean(0, 100, 0, 0.7)).toBeCloseTo(-advanceLean(0, 100, 1, 0.7), 9);
+    expect(advanceLean(0, 1 / 60, 1, 0.7)).toBeLessThan(0.002);
+  });
+
+  it("doesn't sweep the view when a song stops and its wire falls to 0", () => {
+    const lean = advanceLean(0, 100, 1, 0.7);
+    expect(lean - advanceLean(lean, 5, 0, 0)).toBeLessThan(0.35 * (lean - advanceLean(lean, 5, 0, 0.7)));
   });
 
   it("at Slow change 0 gives the sliders back and one lit place", () => {
@@ -63,6 +68,27 @@ describe("the light on the lines", () => {
     expect(st.beat).toBe(1);
     for (let i = 0; i < 30; i++) advanceInkLight(st, 1 / 60, 0.5, 0, 0.6);
     expect(st.beat).toBeLessThan(0.1);
+  });
+
+  it("answers every hit of an ordinary beat, and never flashes more than three times a second", () => {
+    const flashes = (every: number) => {
+      const st = createInkLight();
+      let [count, low, before, since] = [0, 0, 0, Number.POSITIVE_INFINITY];
+      for (let i = 0; i < 1200; i++) {
+        since = Math.floor(i / (every * 60)) !== Math.floor((i - 1) / (every * 60)) ? 0 : since + 1 / 60;
+        advanceInkLight(st, 1 / 60, 0.7, Math.exp(-since / 0.15), 0.6);
+        low = Math.min(low, st.beat);
+        if (st.beat > before + 0.1 && st.beat > low + 0.15) {
+          count++;
+          low = st.beat;
+        }
+        before = st.beat;
+      }
+      return count / 20;
+    };
+    expect(flashes(0.5)).toBeCloseTo(2, 1);
+    expect(flashes(0.36)).toBeGreaterThan(2.6);
+    for (let every = 0.08; every < 0.34; every += 0.01) expect(flashes(every), `a hit every ${every.toFixed(2)} s`).toBeLessThanOrEqual(3);
   });
 
   // Ten seconds of a song at `loud`, a hit every half second or none.

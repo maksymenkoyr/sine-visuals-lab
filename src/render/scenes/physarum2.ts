@@ -2304,7 +2304,7 @@ function createPhysarum2Scene(): Scene {
         lock: anim.tempoLock,
         loud: levelOf(frame),
       });
-      pathLean = advanceLean(pathLean, dt, d.value("travel", anim.sectionIntensity, PATH_LEAN_REST));
+      pathLean = advanceLean(pathLean, dt, d.value("travel", anim.sectionIntensity, PATH_LEAN_REST), levelOf(frame));
       const place = pathAt + pathLean;
       const net = pathNet(place, travel, resolveSceneSetting(ID, settingFor("wander")), resolveSceneSetting(ID, settingFor("scale")));
 

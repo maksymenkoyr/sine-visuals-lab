@@ -1229,7 +1229,9 @@ configs are used.
     0 gives them back. Beats move it on, plain time while there is no tempo, and
     in silence it nearly stops. The tempo is folded into one doubling, or a song
     heard at half speed travels at half pace. Section leans on it and does no
-    more: it sits near its top until a break.
+    more: it stands near 1 for the first 40 s of a song, then sinks for good on
+    most, though they stay as loud. The lean slows down with the path, or the lit
+    place swept across the dish when a song stopped.
   - **A lit region** with the rest of the net thin and dim behind it: one wide
     place that parts into two small ones and wanders. Ten seconds later it is
     somewhere else, which the net alone, slow to regrow, could not do.
@@ -1238,6 +1240,13 @@ configs are used.
     place with it. The light stops where a strain's first channel is full, taken
     before the relief: taken after it, every road came out flat. Brightness
     dims below its default now and is wired to Level.
+  - **Without a hit, loudness has the light** (`advanceInkLight`): with Beat flash
+    at 0, its wire out, or a song without drums, the net stayed at its resting dark
+    (77% of the frame, 1.7x against silence: a fail). The change of hands takes a
+    second or two.
+  - **Hits closer than a third of a second keep the lines lit** instead of dipping
+    a third time (`FLASH_PAIR_SEC`): much of the frame flashing more than three
+    times a second can trigger seizures, and here any hit lights the lines.
   - **Controls:** per-strain Speed is gone (1% at its ends, its wire nothing; the
     steps are fixed in `STRAINS`, and old looks that name it still load).
     Cross-smell ends at 0.5, today's default. Wander is folded. Palette tint goes
@@ -1249,9 +1258,19 @@ configs are used.
     travelling by a share (its slider did nothing on the long roads);
     loudness on the light up to full at 0.75 (the wire did nothing inside a
     song); a darker surround (0.16, half the frame looked switched off).
-  - Fast check before: 2.2x, +30%, light swings 1.4x, change in 10 s 2.7,
-    lightness 47%, 1.5 flashes a second. After: 5.5x, +22%, light
-    swings 2.0x, change in 10 s 4.3, lightness 23%, 1 flash a second.
+  - The fast check, whose flash count now takes in a part of the frame and songs
+    with fast kicks:
+
+    | | Frame used | Song against silence | After a kick | Light swings | Change in 10 s | Lightness | Energy | Flashes/s | Verdict |
+    |---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+    | before | 100% | 2.2x | +30% | 1.4x | 2.4 | 47% | 0.75 | 2.5 | pass |
+    | after | 97% | 4.1x | +27% | 1.9x | 4.1 | 25% | 0.59 | 0.5 | pass |
+    | after, two minutes into the songs | 98% | 5.1x | +31% | 1.8x | 4.1 | 32% | 0.67 | 1.5 | pass |
+    | after, Beat flash at 0 | 87% | 2.4x | +30% | 1.6x | 3.6 | 20% | 0.47 | 0.5 | pass |
+  - Two blind judges, old against new: both chose the new one, 82 and 82 sure. Two
+    blind markers gave the old 19 of 32 and the new 24, finished scenes 23 in the
+    same sets. They found the silence nearly too dim; it is lighter since
+    (`LOUD_REST_ALONE`).
   - tune-real, a 117 BPM song then silence: change median 5.04 and p95 8.79
     against 0.36 and 0.46; hits a minute 410 against 0.
   - GPU, `tools/gpu-bench.mjs` at 1920x1080, interleaved, 300 frames a round: median
@@ -1290,8 +1309,6 @@ pipette reads the same setting.
   faint that change the kind of net: Excitability, the four sensor and trail
   lanes, three Smell cells, Start ink and Switching. The strips of Excitability,
   Trail life, Sensor angle and a Smell cell show them working.
-- A kick adds 22%, down from 30%, because the beat now lights the lines between
-  kicks too; on three of the six songs it is under 20%.
 - Next round: a blurred second plane behind the crisp lines, and a calmer resting
   palette.
 

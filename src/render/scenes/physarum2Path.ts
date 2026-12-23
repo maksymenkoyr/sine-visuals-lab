@@ -46,18 +46,20 @@ function foldBpm(bpm: number): number {
   return b;
 }
 
+const awake = (loud: number): number => lerp(PATH_QUIET, 1, smooth(0.03, 0.2, loud));
+
 /** The path's place, in rounds, `dtSec` later. */
 export function advancePath(at: number, dtSec: number, s: PathInputs): number {
   const pace = s.lock > 0.5 && s.bpm > 0 ? foldBpm(s.bpm) / 60 / PATH_BEATS : 1 / PATH_SEC;
-  const awake = lerp(PATH_QUIET, 1, smooth(0.03, 0.2, s.loud));
-  return at + Math.max(0, dtSec) * pace * awake;
+  return at + Math.max(0, dtSec) * pace * awake(s.loud);
 }
 
 /** The lean, in rounds to add to the path's place, `dtSec` later: `reading` is
- *  the wire's, 0..1. */
-export function advanceLean(lean: number, dtSec: number, reading: number): number {
+ *  the wire's, 0..1. It slows down with the path, or the view would sweep to
+ *  Section's 0 when a song stops. */
+export function advanceLean(lean: number, dtSec: number, reading: number, loud: number): number {
   const to = (clamp01(reading) - PATH_LEAN_REST) * 2 * PATH_LEAN;
-  return to + (lean - to) * Math.exp(-Math.max(0, dtSec) / PATH_LEAN_SEC);
+  return to + (lean - to) * Math.exp((-Math.max(0, dtSec) * awake(loud)) / PATH_LEAN_SEC);
 }
 
 /** What the combed end of the path takes off Wander: a difference and not a
@@ -108,7 +110,7 @@ export function litRegion(at: number, reach: number, aspect: number, out: Float3
 /** The light left in silence, while hits land and without them: loudness then has
  *  the light to itself, and a net that only a hit could light would stay dim. */
 const LOUD_REST = 0.75;
-const LOUD_REST_ALONE = 0.45;
+const LOUD_REST_ALONE = 0.62;
 /** The most loudness lights a line by when no hit does, on top of LINE_REST
  *  (COMPOSITE_FRAG in physarum2.ts). */
 const LINE_ALONE = 0.76;
@@ -128,10 +130,21 @@ const HIT_READS = 0.12;
 const FLASH_CARRIES = 0.6;
 const SHARE_RISE_SEC = 0.4;
 const SHARE_FALL_SEC = 1.5;
+/** Two flashes closer than this, in seconds, and the light stays up for FLASH_HELD
+ *  instead of dipping a third time: much of the frame flashing more than three times
+ *  a second can trigger seizures, and any hit lights the lines, not only a kick. */
+const FLASH_PAIR_SEC = 0.335;
+const FLASH_HELD_SEC = 0.6;
+/** How far a hit has to lift the light to be a flash. */
+const FLASH_LIFT = 0.2;
 
 export interface InkLight {
   loud: number;
   beat: number;
+  /** Seconds since the last flash. */
+  flashed: number;
+  /** Seconds the light still stays up. */
+  held: number;
   /** Seconds since a hit was last read. */
   since: number;
   /** How much of the light the hits carry, 0 to 1: none with Beat flash at 0, its
@@ -140,7 +153,7 @@ export interface InkLight {
 }
 
 export function createInkLight(): InkLight {
-  return { loud: 0, beat: 0, since: Number.POSITIVE_INFINITY, share: 0 };
+  return { loud: 0, beat: 0, flashed: Number.POSITIVE_INFINITY, held: 0, since: Number.POSITIVE_INFINITY, share: 0 };
 }
 
 /** The light Brightness gives by itself: all of it from its default up, where
@@ -156,8 +169,15 @@ export function advanceInkLight(st: InkLight, dtSec: number, loud: number, hit: 
   const to = clamp01(loud);
   st.loud = to + (st.loud - to) * Math.exp(-dt / (to > st.loud ? LOUD_RISE_SEC : LOUD_FALL_SEC));
   const h = clamp01(hit);
-  // Squared: a pulse's own long tail would keep the lines lit until the next hit.
-  st.beat = Math.max(h * h, st.beat * Math.exp(-dt / BEAT_FALL_SEC));
+  const light = h * h; // a pulse's own long tail would keep the lines lit until the next hit
+  st.flashed += dt;
+  st.held -= dt;
+  const kept = st.held > 0 ? st.beat : st.beat * Math.exp(-dt / BEAT_FALL_SEC);
+  if (light > kept + FLASH_LIFT) {
+    if (st.flashed < FLASH_PAIR_SEC) st.held = FLASH_HELD_SEC;
+    st.flashed = 0;
+  }
+  st.beat = Math.max(light, kept);
   st.since = h > HIT_READS ? 0 : st.since + dt;
   const share = st.since < HITS_GONE_SEC ? clamp01(flash / FLASH_CARRIES) : 0;
   st.share = share + (st.share - share) * Math.exp(-dt / (share > st.share ? SHARE_RISE_SEC : SHARE_FALL_SEC));
