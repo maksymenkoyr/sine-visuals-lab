@@ -1,10 +1,10 @@
 # Liquid Chrome (`chrome`)
 
-A glossy green liquid surface drawn as tight contour ribbons that wrap into
-eddies, with dark creases between the ribbons and cyan glints on their
-flanks, boiling in place rather than scrolling. Loudness speeds the boil,
-bass twists the ribbons into deeper eddies, and hits flash the glints.
-In development, on main.
+A mirror of liquid metal: tight ribbons wrap into eddies, and between them the
+surface opens into calm pools that reflect a dark room with two lamps. The
+green and cyan are only the tint of the reflections. Loudness speeds the flow,
+bass heaves the surface and twists the ribbons, and a kick sends a bright ripple
+across it. Released.
 
 ## Where the code is
 
@@ -13,16 +13,17 @@ In development, on main.
   takes its id, name and settings from the card.
 - `src/render/scenes/chrome.ts` — the body, loaded after first paint: one fragment shader on
   `createFullscreenScene`. Its header says how the picture is built.
-  `cellField` is the height field (a smoothed distance to orbiting cell
-  points, warped by two `fbm` sites), `bandProfile` turns it into rounded
-  ridges, and the normal comes from `dFdx`/`dFdy` of the field times the
-  band profile's slope.
-- The JS side: `chromeFlows` (per-octave drift offsets, wrapped),
-  `advanceChromePhase` (Flow times Rush's drive, integrated) and
-  `advanceShine` (the hit envelope), tested in `tests/chrome.test.ts`.
+  `cellField` is the ribbons' height field (a smoothed distance to orbiting
+  cell points, warped by two `fbm` sites), `bandProfile` turns it into rounded
+  ridges, `swells` curves the whole surface, `lamp` is the room it mirrors.
+  Every slope is analytic; `vnoise` says why.
+- The JS side, tested in `tests/chrome.test.ts`: `chromeFlows` and
+  `chromeSwells` (wrapped drift), `advanceChromePhase` (Flow times its
+  loudness drive), `advanceSwell` (the smoothed bass) and `advanceRings` (the
+  kicks' ripples).
 - Shared systems: `noiseHash.ts` (`NOISE_HASH_GLSL` and `wrapFlow`; the
   shader never sees a growing phase, and the orbit angle is wrapped to one
-  turn), the drives (`rush`, `swirl`, and `shine` as a hit driver), and the
+  turn), the drives (`flow`, `swirl`, and `shine` as a hit driver), and the
   room palette when Colour is Room.
 
 ## References
@@ -92,15 +93,56 @@ The silence row's change is the boil the scene has by design.
     median 17.78 → 17.83, p95 21.1 → 21.12 on the song, median 6.51 → 6.51,
     p95 7.38 → 7.37 in silence; hits a minute 402 → 406 on the song, 0 → 0
     in silence.
+- 2026-12-22, finished against the bar in `docs/scene-factory.md`. The frame
+  was one even field of same-sized rings in flat green, and every hit
+  brightened all of it at once.
+  - Picture: calm pools beside tight ribbons, one big pool always circling the
+    middle; a near-black room with two lamps in place of the green fill; a
+    travelling ripple per kick in place of the whole-frame flash.
+  - Controls, eight to seven. Rush is cut: it and Flow set one speed, so Flow
+    now carries the loudness wire. Size is now Eddies, 0.2 to 1 (above that it
+    was static). Lines ends at 14 (moire above), Flow at 1 (nothing new above),
+    Swirl at 1.2 (shredded above) and hears smoothed bass. Shine is now Hit
+    ripple, on the kick instead of any hit. Gloss goes from satin to mirror and
+    is no longer brightness. Colour gains Silver.
+  - Defaults: Eddies 0.4, Lines 8, Flow 0.4, Swirl 0.4, Gloss 0.7. At Eddies 0.4,
+    Lines 5 left blobs instead of ribbons, 10 and 12 dulled the tight parts.
+  - Fast check, before then after:
+
+    | Frame used | Song against silence | After a kick | Lightness | Flashes/s |
+    |---|---|---|---|---|
+    | 100% | 2.4x | +9% | 57% | 4.5 |
+    | 94% | 11.9x | +36% | 27% | 0 |
+
+  - tune-real, a 121 bpm song then silence, 15 s from 4 s:
+    change median 8.29 and p95 13.41 on the song, 1.80 and 2.14 in silence;
+    112 kicks a minute on the song, none in silence.
+  - Cost at 1920x1080 (`tools/gpu-bench.mjs`, seven alternating runs on a busy
+    machine, so only roughly): median 4.0 ms before, 2.4 ms after, both ranging
+    from about 2 to 7 ms. The first build was dearer; skipping the
+    cell search inside pools, two warp octaves for three and no trigonometry
+    per cell paid it back.
+  - Light (2026-12-23): both blind judges found the silent picture nearly as busy
+    as the loud one. The lamps now come up with Flow's loudness and rest at
+    `LAMP_REST`; with no wire they stay fully lit.
+  - Shown it again with those lamps, both judges chose the new look (93% and 97%
+    sure); a third scored it 25 of 32 on the bar, against 7. Their one worry: in
+    silence it may look black on a washed-out projector.
+  - Finish rests at 0.5. Two blind judges didn't see it there and split at 0.9.
+    It stays for its grain: without it a fifth of the smooth dark green lies in
+    flat colour steps 12 pixels or wider, which a projector shows.
+  - Tried and taken out: value-noise swells (their lattice showed as boxes in a
+    bare mirror; sines replaced them); normals from `dFdx` (a 2x2 mesh in the
+    reflections); a broad key lamp (flat mint patches in the pools); ripples
+    that grow from a point (they moved most after the kick was over).
 
 ## Tuning notes
 
-- Lines sets the ribbon width; the reference's ribbon period is ≈ 14 px at
-  720p, which is about the default.
-- The reference's bright share (≈ 0.22) sits between two looks tried here:
-  the key light more overhead gave 0.33, and the current one gives 0.15.
-  The bright threshold in FRAG (`smoothstep(…, diff)` into `bright`) is
-  the knob.
+- The two `lamp(...)` calls in FRAG set the look: a wider box gives flat pale
+  patches in the pools, a narrower one thin streaks. `sky` is the green glow
+  behind the big lamp; more of it reads as paint, not metal.
+- `RING_START` and `RING_FADE_SEC` decide how sharply a kick lands.
+- The mask `m` sets how much of the frame is pool.
 - `__viz.capture()` sheets (tune-real's `--sheet`) look flatter than
   `page.screenshot()`; judge the look from a screenshot.
 
@@ -108,11 +150,10 @@ The silence row's change is the boil the scene has by design.
 
 - The reference's ribbons carry fine parallel grooves inside them; ours are
   smooth.
-- Its eddy cores sometimes open into broad bright panels; ours stay ringed
-  to the centre.
-- Swirl reads `uLow` straight into the warp amount, so a hard bass swing
-  bends the whole field at once. Watch whether that reads as a lurch on
-  bass-heavy music.
+- The whole frame's lightness hardly swings over a song (24% to 31%); the
+  music shows as movement and local light.
+- Eddies and Lines both at the top fill the ribbon areas with very fine lines.
+- The new look waits for the owner's eye.
 
 ## Materials
 
@@ -131,6 +172,7 @@ The silence row's change is the boil the scene has by design.
 - Fetching the reference: `ref-scan.py <url>` pulls the whole 2 h video.
   Cut a section instead with `yt-dlp -g` and `ffmpeg -ss … -t … -c copy`,
   then scan the file.
+- Next: the owner's look at the 2026-12-22 version, then its stage.
 - A `flow` setting already owns the `uFlow` uniform, which is why the
   drift array is `uDrift`.
 
