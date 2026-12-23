@@ -1573,7 +1573,10 @@ float spritesAt(vec2 p, float amount, float surge) {
       float along = clamp(dot(pa, ba) / max(dot(ba, ba), 1.0e-9), 0.0, 1.0);
       float d = length(pa - ba * along);
       float env = sin(3.14159 * u);
-      glow += exp(-d * d / (r * r)) * mix(0.25, 1.0, along * along) * env * env;
+      // The head is a full disc of its own: a big one is wider than its tail is
+      // long, and the tail's fade alone cut it in half.
+      vec2 ph = p - head;
+      glow += max(exp(-dot(ph, ph) / (r * r)), exp(-d * d / (r * r)) * mix(0.25, 1.0, along * along)) * env * env;
     }
   }
   return glow;
