@@ -243,8 +243,7 @@ vec4 layerLight(vec2 p, int k, bool halo, bool rings) {
   vec2 mid = vec2(uLayerX[k] * uResolution.x / uResolution.y, uLayerY[k]);
   vec2 q = (p - mid) / scale;
   bool ringed = rings && uLayerForm[k] > 0.5;
-  // Every place in a ring has its heart.
-  float dense = ringed ? 2.0 : uLayerDense[k];
+  float dense = uLayerDense[k];
   float around = ${RING_LEAST.toFixed(1)} + floor(${RING_MORE.toFixed(1)} * clamp((uHearts - 0.05) / 0.5, 0.0, 1.0) + 0.5);
   float rolled = uRoll / TAU * around;
   float angle = ringed ? atan(q.y, q.x) / TAU * around : 0.0;
@@ -257,30 +256,34 @@ vec4 layerLight(vec2 p, int k, bool halo, bool rings) {
   float cover = 0.0;
   for (int j = 0; j < 4; j++) {
     float ringRow = float(j >> 1);
-    float place = 0.0;
-    vec2 cell = base + vec2(float(j & 1), ringRow);
+    vec2 cell;
+    vec2 ctr;
+    vec2 h;
+    vec2 h2;
+    float a;
+    float limit;
+    float tilt = 0.0;
+    float here = 1.0;
     if (ringed) {
-      place = floor(angle - 0.5 * ringRow - (ringRow < 0.5 ? rolled : -rolled)) + float(j & 1);
+      float place = floor(angle - 0.5 * ringRow - (ringRow < 0.5 ? rolled : -rolled)) + float(j & 1);
       // The place, counted round once, or the circle's end shows as a seam.
       cell = vec2(mod(place, around), ringRow);
-    }
-    vec2 h = hash2Cell(cell, ${NOISE_MASK}, seed);
-    if (h.x >= dense) continue;
-    vec2 h2 = hash2Cell(cell, ${NOISE_MASK}, seed + 1u);
-    vec2 ctr = cell + 0.5 + (h2 - 0.5) * ${(2 * JITTER).toFixed(3)};
-    float a = mix(${A_MIN.toFixed(3)}, ${A_MAX.toFixed(3)}, fract(h.y * 7.31));
-    float tilt = (fract(h2.x * 5.3) - 0.5) * 0.5;
-    float limit = ${LOOKUP_REACH.toFixed(4)};
-    // A heart comes and goes by light while the field thins or fills, never at once.
-    float here = min(1.0, (dense - h.x) / (${COMES_IN.toFixed(3)} * dense));
-    if (ringed) {
       float r = ${RING_R.toFixed(2)} * exp(-${(LAYER_STEP / 2).toFixed(2)} * ringRow);
       float at = (place + 0.5 * ringRow + (ringRow < 0.5 ? rolled : -rolled)) * TAU / around;
       ctr = r * vec2(cos(at), sin(at));
       a = r * min(${RING_HEART.toFixed(2)}, ${RING_FILL.toFixed(2)} * TAU / around);
-      tilt = 0.0;
       limit = r * sin(TAU / around);
-      here = 1.0;
+    } else {
+      cell = base + vec2(float(j & 1), ringRow);
+      h = hash2Cell(cell, ${NOISE_MASK}, seed);
+      if (h.x >= dense) continue;
+      h2 = hash2Cell(cell, ${NOISE_MASK}, seed + 1u);
+      ctr = cell + 0.5 + (h2 - 0.5) * ${(2 * JITTER).toFixed(3)};
+      a = mix(${A_MIN.toFixed(3)}, ${A_MAX.toFixed(3)}, fract(h.y * 7.31));
+      tilt = (fract(h2.x * 5.3) - 0.5) * 0.5;
+      limit = ${LOOKUP_REACH.toFixed(4)};
+      // A heart comes and goes by light while the field thins or fills, never at once.
+      here = min(1.0, (dense - h.x) / (${COMES_IN.toFixed(3)} * dense));
     }
     vec2 d = q - ctr;
     a *= 1.0 + ${BEAT_SWELL.toFixed(3)} * uBeat * depth;
@@ -288,6 +291,8 @@ vec4 layerLight(vec2 p, int k, bool halo, bool rings) {
     float edge = ${HEART_REACH.toFixed(4)} * a + 1.4 * max(${SHADE.toFixed(3)} * a + gEdge / scale, halo ? 5.0 * hazeEfold / scale : soft);
     float bound = min(edge, limit);
     if (dot(d, d) >= bound * bound) continue;
+    // Only for a heart that shows: four hashes a layer would double the frame.
+    if (ringed) h = hash2Cell(cell, ${NOISE_MASK}, seed);
     float rate = ${SPIN_RATE_UNIT.toFixed(3)} * (1.0 + floor(fract(h.y * 13.7) * 4.0))
       * (fract(h.y * 41.9) < 0.5 ? -1.0 : 1.0);
     float turn = uSpinPhase * rate + TAU * h.y;

@@ -329,11 +329,12 @@ has by design.
     | after, Layout on Rings | 96% | 4.4x | +35% | 2.0x | 2.6 | 29% | 0.84 | 2.5 | pass |
 
     It calls Song and Scatter the same: its five seconds end before Song's first change.
-  - A frame at 1920x1080 takes 6.5 ms, 7.5 before (`tools/gpu-bench.mjs`, the middle
-    of seven runs each, old and new in turn, on a shared machine). The first build
-    was well over a fifth dearer; it was earned back by drawing near to far, leaving
-    out hearts that can't show at a point and dots in the gaps, and keeping Rings out
-    of the scatter's path (`field`). Rings on screen were not measured.
+  - A frame at 1920x1080 takes 3.7 ms, 4.4 before (`tools/gpu-bench.mjs`, the middle
+    of five runs each, old and new in turn), and 5.0 with Rings on screen. The first
+    build was well over a fifth dearer; it was earned back by drawing near to far,
+    leaving out hearts that can't show at a point and dots in the gaps, and keeping
+    Rings out of the scatter's path (`field`). Rings took 7.5 until a heart was
+    hashed only where it shows; the picture is the same pixel for pixel.
   - `tools/tune-real.mjs` on a real song at 121 BPM, then silence, 20 s from 4 s,
     change in % of full scale per 100 ms:
 
