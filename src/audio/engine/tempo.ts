@@ -58,11 +58,17 @@ const PHASE_STEP = 0.5;
 const OFFBEAT_ON = 0.45;
 /** Under the share that doubled the tempo by this much, it goes back to the tempo as found. */
 const OFFBEAT_HYSTERESIS = 0.1;
-/** A tempo above RARE_BPM takes more: pop around 100 BPM is far more common than what it would double to. */
-const RARE_BPM = 185;
+/**
+ * From RARE_BPM on it takes more: pop around 100 BPM is far more common than what it would double
+ * to. The line starts to rise at COMMON_BPM; a step would flip a song that sits right on it.
+ */
+const COMMON_BPM = 180;
+const RARE_BPM = 190;
 const OFFBEAT_ON_RARE = 0.75;
 /** The share is averaged over this long, so a half-speed section doesn't halve a fast song. */
 const OFFBEAT_S = 10;
+/** An average over less than this changes nothing: it restarts when the playing stops, on one reading. */
+const OFFBEAT_FIRM_S = 1;
 /** A tempo further than this from the one the average was taken at is another song. */
 const SAME_SONG_OCTAVES = 0.06;
 /** Weight of each half-beat further back in the share. */
@@ -394,13 +400,22 @@ export class TempoTracker {
     const slow = (60 * this.rate) / period > MAX_BPM / 2 ? 2 * period : period;
     const slowBpm = (60 * this.rate) / slow;
     if (slowBpm < MIN_BPM) return period;
-    if (Math.abs(Math.log2(slowBpm / this.offbeatBpm)) > SAME_SONG_OCTAVES) this.offbeatAge = 0;
+    const share = this.offbeatShare(beat, slow);
+    const rare = Math.min(1, Math.max(0, (2 * slowBpm - COMMON_BPM) / (RARE_BPM - COMMON_BPM)));
+    const on = OFFBEAT_ON + (OFFBEAT_ON_RARE - OFFBEAT_ON) * rare;
+    if (Math.abs(Math.log2(slowBpm / this.offbeatBpm)) > SAME_SONG_OCTAVES) {
+      this.offbeatAge = 0;
+      // A line of its own, between the two, so the song before doesn't decide. The first song has to
+      // pass the full one: seconds into it, slow music can read this high.
+      this.doubled = this.offbeatBpm > 0 && share > on - OFFBEAT_HYSTERESIS / 2;
+    }
     this.offbeatBpm = slowBpm;
     this.offbeatAge = Math.min(OFFBEAT_S, this.offbeatAge + dt);
-    this.offbeat += ((this.offbeatShare(beat, slow) - this.offbeat) * dt) / this.offbeatAge;
-    const on = 2 * slowBpm > RARE_BPM ? OFFBEAT_ON_RARE : OFFBEAT_ON;
-    if (this.offbeat > on) this.doubled = true;
-    else if (this.offbeat < on - OFFBEAT_HYSTERESIS) this.doubled = false;
+    this.offbeat += ((share - this.offbeat) * dt) / this.offbeatAge;
+    if (this.offbeatAge >= OFFBEAT_FIRM_S) {
+      if (this.offbeat > on) this.doubled = true;
+      else if (this.offbeat < on - OFFBEAT_HYSTERESIS) this.doubled = false;
+    }
     return this.doubled && slow === period ? period / 2 : period;
   }
 

@@ -121,7 +121,11 @@ Changed:
   they fill the middles in slow music too, and through a laptop speaker they
   outweigh the drums. Of two neighbouring middles the weaker counts twice, since
   hip-hop, reggae and dembow fill only one of them. The share is averaged over
-  `OFFBEAT_S`, so a half-speed section doesn't halve a fast song.
+  `OFFBEAT_S`, so a half-speed section doesn't halve a fast song. That also means a
+  slow song mixed straight out of a fast one at exactly twice its tempo reads fast
+  for about as long. From `RARE_BPM` on a doubled tempo takes a larger share, since
+  music around 100 BPM is far more common than music at 200; the line rises to it
+  from `COMMON_BPM`, or a song right on a step would flip with every small drift.
 - Music is "present" once the periodicity has stayed above `MUSIC_ON` for
   `MUSIC_ON_HOLD_S`, and until it stays under `MUSIC_OFF` for `MUSIC_OFF_HOLD_S`.
   Without presence there are no beats and the tempo reads 0. Talking with no
