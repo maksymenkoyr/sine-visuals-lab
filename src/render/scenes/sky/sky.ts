@@ -42,21 +42,15 @@ import { levelOf } from "../../signals.ts";
 // Sky passes its own splat-slot count (SKY_SPLAT_SLOTS, one per cloud
 // drifter) and turns the edge pass off, since only dyeTexture() is read.
 // This scene runs it in MIRROR_OFF mode only — full screen, no kaleidoscope fold — the one
-// path that needs no adaptation. Cloud drift's own clock is deliberately
-// NOT audio-reactive: DRIFTER_SEEDS.length slow, gently
-// meandering ambient splats (driftCenter, a real-time clock, never warped by
-// anim.flowPhase or frame.energy — the sim step below always passes energy:
-// 0, and no port changes that) keep the sky
-// moving on its own regardless of what's plugged into any jack; the two
-// illusions are what carry the music connection most directly, matching the
-// brief's own framing. The ambient amounts (Cloud cover, Flow
-// speed, Turbulence, and the Look-side brightness/visibility knobs) each
-// carry a patch-bay jack whose default now rides a real source (Section/All
-// level/Bass level/Mid level/Treble level — see SETTINGS below) as a lift on
-// top of the slider (liftByDrive/skyLift: `amount + (1-amount)*k*drive` —
-// drives.ts's header's "Nothing plugged in" paragraph): a loud passage
-// lifts the amount above its slider, while a quiet one — or an unplugged
-// jack, or every source muted — shows exactly the slider's own sky, never
+// path that needs no adaptation. The clouds are DRIFTER_SEEDS sources of dye,
+// a few wide and many small (drifterSigma), each wandering and puffing on a
+// real-time clock (driftCenter, drifterPuff) so the sky lives with no music at
+// all, and all carried along the streaks' own wind (carriedX, flowPace). The
+// amounts that shape them (Cloud cover, Flow speed, Cloud light) carry a
+// patch-bay jack as a lift on top of the slider (liftByDrive: `amount +
+// (1-amount)*k*drive` — drives.ts's header's "Nothing plugged in" paragraph):
+// a loud passage lifts the amount, while a quiet one — or an unplugged jack —
+// shows exactly the slider's own sky, never
 // a collapsed or reversed one. Free-slip walls are kept as-is (no wrap
 // boundary) —
 // a possible follow-up, not a v1 blocker, since the drift is slow enough
@@ -67,7 +61,7 @@ import { levelOf } from "../../signals.ts";
 // sim's dyeTexture() through fluidSim.ts's simIoGlsl(format) codec —
 // the same reason petri.ts hand-rolls its display pass. Compositing order,
 // sky gradient at the bottom, illusions on top:
-//   sky gradient -> cloud (contrast-shaped extinction blend off dye
+//   sky gradient -> far clouds (farCloudAt) -> cloud (contrast-shaped extinction blend off dye
 //   density, cross-eroded by a self-written fbm bump for cauliflower
 //   texture and continuous morphing, plus a cheap lit-top/shadowed-bottom
 //   shade from the density gradient — a thin slab, not Storm's Gas-mode
@@ -114,7 +108,7 @@ import { levelOf } from "../../signals.ts";
 // Where and when they arrive is one mechanism — the floater brush (an
 // invisible spawn point the scene owns, stepBrush; NOT Haidinger's bowtie,
 // which has its own phase far below). On each spawn event the brush steps
-// first (its stride is the Brush move setting), then the stamp lands in a
+// first (by BRUSH_STRIDE), then the stamp lands in a
 // small ring around it — pickSwarmCenter nudges to the clearest spot, so a
 // trail of streaks traces the brush's path across the sky and wraps at the
 // edges. What counts as an event, and how many floaters a stamp lays down,
@@ -152,7 +146,7 @@ import { levelOf } from "../../signals.ts";
 // is only seen as a glint passing through a streak. The same beat swells
 // Haidinger's brush for a moment (brushSwell).
 //
-// Floater visibility (floaterGain) scales the tubes' contrast, and Floater
+// Floaters also scales the tubes' contrast (floaterGain), and Floater
 // sustain (waveLifeSec) sets how long each stamp stays; each keeps the
 // life it was given when it fired (uBurstLife), so moving the slider never
 // stretches or cuts short a streak already on screen.
@@ -174,7 +168,8 @@ import { levelOf } from "../../signals.ts";
 // sun's side (swinging back through overhead while it's down), and
 // Haidinger's brush dims with the daylight it depends on. The default Time
 // of day lands on the early-evening key, which is exactly the fixed look the
-// scene had before the day cycle existed.
+// scene had before the day cycle existed; a loud passage sinks the sun from
+// there toward golden hour (warmedPhase), and silence lets it back up.
 //
 // Haidinger's brush rotates on brushPhase, a plain per-frame accumulator
 // (advanceBrushPhase) owned by this scene — never anim.barPhase, which
@@ -203,23 +198,34 @@ export const MAX_WAVE_BURSTS = 8; // concurrent floater stamps — one per beat 
 // pass produced). ---
 const SIM_VISCOSITY = 0.3;
 const DYE_DISSIPATION = 0.34; // high enough that old puffs thin out instead of piling into one mass
-const SIM_DT_MAX = 1 / 30; // clamps a slow-frame dt so the sim never destabilises
+const SIM_DT_MAX = 1 / 30; // longest single step the sim takes without destabilising
+const SIM_STEPS_MAX = 2; // per frame: one step alone can't carry a fast Flow speed at 30 fps
+// The sky opens empty and a cloud takes seconds to grow, so for its first
+// moment the scene runs ahead of the clock.
+const OPENING_SEC = 2;
+const OPENING_PACE = 3;
+const SKY_CURL = 0.55; // vorticity confinement (SimStepInputs.curl)
 
-// --- Ambient cloud drift (not audio-reactive — see file header). Many small
+// --- Ambient cloud drift (see file header). Many
 // sources, each wandering around its own home spot spread across the whole
 // frame (driftCenter) and puffing on and off (drifterPuff), so the cover
 // reads as separate airy puffs scattered over the sky. ---
-export const DRIFTER_SEEDS: readonly number[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+export const DRIFTER_SEEDS: readonly number[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
 /** Splat slots Sky asks fluidSim.ts for (Neon Fluid's default is 4): one
  *  cloud source per DRIFTER_SEEDS entry, with headroom — every drifter past
  *  this count would be silently dropped by the sim. tests/sky.test.ts checks
  *  DRIFTER_SEEDS fits. */
-export const SKY_SPLAT_SLOTS = 12;
+export const SKY_SPLAT_SLOTS = 16;
 const DRIFT_TANGENT_EPS = 0.08; // finite-difference step used only to find the drift's own heading
-const DRIFTER_SIGMA_MIN = 0.045; // splat radius range, sim uv — varied per seed so puffs aren't all one size
-const DRIFTER_SIGMA_MAX = 0.085;
+const DRIFTER_SIGMA_MIN = 0.034; // splat radius range, sim uv — varied per seed so puffs aren't all one size
+const DRIFTER_SIGMA_MAX = 0.076;
+const COVER_SWELL = 0.7; // extra radius at full Cloud cover, all of it in the last third: the sources alone leave half the sky open
+const CLOUD_COVER_OFF = 0.1; // Cloud cover under this fades the near clouds out
 const DRIFTER_FORCE = 10; // texels/s^2 at FORCE_REF_ROWS — see fluidSim.ts's header; strong enough that the flow shears puffs into drifting shapes rather than leaving round balls where they were laid
 const DRIFTER_DYE_RATE = 1.05; // density/s at the splat centre while puffing, before Cloud cover scales it
+const WIND_UV_PER_SEC = 0.008; // how fast the cloud sources ride the streaks' wind at a flow pace of 1 (flowPace)
+const WIND_MARGIN = 0.08; // uv past each side of the frame a carried source goes before it wraps to the other
+const WIND_FADE = 0.06; // uv over which its dye fades in and out at those ends, so no cloud pops
 const DRIFTER_PUFF_RATE = 0.45; // rad/s of each source's on/off cycle (~14s per puff) — a long "on" phase grows one puff into a big blob
 
 // --- Floater stamps (streaks of floaters on a grid — see the file
@@ -229,7 +235,8 @@ const DRIFTER_PUFF_RATE = 0.45; // rad/s of each source's on/off cycle (~14s per
 export const WAVE_LIFE_SEC = 1.8; // a wave's life when none is given (createWavePool's trigger default)
 const WAVE_LIFE_MIN_SEC = 0.8; // life at Sustain = 0
 const WAVE_LIFE_MAX_SEC = 8; // life at Sustain = 1
-const FLOATER_GAIN_MAX = 2.4; // floater contrast gain at Visibility = 1 (so the 0.5 default is 1.2x the tuned contrast)
+const FLOATER_GAIN_MAX = 2.4; // floater contrast gain at Floaters = 1
+const FLOATER_GAIN_FLOOR = 0.2; // share of FLOATER_GAIN_MAX a stamp keeps just above Floaters = 0, so a sparse streak is still legible
 export const WAVE_DEAD_T0 = -1e9;
 const WAVE_FADE_IN_SEC = 0.15; // the streak's density ramps up this fast — floaters pop in, fringe first
 const WAVE_FADE_OUT_SEC = 0.9; // and ramps back down over this long, so it dissolves ">" -> "_" -> gone
@@ -237,11 +244,11 @@ const WAVE_FADE_OUT_SEC = 0.9; // and ramps back down over this long, so it diss
 // --- The floater brush: the invisible spawn point that steps across the
 // sky on each stamp (NOT Haidinger's bowtie, which has its own phase far
 // below). `stepBrush` owns the motion; the scene owns the state. ---
-const BRUSH_STRIDE_MAX = 0.35; // uv travelled per stamp at Brush move = 1
+const BRUSH_STRIDE = 0.105; // uv travelled per stamp
 const BRUSH_TURN_MAX = 0.9; // radians of heading wander per stamp
 const BRUSH_HEADING_INIT = 0.9; // starting heading, radians — reset in init()
-const STAMP_CANDIDATES = 6; // spots around the brush pickSwarmCenter scores
-const STAMP_JITTER = 0.1; // uv radius of that candidate ring
+const STAMP_CANDIDATES = 10; // spots around the brush pickSwarmCenter scores
+const STAMP_JITTER = 0.17; // uv radius of that candidate ring
 
 // --- Beat light waves: a thin, pale ring of light rippling out from near
 // the centre of view on each beat, seen only where it passes through the
@@ -249,7 +256,7 @@ const STAMP_JITTER = 0.1; // uv radius of that candidate ring
 // overwritten, and the shader retires any wave older than SWEEP_SEC on its
 // own, so nothing needs expiring here. ---
 export const MAX_SWEEPS = 3;
-const SWEEP_SEC = 0.7; // quick: a ripple, not a slow wipe
+const SWEEP_SEC = 1.0; // slow enough that a few dashes at a time are seen lit, still a ripple
 // At most one event per beat — the hold both scene listeners share: the
 // light sweep and the floater brush stamp land on the same beat under Scene
 // (render() advances the one listener once and hands the edge to both).
@@ -301,6 +308,25 @@ export function advanceDayOffset(prev: number, dtSec: number, drift: number, day
   return next - Math.floor(next);
 }
 
+// A loud passage sinks an afternoon or evening sun toward golden hour, the one
+// warm key of the day, and never past it. Slow, so the light turns with a
+// passage and not with a bar.
+const GOLDEN_PHASE = 0.737; // where the sun stands at the golden key (DAY_KEY_E)
+const GOLDEN_PULL = 0.03; // days a full reading sinks it: enough for the default Time of day to arrive
+// The readings the pull starts and is full at. Real songs' slow loudness sits
+// at 0.45 to 0.65, so a verse stays pink and a loud passage goes gold.
+const GOLDEN_FROM = 0.3;
+const GOLDEN_FULL = 0.7;
+const GOLDEN_ATTACK_SEC = 3;
+const GOLDEN_RELEASE_SEC = 7;
+
+/** The day phase the light is drawn for, given the loudness's slow reading. */
+export function warmedPhase(phase: number, reading: number): number {
+  if (!(phase >= 0.5 && phase < GOLDEN_PHASE)) return phase;
+  const x = Number.isFinite(reading) ? clamp01((reading - GOLDEN_FROM) / (GOLDEN_FULL - GOLDEN_FROM)) : 0;
+  return Math.min(GOLDEN_PHASE, phase + GOLDEN_PULL * x * x * (3 - 2 * x));
+}
+
 /** Sun elevation, -1..1, at a day phase (0 midnight, 0.25 sunrise, 0.5
  *  noon, 0.75 sunset) — the same curve the display shader lights the sky by. */
 export function sunElevation(dayPhase: number): number {
@@ -328,7 +354,7 @@ export function brushSwell(sinceSweepSec: number): number {
 // cells in the retina's own capillaries seen against a bright sky. Each
 // sprite runs one path per cycle on the scene's own sprite clock
 // (advanceSpritePhase), which runs at a steady pace and surges forward on
-// the Blue-field sprites jack's reading (spriteSpeed) — in the real
+// the Light specks jack's reading (spriteSpeed) — in the real
 // phenomenon they pulse with the heartbeat, here with the beat. ---
 /** The sprite clock wraps at this many seconds of base-pace travel. Every
  *  sprite's cycle rate is a whole number of cycles per period (the shader's
@@ -363,15 +389,20 @@ function clamp01(v: number): number {
   return v < 0 ? 0 : v > 1 ? 1 : v;
 }
 
-// How far the ambient amounts below (Cloud cover, Flow speed, Turbulence,
-// Cloud brightness, Floater visibility) lift above their own slider when
-// their jack's drive reads 1 — drives.ts's header's "Nothing plugged in"
+// How far the ambient amounts below (Cloud cover, Flow speed) lift above
+// their own slider when their jack's drive reads 1 — drives.ts's header's "Nothing plugged in"
 // paragraph: each of these is an amount that exists with no music at all,
 // so its coupling has to be identity at drive 0 rather than a plain `slider
 // * drive`, which would zero the amount out (or run it backwards) the
-// instant a jack sits unplugged. `skyLift` (FRAG, below) is this formula's
-// GLSL twin.
+// instant a jack sits unplugged. Cloud light instead
+// adds its reading (CLOUD_LIGHT_LIFT) whole: lifted toward 1 like the others,
+// a loud song left its slider next to nothing to do.
 const SKY_DRIVE_LIFT = 0.5;
+const CLOUD_LIGHT_LIFT = 0.4;
+// Seconds Cloud light's reading takes to rise and to fall back, so the
+// clouds breathe with a passage instead of flickering with each note.
+const CLOUD_LIGHT_ATTACK_SEC = 0.4;
+const CLOUD_LIGHT_RELEASE_SEC = 1.5;
 
 /** `amount` lifted toward 1 by `drive` — identity at drive 0
  *  (`liftByDrive(amount, 0) === amount`), monotone increasing in drive,
@@ -382,6 +413,22 @@ export function liftByDrive(amount: number, drive: number): number {
   return clamp01(a + (1 - a) * SKY_DRIVE_LIFT * d);
 }
 
+/** One step of a reading toward `target`, easing up and down at its own pace:
+ *  Cloud light's by default. No earlier reading (null) starts on the target. */
+export function smoothCloudLight(prev: number | null, target: number, dtSec: number, attackSec = CLOUD_LIGHT_ATTACK_SEC, releaseSec = CLOUD_LIGHT_RELEASE_SEC): number {
+  const to = Number.isFinite(target) ? target : 0;
+  if (prev === null || !Number.isFinite(prev)) return to;
+  const dt = Number.isFinite(dtSec) ? Math.max(0, dtSec) : 0;
+  return to + (prev - to) * Math.exp(-dt / (to > prev ? attackSec : releaseSec));
+}
+
+/** The sky's pace at a Flow speed amount: 0 at 0, 1 at 0.5, 4 at 1. Drives
+ *  the wind the clouds ride and the churn of their texture. */
+export function flowPace(amount: number): number {
+  const a = Number.isFinite(amount) ? clamp01(amount) : 0;
+  return 4 * a * a;
+}
+
 /** How long a floater wave stays, in seconds, at a Sustain setting: squared,
  *  so the short end (where a quick flicker vs a brief hold matters most)
  *  gets most of the slider. */
@@ -390,11 +437,11 @@ export function waveLifeSec(sustain: number): number {
   return WAVE_LIFE_MIN_SEC + (WAVE_LIFE_MAX_SEC - WAVE_LIFE_MIN_SEC) * s * s;
 }
 
-/** Floater contrast gain at a Visibility setting — 0 hides them, the 0.5
- *  default is 1.2x the tuned contrast, 1 is double that. */
-export function floaterGain(visibility: number): number {
-  const v = Number.isFinite(visibility) ? clamp01(visibility) : 0;
-  return FLOATER_GAIN_MAX * v;
+/** Floater contrast gain at a Floaters setting. Reads the slider alone, never
+ *  its drive: a pulsing source would flash the streaks already on screen. */
+export function floaterGain(floaters: number): number {
+  const v = Number.isFinite(floaters) ? clamp01(floaters) : 0;
+  return v > 0 ? FLOATER_GAIN_MAX * (FLOATER_GAIN_FLOOR + (1 - FLOATER_GAIN_FLOOR) * v) : 0;
 }
 
 /** How many floaters a stamp lays down at Scene, from the room's loudness
@@ -431,9 +478,8 @@ export function advanceBrushPhase(prev: number, dtSec: number): number {
 /** One step of the floater brush — the invisible spawn point, not
  *  Haidinger's bowtie: the heading wanders by a hashed turn, the point
  *  advances `stride` uv along it and wraps toroidally, so a trail of stamps
- *  winds across the sky and keeps going past the edges. stride 0 (Brush
- *  move = 0) holds the position — stamps pile up — while the heading still
- *  wanders for when it is released. Pure and deterministic per seed, so
+ *  winds across the sky and keeps going past the edges. Stride 0 holds the
+ *  position while the heading still wanders. Pure and deterministic per seed, so
  *  it's testable without a GL context. */
 export function stepBrush(
   pos: readonly [number, number],
@@ -449,6 +495,12 @@ export function stepBrush(
   const x0 = (Number.isFinite(pos[0]) ? pos[0] : 0.5) + Math.cos(h) * d;
   const y0 = (Number.isFinite(pos[1]) ? pos[1] : 0.5) + Math.sin(h) * d;
   return { x: x0 - Math.floor(x0), y: y0 - Math.floor(y0), heading: h };
+}
+
+/** A source's splat radius, sim uv, hashed per seed. */
+function drifterSigma(seed: number): number {
+  const h = (seed * 0.618034) % 1;
+  return DRIFTER_SIGMA_MIN + (DRIFTER_SIGMA_MAX - DRIFTER_SIGMA_MIN) * h * h; // squared: a few big clouds among many small ones
 }
 
 /** The ambient drift's own slow meander, in sim uv space: each seed owns a
@@ -473,14 +525,27 @@ export function driftCenter(seed: number, tSec: number): [number, number] {
   return [x, y];
 }
 
+/** Where the wind has carried a source, given how far it has blown (`wind`, uv
+ *  to the right): x wrapped over the frame plus WIND_MARGIN each side, and the
+ *  0..1 dye fade that hides the wrap. A panorama's slices share the span. */
+export function carriedX(x: number, wind: number): { x: number; fade: number } {
+  const span = 1 + 2 * WIND_MARGIN;
+  const raw = (Number.isFinite(x) ? x : 0.5) + (Number.isFinite(wind) ? wind : 0) + WIND_MARGIN;
+  const u = raw - Math.floor(raw / span) * span;
+  const e = clamp01(Math.min(u, span - u) / WIND_FADE);
+  return { x: u - WIND_MARGIN, fade: e * e * (3 - 2 * e) };
+}
+
 /** 0..1 dye gate for one source at time t: each seed breathes on and off on
  *  its own phase, so a source lays down separate puffs that drift apart
- *  instead of one continuous stream. */
-export function drifterPuff(seed: number, tSec: number): number {
+ *  instead of one continuous stream. `cover` (0..1) sets how much of the
+ *  cycle it is on for: hardly ever at 0, always at 1. */
+export function drifterPuff(seed: number, tSec: number, cover = 0.5): number {
   const s = Number.isFinite(seed) ? seed : 0;
   const t = Number.isFinite(tSec) ? tSec : 0;
   const w = 0.5 + 0.5 * Math.sin(t * DRIFTER_PUFF_RATE * (0.8 + 0.07 * s) + s * 3.7);
-  const e = clamp01((w - 0.35) / 0.4);
+  const c = Number.isFinite(cover) ? clamp01(cover) : 0.5;
+  const e = clamp01((w - (0.9 - 1.3 * c)) / 0.4);
   return e * e * (3 - 2 * e);
 }
 
@@ -579,6 +644,24 @@ const CLOUD_FBM_OCTAVES = 3; // fbm2 below loops this many octaves
 const CLOUD_FBM_LACUNARITY = 2.02;
 /** uCloudFlow layout: per fbm octave, a vec4 [bump x, bump y, wisp x, wisp y]. */
 export const CLOUD_FLOW_LEN = CLOUD_FBM_OCTAVES * 4;
+
+// --- The far clouds (farCloudAt in the shader): a pale veil high up and a low
+// bank near the horizon, one fbm lookup on a plane seen in perspective. ---
+/** uFarFlow layout: the sideways drift offset of each fbm octave. */
+export const FAR_FLOW_LEN = CLOUD_FBM_OCTAVES;
+const FAR_WIND = 12; // lattice units the far plane moves per uv the near clouds' wind blows; about a quarter of their pace on screen
+
+/** Fills `out` with the far layer's drift per fbm octave, wrapped the way
+ *  cloudNoiseFlows wraps its own. */
+export function farCloudFlow(wind: number, out: Float32Array = new Float32Array(FAR_FLOW_LEN)): Float32Array {
+  const w = Number.isFinite(wind) ? wind : 0;
+  let scale = 1;
+  for (let k = 0; k < CLOUD_FBM_OCTAVES; k++) {
+    out[k] = wrapFlow(-w * FAR_WIND * scale);
+    scale *= CLOUD_FBM_LACUNARITY;
+  }
+  return out;
+}
 
 /** Fills `out` with the drift offset each fbm octave of the cloud bump and
  *  wisp fields adds to its noise coordinate, wrapped into the lattice period.
@@ -708,7 +791,10 @@ uniform float uBurstLife[${MAX_WAVE_BURSTS}]; // each wave's own life, from Floa
 uniform float uSweepT0[${MAX_SWEEPS}];
 uniform float uSweepSeed[${MAX_SWEEPS}];
 uniform float uSweepAmp[${MAX_SWEEPS}];
-uniform float uFloaterGain; // floaterGain(Floater visibility)
+uniform float uFloaterGain; // floaterGain(Floaters)
+uniform vec3 uFarFlow; // the far clouds' drift per fbm octave (farCloudFlow)
+uniform float uFarCover; // the far clouds' amount, 0..1, from Cloud cover
+uniform float uCloudLight; // Cloud light plus the smoothed loudness (smoothCloudLight)
 uniform float uDayPhase; // 0 midnight, 0.25 sunrise, 0.5 noon, 0.75 sunset (see advanceDayOffset)
 uniform float uBrushSwell; // brushSwell(): 1 on a light-wave beat, decaying back to 0
 uniform float uSpritePhase; // advanceSpritePhase(): the sprite clock, wrapped to SPRITE_PERIOD_SEC
@@ -720,7 +806,7 @@ const float WAVE_FADE_OUT = ${WAVE_FADE_OUT_SEC.toFixed(3)};
 const int MAX_SWEEPS_C = ${MAX_SWEEPS};
 const float SWEEP_SEC_C = ${SWEEP_SEC.toFixed(3)};
 // A beat light wave (see the wave loop in main): a ring expanding from
-// within SWEEP_ORIGIN_SPREAD of the centre of view, SWEEP_WIDTH thick in
+// within SWEEP_ORIGIN_SPREAD of the centre of view, SWEEP_WIDTH_MIN to MAX thick in
 // screen p-units (a thin front with a short soft trail), its edge rippled
 // by SWEEP_WOBBLE in SWEEP_WOBBLE_LOBES lobes around the ring (a whole
 // number, so the ripple closes up with no seam), easing out as it spreads
@@ -732,16 +818,17 @@ const float SWEEP_SEC_C = ${SWEEP_SEC.toFixed(3)};
 // widths, red on the leading edge, violet in the trail), like a rainbow's
 // own band order. The glint lights each floater's tube and a soft halo
 // SWEEP_HALO_PX wide around it, so a tube a few pixels across still shows it.
-const float SWEEP_WIDTH = 0.045;
+const float SWEEP_WIDTH_MIN = 0.05; // grows with Light waves, since its brightness tops out
+const float SWEEP_WIDTH_MAX = 0.32;
 const float SWEEP_WOBBLE = 0.02;
 const float SWEEP_WOBBLE_LOBES = 5.0;
 const float SWEEP_ORIGIN_SPREAD = 0.12;
 const float SWEEP_EASE = 1.8; // >1 eases the ring out: fast from the centre, slowing as it spreads
-const float SWEEP_ALPHA = 0.85;
+const float SWEEP_ALPHA = 3.0;
 const float SWEEP_HALO_PX = 1.5;
-const float SWEEP_HALO = 0.45; // the halo's glint relative to the tube's own
-const float SWEEP_SPECTRUM_SPAN = 2.6; // ring widths the spectrum spreads over, leading edge to trail
-const float RAINBOW_SAT = 0.85; // spectrum saturation at Rainbow = 1 (1 = pure hues, which read as neon here)
+const float SWEEP_HALO = 0.9; // the halo's glint relative to the tube's own
+const float SWEEP_SPECTRUM_SPAN = 0.9; // ring widths the spectrum spreads over, leading edge to trail
+const float RAINBOW_SAT = 1.0; // spectrum saturation at Rainbow = 1 (1 = pure hues, which read as neon here)
 const vec3 SWEEP_TINT_A = vec3(0.84, 0.80, 1.00); // lavender, the early-evening zenith lifted
 const vec3 SWEEP_TINT_B = vec3(1.00, 0.86, 0.90); // rose, the sunset cloud tone lifted
 const vec3 SWEEP_TINT_C = vec3(0.82, 0.94, 1.00); // pale cyan, the midday horizon lifted
@@ -826,10 +913,30 @@ const float CLOUD_SHADOW_TAP2 = 0.095;
 // render rather than re-guessed blind).
 const float CLOUD_SHADOW_K1 = 0.85;
 const float CLOUD_SHADOW_K2 = 0.52;
+// The far clouds: a plane seen in perspective (FAR_CAMERA above the bottom
+// edge of the frame), so its cloudlets shrink and flatten toward the horizon.
+// The colour stays most of the way to the sky's own, or the layer reads as
+// dirt on the gradient.
+const float FAR_CAMERA = 0.35;
+const float FAR_SCALE = 5.0;
+const float FAR_VEIL = 0.15; // opacity high in the frame
+const float FAR_BANK = 0.45; // and near the horizon
+const float FAR_TINT = 0.35; // from the sky behind it toward the near clouds' lit colour
+const float HAZE_CLOUD = 0.25; // near clouds fade this far into the horizon colour at the bottom edge
+// The cloud edge that faces the sun lights up as Cloud light rises.
+const float RIM_DIM = 0.05;
+const float RIM_BRIGHT = 0.50;
+// The cloud body's brightness at Cloud light 0 and 1. The keys are close to
+// white already, so the room for a loud passage has to come from below.
+// Dusk leans to the sky's own violet: a neutral dim goes to dirty grey.
+const vec3 CLOUD_DUSK = vec3(0.52, 0.55, 0.68);
+const vec3 CLOUD_BRIGHT = vec3(1.18);
 const float BRUSH_R_CORE = 0.03;
 const float BRUSH_R_IN = 0.22;
 const float BRUSH_R_OUT = 0.34;
 const float BRUSH_BASE = 0.5;
+const float BRUSH_GAIN = 1.9; // opacity at Centre bowtie = 1
+const float BRUSH_AMT_MAX = 2.5;
 const float BRUSH_SWELL = 1.0; // extra opacity the beat swell (uBrushSwell) adds at its peak
 // Haidinger's brush is a yellow bowtie with faint blue in the gaps between
 // its lobes. Each lobe adds light (a warm or a cool lift) rather than
@@ -839,7 +946,7 @@ const vec3 BRUSH_YELLOW = vec3(0.16, 0.13, 0.02);
 const vec3 BRUSH_BLUE = vec3(-0.03, 0.01, 0.10);
 // Blue-field sprites (see advanceSpritePhase in the JS above). Each
 // SPRITE_CELL square of the screen may hold one sprite (more cells hold one
-// as the Blue-field sprites setting rises, up to SPRITE_FILL of them). A
+// as the Light specks setting rises, up to SPRITE_FILL of them). A
 // sprite runs one short curved path per cycle, starting within
 // SPRITE_START_JITTER cells of its cell's centre and travelling
 // SPRITE_PATH_MIN..MAX cells, so it stays within reach of the 2x2 block of
@@ -849,7 +956,7 @@ const vec3 BRUSH_BLUE = vec3(-0.03, 0.01, 0.10);
 // with uSpriteSpeed, and keeps clear of the centre of view (SPRITE_GAP_R,
 // the fovea has no capillaries) and mostly of the clouds (SPRITE_OVER_CLOUD).
 const float SPRITE_CELL = 0.075;
-const float SPRITE_FILL = 0.55;
+const float SPRITE_FILL = 0.95;
 const float SPRITE_START_JITTER = 0.25;
 const float SPRITE_PATH_MIN = 0.35;
 const float SPRITE_PATH_MAX = 0.6;
@@ -857,10 +964,11 @@ const float SPRITE_BEND = 2.4; // radians of turn over one path, at most (random
 const float SPRITE_PERIOD_C = ${SPRITE_PERIOD_SEC.toFixed(1)};
 const float SPRITE_CYCLES_MIN = 48.0; // cycles per SPRITE_PERIOD_C, hashed per sprite
 const float SPRITE_CYCLES_MAX = 96.0;
-const float SPRITE_R = 0.0016; // head radius, screen p-units (floored at SPRITE_MIN_PX)
+const float SPRITE_R_MIN = 0.0014; // head radius, screen p-units, growing with the setting (floored at SPRITE_MIN_PX)
+const float SPRITE_R_MAX = 0.0098;
 const float SPRITE_MIN_PX = 1.1;
 const float SPRITE_TAIL = 0.07; // tail length in path fractions at the steady pace
-const float SPRITE_GAIN = 0.75; // peak brightening toward white at the head
+const float SPRITE_GAIN = 0.9; // peak brightening toward white at the head
 const float SPRITE_GAP_R = 0.07;
 const float SPRITE_OVER_CLOUD = 0.35; // how visible a sprite stays over solid cloud
 const vec3 SPRITE_TINT = vec3(0.97, 0.98, 1.0);
@@ -871,6 +979,8 @@ const vec3 SPRITE_TINT = vec3(0.97, 0.98, 1.0);
 // the streak (FLOATER_IRIDESCENCE of its tint).
 const float FLOATER_DISPERSION = 0.9;
 const float FLOATER_IRIDESCENCE = 0.9;
+const float RAINBOW_RIM = 3.0; // and how much brighter the coloured rims get there
+const float RAINBOW_TOP = 2.2; // how much further both go at Rainbow = 1 than their straight line from 0; no extra up to 0.5
 // Gradient dither: triangular noise of up to DITHER_LSB 8-bit steps at
 // Gradient dither = 1, independent per channel, added to the final colour.
 const float DITHER_LSB = 2.0;
@@ -948,14 +1058,6 @@ const float FLOATER_DOT_R_MIN = 0.005 * FLOATER_SCALE; // dot radius, screen p-u
 const float FLOATER_DOT_R_MAX = 0.0068 * FLOATER_SCALE;
 const vec3 FLOATER_COOL_TINT = vec3(0.94, 0.99, 1.06); // faint cool bias applied only to the rim's brightening (see main()); the fringe's darkening stays neutral
 
-// skyLift's own GLSL twin of the JS liftByDrive above — same formula, same
-// SKY_DRIVE_LIFT constant, for a drive coupling read straight in FRAG
-// (cloudBrightness below) rather than resolved in render().
-const float SKY_DRIVE_LIFT_C = ${SKY_DRIVE_LIFT.toFixed(2)};
-float skyLift(float amount, float drive) {
-  return clamp(amount + (1.0 - amount) * SKY_DRIVE_LIFT_C * drive, 0.0, 1.0);
-}
-
 ${NOISE_HASH_GLSL}
 
 // hash21/hash22 for the one-shot draws (seeds, sprite ids, dither) — the
@@ -991,14 +1093,32 @@ float fbm2(vec2 p, vec2 o0, vec2 o1, vec2 o2) {
   return sum;
 }
 
+// A shadow tap eased to stay inside the frame: past the sim's walls the dye
+// reads as nothing, which drew a lit stripe down the side of a cloud there.
+vec2 insideFrame(vec2 uv) {
+  return mix(uv, 0.99 - 0.12 * exp(-(uv - 0.87) / 0.12), step(0.87, uv));
+}
+
 // The cloud pass's own pre-threshold field at a room uv: dye density eroded
 // by the two bump octaves. Shared by the cloud pass and the floaters' "keep
 // off the clouds" fade, so both agree exactly on where cloud is.
 float cloudBumpedAt(vec2 uv) {
   float density = max(decodeDye(texture(uDye, uv)).x, 0.0);
+  // Bare sky, most of the frame: even the noise's crest can't lift this over
+  // the lowest threshold any caller uses, so both fbm lookups are skipped.
+  if (density * (1.0 + CLOUD_BUMP_AMOUNT) * (1.0 + CLOUD_WISP_AMOUNT) < CLOUD_LOW * 0.3) return 0.0;
   float bump = fbm2(uv * CLOUD_BUMP_SCALE, uCloudFlow[0].xy, uCloudFlow[1].xy, uCloudFlow[2].xy);
   float wisp = fbm2(uv * CLOUD_BUMP_SCALE * CLOUD_WISP_SCALE, uCloudFlow[0].zw, uCloudFlow[1].zw, uCloudFlow[2].zw);
   return density * mix(1.0 - CLOUD_BUMP_AMOUNT, 1.0 + CLOUD_BUMP_AMOUNT, bump) * mix(1.0 - CLOUD_WISP_AMOUNT, 1.0 + CLOUD_WISP_AMOUNT, wisp);
+}
+
+// The far clouds' opacity at a room uv.
+float farCloudAt(vec2 uv, float roomAspect) {
+  vec2 q = vec2((uv.x - 0.5) * roomAspect, 1.0) / (max(uv.y, 0.0) + FAR_CAMERA) * FAR_SCALE;
+  float n = fbm2(q, vec2(uFarFlow.x, 0.0), vec2(uFarFlow.y, 0.0), vec2(uFarFlow.z, 0.0)) / 0.875;
+  float t = mix(0.72, 0.36, uFarCover);
+  float bank = smoothstep(0.0, 0.05, uv.y) * (1.0 - smoothstep(0.26, 0.5, uv.y));
+  return smoothstep(t, t + 0.26, n) * mix(FAR_VEIL, FAR_BANK, bank) * smoothstep(0.0, 0.2, uFarCover);
 }
 
 // Signed relative-luminance delta for a point at true signed distance s from
@@ -1093,6 +1213,12 @@ vec3 dayMix(float w[4], vec3 k[4]) {
   return w[0] * k[0] + w[1] * k[1] + w[2] * k[2] + w[3] * k[3];
 }
 
+// The exponent keeps the top of the slider growing: a straight gain hit the
+// ceiling at three quarters of it.
+float streakSize() {
+  return clamp(pow(max(uFloaterDensity * floaterDensityDrive(1.0), 0.0), 0.62), 0.1, 1.0);
+}
+
 // One stamp's streak density at cell centre c (screen p-units), its slant in
 // 'slant', and its dot hotspot field in 'hot'. The envelope is subtracted
 // from the density rather than multiplied into it, so a streak pops in
@@ -1107,7 +1233,7 @@ vec3 dayMix(float w[4], vec3 k[4]) {
 // row is the cell's row in the grid the stamp reads (main's Floater glide
 // shift), so a gliding streak keeps its own fray.
 float streakDensity(vec2 c, float row, vec2 centre, float seed, float amp, float age, float life, out float slant, out float hot) {
-  float size = clamp(uFloaterDensity * 1.3 * floaterDensityDrive(1.0), 0.1, 1.0) * clamp(amp, 0.0, 1.0);
+  float size = streakSize() * clamp(amp, 0.0, 1.0);
   vec2 L = mix(STREAK_L_MIN, STREAK_L_MAX, size);
   slant = mix(STREAK_SLANT_MIN, STREAK_SLANT_MAX, hash21(vec2(seed, 51.0)));
   vec2 d = c - centre;
@@ -1153,13 +1279,14 @@ vec2 spriteArc(vec2 start, float h0, float bend, float len, float u) {
 // A sprite whose whole path is out of reach is skipped before any trig.
 float spritesAt(vec2 p, float amount) {
   float px = 1.0 / max(uResolution.y, 1.0);
-  float r = max(SPRITE_R, SPRITE_MIN_PX * px);
+  float fill = SPRITE_FILL * pow(amount, 1.4); // the low half stays sparse, or still frames look like stars
+  float r = max(mix(SPRITE_R_MIN, SPRITE_R_MAX, pow(amount, 1.4)), SPRITE_MIN_PX * px);
   vec2 base = floor(p / SPRITE_CELL - 0.5);
   float glow = 0.0;
   for (int j = 0; j <= 1; j++) {
     for (int i = 0; i <= 1; i++) {
       vec2 id = base + vec2(float(i), float(j));
-      if (hash21(id * 0.917 + 3.1) > amount * SPRITE_FILL) continue;
+      if (hash21(id * 0.917 + 3.1) > fill) continue;
       float cycles = floor(mix(SPRITE_CYCLES_MIN, SPRITE_CYCLES_MAX + 1.0, hash21(id * 1.31 + 7.7)));
       float t = uSpritePhase * cycles / SPRITE_PERIOD_C + hash21(id * 0.53 + 11.9);
       float u = fract(t);
@@ -1185,12 +1312,13 @@ float spritesAt(vec2 p, float amount) {
   return glow;
 }
 
-// The beat light waves' glow at p (see the SWEEP_WIDTH comment): the sum of
+// The beat light waves' glow at p (see the SWEEP_WIDTH_MIN comment): the sum of
 // every live wave's thin ring rippling out from near the centre of view,
 // each tinted from the sky's own pale palette, pulled toward a spectrum by
 // the Rainbow setting. main() applies it only in and around the floaters'
 // tubes.
 vec3 lightWaveAt(vec2 p, float devAspect) {
+  float width = mix(SWEEP_WIDTH_MIN, SWEEP_WIDTH_MAX, uLightWaves);
   vec3 glow = vec3(0.0);
   for (int i = 0; i < MAX_SWEEPS_C; i++) {
     float age = uTime - uSweepT0[i];
@@ -1201,10 +1329,10 @@ vec3 lightWaveAt(vec2 p, float devAspect) {
     vec2 rel = p - origin;
     float ang = atan(rel.y, rel.x);
     // Far enough to clear the frame's farthest corner from any origin.
-    float reach = 0.5 * length(vec2(devAspect, 1.0)) + SWEEP_ORIGIN_SPREAD * 1.5 + SWEEP_WIDTH * 3.0;
+    float reach = 0.5 * length(vec2(devAspect, 1.0)) + SWEEP_ORIGIN_SPREAD * 1.5 + width * 3.0;
     float front = reach * (1.0 - pow(1.0 - t, SWEEP_EASE));
     float radius = length(rel) + SWEEP_WOBBLE * sin(ang * SWEEP_WOBBLE_LOBES + seed * 6.0 + uTime * 1.7);
-    float x = (radius - front) / SWEEP_WIDTH;
+    float x = (radius - front) / width;
     // A crisp leading edge and a short soft trail inside the ring.
     float band = x > 0.0 ? exp(-x * x * 3.0) : exp(-x * x * 0.6);
     float drift = 0.5 + 0.5 * sin(ang * 2.0 + seed * 4.1);
@@ -1246,19 +1374,20 @@ void drawFloater(inout vec3 color, vec2 p, float px, float devAspect, float clou
   }
   // Rainbow's prism fringe (FLOATER_DISPERSION): red reads the tube's
   // profile a little further out, blue a little further in.
-  float disp = uRainbow * FLOATER_DISPERSION * max(FLOATER_RIM_W, FLOATER_MIN_PX * px);
+  float rainbow = uRainbow * mix(1.0, RAINBOW_TOP, smoothstep(0.5, 1.0, uRainbow));
+  float disp = rainbow * FLOATER_DISPERSION * max(FLOATER_RIM_W, FLOATER_MIN_PX * px);
   vec3 delta = clamp(vec3(floaterProfile(s - disp), floaterProfile(s), floaterProfile(s + disp)) * uFloaterGain, -0.55, 0.55) * vis;
   // The rim's brightening drifts through the spectrum along the streak
   // (FLOATER_IRIDESCENCE at Rainbow = 1), its brightness kept.
   vec2 along = vec2(cos(slant), sin(slant));
   vec3 iri = spectrumAt(dot(cellC - stampC, along) * 2.2 + stampSeed * 0.37 + uTime * 0.04, 0.7);
   iri /= max(dot(iri, LUMA), 0.3);
-  vec3 rimTint = mix(FLOATER_COOL_TINT, iri, uRainbow * FLOATER_IRIDESCENCE);
-  color *= 1.0 + min(delta, vec3(0.0)) + max(delta, vec3(0.0)) * rimTint;
+  vec3 rimTint = mix(FLOATER_COOL_TINT, iri, min(rainbow * FLOATER_IRIDESCENCE, 1.0));
+  color *= 1.0 + min(delta, vec3(0.0)) + max(delta, vec3(0.0)) * rimTint * mix(1.0, RAINBOW_RIM, smoothstep(0.5, 1.0, uRainbow));
 
   // Beat light waves pass through the floaters only: each live wave is a
   // thin ring rippling out from near the centre of view (see the
-  // SWEEP_WIDTH comment), and it lights this floater's own tube (inside it
+  // SWEEP_WIDTH_MIN comment), and it lights this floater's own tube (inside it
   // and its rim) plus a soft halo SWEEP_HALO_PX around it, gone well inside
   // the cell so no cell edge shows, screen-blended so a floater glints as
   // the ring crosses it while the sky and clouds away from it stay untouched.
@@ -1321,6 +1450,17 @@ void main() {
   float skyLuma = max(dot(color, LUMA), 1e-3);
   color = skyLuma * mix(midChroma, color / skyLuma, SKY_SPREAD) * SKY_LEVEL;
 
+  // Keyed with the sky (CLOUD_LIT_KEY/CLOUD_SHADE_KEY), so clouds sit in the
+  // same light: white at midday, gold toward sunset, lavender-white over
+  // periwinkle once the sun is down. The midday pair was measured off a real hazy-cumulus
+  // photo (shadow-fold RGB≈(156,151,172)/255, highlight RGB≈(255,255,254)/255).
+  vec3 cloudShadow = dayMix(dw, CLOUD_SHADE_KEY);
+  vec3 cloudLit = mix(dayMix(dw, CLOUD_LIT_KEY), dayMix(dw, CLOUD_LIT_KEY) * MORNING_WARMTH, morning * glowHour);
+  float roomAspect = devAspect * uViewport.w / max(uViewport.z, 1e-3);
+  float bumped = cloudBumpedAt(uv);
+  float cloudAlpha = smoothstep(CLOUD_LOW, CLOUD_HIGH, bumped);
+  if (cloudAlpha < 0.99) color = mix(color, mix(color, cloudLit, FAR_TINT), farCloudAt(uv, roomAspect));
+  vec3 haze = color;
 
   // 2. Cloud cover: the sim's own dye density thresholded (CLOUD_LOW/HIGH)
   // rather than blended with a plain extinction curve — a gain/gamma remap
@@ -1340,30 +1480,23 @@ void main() {
   // multiplier. The first pass's shading only compared immediate neighbour
   // texels, which sees an edge but nothing in a wide cloud's flat interior —
   // this reaches far enough across the body to shade actual folds.
-  float bumped = cloudBumpedAt(uv);
-  float cloudAlpha = smoothstep(CLOUD_LOW, CLOUD_HIGH, bumped);
   // Light from the sun's side of the frame, always from somewhat above; as
   // the sun passes under the horizon between sunset and sunrise it swings
   // back through overhead, so cloud shading never jumps.
   vec2 lightDir = normalize(vec2(-cos(dayAngle) * 0.8, 0.85));
-  float sunNear = max(decodeDye(texture(uDye, uv + lightDir * CLOUD_SHADOW_TAP1)).x, 0.0);
-  float sunFar = max(decodeDye(texture(uDye, uv + lightDir * CLOUD_SHADOW_TAP2)).x, 0.0);
+  float sunNear = max(decodeDye(texture(uDye, insideFrame(uv + lightDir * CLOUD_SHADOW_TAP1))).x, 0.0);
+  float sunFar = max(decodeDye(texture(uDye, insideFrame(uv + lightDir * CLOUD_SHADOW_TAP2))).x, 0.0);
   float shadow = exp(-CLOUD_SHADOW_K1 * sunNear - CLOUD_SHADOW_K2 * sunFar);
-  // Keyed with the sky (CLOUD_LIT_KEY/CLOUD_SHADE_KEY), so clouds sit in the
-  // same light: white at midday, gold toward sunset, lavender-white over
-  // periwinkle once the sun is down. The midday pair was measured off a real hazy-cumulus
-  // photo (shadow-fold RGB≈(156,151,172)/255, highlight RGB≈(255,255,254)/255).
-  vec3 cloudShadow = dayMix(dw, CLOUD_SHADE_KEY);
-  vec3 cloudLit = mix(dayMix(dw, CLOUD_LIT_KEY), dayMix(dw, CLOUD_LIT_KEY) * MORNING_WARMTH, morning * glowHour);
   // Thin, barely-there cloud is sunlit through, never shadowed — without
   // this, half-faded puffs blend a shadow tone into the sky and read as
   // grey smudges instead of airy haze.
   shadow = mix(1.0, shadow, smoothstep(0.0, 0.8, cloudAlpha));
-  // cloudBrightnessDrive(uMid) is the reading Cloud brightness's own default
-  // (anim.mid) equals; skyLift lifts uCloudBrightness toward 1 by it,
-  // identity at drive 0 so an unplugged jack leaves the slider's own
-  // brightness alone (drives.ts's header's "Nothing plugged in" paragraph).
-  vec3 cloudColor = mix(cloudShadow, cloudLit, shadow) * (0.85 + 0.3 * skyLift(uCloudBrightness, cloudBrightnessDrive(uMid)));
+  vec3 cloudColor = mix(cloudShadow, cloudLit, shadow) * mix(CLOUD_DUSK, CLOUD_BRIGHT, uCloudLight);
+  cloudColor = mix(cloudColor, 1.0 - 0.25 * exp(-(cloudColor - 0.75) / 0.25), step(0.75, cloudColor)); // a shoulder, so a bright cloud keeps its billows
+  float rim = smoothstep(0.15, 0.6, cloudAlpha) * (1.0 - smoothstep(0.1, 0.6, sunNear));
+  vec3 rimLight = cloudLit * sunCol * rim * mix(RIM_DIM, RIM_BRIGHT, uCloudLight * uCloudLight);
+  cloudColor = 1.0 - (1.0 - cloudColor) * exp(-rimLight * 2.0); // rolls off below white
+  cloudColor = mix(cloudColor, haze, HAZE_CLOUD * (1.0 - smoothstep(0.0, 0.45, uv.y)));
   color = mix(color, cloudColor, cloudAlpha);
 
   // 3. Haidinger's brush: a faint bowtie centred on the fixation point,
@@ -1376,13 +1509,9 @@ void main() {
   vec3 brushLift = mix(BRUSH_BLUE, BRUSH_YELLOW, lobe * 0.5 + 0.5);
   // The brush is polarised skylight, so it dims toward the low twilight glow.
   float daylight = smoothstep(-0.1, 0.25, lightE);
-  // The dim factor itself is (1.0 - k*drive) (identity at drive 0), not the
-  // old brushOpacityDrive(1.0-0.4*uEnergy) — that put the WHOLE factor
-  // inside the drive macro, so an unplugged jack (Custom=1, drive=0) zeroed
-  // it outright and made the brush vanish rather than sit at full opacity.
   // Each beat's light-wave sweep also swells the bowtie (uBrushSwell), so
   // the brush breathes with the beat instead of sitting below notice.
-  float brushAmt = clamp(uBrushOpacity * (BRUSH_BASE + BRUSH_SWELL * uBrushSwell) * radial * abs(lobe) * (1.0 - 0.4 * brushOpacityDrive(uEnergy)) * daylight, 0.0, 1.0);
+  float brushAmt = clamp(uBrushOpacity * BRUSH_GAIN * (BRUSH_BASE + BRUSH_SWELL * uBrushSwell) * radial * abs(lobe) * daylight * (1.0 - 0.75 * cloudAlpha), 0.0, BRUSH_AMT_MAX);
   color = max(color + brushLift * brushAmt, 0.0);
 
   // 3b. Blue-field sprites (see the SPRITE_CELL comment): bright specks
@@ -1430,7 +1559,7 @@ void main() {
   float densityAmt = uFloaterDensity * floaterDensityDrive(1.0);
   bool floatersOn = densityAmt > 0.0;
   // The stamp-independent half of streakDensity's size, hoisted out of the loop.
-  float sizeBase = clamp(uFloaterDensity * 1.3 * floaterDensityDrive(1.0), 0.1, 1.0);
+  float sizeBase = streakSize();
   for (int b = 0; b < MAX_WAVE_BURSTS_C; b++) {
     if (!floatersOn) break;
     float age = uTime - uBurstT0[b];
@@ -1489,17 +1618,22 @@ function createSkyScene(): Scene {
   const drifterSplats: Splat[] = DRIFTER_SEEDS.map((seed) => ({
     x: 0.5,
     y: 0.5,
-    sigma: DRIFTER_SIGMA_MIN + (DRIFTER_SIGMA_MAX - DRIFTER_SIGMA_MIN) * ((seed * 0.618034) % 1),
+    sigma: drifterSigma(seed),
     fx: 0,
     fy: 0,
     dye: 0,
     tag: 0,
     ring: 0,
   }));
-  // The same drifters' current centres, reused as pickSwarmCenter's obstacles.
   const drifterCentres: [number, number][] = DRIFTER_SEEDS.map(() => [0.5, 0.5]);
+  const cloudCentres: [number, number][] = []; // those giving off cloud right now: pickSwarmCenter's obstacles
 
   let ambientT = 0;
+  let openT = 0;
+  let flowT = 0; // the cloud texture's own clock, run at flowPace
+  let windX = 0; // how far the wind has carried the cloud sources, uv
+  let cloudLightDrive: number | null = null;
+  let goldenDrive: number | null = null;
   let brushPhase = 0;
   let dayOffset = 0;
   // The one scene listener: a beat edge held to one event per beat. Its
@@ -1514,6 +1648,7 @@ function createSkyScene(): Scene {
   // Each wave's brightness, 1 unless the Light waves hit reaction is Sized.
   const sweepAmp = new Float32Array(MAX_SWEEPS).fill(1);
   const cloudFlow = new Float32Array(CLOUD_FLOW_LEN);
+  const farFlow = new Float32Array(FAR_FLOW_LEN);
   let sweepsFired = 0;
   let lastSweepSec: number | null = null;
   let spritePhase = 0;
@@ -1545,6 +1680,11 @@ function createSkyScene(): Scene {
       wavePool = createWavePool();
 
       ambientT = 0;
+      openT = 0;
+      flowT = 0;
+      windX = 0;
+      cloudLightDrive = null;
+      goldenDrive = null;
       brushPhase = 0;
       dayOffset = 0;
       beatListener.reset();
@@ -1585,13 +1725,21 @@ function createSkyScene(): Scene {
       // to drives.value() is the live reading each setting's own default
       // equals, so a stale stored "scene" preference behaves like that
       // default too (drives.ts's header's "Nothing plugged in" paragraph).
-      const cloudCoverAmount = liftByDrive(resolveSceneSetting(ID, settingFor("cloudCover")), drives.value("cloudCover", anim.sectionIntensity));
+      const coverSlider = resolveSceneSetting(ID, settingFor("cloudCover"));
+      const cloudCoverAmount = liftByDrive(coverSlider, drives.value("cloudCover", anim.sectionIntensity));
       const flowSpeedAmount = liftByDrive(resolveSceneSetting(ID, settingFor("flowSpeed")), drives.value("flowSpeed", levelOf(frame)));
-      const turbulenceAmount = liftByDrive(resolveSceneSetting(ID, settingFor("turbulence")), drives.value("turbulence", anim.low));
+      const clearSky = clamp01(coverSlider / CLOUD_COVER_OFF); // the slider's 0 is a clear sky however loud the song
 
-      // Ambient cloud drift — a real-time clock, deliberately not
-      // audio-reactive (see file header).
-      ambientT += dt;
+      const pace = flowPace(flowSpeedAmount);
+      flowT += dt * pace;
+      windX += dt * WIND_UV_PER_SEC * pace;
+
+      // Each source's own wandering and puffing run on a real-time clock,
+      // deliberately not audio-reactive (see file header).
+      const opening = openT < OPENING_SEC ? OPENING_PACE : 1;
+      openT += dt;
+      ambientT += dt * opening;
+      cloudCentres.length = 0;
       for (let i = 0; i < DRIFTER_SEEDS.length; i++) {
         const seed = DRIFTER_SEEDS[i];
         const [x0, y0] = driftCenter(seed, ambientT);
@@ -1600,24 +1748,34 @@ function createSkyScene(): Scene {
         const dy = y1 - y0;
         const len = Math.hypot(dx, dy) || 1;
         const s = drifterSplats[i];
-        s.x = x0;
+        const at = carriedX(x0, windX);
+        // By size: a full push stirs a wide cloud but smears a small one into a comma.
+        const size = drifterSigma(seed) / DRIFTER_SIGMA_MAX;
+        const push = DRIFTER_FORCE * size * size * (0.5 + flowSpeedAmount);
+        s.x = at.x;
         s.y = y0;
-        s.fx = (dx / len) * DRIFTER_FORCE * (0.5 + flowSpeedAmount);
-        s.fy = (dy / len) * DRIFTER_FORCE * (0.5 + flowSpeedAmount);
-        s.dye = DRIFTER_DYE_RATE * drifterPuff(seed, ambientT) * (0.25 + 0.75 * cloudCoverAmount);
-        drifterCentres[i][0] = x0;
+        s.sigma = drifterSigma(seed) * (0.8 + 0.6 * cloudCoverAmount + COVER_SWELL * cloudCoverAmount ** 6);
+        s.fx = (dx / len) * push;
+        s.fy = (dy / len) * push;
+        s.dye = DRIFTER_DYE_RATE * (0.4 + 0.6 * size) * // thinner small clouds, so the noise frays them instead of leaving pebbles
+          drifterPuff(seed, ambientT, cloudCoverAmount) * (0.7 + 0.4 * cloudCoverAmount) * at.fade * clearSky;
+        drifterCentres[i][0] = at.x;
         drifterCentres[i][1] = y0;
+        if (s.dye > 0) cloudCentres.push(drifterCentres[i]);
       }
 
-      const simDt = Math.min(SIM_DT_MAX, dt * (0.5 + 1.5 * flowSpeedAmount));
-      sim.step({
-        dt: simDt,
-        curl: turbulenceAmount,
-        dissipation: DYE_DISSIPATION,
-        energy: 0, // cloud drift is not audio-reactive in v1 — see file header
-        viscosity: SIM_VISCOSITY,
-        splats: drifterSplats,
-      });
+      const wantDt = dt * (0.5 + 1.5 * flowSpeedAmount);
+      const steps = wantDt > SIM_DT_MAX ? SIM_STEPS_MAX : 1;
+      for (let i = 0; i < steps * opening; i++) {
+        sim.step({
+          dt: Math.min(SIM_DT_MAX, wantDt / steps),
+          curl: SKY_CURL,
+          dissipation: DYE_DISSIPATION,
+          energy: 0, // adds to the curl only; the clouds answer to loudness through Flow speed
+          viscosity: SIM_VISCOSITY,
+          splats: drifterSplats,
+        });
+      }
 
       // Floaters: one stamp per spawn event, laid where the brush stands —
       // the brush steps first, the stamp follows (see file header). The
@@ -1644,8 +1802,7 @@ function createSkyScene(): Scene {
         const count = spawnFloaters(floaterAmount, drives.value("floaterDensity", floaterCountFromEnergy(levelOf(frame)))) * drives.hitSize("floaterDensity");
         if (count > 0) {
           const seed = waveSeedCounter++;
-          const stride = BRUSH_STRIDE_MAX * resolveSceneSetting(ID, settingFor("brushMove"));
-          const next = stepBrush([brushX, brushY], brushHeading, stride, seed);
+          const next = stepBrush([brushX, brushY], brushHeading, BRUSH_STRIDE, seed);
           brushX = next.x;
           brushY = next.y;
           brushHeading = next.heading;
@@ -1653,7 +1810,7 @@ function createSkyScene(): Scene {
           // clearest spot within it (cloud drifters only — a trail is meant
           // to accumulate). The shader's per-floater cloud fade is the
           // second net.
-          const [cx, cy] = pickSwarmCenter(seed, [brushX, brushY], drifterCentres);
+          const [cx, cy] = pickSwarmCenter(seed, [brushX, brushY], cloudCentres);
           wavePool.trigger(
             anim.timeSec,
             count,
@@ -1681,7 +1838,11 @@ function createSkyScene(): Scene {
       const timeOfDay = resolveSceneSetting(ID, settingFor("timeOfDay"));
       const wrap = (v: number) => v - Math.floor(v);
       dayOffset = advanceDayOffset(dayOffset, dt, resolveSceneSetting(ID, settingFor("dayDrift")), wrap(timeOfDay + dayOffset));
-      const dayPhase = wrap(timeOfDay + dayOffset);
+      const loudness = drives.value("cloudBrightness", levelOf(frame));
+      cloudLightDrive = smoothCloudLight(cloudLightDrive, loudness, dt);
+      goldenDrive = smoothCloudLight(goldenDrive, loudness, dt, GOLDEN_ATTACK_SEC, GOLDEN_RELEASE_SEC);
+      const dayPhase = warmedPhase(wrap(timeOfDay + dayOffset), goldenDrive);
+      const cloudLight = resolveSceneSetting(ID, settingFor("cloudBrightness")) + CLOUD_LIGHT_LIFT * cloudLightDrive;
 
       gl.disable(gl.BLEND);
       gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
@@ -1692,15 +1853,15 @@ function createSkyScene(): Scene {
       displayProg.setF("uBrushSwell", lastSweepSec === null ? 0 : brushSwell(anim.timeSec - lastSweepSec));
       displayProg.setF("uSpritePhase", spritePhase);
       displayProg.setF("uSpriteSpeed", spriteSpeedNow);
-      displayProg.setF(
-        "uFloaterGain",
-        floaterGain(liftByDrive(resolveSceneSetting(ID, settingFor("floaterVisibility")), drives.value("floaterVisibility", anim.high))),
-      );
+      displayProg.setF("uFloaterGain", floaterGain(resolveSceneSetting(ID, settingFor("floaterDensity"))));
+      displayProg.setF("uCloudLight", cloudLight);
       wavePool.upload(displayProg);
       displayProg.setFv("uSweepT0", sweepT0);
       displayProg.setFv("uSweepSeed", sweepSeed);
       displayProg.setFv("uSweepAmp", sweepAmp);
-      displayProg.setV4v("uCloudFlow", cloudNoiseFlows(anim.timeSec, cloudFlow));
+      displayProg.setV4v("uCloudFlow", cloudNoiseFlows(flowT, cloudFlow));
+      displayProg.setV3v("uFarFlow", farCloudFlow(windX, farFlow));
+      displayProg.setF("uFarCover", cloudCoverAmount * clearSky);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, sim.dyeTexture());
       gl.uniform1i(dyeLoc, 0);
