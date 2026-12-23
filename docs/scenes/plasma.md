@@ -142,7 +142,7 @@ bpm, dev pin cleared):
   starts at a random phase, so a visit doesn't always open on the same
   picture.
 
-- 2026-12-22, the scene factory's round. The owner: "delete useles controls.
+- 2026-12-22 (#904), the scene factory's round. The owner: "delete useles controls.
   some have bad range either to narrow or to wide and default setup is behind."
   From here the look leaves the reference's colours and even spread on purpose,
   so the gaps to it measured above are no longer faults.

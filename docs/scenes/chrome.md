@@ -93,7 +93,7 @@ The silence row's change is the boil the scene has by design.
     median 17.78 → 17.83, p95 21.1 → 21.12 on the song, median 6.51 → 6.51,
     p95 7.38 → 7.37 in silence; hits a minute 402 → 406 on the song, 0 → 0
     in silence.
-- 2026-12-22, finished against the bar in `docs/scene-factory.md`. The frame
+- 2026-12-22 (#904), finished against the bar in `docs/scene-factory.md`. The frame
   was one even field of same-sized rings in flat green, and every hit
   brightened all of it at once.
   - Picture: calm pools beside tight ribbons, one big pool always circling the

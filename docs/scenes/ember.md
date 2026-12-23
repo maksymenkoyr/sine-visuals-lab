@@ -138,7 +138,7 @@ both.
     median 0.82 → 0.8, p95 2.21 → 2.27 on the song, median 0.35 → 0.36, p95
     0.41 → 0.43 in silence; hits a minute 408 → 398 on the song, 0 → 0 in
     silence.
-- 2026-12-22 — Finished through the scene factory. Owner's direction: "delete
+- 2026-12-22 (#904) — Finished through the scene factory. Owner's direction: "delete
   useles controls. some have bad range either to narrow or to wide and default
   setup is behind".
   - Colour: brightness curves that piled up at full red became one temperature
@@ -174,7 +174,7 @@ both.
     (it outshone a lobe's dim edge and drew a dark line around it); long
     straight sparks (read as rain); the floor strip (a flat bright line, now
     just off screen, `FLOOR`).
-- 2026-12-23 — Two blind judges, shown both versions unlabelled, chose the new
+- 2026-12-23 (#904) — Two blind judges, shown both versions unlabelled, chose the new
   look (92% and 93% sure); a third scored it 29 of 32 on the bar in
   `docs/scene-factory.md`, against 18. What the old one did better: bolder
   mushroom silhouettes, and more light in silence.
