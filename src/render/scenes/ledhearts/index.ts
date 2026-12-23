@@ -19,6 +19,7 @@
  * docs/scenes/ledhearts.md has the record.
  */
 
+import { createFlashLimit, limitFlashes } from "../../flashLimit.ts";
 import { createFullscreenScene } from "../../fullscreenScene.ts";
 import type { Scene } from "../../scene.ts";
 import { card, LAYOUT_SONG, LEVEL_LIGHT_MAX } from "./card.ts";
@@ -37,6 +38,7 @@ import {
   denseOf,
   farthestLayer,
   growOf,
+  kicksLand,
   LAYERS,
   LAYER_STEP,
   type Layout,
@@ -125,6 +127,7 @@ let waveAge = WAVE_LIFE_SEC;
 let waveLvl = 0;
 let beat = 0;
 let kickLight = 0;
+let flashLimit = createFlashLimit();
 let carry = createCarry();
 let lastGrow = 0;
 let travel = createTravel();
@@ -188,6 +191,7 @@ const scene = createFullscreenScene(card.id, card.name, FRAG, {
     beat = 0;
     rings.light.fill(0);
     kickLight = 0;
+    flashLimit = createFlashLimit();
     carry = createCarry();
     travel = createTravel();
     layout = null;
@@ -207,12 +211,15 @@ const scene = createFullscreenScene(card.id, card.name, FRAG, {
     kickLight = decay(kickLight, dt, LIGHT_TAU_SEC);
     advanceRings(rings, dt);
     const size = kick ? drives.hitSize("push") : 0;
-    const lights = advanceCarry(carry, dt, size, getSetting("push"));
-    if (kick) {
-      const kickLvl = size * getSetting("push");
-      pushVel += PUSH_KICK * kickLvl;
+    advanceCarry(carry, dt, size, getSetting("push"));
+    const kickLvl = size * getSetting("push");
+    pushVel += PUSH_KICK * kickLvl;
+    kickLight = Math.max(kickLight, levelOff(kickLvl, 1, 0.4));
+    // Near giants light most of the wall, and hard techno kicks more than three times a
+    // second: a kick that may not light it only pushes the zoom.
+    const lit = limitFlashes(flashLimit, dt, kickLight);
+    if (kick && lit === kickLight) {
       beat = Math.max(beat, Math.min(1, kickLvl));
-      if (lights) kickLight = Math.max(kickLight, levelOff(kickLvl, 1, 0.4));
       startRing(rings, kickLvl);
     }
     spinVel = decay(spinVel, dt, SPIN_TAU_SEC);
@@ -235,9 +242,9 @@ const scene = createFullscreenScene(card.id, card.name, FRAG, {
     const light = levelOff(getSetting("levelLight") * Math.max(0, loud), LEVEL_LIGHT_MAX, LEVEL_ROOM);
     const alone = LEVEL_QUIET_ALONE + LEVEL_SWING_ALONE * light;
     const level = alone + (LEVEL_QUIET + LEVEL_SWING * light - alone) * carry.share;
-    const flash = KICK_LIGHT * kickLight * (1 - KICK_LIGHT_LOUD + KICK_LIGHT_LOUD * light);
+    const flash = KICK_LIGHT * lit * (1 - KICK_LIGHT_LOUD + KICK_LIGHT_LOUD * light);
 
-    advanceTravel(travel, dt, { bpm: anim.tempoBpm, lock: anim.tempoLock, level: levelOf(frame), section: anim.sectionIntensity });
+    advanceTravel(travel, dt, { bpm: anim.tempoBpm, lock: anim.tempoLock, level: levelOf(frame), kicks: kicksLand(carry) });
     const near = nearOf(travel);
     const grow = growOf(near);
     const away = Math.exp(zoomed + grow - lastGrow);
@@ -297,7 +304,7 @@ const scene = createFullscreenScene(card.id, card.name, FRAG, {
       uRingAge: rings.age,
       uRingLight: rings.light,
       uBeat: beat,
-      uKickLight: kickLight,
+      uKickLight: lit,
       uLevel: 1 + light,
       uWaveAge: waveAge,
       uWaveLvl: waveLvl * (1 - waveAge / WAVE_LIFE_SEC),

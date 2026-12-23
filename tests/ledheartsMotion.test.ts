@@ -21,6 +21,7 @@ import {
   farthestLayer,
   growOf,
   KICKS_GONE_SEC,
+  kicksLand,
   LAYER_STEP,
   layerAt,
   LAYERS,
@@ -36,7 +37,6 @@ import {
   startRing,
   wrapSpin,
 } from "../src/render/scenes/ledhearts/motion.ts";
-import { createSectionIntensity } from "../src/render/sectionIntensity.ts";
 
 describe("LED Hearts zoom layers", () => {
   it("never pops: every layer's fade moves only a little per small step, across wraps too", () => {
@@ -157,7 +157,7 @@ describe("LED Hearts lattice lookup", () => {
 });
 
 describe("LED Hearts travel over a song", () => {
-  const song = { bpm: 174, lock: 1, level: 1, section: 1 };
+  const song = { bpm: 174, lock: 1, level: 1, kicks: true };
   const DT = 1 / 60;
 
   it("reaches both ends, never faster than an eye can follow", () => {
@@ -189,34 +189,40 @@ describe("LED Hearts travel over a song", () => {
     expect(st.beats).toBeCloseTo(stopped, 3);
   });
 
-  it("keeps both ends through a long song at one loudness, and a break still draws it deeper", () => {
+  /** The least and the most of the field, and its last lean, over `sec` seconds. */
+  const play = (st: ReturnType<typeof createTravel>, sec: number, kicks: boolean) => {
+    let [least, most] = [1, -1];
+    for (let i = 0; i < sec * 60; i++) {
+      advanceTravel(st, DT, { bpm: 128, lock: 1, level: 0.7, kicks });
+      [least, most] = [Math.min(least, nearOf(st)), Math.max(most, nearOf(st))];
+    }
+    return { least, most, lean: st.lean };
+  };
+
+  it("goes deeper in a break, also the first one of a long steady song, stays there to its end and comes back", () => {
     const st = createTravel();
-    const section = createSectionIntensity();
-    const play = (sec: number, level: number) => {
-      let [least, most, lean] = [1, -1, 0];
-      for (let i = 0; i < sec * 60; i++) {
-        section.advance(DT, level);
-        advanceTravel(st, DT, { bpm: 128, lock: 1, level, section: section.intensity });
-        [least, most, lean] = [Math.min(least, nearOf(st)), Math.max(most, nearOf(st)), Math.max(lean, st.lean)];
-      }
-      return { least, most, lean };
-    };
-    play(120, 0.7);
-    expect(section.intensity).toBeLessThan(0.1); // or this test proves nothing
-    const steady = play(90, 0.7);
+    const steady = play(st, 120, true);
     expect(steady.most).toBeGreaterThan(0.9);
     expect(steady.least).toBeLessThan(-0.9);
-    for (let i = 0; i < 20; i++) play(1, 0.7 + 0.1 * Math.sin(i));
-    play(8, 0.3);
-    play(12, 0.8);
-    expect(play(8, 0.3).lean).toBeGreaterThan(0.25);
+    expect(steady.lean).toBeLessThan(0.01);
+    expect(play(st, 6, false).lean).toBeGreaterThan(0.5);
+    expect(play(st, 20, false).lean).toBeGreaterThan(0.5);
+    expect(play(st, 8, true).lean).toBeLessThan(0.05);
+  });
+
+  it("keeps both ends in a song that has no kicks at all", () => {
+    const st = createTravel();
+    play(st, 20, false);
+    const { least, most } = play(st, 60, false);
+    expect(most).toBeGreaterThan(0.9);
+    expect(least).toBeLessThan(-0.9);
   });
 
   it("holds the field where it is when the music stops", () => {
     const st = createTravel();
     for (let i = 0; i < 300; i++) advanceTravel(st, DT, song);
     const near = nearOf(st);
-    for (let i = 0; i < 600; i++) advanceTravel(st, DT, { ...song, level: 0, section: Math.max(0, 1 - i / 120) });
+    for (let i = 0; i < 600; i++) advanceTravel(st, DT, { ...song, level: 0, kicks: i < KICKS_GONE_SEC * 60 });
     expect(Math.abs(nearOf(st) - near)).toBeLessThan(0.15);
   });
 
@@ -248,30 +254,11 @@ describe("LED Hearts light without kicks", () => {
     expect(share(0.5, 8, 0)).toBe(0); // Kick at 0
   });
 
-  it("flares with every kick up to dance tempos, and never more than three times a second", () => {
-    const flares = (gap: number): number => {
-      const st = createCarry();
-      let n = 0;
-      for (let i = 1, next = 0; i <= 600; i++) {
-        const landed = i / 60 >= next;
-        if (landed) next += gap;
-        if (advanceCarry(st, 1 / 60, landed ? 1 : 0, 1)) n++;
-      }
-      return n;
-    };
-    expect(flares(60 / 128)).toBe(22);
-    expect(flares(60 / 175)).toBe(30);
-    for (const gap of [0.05, 0.15, 60 / 215, 60 / 190]) expect(flares(gap)).toBeLessThanOrEqual(30);
-  });
-
-  it("lets a strong kick light the wall right after a weak one, and weak ones leave the level its light", () => {
+  it("leaves the level its light, and the field its way, under kicks too weak to light the wall", () => {
     const st = createCarry();
-    expect(advanceCarry(st, 1 / 60, 0.1, 1)).toBe(true);
-    expect(advanceCarry(st, 0.15, 1, 1)).toBe(true);
-    expect(advanceCarry(st, 0.15, 1, 1)).toBe(false);
-    const weak = createCarry();
-    for (let i = 0; i < 600; i++) advanceCarry(weak, 1 / 60, i % 30 ? 0 : 0.1, 1);
-    expect(weak.share).toBe(0);
+    for (let i = 0; i < 600; i++) advanceCarry(st, 1 / 60, i % 30 ? 0 : 0.1, 1);
+    expect(st.share).toBe(0);
+    expect(kicksLand(st)).toBe(false);
   });
 });
 

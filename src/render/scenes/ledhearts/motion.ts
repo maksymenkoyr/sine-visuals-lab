@@ -131,14 +131,16 @@ const LOCK_HELD = 0.35;
  *  start and stop. */
 export const PLAYING_LEVEL = 0.12;
 const PACE_TAU_SEC = 0.8;
-/** How far a break draws the field to its deep end, and how gradually. Section
- *  sinks by itself within a minute of steady music, so a break is how far it falls
- *  below where it has just stood: up to BREAK_FROM is none, BREAK_FULL more is all. */
+/** How far a break draws the field to its deep end, and how gradually. A break is the
+ *  kicks going: Section, whose name says it, hardly moves in one, because it settles
+ *  on whatever the song has been doing for half a minute. */
 const BREAK_LEAN = 0.6;
 const LEAN_TAU_SEC = 2.5;
-const STOOD_TAU_SEC = 5;
-const BREAK_FROM = 0.2;
-const BREAK_FULL = 0.4;
+/** How soon a song counts as one with kicks, and how slowly that is forgotten: one
+ *  that never has any is no break from start to end. */
+const KICKED_RISE_SEC = 6;
+const KICKED_FALL_SEC = 40;
+const KICKED_ENOUGH = 0.5;
 /** How far the point the zoom comes out of wanders, as a share of the half-frame. */
 const POINT_REACH = [0.24, 0.2] as const;
 
@@ -147,23 +149,24 @@ export interface Travel {
   beats: number;
   /** 0 standing still, 1 moving with the music. */
   pace: number;
-  /** Where Section has just stood. */
-  stood: number;
+  /** How much this has been a song with kicks, 0 to 1. */
+  kicked: number;
   lean: number;
 }
 
 export function createTravel(): Travel {
-  return { beats: 0, pace: 0, stood: 0, lean: 0 };
+  return { beats: 0, pace: 0, kicked: 0, lean: 0 };
 }
 
-export function advanceTravel(st: Travel, dtSec: number, music: { bpm: number; lock: number; level: number; section: number }): void {
+/** `kicks`: whether they are landing now (kicksLand). */
+export function advanceTravel(st: Travel, dtSec: number, music: { bpm: number; lock: number; level: number; kicks: boolean }): void {
   const playing = Math.min(1, Math.max(0, music.level) / PLAYING_LEVEL);
   st.pace += (playing - st.pace) * (1 - Math.exp(-dtSec / PACE_TAU_SEC));
   const held = music.lock > LOCK_HELD && music.bpm > 0;
   const moved = dtSec * st.pace;
   st.beats += moved * (held ? music.bpm / 60 : FREE_BEATS);
-  st.stood += (music.section - st.stood) * (1 - Math.exp(-moved / STOOD_TAU_SEC));
-  const lean = BREAK_LEAN * Math.min(1, Math.max(0, st.stood - music.section - BREAK_FROM) / BREAK_FULL);
+  st.kicked += ((music.kicks ? 1 : 0) - st.kicked) * (1 - Math.exp(-moved / (music.kicks ? KICKED_RISE_SEC : KICKED_FALL_SEC)));
+  const lean = music.kicks ? 0 : BREAK_LEAN * Math.min(1, st.kicked / KICKED_ENOUGH);
   st.lean += (lean - st.lean) * (1 - Math.exp(-moved / LEAN_TAU_SEC));
 }
 
@@ -212,22 +215,17 @@ export function denseOf(share: number, near: number, depth: number): number {
 /** A kick's light falls by e in this long. */
 export const LIGHT_TAU_SEC = 0.3;
 
-/** Seconds without a kick until the level takes the light back: longer than the
- *  gap between two kicks of a slow song. */
+/** Seconds without a kick until they count as gone: longer than the gap between two
+ *  in a slow song. The level then takes the light back, and the field goes deeper. */
 export const KICKS_GONE_SEC = 2.5;
-/** Seconds between two kicks' lights at least: much of the frame flashing more
- *  than three times a second can trigger seizures, and hard techno has more kicks
- *  than that. A little under a third, or a steady 175 BPM would lose some to the
- *  rounding of frames. */
-const LIGHT_GAP_SEC = 0.33;
-/** A kick smaller than this lights the wall by its size, but holds back none after
- *  it and takes no light from the level. */
+/** A kick smaller than this lights the wall by its size, but takes no light from the
+ *  level. */
 const KICK_COUNTS = 0.3;
 const CARRY_RISE_SEC = 0.4;
 const CARRY_FALL_SEC = 1.5;
 
 export interface Carry {
-  /** Seconds since a kick last lit the wall. */
+  /** Seconds since the last kick that counts. */
   since: number;
   /** How much of the light the kicks carry, 0 to 1. While they do, the wall is
    *  dim between two of them; without any it must not stay so. */
@@ -238,17 +236,16 @@ export function createCarry(): Carry {
   return { since: Number.POSITIVE_INFINITY, share: 0 };
 }
 
+export function kicksLand(st: Carry): boolean {
+  return st.since < KICKS_GONE_SEC;
+}
+
 /** `kick` is the size of one landing in this frame, 0 for none, and `amount` the
- *  Kick setting: at 0 no kick lights anything. Returns whether this one may light
- *  the wall. */
-export function advanceCarry(st: Carry, dtSec: number, kick: number, amount: number): boolean {
-  st.since += dtSec;
-  const small = kick < KICK_COUNTS;
-  const lights = kick > 0 && (small || st.since >= LIGHT_GAP_SEC);
-  if (lights && !small) st.since = 0;
-  const to = st.since < KICKS_GONE_SEC ? Math.min(1, Math.max(0, amount)) : 0;
+ *  Kick setting: at 0 no kick lights anything. */
+export function advanceCarry(st: Carry, dtSec: number, kick: number, amount: number): void {
+  st.since = kick >= KICK_COUNTS ? 0 : st.since + dtSec;
+  const to = kicksLand(st) ? Math.min(1, Math.max(0, amount)) : 0;
   st.share += (to - st.share) * (1 - Math.exp(-dtSec / (to > st.share ? CARRY_RISE_SEC : CARRY_FALL_SEC)));
-  return lights;
 }
 
 /** The two arrangements. Rings run to the point the zoom comes out of. */
