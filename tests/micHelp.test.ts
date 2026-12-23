@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { micProblem, type Visitor } from "../src/audio/micHelp.ts";
+import { micProblem } from "../src/audio/micHelp.ts";
+import type { BrowserEnv } from "../src/net/deviceKind.ts";
 
 const refused = new DOMException("Permission denied", "NotAllowedError");
-const at = (userAgent: string, maxTouchPoints = 5): Visitor => ({ userAgent, maxTouchPoints });
+const at = (userAgent: string, maxTouchPoints = 5): BrowserEnv => ({ userAgent, maxTouchPoints });
 
 const IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 26_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko)";
 const ANDROID = "Mozilla/5.0 (Linux; Android 16; Pixel 10) AppleWebKit/537.36 (KHTML, like Gecko)";

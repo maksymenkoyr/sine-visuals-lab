@@ -1,3 +1,4 @@
+import { isIOS, type BrowserEnv } from "../net/deviceKind.ts";
 import type { MicPermission } from "./sourcePref.ts";
 
 /**
@@ -24,25 +25,19 @@ const APP_BROWSERS: readonly (readonly [RegExp, string])[] = [
   [/Snapchat/, "Snapchat"],
 ];
 
-/** Where a visitor reads this page. */
-export interface Visitor {
-  userAgent: string;
-  maxTouchPoints: number;
+/** The app whose own browser this is, if it is one. */
+export function appBrowser({ userAgent }: BrowserEnv): string | undefined {
+  return APP_BROWSERS.find(([words]) => words.test(userAgent))?.[1];
 }
 
-function onIOS({ userAgent, maxTouchPoints }: Visitor): boolean {
-  // iPadOS Safari sends a Mac's user agent; no Mac has a touch screen.
-  return /iPhone|iPad|iPod/.test(userAgent) || (/Macintosh/.test(userAgent) && maxTouchPoints > 1);
-}
-
-function onMacSafari({ userAgent }: Visitor): boolean {
+function onMacSafari({ userAgent }: BrowserEnv): boolean {
   return /Macintosh.*Safari/.test(userAgent) && !/Chrom|Edg/.test(userAgent);
 }
 
 /** The way to the site's own microphone switch, as the end of a sentence. */
-function micSwitch(who: Visitor): string {
+function micSwitch(who: BrowserEnv): string {
   const ua = who.userAgent;
-  if (onIOS(who)) {
+  if (isIOS(who)) {
     return /CriOS/.test(ua)
       ? "tap the microphone in the address bar, or allow it in the iPhone's Settings → Apps → Chrome"
       : "tap the button beside the address → Website Settings → Microphone → Allow";
@@ -56,9 +51,9 @@ function micSwitch(who: Visitor): string {
 const sentence = (text: string): string => `${text[0]!.toUpperCase()}${text.slice(1)}.`;
 
 /** Why there is no microphone. `permission` is what the browser says after the refusal, where it tells. */
-export function micProblem(err: unknown, permission: MicPermission, who: Visitor): string {
+export function micProblem(err: unknown, permission: MicPermission, who: BrowserEnv): string {
   const { name, message } = err instanceof Error ? err : { name: "", message: String(err) };
-  const realBrowser = onIOS(who) ? "Safari" : "Chrome";
+  const realBrowser = isIOS(who) ? "Safari" : "Chrome";
   // There is no navigator.mediaDevices to ask.
   if (name === "TypeError") return `This browser can't use a microphone. Open this page in ${realBrowser}, or play a song file.`;
   if (name === "NotFoundError") return "No microphone found on this device. Plug one in, or play a song file.";
@@ -68,8 +63,8 @@ export function micProblem(err: unknown, permission: MicPermission, who: Visitor
   if (/system/i.test(message)) {
     return "This device keeps the microphone from the browser. Allow it in the device's settings, under the browser's permissions.";
   }
-  const app = APP_BROWSERS.find(([words]) => words.test(who.userAgent))?.[1];
-  if (permission === "denied" && !app && !onIOS(who) && !onMacSafari(who)) return `The microphone is blocked for this page. ${sentence(micSwitch(who))}`;
+  const app = appBrowser(who);
+  if (permission === "denied" && !app && !isIOS(who) && !onMacSafari(who)) return `The microphone is blocked for this page. ${sentence(micSwitch(who))}`;
   const otherwise = app
     ? `If ${app} doesn't ask, its own browser can't listen: tap ⋯ and open this page in ${realBrowser}.`
     : `If it doesn't ask: ${micSwitch(who)}.`;

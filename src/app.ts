@@ -385,6 +385,15 @@ let isController = false;
 const handheld = ["phone", "tablet"].includes(thisDevice().kind);
 /** Nobody else needs it. Where it doesn't load, the card every laptop gets asks instead. */
 const firstMinuteLoad = handheld ? import("./ui/firstMinute.ts").catch(() => null) : null;
+/** Read before boot() puts a new room over it: it says when this phone was here last (ui/homeScreen.ts). */
+const lastRoomMadeAt = handheld ? readSession("host", realStorage)?.ts : undefined;
+let galleryIsUp: (place: (card: HTMLElement) => void) => void = () => {};
+if (lastRoomMadeAt !== undefined) {
+  const galleryUp = new Promise<(card: HTMLElement) => void>((resolve) => {
+    galleryIsUp = resolve;
+  });
+  void import("./ui/homeScreen.ts").then((m) => m.offerHomeScreen(lastRoomMadeAt, galleryUp)).catch(() => {});
+}
 /** A controller on a phone or tablet that is one more screen of the room, not a
  *  remote: full quality, controls hidden until a tap (ui/fullscreen.ts
  *  `enterHidden`). The Room view's screen `off` makes it a remote
@@ -3430,6 +3439,7 @@ async function boot(): Promise<void> {
         return ensureAudio(next);
       },
     });
+    if (!isController) galleryIsUp(gallery.announce);
 
     // A shared look link (?look=<code>#/v/<id>, see looksCard.ts buildShareLink),
     // applied once before routing so enterViz mounts the scene with the look's

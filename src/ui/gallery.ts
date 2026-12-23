@@ -85,6 +85,8 @@ export interface Gallery {
    *  its own via buildTiles(). */
   syncSource(): void;
   setError(msg: string | null): void;
+  /** Puts a card under the masthead (ui/homeScreen.ts). */
+  announce(card: HTMLElement): void;
   destroy(): void;
 }
 
@@ -1101,6 +1103,10 @@ export function createGallery(deps: GalleryDeps): Gallery {
     setError(msg: string | null): void {
       errorBanner.textContent = msg ?? "";
       errorBanner.style.display = msg ? "block" : "none";
+    },
+
+    announce(card): void {
+      mast.after(card);
     },
 
     destroy(): void {

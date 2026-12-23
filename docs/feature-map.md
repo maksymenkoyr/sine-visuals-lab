@@ -96,6 +96,8 @@ Darker means more important.
     or scenes in development · `DRAFT_SCENE_IDS`
   - ●○○ **Source picker** — Mic, Screen or a song file, chosen before a scene
     opens · `src/audio/sourcePref.ts`
+  - ●○○ **Keep it on the home screen** — a phone that comes back is offered it
+    once; there it opens without the browser's bars · `src/ui/homeScreen.ts`
   - ○○○ **Version label and channel badge** — Stable or Insiders, links to the
     version history · `src/version.ts`
 
