@@ -502,10 +502,10 @@ patch of floaters, the ring of light through them, the bowtie's swell).
   - `tune-real.mjs` on a 117 BPM song, then silence, measured again after the
     review: change median 0.58 and 0.15, p95 1.24 and 0.21; 231 and 0 hits a
     minute.
-  - GPU at 1920x1080, seven interleaved pairs on a busy machine: median 20.2
-    ms before, 20.8 after (lowest 7.5 and 5.8), so about even: bare sky now
-    skips the cloud noise. The opening two seconds cost more (three sim steps
-    a frame, never more).
+  - GPU at 1920x1080, four interleaved rounds of 500 frames: median 3.72 ms
+    before, 3.97 after; bare sky now skips the cloud noise. The opening two
+    seconds cost twice that (3.71 before, 7.32 after), three sim steps a frame
+    and never more.
   - Two blind judges chose the new look (88% and 72% sure); a third scored it 26
     of 32 on the bar in `docs/scene-factory.md`, against 20. What the old one did
     better: it travelled further through the colours of a day, where this one
