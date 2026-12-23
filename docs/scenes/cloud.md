@@ -126,7 +126,7 @@ and new in turn (`tools/gpu-bench.mjs`): 4.6 against 4.9 ms and 4.2 against
   the whole picture lifted and clipped to flat blue. Glow now follows Bass hit
   pulses, the flare decays faster, and a soft shoulder replaces the clip.
 
-- 2026-12-23, scene factory round. The scene was one pure blue at one
+- 2026-12-23 (#908), scene factory round. The scene was one pure blue at one
   brightness from edge to edge. Blue stays the largest colour area, as in the
   reference; light, violet and ice are added, so it no longer aims to match the
   reference's colour numbers.

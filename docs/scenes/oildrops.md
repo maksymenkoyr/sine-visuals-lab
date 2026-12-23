@@ -175,7 +175,7 @@ and new in turn): 3.5 ms before, 3.5 ms after.
   (Pour), treble flashes the glitter (Glitter). Glitter density and the lens
   ring were turned down after the first stills: the flakes read as snow.
 
-- 2026-12-23: the finishing round, from twelve controls to eight.
+- 2026-12-23 (#908): the finishing round, from twelve controls to eight.
   - Cut: Inner drops (a fixed share now, a little larger), Swirl (its eddies
     are always on, so neighbours part as the sheet moves). Merged: Rush into
     Drift, which carries the loudness wire; Paint and Colour into one Colour

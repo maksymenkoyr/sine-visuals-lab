@@ -137,7 +137,7 @@ frames were pulled directly with `yt-dlp` and `ffmpeg` rather than through a
     p95 6.97 → 7.63 in silence; hits a minute 402 → 396 on the song, 0 → 0
     in silence.
 
-- 2026-12-23, the scene factory round. The scene was one flat pink on one flat
+- 2026-12-23 (#908), the scene factory round. The scene was one flat pink on one flat
   purple, hits swelled dots into blobs that hid the wave, and some poses were
   edge-on. `npm run scene-check`, before and after:
 

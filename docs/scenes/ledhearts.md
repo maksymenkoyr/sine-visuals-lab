@@ -208,7 +208,7 @@ has by design.
   sharp to fully soft on each kick; Level sits soft on a loud song, so it wants
   a lower weight.
 
-- 2026-12-23, the scene finished against the bar in `docs/scene-factory.md`, on
+- 2026-12-23 (#908), the scene finished against the bar in `docs/scene-factory.md`, on
   the owner's word of 2026-12-22 about every scene: delete the controls that do
   nothing, repair the ranges, bring the defaults up.
   - What was wrong: near and far differed only in size, all one pink, and the
