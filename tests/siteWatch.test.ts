@@ -3,7 +3,8 @@ import {
   AGE,
   ageStep,
   askTwice,
-  BLIND_DAYS,
+  BLIND_HUSH_DAYS,
+  BLIND_MIN_DAYS,
   blindStep,
   COMMENT_EVERY_H,
   HUSH_DAYS,
@@ -139,18 +140,25 @@ describe("a bot check that stops the watcher", () => {
     expect(outageStep(HOST, [refused[0]!, judge(VERSION, { status: 503 }, NOW)], undefined, NOW).do).toBe("open");
   });
 
-  it("opens one issue of its own, and closes it once the watcher gets in", () => {
+  it("opens one issue of its own", () => {
     const step = blindStep(refused, undefined, NOW);
     if (step.do !== "open") throw new Error(step.do);
     expect(step.body).toContain(`https://${HOST}/`);
     expect(blindStep(refused, issue(NOW - HOUR), NOW).do).toBe("nothing");
-    expect(blindStep(seen, issue(NOW - HOUR), NOW)).toMatchObject({ do: "close", number: 7 });
     expect(blindStep(seen, undefined, NOW).do).toBe("nothing");
   });
 
-  it("stays quiet for a week after that, since the check may come and go", () => {
-    expect(blindStep(refused, closed("Bot", NOW - DAY), NOW).do).toBe("nothing");
-    expect(blindStep(refused, closed("Bot", NOW - BLIND_DAYS * DAY), NOW).do).toBe("open");
+  it("closes it only when every address answered, and not after a single lucky run", () => {
+    const old = issue(NOW - BLIND_MIN_DAYS * DAY);
+    expect(blindStep(seen, old, NOW)).toMatchObject({ do: "close", number: 7 });
+    expect(blindStep(seen, issue(NOW - HOUR), NOW).do).toBe("nothing");
+    expect(blindStep([judge(HOME, { error: "didn't connect" }, NOW), seen[1]!], old, NOW).do).toBe("nothing");
+  });
+
+  it("says so again as soon as it is locked out again, unless a person closed the last one", () => {
+    expect(blindStep(refused, closed("Bot", NOW - HOUR), NOW).do).toBe("open");
+    expect(blindStep(refused, closed("User", NOW - HOUR), NOW).do).toBe("nothing");
+    expect(blindStep(refused, closed("User", NOW - BLIND_HUSH_DAYS * DAY), NOW).do).toBe("open");
   });
 });
 

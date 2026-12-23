@@ -9,8 +9,10 @@ export const OLD_DAYS = 21;
 export const COMMENT_EVERY_H = 6;
 /** How long a person who closes an outage issue by hand hears no more about that site. */
 export const HUSH_DAYS = 1;
-/** How long the watcher waits before it says again that it is locked out: a bot check can come and go. */
-export const BLIND_DAYS = 7;
+/** The same for the issue saying that the watcher is locked out, which harms no visitor. */
+export const BLIND_HUSH_DAYS = 7;
+/** How long that one stays open at least: a bot check may let one run in and stop the next. */
+export const BLIND_MIN_DAYS = 1;
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -103,8 +105,12 @@ ${mark(host)}`,
 /** What to do about the issue saying that the watcher is locked out, so an outage would go unseen. */
 export function blindStep(lines, last, now) {
   const refused = lines.filter((l) => l.refused);
-  if (!refused.length) return isOpen(last) ? { do: "close", number: last.number, body: "It gets in again." } : NOTHING;
-  if (isOpen(last) || (last && now - Date.parse(last.closed_at) < BLIND_DAYS * DAY)) return NOTHING;
+  if (!refused.length) {
+    const answered = lines.every((l) => !l.problem);
+    if (!isOpen(last) || !answered || now - Date.parse(last.created_at) < BLIND_MIN_DAYS * DAY) return NOTHING;
+    return { do: "close", number: last.number, body: "It gets in again." };
+  }
+  if (isOpen(last) || hushed(last, BLIND_HUSH_DAYS, now)) return NOTHING;
   return {
     do: "open",
     title: "The site alarm is locked out by the bot check",
@@ -115,7 +121,7 @@ ${refused.map((l) => `- \`https://${l.site}${l.path}\``).join("\n")}
 
 Visitors aren't affected, but an outage there would go unseen. The owner can let the alarm in or turn the check off in Cloudflare's dashboard, under Security.
 
-\`.github/workflows/uptime.yml\` opened this, and closes it when it gets in again.
+\`.github/workflows/uptime.yml\` opened this, and closes it when it gets in again, after ${span(BLIND_MIN_DAYS * DAY)} at the earliest. Closed by hand, it stays quiet for ${span(BLIND_HUSH_DAYS * DAY)}.
 
 ${mark(BLIND)}`,
   };
