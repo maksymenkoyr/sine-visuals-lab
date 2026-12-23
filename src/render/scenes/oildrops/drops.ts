@@ -18,15 +18,23 @@
 // CONTACT_OVERLAP of the smaller radius, the smaller one giving way, and
 // nothing ever joins. An inner drop (`host` >= 0) rides its host and wanders
 // a little inside it. A drop that drifts out of the frame is dropped, and
-// while the population is under its target a new one enters from the side
-// the flow comes in from. A pour (`pour()`) sets a cluster of drops down
-// inside the frame at size zero and lets them grow over POUR_GROW_SEC, so
-// the contact push shoves the neighbours aside.
+// while the population is a little under its target a new one enters from the
+// side the flow comes in from; far off the target (the Drops slider moved)
+// drops grow in place or shrink away, so the slider acts at once. Size works
+// the same way: every drop keeps its `base` radius and eases to it.
+//
+// A kick starts a ring (`Ring`) at the edge of one of the big drops, which
+// swells. The ring runs outward and jolts each drop it passes away from its
+// centre, once. A jolt is an offset on a damped spring, and only its change is
+// added to the position, so drops jump apart and come back instead of slowly
+// emptying the middle of the frame. A pour (`pour()`) sets a cluster of drops
+// down inside the frame at size zero, grows them over GROW_SEC so the contact
+// push shoves the neighbours aside, and starts a ring of its own.
 
 /** The instance buffer's capacity, and so the most drops ever on screen. */
 export const MAX_DROPS = 320;
 /** Floats per instance in the buffer index.ts uploads: x, y, drawn radius,
- *  seed, family, lens flag, two spare. */
+ *  seed, family, lens flag, how freshly a ring hit it, one spare. */
 export const DROP_FLOATS = 8;
 
 /** The radius distribution, as its quantile function: (share of drops
@@ -43,14 +51,28 @@ export const RADIUS_QUANTILES: ReadonlyArray<readonly [share: number, radius: nu
   [1, 0.107],
 ];
 export const R_MIN = RADIUS_QUANTILES[0][1];
-export const R_MAX = 0.11;
-/** A poured drop stays under this radius, so a pour reads as a handful of
- *  drops and not one new pool. */
+export const R_MAX = 0.17;
+/** The small drops of a pour stay under this radius, and its few medium ones
+ *  lie between POUR_MID_MIN and POUR_MID_MAX before Size: a pour reads as a
+ *  handful of drops and not one new pool. */
 const POUR_R_MAX = 0.035;
-const POUR_GROW_SEC = 1.2;
-/** Drops a full-size pour puts down at Pour = 1, and the cluster's reach. */
-const POUR_COUNT = 9;
-const POUR_SPREAD = 0.07;
+const POUR_MID_MIN = 0.04;
+const POUR_MID_MAX = 0.07;
+/** What a full-size pour puts down at Pour = 1, the cluster's reach and the
+ *  ring it starts, against a kick's. */
+const POUR_SMALL = 9;
+const POUR_MID = 3;
+const POUR_SPREAD = 0.14;
+const POUR_RING = 1.6;
+/** How long a new drop takes to grow in (GROW_BACK is the pull of the curve
+ *  that takes it about 8 % past its size and back) and a surplus one to go. */
+const GROW_SEC = 0.5;
+const GROW_BACK = 1.5;
+const LEAVE_SEC = 0.6;
+/** Where a new drop's growth starts: above zero, so it has a size to touch with. */
+const GROW_FROM = 0.02;
+/** How fast drops take on a new Size. */
+const SIZE_TAU_SEC = 0.4;
 
 /** How far two drops may overlap, as a share of the smaller radius: the
  *  clips' touching drops press into each other by about a tenth. */
@@ -66,10 +88,10 @@ const CONTACT_RELAX = 0.7;
 const CONTACT_MAX_STEP = 0.012;
 
 /** The flow: drift at Drift = 1 in width units per second, how much a full
- *  Rush reading on a full Rush setting multiplies it by, and the sheet's
- *  shape. The quiet clip's drops moved about a quarter of a percent of the
- *  width per second and the sweeping clip's about four, which is Drift at its
- *  default with Rush at rest and at full, so loudness spans the two. */
+ *  loudness reading multiplies it by, and the sheet's shape. The quiet clip's
+ *  drops moved about a quarter of a percent of the width per second and the
+ *  sweeping clip's about four, which is Drift at its default in silence and
+ *  at full loudness. */
 export const DRIFT_SPEED = 0.01;
 const RUSH_GAIN = 12;
 /** Rotation and spread of the sheet, relative to its translation. */
@@ -80,37 +102,63 @@ const SHEET_SPREAD = 0.3;
 const SHEET_RETARGET_SEC = 4;
 const SHEET_TAU_SEC = 2.5;
 /** The eddies: the noise cells' size (neighbours agreed to 10–20 % of the
- *  width apart, then stopped), their speed relative to the drift at rest,
- *  how much a full Swirl reading on a full Swirl setting adds, and how fast
- *  the eddy pattern itself moves on. */
+ *  width apart, then stopped), their speed relative to the drift, and how
+ *  fast the eddy pattern itself moves on. */
 const EDDY_WAVELENGTH = 0.16;
-export const EDDY_BASE = 0.8;
-const SWIRL_GAIN = 3;
+const EDDY_SPEED = 1.8;
 const EDDY_DRIFT = 0.4;
 /** Value noise's curl needs a gain to come out at about the drift speed:
  *  measured on the noise below (tests/oildrops.test.ts checks the ratio). */
 const EDDY_GAIN = 1.2;
 const EDDY_H = 0.004;
 
-/** A kick's jolt: its speed in width units per second for a unit Shove on a
- *  full-size kick, how it relaxes, and how it depends on the drop's size (a
- *  bead of SHOVE_REF_R moves as given; bigger drops less, down to the floor). */
-export const SHOVE_SPEED = 0.08;
-const SHOVE_TAU_SEC = 0.22;
+/** A ring: how far it runs from the drop it starts at (width units), how
+ *  quickly it gets there, how long it lives, and how its jolt fades with
+ *  distance. It bursts out and slows down: at an even pace the drops across
+ *  the frame were hit one after another until the next kick, and no moment
+ *  stood out. */
+export const RING_COUNT = 4;
+const RING_RUN = 0.65;
+const RING_TAU_SEC = 0.14;
+const RING_SEC = 0.75;
+const RING_REACH = 0.45;
+/** The jolt: the speed a ring of strength 1 gives a drop, and the spring that
+ *  brings it back. An impulse peaks at about 0.045 of its speed on this
+ *  spring, some 0.12 s after the hit. JOLT_MAX_SPEED keeps rings that arrive
+ *  together from firing beads across the frame. */
+const JOLT_SPEED = 2.3;
+const JOLT_MAX_SPEED = 3;
+const JOLT_STIFF = 9;
+const JOLT_DAMP = 0.85;
+/** How it depends on the drop's size (a drop of SHOVE_REF_R moves as given;
+ *  bigger drops less, down to the floor). */
 const SHOVE_REF_R = 0.01;
 const SHOVE_SIZE_POW = 0.4;
-const SHOVE_MIN = 0.35;
+const SHOVE_MIN = 0.5;
 const SHOVE_MAX = 1.8;
+/** How far the drop a kick starts at swells and how fast that and the light a
+ *  passing ring leaves on a rim fade. */
+const SWELL = 0.14;
+const SWELL_SEC = 0.35;
+const HIT_SEC = 0.25;
+/** A kick starts at one of this many biggest drops, inside this share of the
+ *  frame's middle. */
+const SOURCE_PICKS = 6;
+const SOURCE_MIDDLE = 0.7;
 
 /** Inner drops: how big a host has to be, how often one carries an inner
- *  drop at Inner drops = 1, the inner radius as a share of the host's, and
- *  how fast the inner drop wanders inside. A quarter to a fifth of the
- *  clips' big drops held one. */
+ *  drop, the inner radius as a share of the host's, and how fast the inner
+ *  drop wanders inside. A quarter to a fifth of the clips' big drops held
+ *  one. */
 const NEST_MIN_R = 0.0125;
-const NEST_PROB_AT_FULL = 0.44;
-const NEST_RATIO_MIN = 0.25;
+const NEST_PROB = 0.3;
+const NEST_RATIO_MIN = 0.32;
 const NEST_RATIO_MAX = 0.55;
 const NEST_WANDER = 0.08;
+/** The gap an inner drop keeps from its host's edge, in host radii, and how
+ *  much of a jolt it lags behind. */
+const NEST_GAP = 0.08;
+const NEST_SLOSH = 0.6;
 /** The lens ring: a clear ring around about a quarter of the drops at least
  *  LENS_MIN_R wide. */
 const LENS_MIN_R = 0.025;
@@ -121,6 +169,10 @@ const LENS_PROB = 0.25;
 const EXIT_MARGIN = 0.03;
 const ENTRY_MARGIN = 0.01;
 const PLACE_TRIES = 24;
+/** Missing more drops than this, the frame is filled from inside, up to
+ *  FILL_PER_FRAME a frame, instead of waiting for drops to drift in. */
+const FEW_MISSING = 4;
+const FILL_PER_FRAME = 3;
 /** The Drops setting to a population: COUNT_MIN at 0, COUNT_MIN + COUNT_SPAN
  *  at 1, bowed so the default lands near the quiet clip's eighty. */
 export const COUNT_MIN = 16;
@@ -152,14 +204,28 @@ const FAMILY_MIX: ReadonlyArray<ReadonlyArray<readonly [family: number, share: n
     [FAMILY_YELLOW, 0.15],
     [FAMILY_PURPLE, 0.15],
   ],
+  [
+    [FAMILY_RED, 0.75],
+    [FAMILY_MAGENTA, 0.15],
+    [FAMILY_ORANGE, 0.1],
+  ],
 ];
 
 interface Drop {
   x: number;
   y: number;
-  /** The full radius; `grow` scales what is drawn and what touches. */
+  /** The radius now, the one it was dealt before Size, and its own cap. An
+   *  inner drop's `base` is its share of the host's radius. What is drawn and
+   *  what touches is bodyRadius(). */
   r: number;
+  base: number;
+  rMax: number;
+  /** 0 to 1 while it grows in; a leaving drop runs it back to 0. */
   grow: number;
+  leaving: boolean;
+  /** Set down by a pour: not counted against the Drops target, or the
+   *  population would shrink back at once. */
+  poured: boolean;
   seed: number;
   family: number;
   lens: number;
@@ -170,6 +236,26 @@ interface Drop {
   oy: number;
   vx: number;
   vy: number;
+  /** The jolt: an offset on a spring (already part of x and y) and its speed. */
+  jx: number;
+  jy: number;
+  jvx: number;
+  jvy: number;
+  /** Fading from a kick that started here, and from a ring that passed. */
+  swell: number;
+  hit: number;
+}
+
+interface Ring {
+  x: number;
+  y: number;
+  /** Where it started, from the centre. */
+  r0: number;
+  ageSec: number;
+  strength: number;
+  /** The drops it has jolted, and the one it started at: a bead can outrun
+   *  the front and would be hit again. */
+  done: Set<Drop>;
 }
 
 interface SheetState {
@@ -193,14 +279,10 @@ export interface StepParams {
   count: number;
   /** The Size setting. */
   size: number;
-  /** The Inner drops setting. */
-  nested: number;
   /** Which Paint option is on. */
   paint: number;
   /** The drift speed this frame, width units per second (driftSpeed()). */
   speed: number;
-  /** The eddies' speed relative to the drift (eddyScale()). */
-  eddy: number;
   /** A kick's jolt this frame, 0 for none, else its size times the Shove
    *  setting. */
   shove: number;
@@ -211,9 +293,9 @@ export interface StepParams {
 export interface DropSim {
   readonly drops: Drop[];
   readonly sheet: SheetState;
-  /** The current jolt, decaying. */
-  shoveX: number;
-  shoveY: number;
+  readonly rings: Ring[];
+  /** The drop the last kick started at, so the next one starts elsewhere. */
+  lastSource: Drop | null;
   /** How far the paint has slid, in width units: index.ts wraps it per
    *  octave for the paint shader. */
   paintX: number;
@@ -222,19 +304,21 @@ export interface DropSim {
   eddyPhase: number;
   /** The Paint option the families were last dealt for. */
   paintMode: number;
-  rng: () => number;
+  /** Everything random comes from the seed and a count of what it is for, one
+   *  stream per drop born, kick or pour. With one stream for all, a slider
+   *  moved a hair changed how many numbers were drawn before the next drop,
+   *  and dealt the whole frame anew. */
+  readonly seed: number;
+  births: number;
+  events: number;
+  readonly sheetRng: () => number;
+  readonly wanderRng: () => number;
 }
 
-/** The drift speed this frame: Drift times the Rush lift, so with nothing
- *  plugged in (reading 0) the slider alone sets the pace. */
-export function driftSpeed(drift: number, rush: number, rushReading: number): number {
-  return DRIFT_SPEED * Math.max(0, drift) * (1 + RUSH_GAIN * Math.max(0, rush) * Math.max(0, rushReading));
-}
-
-/** The eddies' speed relative to the drift: a base that is always there,
- *  lifted by the Swirl reading. */
-export function eddyScale(swirl: number, swirlReading: number): number {
-  return EDDY_BASE * (1 + SWIRL_GAIN * Math.max(0, swirl) * Math.max(0, swirlReading));
+/** The drift speed this frame: Drift, lifted by the loudness reading, so with
+ *  nothing plugged in (reading 0) the slider alone sets the pace. */
+export function driftSpeed(drift: number, reading: number): number {
+  return DRIFT_SPEED * Math.max(0, drift) * (1 + RUSH_GAIN * Math.max(0, reading));
 }
 
 /** The Drops setting to a population. */
@@ -274,9 +358,16 @@ export function radiusAtShare(u: number): number {
   return q[q.length - 1][1];
 }
 
-/** A fresh radius from the distribution, scaled by Size and clamped. */
-export function sampleRadius(rng: () => number, size: number, rMax = R_MAX): number {
-  return Math.min(rMax, Math.max(R_MIN, radiusAtShare(rng()) * size));
+/** A dealt radius at a Size, clamped. */
+export function sizedRadius(base: number, size: number, rMax = R_MAX): number {
+  return Math.min(rMax, Math.max(R_MIN, base * size));
+}
+
+/** The radius a drop is drawn and touches with. */
+export function bodyRadius(d: Pick<Drop, "r" | "grow" | "leaving" | "swell">): number {
+  const u = d.grow - 1;
+  const g = d.leaving ? d.grow * d.grow * (3 - 2 * d.grow) : 1 + (GROW_BACK + 1) * u * u * u + GROW_BACK * u * u;
+  return d.r * g * (1 + SWELL * d.swell);
 }
 
 /** A family for a drop under a Paint option, by the option's shares. */
@@ -363,15 +454,18 @@ function advanceSheet(sheet: SheetState, dtSec: number, rng: () => number): void
 }
 
 export function createDropSim(seed = (Math.random() * 4294967296) >>> 0): DropSim {
-  const rng = createRng(seed);
+  const sheetRng = createRng(seed);
   const sheet: SheetState = { tx: 0, ty: 0, turn: 0, spread: 0, ttx: 0, tty: 0, tturn: 0, tspread: 0, untilSec: 0 };
-  retargetSheet(sheet, rng);
+  retargetSheet(sheet, sheetRng);
   sheet.tx = sheet.ttx;
   sheet.ty = sheet.tty;
   sheet.turn = sheet.tturn;
   sheet.spread = sheet.tspread;
-  return { drops: [], sheet, shoveX: 0, shoveY: 0, paintX: 0, paintY: 0, eddyPhase: rng() * 100, paintMode: -1, rng };
+  return { drops: [], sheet, rings: [], lastSource: null, paintX: 0, paintY: 0, eddyPhase: sheetRng() * 100, paintMode: -1, seed, births: 0, events: 0, sheetRng, wanderRng: createRng(seed ^ 0x5bd1e995) };
 }
+
+const birthRng = (sim: DropSim): (() => number) => createRng(sim.seed + Math.imul(++sim.births, 0x9e3779b1));
+const eventRng = (sim: DropSim): (() => number) => createRng(~sim.seed + Math.imul(++sim.events, 0x9e3779b1));
 
 /** Whether a drop of radius r at (x, y) would press into any free drop more
  *  than contact allows. Inner drops are skipped: they sit inside a host
@@ -379,7 +473,7 @@ export function createDropSim(seed = (Math.random() * 4294967296) >>> 0): DropSi
 function crowded(sim: DropSim, x: number, y: number, r: number): boolean {
   for (const d of sim.drops) {
     if (d.host >= 0) continue;
-    const rr = d.r * d.grow;
+    const rr = bodyRadius(d);
     const allowed = r + rr - CONTACT_OVERLAP * Math.min(r, rr);
     const dx = d.x - x;
     const dy = d.y - y;
@@ -388,53 +482,81 @@ function crowded(sim: DropSim, x: number, y: number, r: number): boolean {
   return false;
 }
 
-function makeDrop(sim: DropSim, x: number, y: number, r: number, paint: number, grow: number): Drop {
-  return { x, y, r, grow, seed: sim.rng(), family: dealFamily(sim.rng, paint), lens: r >= LENS_MIN_R && sim.rng() < LENS_PROB ? 1 : 0, host: -1, ox: 0, oy: 0, vx: 0, vy: 0 };
+function makeDrop(rng: () => number, x: number, y: number, r: number, paint: number, grow: number): Drop {
+  return {
+    x,
+    y,
+    r,
+    base: r,
+    rMax: R_MAX,
+    grow,
+    leaving: false,
+    poured: false,
+    seed: rng(),
+    family: dealFamily(rng, paint),
+    lens: rng() < LENS_PROB && r >= LENS_MIN_R ? 1 : 0,
+    host: -1,
+    ox: 0,
+    oy: 0,
+    vx: 0,
+    vy: 0,
+    jx: 0,
+    jy: 0,
+    jvx: 0,
+    jvy: 0,
+    swell: 0,
+    hit: 0,
+  };
 }
 
-/** Adds a drop, and with luck an inner drop inside it; returns how many were
- *  added (0 when the buffer is full). */
-function addDrop(sim: DropSim, x: number, y: number, r: number, p: StepParams, grow = 1): number {
-  if (sim.drops.length >= MAX_DROPS) return 0;
-  const host = makeDrop(sim, x, y, r, p.paint, grow);
+/** Adds a drop, and with luck an inner drop inside it; returns it, or null
+ *  when the buffer is full. `base` is its radius before Size. */
+function addDrop(sim: DropSim, rng: () => number, x: number, y: number, base: number, p: StepParams, grow = 1, rMax = R_MAX): Drop | null {
+  if (sim.drops.length >= MAX_DROPS) return null;
+  const r = sizedRadius(base, p.size, rMax);
+  const host = makeDrop(rng, x, y, r, p.paint, grow);
+  host.base = base;
+  host.rMax = rMax;
   sim.drops.push(host);
-  let added = 1;
-  if (r >= NEST_MIN_R && sim.drops.length < MAX_DROPS && sim.rng() < NEST_PROB_AT_FULL * Math.min(1, Math.max(0, p.nested))) {
-    const ri = r * (NEST_RATIO_MIN + (NEST_RATIO_MAX - NEST_RATIO_MIN) * sim.rng());
-    const reach = r - ri - 0.08 * r;
-    const a = sim.rng() * 2 * Math.PI;
-    const m = Math.sqrt(sim.rng()) * Math.max(0, reach);
-    const inner = makeDrop(sim, x + Math.cos(a) * m, y + Math.sin(a) * m, ri, p.paint, grow);
+  if (r >= NEST_MIN_R && sim.drops.length < MAX_DROPS && rng() < NEST_PROB) {
+    const ratio = NEST_RATIO_MIN + (NEST_RATIO_MAX - NEST_RATIO_MIN) * rng();
+    const reach = r * (1 - ratio - NEST_GAP);
+    const a = rng() * 2 * Math.PI;
+    const m = Math.sqrt(rng()) * Math.max(0, reach);
+    const inner = makeDrop(rng, x + Math.cos(a) * m, y + Math.sin(a) * m, r * ratio, p.paint, grow);
+    inner.base = ratio;
     inner.host = sim.drops.length - 1;
     inner.ox = Math.cos(a) * m;
     inner.oy = Math.sin(a) * m;
     inner.lens = 0;
     sim.drops.push(inner);
-    added++;
   }
-  return added;
+  return host;
 }
 
-/** Fills the frame with drops up to the target, biggest first so they pack.
- *  Every sampled radius is placed, the inner drops added along the way
- *  overshooting the target a little: stopping at the count would leave the
- *  small tail of the distribution out and the frame half covered. */
+/** A spot inside the frame where a drop of radius r fits, or null. */
+function freeSpot(sim: DropSim, rng: () => number, r: number, aspect: number): [number, number] | null {
+  for (let t = 0; t < PLACE_TRIES; t++) {
+    const x = rng();
+    const y = rng() * aspect;
+    if (!crowded(sim, x, y, r)) return [x, y];
+  }
+  return null;
+}
+
+/** Fills the empty frame, biggest first so they pack. Every sampled radius is
+ *  placed, inner drops on top: stopping at the count would leave the small
+ *  tail of the distribution out and the frame half covered. */
 function fillFrame(sim: DropSim, p: StepParams): void {
-  const want = Math.min(MAX_DROPS, p.count) - sim.drops.length;
-  if (want <= 0) return;
-  const radii: number[] = [];
-  for (let i = 0; i < want; i++) radii.push(sampleRadius(sim.rng, p.size));
-  radii.sort((a, b) => b - a);
-  for (const r of radii) {
-    if (sim.drops.length >= MAX_DROPS) break;
-    for (let t = 0; t < PLACE_TRIES; t++) {
-      const x = sim.rng();
-      const y = sim.rng() * p.aspect;
-      if (!crowded(sim, x, y, r)) {
-        addDrop(sim, x, y, r, p);
-        break;
-      }
-    }
+  const all: Array<[base: number, rng: () => number]> = [];
+  for (let i = 0; i < Math.min(MAX_DROPS, p.count); i++) {
+    const rng = birthRng(sim);
+    all.push([radiusAtShare(rng()), rng]);
+  }
+  all.sort((a, b) => b[0] - a[0]);
+  for (const [base, rng] of all) {
+    const at = freeSpot(sim, rng, sizedRadius(base, p.size), p.aspect);
+    if (at) addDrop(sim, rng, at[0], at[1], base, p);
   }
 }
 
@@ -446,15 +568,17 @@ function flowVelocity(sim: DropSim, x: number, y: number, p: StepParams, out: [n
   const sx = out[0];
   const sy = out[1];
   eddyVelocity(x, y, sim.eddyPhase, out);
-  out[0] = p.speed * (sx + p.eddy * out[0]);
-  out[1] = p.speed * (sy + p.eddy * out[1]);
+  out[0] = p.speed * (sx + EDDY_SPEED * out[0]);
+  out[1] = p.speed * (sy + EDDY_SPEED * out[1]);
   return out;
 }
 
 /** Puts one new drop just outside the frame on a side the flow comes in
  *  from; returns whether it managed to. */
 function enterDrop(sim: DropSim, p: StepParams): boolean {
-  const r = sampleRadius(sim.rng, p.size);
+  const rng = birthRng(sim);
+  const base = radiusAtShare(rng());
+  const r = sizedRadius(base, p.size);
   const a = p.aspect;
   // Inflow at each side's midpoint: left, right, bottom, top.
   const sides: Array<[number, number, number]> = [];
@@ -478,7 +602,7 @@ function enterDrop(sim: DropSim, p: StepParams): boolean {
     sides.push([s, inflow, total]);
   }
   for (let t = 0; t < PLACE_TRIES; t++) {
-    const u = sim.rng() * total;
+    const u = rng() * total;
     let side = 3;
     for (const [s, , cum] of sides) {
       if (u <= cum) {
@@ -486,48 +610,142 @@ function enterDrop(sim: DropSim, p: StepParams): boolean {
         break;
       }
     }
-    const along = sim.rng();
+    const along = rng();
     const off = r + ENTRY_MARGIN;
     const x = side === 0 ? -off : side === 1 ? 1 + off : along;
     const y = side === 2 ? -off : side === 3 ? a + off : along * a;
     if (!crowded(sim, x, y, r)) {
-      addDrop(sim, x, y, r, p);
+      addDrop(sim, rng, x, y, base, p);
       return true;
     }
   }
   return false;
 }
 
-/** Sets a cluster of `n` small drops down around a random spot inside the
- *  frame, at size zero. */
-function pour(sim: DropSim, n: number, p: StepParams): number {
-  const cx = 0.2 + 0.6 * sim.rng();
-  const cy = (0.2 + 0.6 * sim.rng()) * p.aspect;
-  let added = 0;
-  for (let i = 0; i < n && sim.drops.length < MAX_DROPS; i++) {
-    const r = sampleRadius(sim.rng, p.size, POUR_R_MAX);
-    const a = sim.rng() * 2 * Math.PI;
-    const m = Math.sqrt(sim.rng()) * POUR_SPREAD;
-    added += addDrop(sim, cx + Math.cos(a) * m, cy + Math.sin(a) * m, r, p, 0.02);
+/** Holds the population at the Drops target. */
+function holdCount(sim: DropSim, p: StepParams): void {
+  const staying = sim.drops.filter((d) => d.host < 0 && !d.poured && !d.leaving);
+  const missing = Math.min(MAX_DROPS, p.count) - staying.length;
+  // By seed, so the same drops go whichever way the slider got there.
+  if (missing < 0) for (const d of staying.sort((a, b) => a.seed - b.seed).slice(0, -missing)) d.leaving = true;
+  if (missing <= 0) return;
+  if (missing > FEW_MISSING) {
+    let added = 0;
+    for (let i = 0; i < FILL_PER_FRAME; i++) {
+      const rng = birthRng(sim);
+      const base = radiusAtShare(rng());
+      const at = freeSpot(sim, rng, sizedRadius(base, p.size), p.aspect);
+      if (at && addDrop(sim, rng, at[0], at[1], base, p, GROW_FROM)) added++;
+    }
+    if (added > 0) return;
   }
-  return added;
+  enterDrop(sim, p);
+}
+
+function startRing(sim: DropSim, x: number, y: number, r0: number, strength: number, source?: Drop): void {
+  if (sim.rings.length >= RING_COUNT) sim.rings.shift();
+  sim.rings.push({ x, y, r0, ageSec: 0, strength, done: new Set(source ? [source] : []) });
+}
+
+/** Starts a kick's ring at one of the big drops near the middle. */
+function kick(sim: DropSim, strength: number, aspect: number): void {
+  const lo = (1 - SOURCE_MIDDLE) / 2;
+  const inMiddle = (d: Drop) => d.x > lo && d.x < 1 - lo && d.y > lo * aspect && d.y < (1 - lo) * aspect;
+  const picks = sim.drops
+    .filter((d) => d.host < 0 && !d.leaving && d !== sim.lastSource && inMiddle(d))
+    .sort((a, b) => b.r - a.r)
+    .slice(0, SOURCE_PICKS);
+  const source = picks[Math.floor(eventRng(sim)() * picks.length)];
+  if (!source) {
+    startRing(sim, 0.5, aspect / 2, 0, strength);
+    return;
+  }
+  sim.lastSource = source;
+  source.swell = Math.max(source.swell, Math.min(1.5, strength));
+  source.hit = 1;
+  startRing(sim, source.x, source.y, source.r, strength, source);
+}
+
+/** Where a ring's front is. */
+const ringRadius = (ring: Ring): number => ring.r0 + RING_RUN * (1 - Math.exp(-ring.ageSec / RING_TAU_SEC));
+
+/** Moves the rings on and jolts the drops their fronts passed. */
+function advanceRings(sim: DropSim, dt: number): void {
+  for (const ring of sim.rings) {
+    ring.ageSec += dt;
+    const front = ringRadius(ring);
+    for (const d of sim.drops) {
+      if (d.host >= 0 || ring.done.has(d)) continue;
+      const dx = d.x - ring.x;
+      const dy = d.y - ring.y;
+      // The front meets a drop at its near side, so a big one doesn't wait.
+      const dist = Math.hypot(dx, dy);
+      const meets = Math.max(0, dist - d.r);
+      if (dist < 1e-5 || meets >= front) continue;
+      ring.done.add(d);
+      const push = ring.strength * Math.exp(-meets / RING_REACH);
+      const v = JOLT_SPEED * push * shoveFactor(d.r);
+      d.jvx += (dx / dist) * v;
+      d.jvy += (dy / dist) * v;
+      const over = Math.hypot(d.jvx, d.jvy) / JOLT_MAX_SPEED;
+      if (over > 1) {
+        d.jvx /= over;
+        d.jvy /= over;
+      }
+      d.hit = Math.min(1, Math.max(d.hit, push));
+    }
+  }
+  while (sim.rings.length && sim.rings[0].ageSec > RING_SEC) sim.rings.shift();
+}
+
+/** Each ring as the paint shader wants it: x, y, radius, strength left. */
+export function packRings(sim: DropSim, out: Float32Array): void {
+  out.fill(0);
+  sim.rings.forEach((ring, i) => {
+    const left = Math.max(0, 1 - ring.ageSec / RING_SEC);
+    out.set([ring.x, ring.y, ringRadius(ring), ring.strength * left], i * 4);
+  });
+}
+
+/** Sets a cluster down around a random spot inside the frame, at size zero:
+ *  a few medium drops among small ones, and a ring that makes room. */
+function pour(sim: DropSim, amount: number, p: StepParams): void {
+  const rng = eventRng(sim);
+  const cx = 0.2 + 0.6 * rng();
+  const cy = (0.2 + 0.6 * rng()) * p.aspect;
+  const mid = Math.max(1, Math.round(POUR_MID * amount));
+  const small = Math.max(1, Math.round(POUR_SMALL * amount));
+  startRing(sim, cx, cy, 0, POUR_RING * Math.min(1, amount));
+  for (let i = 0; i < mid + small; i++) {
+    const isMid = i < mid;
+    const base = isMid ? POUR_MID_MIN + (POUR_MID_MAX - POUR_MID_MIN) * rng() : radiusAtShare(rng());
+    const a = rng() * 2 * Math.PI;
+    const m = Math.sqrt(rng()) * POUR_SPREAD;
+    const d = addDrop(sim, rng, cx + Math.cos(a) * m, cy + Math.sin(a) * m, base, p, GROW_FROM, isMid ? R_MAX : POUR_R_MAX);
+    if (!d) return;
+    d.poured = true;
+  }
 }
 
 /** Deals every drop a new family for the Paint option in force. */
 function redeal(sim: DropSim, paint: number): void {
-  for (const d of sim.drops) d.family = dealFamily(sim.rng, paint);
+  const rng = eventRng(sim);
+  for (const d of sim.drops) d.family = dealFamily(rng, paint);
   sim.paintMode = paint;
 }
 
-/** Removes the drops that have left the frame, and the inner drops of any
- *  host removed, keeping every `host` index right. */
+/** Removes the drops that have left the frame or shrunk away, and the inner
+ *  drops of any host removed, keeping every `host` index right. A jolt alone
+ *  never takes a drop out: it is coming back. */
 function cull(sim: DropSim, aspect: number): void {
   const drops = sim.drops;
   const keep = new Array<boolean>(drops.length);
   for (let i = 0; i < drops.length; i++) {
     const d = drops[i];
-    const m = d.r * d.grow + EXIT_MARGIN;
-    keep[i] = d.host < 0 && d.x > -m && d.x < 1 + m && d.y > -m && d.y < aspect + m;
+    const m = bodyRadius(d) + EXIT_MARGIN;
+    const x = d.x - d.jx;
+    const y = d.y - d.jy;
+    keep[i] = d.host < 0 && !(d.leaving && d.grow <= 0) && x > -m && x < 1 + m && y > -m && y < aspect + m;
   }
   for (let i = 0; i < drops.length; i++) {
     const d = drops[i];
@@ -559,37 +777,35 @@ export function stepDrops(sim: DropSim, dtSec: number, p: StepParams): void {
   const drops = sim.drops;
   if (sim.paintMode !== p.paint) redeal(sim, p.paint);
 
-  advanceSheet(sim.sheet, dt, sim.rng);
+  advanceSheet(sim.sheet, dt, sim.sheetRng);
   sim.eddyPhase += dt * p.speed * EDDY_DRIFT / EDDY_WAVELENGTH;
   sim.paintX += dt * p.speed * sim.sheet.tx;
   sim.paintY += dt * p.speed * sim.sheet.ty;
 
-  // The jolt: a new kick adds its impulse in a fresh direction.
-  const decay = Math.exp(-dt / SHOVE_TAU_SEC);
-  sim.shoveX *= decay;
-  sim.shoveY *= decay;
-  if (p.shove > 0) {
-    const a = sim.rng() * 2 * Math.PI;
-    sim.shoveX += Math.cos(a) * SHOVE_SPEED * p.shove;
-    sim.shoveY += Math.sin(a) * SHOVE_SPEED * p.shove;
-  }
+  if (p.shove > 0) kick(sim, p.shove, p.aspect);
+  if (p.pour > 0) pour(sim, p.pour, p);
+  advanceRings(sim, dt);
 
-  if (p.pour > 0) pour(sim, Math.round(POUR_COUNT * p.pour), p);
-
-  // Flow and jolt, free drops only; inner drops follow below.
+  const sizing = 1 - Math.exp(-dt / SIZE_TAU_SEC);
+  const swellFade = Math.exp((-3 * dt) / SWELL_SEC);
+  const hitFade = Math.exp((-3 * dt) / HIT_SEC);
   for (const d of drops) {
-    if (d.grow < 1) d.grow = Math.min(1, d.grow + dt / POUR_GROW_SEC);
+    d.swell *= swellFade;
+    d.hit *= hitFade;
+    if (d.leaving) d.grow = Math.max(0, d.grow - dt / LEAVE_SEC);
+    else if (d.grow < 1) d.grow = Math.min(1, d.grow + dt / GROW_SEC);
     if (d.host >= 0) continue;
+    d.r += (sizedRadius(d.base, p.size, d.rMax) - d.r) * sizing;
     flowVelocity(sim, d.x, d.y, p, scratch);
-    const f = shoveFactor(d.r);
-    d.vx = scratch[0] + sim.shoveX * f;
-    d.vy = scratch[1] + sim.shoveY * f;
-  }
-
-  for (const d of drops) {
-    if (d.host >= 0) continue;
-    d.x += d.vx * dt;
-    d.y += d.vy * dt;
+    d.vx = scratch[0];
+    d.vy = scratch[1];
+    // The spring is integrated speed first, which stays stable at the longest step.
+    d.jvx -= (JOLT_STIFF * JOLT_STIFF * d.jx + 2 * JOLT_DAMP * JOLT_STIFF * d.jvx) * dt;
+    d.jvy -= (JOLT_STIFF * JOLT_STIFF * d.jy + 2 * JOLT_DAMP * JOLT_STIFF * d.jvy) * dt;
+    d.jx += d.jvx * dt;
+    d.jy += d.jvy * dt;
+    d.x += (d.vx + d.jvx) * dt;
+    d.y += (d.vy + d.jvy) * dt;
   }
 
   // Contact: overlapping pairs are moved apart, the smaller drop giving way.
@@ -597,11 +813,11 @@ export function stepDrops(sim: DropSim, dtSec: number, p: StepParams): void {
     for (let i = 0; i < drops.length; i++) {
       const a = drops[i];
       if (a.host >= 0) continue;
-      const ra = a.r * a.grow;
+      const ra = bodyRadius(a);
       for (let j = i + 1; j < drops.length; j++) {
         const b = drops[j];
         if (b.host >= 0) continue;
-        const rb = b.r * b.grow;
+        const rb = bodyRadius(b);
         const allowed = ra + rb - CONTACT_OVERLAP * Math.min(ra, rb);
         let dx = b.x - a.x;
         let dy = b.y - a.y;
@@ -627,14 +843,21 @@ export function stepDrops(sim: DropSim, dtSec: number, p: StepParams): void {
     }
   }
 
-  // Inner drops ride their host and wander a little inside it, the jolt
-  // sloshing them toward its direction.
+  // Inner drops ride their host and wander a little inside it, lagging behind
+  // when it is jolted.
   for (const d of drops) {
     if (d.host < 0) continue;
     const h = drops[d.host];
-    const reach = Math.max(0, h.r - d.r - 0.08 * h.r) * h.grow;
-    d.ox += (gauss(sim.rng) * NEST_WANDER * h.r * Math.sqrt(dt) + sim.shoveX * 1.5) * dt * 10;
-    d.oy += (gauss(sim.rng) * NEST_WANDER * h.r * Math.sqrt(dt) + sim.shoveY * 1.5) * dt * 10;
+    const was = d.r;
+    d.r = d.base * h.r;
+    d.leaving = h.leaving;
+    d.grow = h.grow;
+    d.swell = h.swell;
+    d.hit = h.hit;
+    const scale = d.r / was;
+    d.ox = d.ox * scale + (gauss(sim.wanderRng) * NEST_WANDER * h.r * Math.sqrt(dt) * 10 - h.jvx * NEST_SLOSH) * dt;
+    d.oy = d.oy * scale + (gauss(sim.wanderRng) * NEST_WANDER * h.r * Math.sqrt(dt) * 10 - h.jvy * NEST_SLOSH) * dt;
+    const reach = Math.max(0, 1 - d.base - NEST_GAP) * bodyRadius(h);
     const m = Math.hypot(d.ox, d.oy);
     if (m > reach) {
       d.ox *= reach / m;
@@ -648,7 +871,7 @@ export function stepDrops(sim: DropSim, dtSec: number, p: StepParams): void {
 
   cull(sim, p.aspect);
   if (drops.length === 0) fillFrame(sim, p);
-  else if (drops.length < Math.min(MAX_DROPS, p.count)) enterDrop(sim, p);
+  else holdCount(sim, p);
 }
 
 /** Writes the population into `out` in drawing order (biggest first, so a
@@ -657,7 +880,7 @@ export function packDrops(sim: DropSim, out: Float32Array, order: number[]): num
   const drops = sim.drops;
   order.length = 0;
   for (let i = 0; i < drops.length; i++) order.push(i);
-  order.sort((i, j) => drops[j].r * drops[j].grow - drops[i].r * drops[i].grow);
+  order.sort((i, j) => bodyRadius(drops[j]) - bodyRadius(drops[i]));
   let n = 0;
   for (const i of order) {
     const d = drops[i];
@@ -665,11 +888,11 @@ export function packDrops(sim: DropSim, out: Float32Array, order: number[]): num
     if (o + DROP_FLOATS > out.length) break;
     out[o] = d.x;
     out[o + 1] = d.y;
-    out[o + 2] = d.r * d.grow;
+    out[o + 2] = bodyRadius(d);
     out[o + 3] = d.seed;
     out[o + 4] = d.family;
     out[o + 5] = d.lens;
-    out[o + 6] = 0;
+    out[o + 6] = d.hit;
     out[o + 7] = 0;
     n++;
   }

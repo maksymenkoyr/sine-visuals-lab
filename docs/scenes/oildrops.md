@@ -1,13 +1,14 @@
 # Oil Drops (`oildrops`)
 
-Saturated oil drops floating on blue glitter paint: red, magenta and orange
-discs from pin-size beads to pools a tenth of the frame wide, pressing
+Saturated oil drops floating on veined blue paint: red, magenta and orange
+drops from pin-size beads to pools a quarter of the frame wide, pressing
 against each other without merging, some carrying a smaller drop inside,
-a few ringed by a clear lens, all lit from the upper left and drifting
-together on a sheet that slides, turns and spreads. Loudness speeds the
-drift from a creep to a sweep, bass stirs eddies into it, a kick jolts
-every drop, a drop in the music pours a cluster of new drops onto the
-paint, and treble sets the glitter flashing. In development, not yet on main.
+a few ringed by a clear lens, all lit from the upper left with a dark side
+and a wet glint, and drifting together on a sheet that slides, turns and
+spreads. Loudness speeds the drift from a creep to a sweep and brings the
+light up, a kick sends a ring out from one of the big drops that pushes the
+others apart, a drop in the music pours a cluster of new drops onto the
+paint, and treble sets the glitter flashing. Released.
 
 ## Where the code is
 
@@ -16,23 +17,27 @@ paint, and treble sets the glitter flashing. In development, not yet on main.
 - `src/render/scenes/oildrops/drops.ts` — the population, pure and
   node-tested: `RADIUS_QUANTILES` (the size law), `SheetState` and
   `advanceSheet` (the slide-turn-spread sheet), `eddyVelocity` (the curl of
-  a value-noise field), `stepDrops` (flow, the jolt, contact by position
-  projection, inner drops, culling, entry from the inflow side), `pour`,
-  `packDrops` (drawing order). `driftSpeed`, `eddyScale` and `dropCount`
-  turn settings and drive readings into what the step takes.
+  a value-noise field), `stepDrops` (flow, the jolt's spring, contact by
+  position projection, inner drops, culling), `holdCount` (entry from the
+  inflow side, or in place when the Drops slider moved), `kick` and
+  `advanceRings` (the ring and its jolts), `pour`, `packDrops` (drawing
+  order), `packRings`. `driftSpeed` and `dropCount` turn settings and drive
+  readings into what the step takes. `birthRng` and `eventRng` give every
+  drop, kick and pour its own random stream.
 - `src/render/scenes/oildrops/glsl.ts` — `PAINT_FRAG` (the paint and its
   glitter), `DROP_VERT`/`DROP_FRAG` (one instanced quad per drop),
   `FAMILY_SHADING` and `FAMILY_RGB` (per colour family), `PAINT_RGB`,
   `LIGHT_DIR`, `EDGE_WIDTH`.
 - `src/render/scenes/oildrops/index.ts` — the scene: two programs, the
-  instance buffer, `paintDrifts`/`boilDepths` (the paint's wrapped slide and
-  boil), `glitterAmount`.
+  instance buffer, `paintDrifts`/`warpDrifts`/`boilDepths` (the paint's
+  wrapped slides and boil), `glitterAmount`, the smoothed loudness the light
+  follows (`uLive`).
 - `tests/oildrops.test.ts` covers the population and the drive formulas.
 - Shared systems: `noiseHash.ts` (`NOISE_HASH_GLSL`, `wrapFlow`);
   `sceneCommon.ts`'s `uploadCommonUniforms` for both passes; the drives
-  (`drives.ts`): `rush` ← Level, `swirl` ← Bass level, `shove` ← Kick (a hit
-  driver, "shove"), `pour` ← Drop (a hit driver, "pour"), `glitter` ← Treble
-  level; the room palette when Colour is Room.
+  (`drives.ts`): `drift` ← Level, `shove` ← Kick (a hit driver, "shove"),
+  `pour` ← Drop (a hit driver, "pour"), `glitter` ← Treble level; the room
+  palette when Colour is Room; the house finish (`pictureStage.ts`).
 
 ## References
 
@@ -89,7 +94,7 @@ size (correlation of log radius with tilt −0.17 and 0.00).
 default settings, median over 20 s after a 10 s settle, two seeds), against
 clip A at 1:10:03:
 
-| | clip A | ours, quiet | ours, Rush at full (loud) |
+| | clip A | ours, quiet | ours, Rush (now Drift's wire) at full |
 |---|---|---|---|
 | drops on screen | 83 | 89–90 | 78 |
 | … radius ≥ 12 px | 40 | 52–53 | 49 |
@@ -116,7 +121,29 @@ Song p95 / silence p95 = 12.4×. The silence row is the designed drift.
 2026-11-11, the Auto sign-off (`oildrops/scripts/automodes.mjs`, synthetic
 124 bpm, dev pin cleared): on a fresh profile every setting probes `manual`
 at its default; with Auto on, the ten with an auto table probe `auto`, and
-Inner drops, Paint and Colour stay `manual`.
+Inner drops, Paint and Colour stay `manual`. (Twelve settings then, eight
+since 2026-12-23; not run again.)
+
+2026-12-23, `stats.mts` at the new defaults (Size 1.25), two seeds, quiet:
+79–92 drops on screen, 24–58 % of the frame covered, radius median / p90 /
+largest 0.77–1.21 / 4.7–6.1 / 10.4–13.4 %W, median speed 0.39–0.48 %W/s; at
+full loudness 77 drops, 45 % and 5.6 %W/s. Larger and faster than clip A on
+purpose.
+
+2026-12-23, `tools/scene-check.mjs` (six real songs, then silence):
+
+| | Frame used | Song against silence | After a kick | Lightness | Energy | Flashes/s | Verdict |
+|---|---|---|---|---|---|---|---|
+| before | 100% | 9.5x | +5% | 35% | 0.55 | 0 | a kick adds 5% movement, wants 20% |
+| after | 97% | 14.0x | +22% | 34% | 0.66 | 0 | pass |
+
+Two blind judges, shown both versions unlabelled, chose the new look (86 % and
+93 % sure); a third scored it 27 of 32 on the bar, against 18, with no point
+missing. What the old one did better: a calmer frame with more magenta and
+orange against the blue, and glitter that is easier to see.
+
+GPU time at 1920×1080 (`tools/gpu-bench.mjs`, three interleaved pairs on a
+busy machine, before / after): 15.5 / 15.9, 10.5 / 11.3, 9.7 / 10.2 ms.
 
 ## Decisions and pivots
 
@@ -144,31 +171,61 @@ Inner drops, Paint and Colour stay `manual`.
   (Pour), treble flashes the glitter (Glitter). Glitter density and the lens
   ring were turned down after the first stills: the flakes read as snow.
 
+- 2026-12-23: the finishing round, from twelve controls to eight.
+  - Cut: Inner drops (a fixed share now, a little larger), Swirl (its eddies
+    are always on, so neighbours part as the sheet moves). Merged: Rush into
+    Drift, which carries the loudness wire; Paint and Colour into one Colour
+    with Room as its third option. Pour is `advanced`. Drops, Size, Drift,
+    Glitter and Gloss lost the ends that showed an empty frame, a parked one,
+    noise or a flat disc; Size rests at 1.25 and Glitter at 0.5.
+  - Drops and Size act on what is on screen, within a second. They used to
+    wait for new drops to drift in.
+  - The kick was one random jolt for all drops alike, which reads as drift.
+    It is a ring from one big drop now: a swell in the paint, lit rims, and
+    every drop pushed away from its centre and back on a spring.
+  - The paint slid against the drops: its noise was read at the point plus the
+    slide, not minus. Fixed, with a test.
+  - The ground is folded harder, banded, and veined along the folds. The drops
+    have a real dome's light: a dark side, a glint, light coming through on
+    the far side and into the shadow, the paint's colour in the shoulder.
+  - In silence the light over the paint and the drops goes down.
+  - One random stream per drop, kick and pour. With one for all, any slider
+    moved a hair dealt the whole frame anew, and scene-check could not tell
+    Shove and Drift (2–3 %) from that; they measure 47 % and 83 % now.
+  - Tried and taken out: a ring at an even 0.6 widths a second (drops across
+    the frame were hit one after another until the next kick, +7 %); a thin
+    bright circle as the ring's crest (it looked drawn on top); a rim, a
+    crescent and a soft spot painted onto a flat tilted disc, and a steeper
+    shoulder with a wide bright far side (both read as plastic buttons).
+
 ## Tuning notes
 
 - Judge the population by `stats.mts`, never one still: an 87-drop sample's
   median swings ±30 % between seeds.
 - `DRIFT_SPEED` × Drift's default is clip A's pace; `RUSH_GAIN` puts a full
-  Rush reading at clip B's.
+  loudness reading at clip B's.
 - `EDDY_GAIN` was set so the eddies' median speed is about the drift
-  (tests check the ratio); `SWIRL_GAIN` is how far bass raises it.
+  (tests check the ratio); `EDDY_SPEED` is how much of it the drops get.
+- The kick is a race against the lull after it: `RING_TAU_SEC` longer, or a
+  livelier spring, spreads the push until no moment stands out. Look at it
+  frame by frame, starting some 30 ms before the engine's kick, because the
+  onset the scene hears comes first.
 - The soft edge is a width on screen (`EDGE_WIDTH`), never a share of the
   radius: a bead's edge is as soft as a pool's, as in the clips.
-- With Drops at 1 the frame is three quarters covered and nearly every drop
-  touches another, clip B's packing.
+- With Drops at 1 nearly every drop touches another, clip B's packing.
 
 ## Known issues and next steps
 
 - The look waits for the owner's verdict beside the clips. Likely asks: the
-  paint is flatter and more even than clip A's marbling; the lens ring is a
-  guess at a refracted ring, not measured against frames; the pink family's
-  glitter is a flat sprinkle.
-- The on-screen median radius and cover run above clip A's (table above).
-- Shove and Pour are checked by the tests and by the song row's 118 kicks and
-  2 drops a minute, not yet frame by frame on a real kick.
+  drops are glossier and more domed than clip A's flat reds, on purpose; the
+  lens ring is a guess at a refracted ring, not measured against frames.
+- +22 % after a kick is close to the 20 % the check wants: check again after
+  any change to the drift.
+- Everything lies on one sheet: depth comes from overlap, shadow and size,
+  not from a second plane that moves on its own.
 - The inner-drop drain (one seen in 45 s) is not built.
-- Clip B's full look (250 packed glossy drops) is only approximated by the
-  Candy on navy paint with Drops turned up.
+- Clip B's full look (250 packed glossy drops) is only approximated by
+  Candy on navy with Drops turned up.
 
 ## Materials
 
@@ -186,7 +243,9 @@ Inner drops, Paint and Colour stay `manual`.
 - Stills: `node docs/scenes/oildrops/scripts/shot.mjs <out> --repo <checkout>
   --port <p> [--settings '{"paint":1}']`.
 - Numbers: `node --experimental-strip-types docs/scenes/oildrops/scripts/stats.mts`.
-- Real song: `node tools/tune-real.mjs oildrops --wav <song.wav> --port <p>
+- The scene and its controls on real songs: `node tools/scene-check.mjs oildrops`
+  (its header has `--stills`, for full-size pictures).
+- Real song in the app: `node tools/tune-real.mjs oildrops --wav <song.wav> --port <p>
   --sheet <prefix>`.
 - Gotchas: a worktree's `node_modules` symlink 403s the fonts (harmless for
   scene stills); the dev tuning bus clears `setParams` for about 1.5 s after
