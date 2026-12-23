@@ -285,6 +285,10 @@ export interface SceneSetting {
    *  which relation or hour it is, and the panel would show the stored value
    *  while the scene runs the scaled one. */
   masterScale?: false;
+  /** What the Random button (randomLook.ts) may do with it: false keeps it out,
+   *  a range is the part of the slider it stays within. Left out: all of it but
+   *  the outer tenths. */
+  random?: false | readonly [number, number];
   /** Set false for a numeric slider that does real work whenever its value
    *  moves — rebuilds geometry, reseeds a simulation — so the pop-out
    *  output's Play glide (src/net/outputGlide.ts) must switch it in one step

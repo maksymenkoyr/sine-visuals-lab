@@ -27,6 +27,7 @@ function finishSetting(rest: number): SceneSetting {
     step: 0.05,
     default: rest,
     masterScale: false,
+    random: false,
     shared: true,
   };
 }
@@ -34,7 +35,7 @@ function finishSetting(rest: number): SceneSetting {
 /** The Whole picture sliders (wholePictureStage.ts), in the order they work on
  *  the picture. Each rests where it changes nothing. Their keys carry a prefix
  *  because some scenes have a Symmetry or a Twist of their own. */
-const wholeSetting = (key: string, label: string, description: string, range: Pick<SceneSetting, "min" | "max" | "default"> & { step?: number }): SceneSetting => ({
+const wholeSetting = (key: string, label: string, description: string, range: Pick<SceneSetting, "min" | "max" | "default" | "random"> & { step?: number }): SceneSetting => ({
   key,
   label,
   description,
@@ -48,13 +49,13 @@ const wholeSetting = (key: string, label: string, description: string, range: Pi
 });
 
 export const WHOLE_SETTINGS = {
-  symmetry: wholeSetting("wholeSymmetry", "Symmetry", "Folds the picture like a mirror. 1 is left and right, 2 adds top and bottom, from 3 on a kaleidoscope with that many arms.", { min: 0, max: 8, step: 1, default: 0 }),
-  tiles: wholeSetting("wholeTiles", "Tiles", "Repeats the picture side by side, every other copy mirrored so that no joins show.", { min: 1, max: 4, default: 1 }),
-  twist: wholeSetting("wholeTwist", "Twist", "Swirls the picture round its middle. Left of 0 it turns the other way.", { min: -1, max: 1, default: 0 }),
-  trails: wholeSetting("wholeTrails", "Trails", "Light leaves a tail behind. Further right it fades more slowly.", { min: 0, max: 1, default: 0 }),
-  hue: wholeSetting("wholeHue", "Hue drift", "How far the colours wander from their own and back, slowly.", { min: 0, max: 1, default: 0 }),
-  brightness: wholeSetting("wholeBrightness", "Brightness", "Lifts the dark parts and leaves white as it is. Left of 1 the whole picture gets darker.", { min: 0, max: 2, default: 1 }),
-  vignette: wholeSetting("wholeVignette", "Vignette", "Darkens the picture towards its edges.", { min: 0, max: 1, default: 0 }),
+  symmetry: wholeSetting("wholeSymmetry", "Symmetry", "Folds the picture like a mirror. 1 is left and right, 2 adds top and bottom, from 3 on a kaleidoscope with that many arms.", { min: 0, max: 8, step: 1, default: 0, random: [1, 8] }),
+  tiles: wholeSetting("wholeTiles", "Tiles", "Repeats the picture side by side, every other copy mirrored so that no joins show.", { min: 1, max: 4, default: 1, random: [1.5, 3] }),
+  twist: wholeSetting("wholeTwist", "Twist", "Swirls the picture round its middle. Left of 0 it turns the other way.", { min: -1, max: 1, default: 0, random: [-0.6, 0.6] }),
+  trails: wholeSetting("wholeTrails", "Trails", "Light leaves a tail behind. Further right it fades more slowly.", { min: 0, max: 1, default: 0, random: [0.15, 0.6] }),
+  hue: wholeSetting("wholeHue", "Hue drift", "How far the colours wander from their own and back, slowly.", { min: 0, max: 1, default: 0, random: [0.2, 1] }),
+  brightness: wholeSetting("wholeBrightness", "Brightness", "Lifts the dark parts and leaves white as it is. Left of 1 the whole picture gets darker.", { min: 0, max: 2, default: 1, random: [0.8, 1.6] }),
+  vignette: wholeSetting("wholeVignette", "Vignette", "Darkens the picture towards its edges.", { min: 0, max: 1, default: 0, random: [0.2, 0.7] }),
 } as const;
 export type WholeName = keyof typeof WHOLE_SETTINGS;
 
@@ -90,6 +91,7 @@ const FILTER_SETTINGS: readonly SceneSetting[] = [
     type: "enum",
     options: ["None", ...FILTER_NAMES],
     masterScale: false,
+    random: false,
     shared: true,
   },
   {
@@ -103,6 +105,7 @@ const FILTER_SETTINGS: readonly SceneSetting[] = [
     step: 0.05,
     default: 1,
     masterScale: false,
+    random: false,
     shared: true,
   },
   {
@@ -116,6 +119,7 @@ const FILTER_SETTINGS: readonly SceneSetting[] = [
     step: 0.05,
     default: 1,
     masterScale: false,
+    random: false,
     shared: true,
   },
   {
@@ -130,6 +134,7 @@ const FILTER_SETTINGS: readonly SceneSetting[] = [
     step: 0.05,
     default: 1,
     masterScale: false,
+    random: false,
     shared: true,
     drive: { default: "anim.kickOnset" },
   },

@@ -426,23 +426,20 @@ export function decodeLook(code: string): SceneLook | null {
   }
 }
 
-// In-memory only, per scene — an immediate-regret affordance for the last
-// look applied (including one arriving from a share link on page load), not
-// a persisted undo stack.
-const undo: Record<string, SceneLook> = {};
+// In memory only, per scene: what to go back to after a look (also one from a
+// share link on page load) or a Random roll that turned out worse.
+const undo: Record<string, SceneLook[]> = {};
+const UNDO_STEPS = 10;
 
 /** `paletteId` is the palette showing now, so Undo can put it back too. */
 export function primeUndo(sceneId: string, specs: readonly SceneSetting[], paletteId?: string): void {
-  undo[sceneId] = { ...captureLook("", sceneId, specs), paletteId };
+  undo[sceneId] = [...(undo[sceneId] ?? []), { ...captureLook("", sceneId, specs), paletteId }].slice(-UNDO_STEPS);
 }
 
 export function takeUndo(sceneId: string): SceneLook | null {
-  const look = undo[sceneId];
-  if (!look) return null;
-  delete undo[sceneId];
-  return look;
+  return undo[sceneId]?.pop() ?? null;
 }
 
 export function hasUndo(sceneId: string): boolean {
-  return sceneId in undo;
+  return (undo[sceneId]?.length ?? 0) > 0;
 }
