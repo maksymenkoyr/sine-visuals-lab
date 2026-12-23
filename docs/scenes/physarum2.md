@@ -1219,7 +1219,7 @@ configs are used.
     pass. tune-real, a 121 BPM song then silence: change median 5.48 and p95
     9.99 against 2.24 and 2.94; hits a minute 429 against 0.
 
-- 2026-12-23 — Second round: a net that travels, one lit place, light on the
+- 2026-12-23 (#927) — Second round: a net that travels, one lit place, light on the
   beat (scene factory). Blind judges had called the last version an even maze
   with no focus, its light still and its silence as busy as the song.
   - **Slow change** (`travel`, new; it takes the place of the four per-strain
