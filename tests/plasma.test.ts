@@ -6,6 +6,7 @@ import {
   advanceSweep,
   BOIL_OCTAVE_GROWTH,
   BOIL_RATE,
+  BODY_RATE_MAX,
   bodyCentres,
   boilDepths,
   DRIFT_LEN,
@@ -23,6 +24,8 @@ import {
   plasmaDrifts,
   plasmaTone,
   RUSH_GAIN,
+  STRONG_READING,
+  strongReading,
   SWEEP_PEAK,
   TONE_V,
   TONE_Z,
@@ -91,6 +94,21 @@ describe("plasma churn phase", () => {
 
   it("treats a long frame gap as a short step, so a hidden tab resumes instead of lurching", () => {
     expect(advanceChurn(0, 5, 1, 0, 0)).toBeLessThanOrEqual(0.25 + 1e-9);
+  });
+});
+
+describe("plasma strong wires", () => {
+  it("leave a reading up to 1 alone and hold a stronger one under STRONG_READING", () => {
+    for (const x of [0, 0.3, 1]) expect(strongReading(x)).toBe(x);
+    expect(strongReading(2)).toBeGreaterThan(1);
+    expect(strongReading(4)).toBeGreaterThan(strongReading(2));
+    expect(strongReading(4)).toBeLessThan(STRONG_READING);
+  });
+
+  it("never carry the bodies round faster than BODY_RATE_MAX, which the defaults stay under", () => {
+    expect(advanceChurn(0, 0.1, 3, 2, 4, BODY_RATE_MAX)).toBeCloseTo(0.1 * BODY_RATE_MAX);
+    expect(advanceChurn(0, 0.1, 1, 0.8, 1, BODY_RATE_MAX)).toBeCloseTo(advanceChurn(0, 0.1, 1, 0.8, 1));
+    expect(advanceChurn(7, 0.1, 0, 2, 4, BODY_RATE_MAX)).toBe(7);
   });
 });
 
@@ -203,5 +221,17 @@ describe("plasma kick front", () => {
     expect(s.run).toBeCloseTo(0.5);
     s = advanceFront(s, FRONT_SEC, 0);
     expect(s).toEqual({ run: 1, size: 0.7 });
+  });
+
+  it("arrives between two kicks at tempo 130", () => {
+    expect(FRONT_SEC).toBeLessThan(60 / 130);
+  });
+
+  it("is not cut short by a weaker kick while it still shines brighter", () => {
+    const strong = advanceFront({ run: 1, size: 0 }, 0.016, 1);
+    const ghost = advanceFront(strong, 0.1, 0.1);
+    expect(ghost.size).toBe(1);
+    expect(ghost.run).toBeCloseTo(0.1 / FRONT_SEC);
+    expect(advanceFront(ghost, FRONT_SEC * 0.6, 0.1)).toEqual({ run: 0, size: 0.1 });
   });
 });

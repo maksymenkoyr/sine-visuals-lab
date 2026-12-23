@@ -20,9 +20,11 @@ front from their cores to the cold rims, and hits heat the lines. Released.
     (`monotoneTangents`, `plasmaTone` in JS, `tone` in GLSL).
   - The heat ramp (`HEAT_V`/`HEAT_RGB`, `heat` in GLSL) turns a value into
     colour. `cubicGlsl` writes it and the tone curve into the shader.
-  - The two bodies: `bodyCentres` places them, `BODY_*` and `GROUND_DROP` lean
-    the field on them before the tone curve, `SURFACE_KNEE` keeps the surface
-    out of the ramp's white end.
+  - The two bodies: `bodyCentres` places them on their own phase, which stops
+    speeding up at `BODY_RATE_MAX`; their sizes are in halves of the frame's
+    short side, and a portrait frame turns their orbit upright. `BODY_*` and
+    `GROUND_DROP` lean the field on them before the tone curve, `SURFACE_KNEE`
+    keeps the surface out of the ramp's white end.
   - The lines: evenly spaced levels of the line field (`LINE_DENSITY`,
     `LINE_PHASE`), a screen-space width (`LINE_EFOLD_HH`) with a cut tail, and
     a brightness that wanders along each line.
@@ -31,8 +33,8 @@ front from their cores to the cold rims, and hits heat the lines. Released.
     field's time axis, faster per finer octave). `START_PHASE_SPAN` starts each
     mount at a random phase.
   - Envelopes: `advanceChurn`, `advanceSweep` (two stages, so a line travels
-    rather than jumps), `advanceFront` (the kick's lit front), `advanceFlash`,
-    and `followLoudness` with `loudnessLight` (Rush's light).
+    rather than jumps), `advanceFront` and `frontLight` (the
+    kick's lit front), `advanceFlash`, and `followLoudness` with `loudnessLight` (Rush's light).
 - `tests/plasma.test.ts` covers the pure helpers.
 - Shared systems:
   - `noiseHash.ts`: `NOISE_HASH_GLSL` and `wrapFlow`.
@@ -186,6 +188,12 @@ bpm, dev pin cleared):
     | song | 4.63 | 7.19 | 404 | 114 | 52 | 280 | 120 | 2 | 0.61 |
     | silence | 0.87 | 1.30 | 0 | 0 | 0 | 0 | 0 | 0 | 0.00 |
 
+  - Review, 2026-12-23: the bodies' pace is capped, and they stay two on a
+    portrait screen. The kick's front starts in the cores at every loudness, is
+    done before the next kick up to tempo 130, and outlasts a weaker one. Rush
+    and Swell bend over past a full reading. Scene check: +21 % after a kick,
+    song 3.9x silence. Old saved looks may open as a different picture.
+
 ## Tuning notes
 
 - Judge a still over many mounts (`shoot.mjs --mounts 16`), never one: the
@@ -213,8 +221,8 @@ bpm, dev pin cleared):
   often in silence.
 - Colour = Room colours almost all of the lit ground at one strength, so its
   bodies stand out less than in Crimson.
-- The kick reads weakest in dense, fast songs, where any hit already flashes the
-  lines (+6 % at tempo 174).
+- The kick reads weakest where any hit already flashes the lines (+10 % at tempo
+  103, +12 % at tempo 174).
 
 ## Materials
 

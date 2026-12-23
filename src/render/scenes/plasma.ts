@@ -80,12 +80,16 @@ const BOIL_STAGGER = 0.618;
 export const RUSH_GAIN = 1.5;
 /** How much a full Swell reading on a full Swell setting deepens the folds. */
 export const SWELL_GAIN = 0.6;
+/** The most a reading past 1 (two sources, double weights) can count for: Rush
+ *  and Swell bend toward it from 1 up, or such a wire turns the folds into
+ *  scribble and the churn into flicker. */
+export const STRONG_READING = 1.5;
 /** Longest frame step that still counts as motion — a hidden tab hands in
  *  seconds of dt, and the plasma should resume, not lurch. */
 const MAX_STEP_SEC = 0.25;
 
 /** The heat gathers in one large body and one small one: radii and tear in
- *  screen half-heights, lifts in the field's standard units, and how far the
+ *  halves of the frame's short side, lifts in the field's standard units, and how far the
  *  ground around them sinks. The lifts stay near the field's own swing: much
  *  above it the folds stop cutting through and the body turns into a
  *  spotlight. */
@@ -108,14 +112,16 @@ const SURFACE_ROOM = 0.26;
  *  over the hot surface, so a body shows its folds and not a flat fill. */
 const SURFACE_RELIEF = 0.075;
 
-/** How fast the bodies circle, in radians per unit of churn phase: more than
- *  a minute a turn at Churn 1, so they are found somewhere else, never seen
- *  to travel. */
+/** How fast the bodies circle, in radians per unit of their own phase. */
 const BODY_ORBIT = 0.07;
+/** The fastest the bodies' phase runs, however fast the churn does: the rate a
+ *  full Level gives at the default Churn and Rush. Past it the hot spots
+ *  visibly travel round the frame. */
+export const BODY_RATE_MAX = 2.2;
 
 /** Fills `out` with the two bodies' centres (x in half-widths, y in
- *  half-heights) at churn phase `ph`. They sit on opposite sides of the
- *  middle, the small one further out. */
+ *  half-heights; the shader swaps the two on a portrait frame) at their phase
+ *  `ph`. They sit on opposite sides of the middle, the small one further out. */
 export function bodyCentres(ph: number, out: Float32Array = new Float32Array(4)): Float32Array {
   const turn = BODY_ORBIT * ph + 0.7 * Math.sin(0.6 * BODY_ORBIT * ph);
   out[0] = 0.4 * Math.cos(turn);
@@ -166,9 +172,13 @@ export const SWEEP_PEAK = (() => {
 export const SWEEP_DEPTH = 0.25;
 /** The kick's lit front: it runs down the soft field's heat, from the hot
  *  cores to the cold rims (FRONT_FROM to FRONT_TO), in FRONT_SEC and fades on
- *  the way. A kick before it arrives starts it over. */
-export const FRONT_SEC = 0.55;
-const FRONT_FROM = 3.4;
+ *  the way. The heat is read before loudness and the kick's swell lift it, or
+ *  the front would start outside a core they lit. FRONT_SEC is under a beat at
+ *  tempo 130, so there the front arrives before the next kick. */
+export const FRONT_SEC = 0.45;
+/** The heat of an ordinary core: started higher, the front crosses empty levels
+ *  first and lights the core late. */
+const FRONT_FROM = 2.2;
 const FRONT_TO = -1.2;
 const FRONT_WIDTH = 0.5;
 
@@ -185,10 +195,18 @@ export interface FrontState {
   size: number;
 }
 
-/** One step of the front; `kick` is 0 for no kick, else its size. */
+/** How brightly the front shines: its kick's size at first, gone when it
+ *  arrives. Squared, so its light moves on the kick and hardly in the lull
+ *  after it; a straight fade blurred one kick into the next. */
+export function frontLight(s: FrontState): number {
+  return s.size * (1 - s.run) ** 2;
+}
+
+/** One step of the front; `kick` is 0 for no kick, else its size. A kick
+ *  smaller than the light the front still carries leaves it running. */
 export function advanceFront(s: FrontState, dtSec: number, kick: number): FrontState {
-  if (kick > 0) return { run: 0, size: kick };
-  return { run: Math.min(1, s.run + Math.max(0, dtSec) / FRONT_SEC), size: s.size };
+  const next = { run: Math.min(1, s.run + Math.max(0, dtSec) / FRONT_SEC), size: s.size };
+  return kick > 0 && kick >= frontLight(next) ? { run: 0, size: kick } : next;
 }
 
 /** The Flash envelope relaxes by e every this many seconds. */
@@ -364,12 +382,20 @@ export function boilDepths(ph: number, out: Float32Array = new Float32Array(FIEL
   return out;
 }
 
+/** A drive reading as it is up to 1, then bending toward STRONG_READING. The
+ *  shader's strongReading() is the same curve. */
+export function strongReading(reading: number): number {
+  const room = STRONG_READING - 1;
+  return reading <= 1 ? Math.max(0, reading) : 1 + room * (1 - Math.exp((1 - reading) / room));
+}
+
 /** The churn phase's next value: Churn times the Rush boost, integrated, so
- *  a change in either only ever changes the speed going forward. */
-export function advanceChurn(ph: number, dtSec: number, churn: number, rush: number, rushReading: number): number {
+ *  a change in either only ever changes the speed going forward. The bodies'
+ *  phase runs on the same rate up to `maxRate`. */
+export function advanceChurn(ph: number, dtSec: number, churn: number, rush: number, rushReading: number, maxRate = Infinity): number {
   if (!(dtSec > 0)) return ph;
-  const rate = churn * (1 + RUSH_GAIN * rush * Math.max(0, rushReading));
-  return Number.isFinite(rate) ? ph + Math.min(dtSec, MAX_STEP_SEC) * Math.max(0, rate) : ph;
+  const rate = churn * (1 + RUSH_GAIN * rush * strongReading(rushReading));
+  return Number.isFinite(rate) ? ph + Math.min(dtSec, MAX_STEP_SEC) * Math.min(maxRate, Math.max(0, rate)) : ph;
 }
 
 export interface SweepState {
@@ -487,6 +513,11 @@ vec3 heat(float v) {
 ${cubicGlsl("v", HEAT_V, [0, 1, 2].map((c) => HEAT_RGB.map((rgb) => rgb[c])))}
 }
 
+float strongReading(float x) {
+  const float ROOM = ${(STRONG_READING - 1).toFixed(3)};
+  return x <= 1.0 ? x : 1.0 + ROOM * (1.0 - exp((1.0 - x) / ROOM));
+}
+
 void main() {
   vec2 uv = roomUv(vUv);
   float aspect = uResolution.x / uResolution.y;
@@ -494,7 +525,7 @@ void main() {
   vec2 hh = (uv - 0.5) * vec2(aspect, 1.0) * 2.0 / max(uScale, 0.05);
   vec2 p = hh * ${BASE_FREQ.toFixed(3)} + vec2(37.0, 61.0);
 
-  float fold = uFolds * (1.0 + ${SWELL_GAIN.toFixed(3)} * uSwell * swellDrive(uLow));
+  float fold = uFolds * (1.0 + ${SWELL_GAIN.toFixed(3)} * uSwell * strongReading(swellDrive(uLow)));
   vec2 q = vec2(warpFbm(p, 0, 11u), warpFbm(p + vec2(5.2, 1.3), 1, 23u)) - 0.5;
   vec2 pq = p + ${WARP_Q.toFixed(3)} * fold * q;
   vec2 r = vec2(warpFbm(pq + vec2(1.7, 9.2), 2, 37u), warpFbm(pq + vec2(8.3, 2.8), 3, 41u)) - 0.5;
@@ -509,15 +540,21 @@ void main() {
 
   // The two hot bodies. Bent by the second warp, so the folds tear their
   // outline; the lines keep the plain field (zl), or they would crawl along
-  // with the bodies.
-  vec2 at = (uv - 0.5) * vec2(aspect, 1.0) * 2.0 + ${BODY_TEAR.toFixed(3)} * r;
-  vec2 d1 = (at - uBody.xy * vec2(aspect, 1.0)) / ${BODY_RADIUS.toFixed(3)};
-  vec2 d2 = (at - uBody.zw * vec2(aspect, 1.0)) / ${SMALL_RADIUS.toFixed(3)};
+  // with the bodies. Measured in halves of the frame's short side, and a
+  // portrait frame turns their orbit upright: with half-heights and a level
+  // orbit the two merge there into one band across the width.
+  vec2 span = vec2(aspect, 1.0) / min(aspect, 1.0);
+  vec4 centres = aspect < 1.0 ? uBody.yxwz : uBody;
+  vec2 at = (uv - 0.5) * span * 2.0 + ${BODY_TEAR.toFixed(3)} * r;
+  vec2 d1 = (at - centres.xy * span) / ${BODY_RADIUS.toFixed(3)};
+  vec2 d2 = (at - centres.zw * span) / ${SMALL_RADIUS.toFixed(3)};
   float body = exp(-dot(d1, d1)) + ${SMALL_SHARE.toFixed(3)} * exp(-dot(d2, d2));
   float bias = body * (${BODY_LIFT.toFixed(3)} + uLit + uKickSwell + ${BODY_FILL.toFixed(3)} * max(0.7 - zs, 0.0)) - ${GROUND_DROP.toFixed(3)} + ${LIT_GROUND.toFixed(3)} * uLit;
   float relief = clamp(z - 0.7, -1.6, 1.6);
   z += bias;
   zs += bias;
+  // The front's own heat: without what loudness and the kick add (FRONT_SEC).
+  float zFront = zs - body * (uLit + uKickSwell) - ${LIT_GROUND.toFixed(3)} * uLit;
 
   // The surface stops short of the ramp's white end, which is the lines'.
   float base = tone(z);
@@ -525,7 +562,7 @@ void main() {
   base += ${SURFACE_RELIEF.toFixed(3)} * relief * smoothstep(0.45, 0.7, base);
 
   // The kick's front (advanceFront), a band of heat levels lit as it passes.
-  float past = (zs - uFrontAt) / ${FRONT_WIDTH.toFixed(3)};
+  float past = (zFront - uFrontAt) / ${FRONT_WIDTH.toFixed(3)};
   float band = uFrontLight * uSweep * exp(-past * past);
 
   // Contour lines at evenly spaced levels of the line field (see the header).
@@ -589,6 +626,7 @@ const drifts = new Float32Array(DRIFT_LEN);
 const depths = new Float32Array(FIELD_OCTAVES);
 const bodies = new Float32Array(4);
 let ph = 0;
+let bodyPh = 0;
 let sweep: SweepState = { fast: 0, out: 0 };
 let front: FrontState = { run: 1, size: 0 };
 let flashEnv = 0;
@@ -599,6 +637,7 @@ export const plasmaScene = createFullscreenScene(card.id, card.name, FRAG, {
   extraUniformDecls: `uniform float uDrift[${DRIFT_LEN}];\nuniform float uBoilDepth[${FIELD_OCTAVES}];\nuniform float uSweepPhase;\nuniform float uFlashEnv;\nuniform float uLit;\nuniform float uKickSwell;\nuniform vec4 uBody;\nuniform float uFrontAt;\nuniform float uFrontLight;`,
   onInit: () => {
     ph = Math.random() * START_PHASE_SPAN;
+    bodyPh = ph;
     sweep = { fast: 0, out: 0 };
     front = { run: 1, size: 0 };
     flashEnv = 0;
@@ -607,7 +646,9 @@ export const plasmaScene = createFullscreenScene(card.id, card.name, FRAG, {
   extraUniforms: (frame, anim, getSetting, drives) => {
     const rush = getSetting("rush");
     const level = drives.value("rush", levelOf(frame));
-    ph = advanceChurn(ph, anim.dtSec, getSetting("churn"), rush, level);
+    const churn = getSetting("churn");
+    ph = advanceChurn(ph, anim.dtSec, churn, rush, level);
+    bodyPh = advanceChurn(bodyPh, anim.dtSec, churn, rush, level, BODY_RATE_MAX);
     loud = followLoudness(loud, anim.dtSec, level);
     const kick = drives.fired("sweep", anim.song.kickOnset) ? drives.hitSize("sweep") : 0;
     sweep = advanceSweep(sweep, anim.dtSec, kick);
@@ -622,10 +663,10 @@ export const plasmaScene = createFullscreenScene(card.id, card.name, FRAG, {
       uSweepPhase: sweepPhase - Math.floor(sweepPhase),
       uFlashEnv: flashEnv,
       uFrontAt: FRONT_FROM + (FRONT_TO - FRONT_FROM) * front.run,
-      uFrontLight: front.size * (1 - front.run),
+      uFrontLight: frontLight(front),
       uKickSwell: KICK_SWELL * swept,
       uLit: loudnessLight(loud, rush),
-      uBody: { vec4: bodyCentres(ph, bodies) },
+      uBody: { vec4: bodyCentres(bodyPh, bodies) },
     };
   },
 });
