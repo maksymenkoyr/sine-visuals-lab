@@ -13,13 +13,14 @@
  */
 import { createFullscreenScene } from "../../fullscreenScene.ts";
 import type { GLProgram } from "../../gl.ts";
-import { createPhotoRoll, type PhotoRoll, type PhotoTexture } from "../../photoTexture.ts";
+import { createPhotoRoll, freePhoto, uploadPhoto, type PhotoRoll, type PhotoTexture } from "../../photoTexture.ts";
 import type { Scene, SceneContext, Viewport } from "../../scene.ts";
 import { card, FIT_FILL, FIT_WHOLE } from "./card.ts";
 import { PHOTO_FRAG } from "./glsl.ts";
+import { drawPostcard } from "./postcard.ts";
 
 /** Auto shows a photo whole when filling the screen would hide more of it than this. */
-const MOST_CUT = 0.42;
+const MOST_CUT = 0.3;
 /** A photo shown whole leaves the rest of the screen's height, or width, to what is behind it. */
 const WHOLE_SHARE = 0.86;
 /** How far the eye is from the photo, in screen heights, before anything moves it. */
@@ -52,6 +53,7 @@ const follow = (now: number, to: number, perSec: number, dt: number): number => 
 const jump = (now: number, to: number, dt: number): number => follow(now, to, to > now ? 45 : 14, dt);
 
 let roll: PhotoRoll | null = null;
+let postcard: PhotoTexture | null = null;
 let shown: PhotoTexture | null = null;
 let from: PhotoTexture | null = null;
 let arrived = 1;
@@ -61,6 +63,7 @@ let push = 0;
 let light = 0;
 let split = 0;
 let fit = 0;
+let how = 0;
 let drift = 0;
 let furthestTurn = 0;
 let step = false;
@@ -69,14 +72,19 @@ const eye = new Float32Array(4);
 
 function place(photo: PhotoTexture, screen: number): { sheet: [number, number, number, number]; whole: boolean } {
   const spare = spareFor(furthestTurn, eye[3]!, screen);
-  const { w, h, whole } = sheetSize(photo.w / photo.h, screen, fit, spare);
+  const { w, h, whole } = sheetSize(photo.w / photo.h, screen, how, spare);
   // What the screen cuts off comes by in time; a photo shown whole only floats a little.
   const roomX = whole ? 0.02 : (w - screen * spare) / 2;
   const roomY = whole ? 0.01 : (h - spare) / 2;
   return { sheet: [w, h, roomX * drift * Math.sin(clock * 0.11), roomY * drift * Math.sin(clock * 0.09 + 0.6)], whole };
 }
 
-export const photoScene: Scene = createFullscreenScene(card.id, card.name, PHOTO_FRAG, {
+function hangPostcard(gl: WebGL2RenderingContext): PhotoTexture {
+  const { seen, near } = drawPostcard();
+  return uploadPhoto(gl, seen, seen.width, seen.height, near);
+}
+
+const drawn = createFullscreenScene(card.id, card.name, PHOTO_FRAG, {
   settings: card.settings,
   extraUniforms(_frame, anim, get, drives) {
     const dt = anim.dtSec;
@@ -104,7 +112,13 @@ export const photoScene: Scene = createFullscreenScene(card.id, card.name, PHOTO
     const { gl } = ctx;
     const tile = Math.max(gl.drawingBufferWidth, gl.drawingBufferHeight) <= TILE_SIDE;
     roll ??= createPhotoRoll(gl, tile ? TILE_SIDE : LONG_SIDE[ctx.quality.preset]);
-    ({ shown, from, arrived } = roll.now(lastDt, step));
+    const { any, ...rest } = roll.now(lastDt, step);
+    ({ shown, from, arrived } = rest);
+    how = any || fit === FIT_WHOLE ? fit : FIT_FILL;
+    if (!any) {
+      shown = postcard ??= hangPostcard(gl);
+      prog.setF("uTint", 1);
+    }
     if (!shown) return;
     const screen = gl.drawingBufferWidth / viewport.w / (gl.drawingBufferHeight / viewport.h);
     const now = place(shown, screen);
@@ -121,8 +135,16 @@ export const photoScene: Scene = createFullscreenScene(card.id, card.name, PHOTO
     });
     gl.activeTexture(gl.TEXTURE0);
   },
-  onDispose() {
+  onInit() {
+    // After a lost graphics context these belong to the old one, and there is nothing left to free.
+    roll = postcard = shown = from = null;
+  },
+  onDispose({ gl }) {
     roll?.dispose();
-    roll = shown = from = null;
+    if (postcard) freePhoto(gl, postcard);
+    roll = postcard = shown = from = null;
   },
 });
+
+/** `photo`: the place in the visitor's list of the one on screen, for the panel's ring. */
+export const photoScene: Scene = { ...drawn, ...card, probe: () => ({ photo: roll?.place() ?? -1 }) };

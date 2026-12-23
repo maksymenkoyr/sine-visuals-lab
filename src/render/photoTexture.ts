@@ -1,5 +1,5 @@
 import { getUserPhotos, userPhotoFile } from "./userPhotos.ts";
-import { photoRelief, RELIEF_SIDE } from "./photoRelief.ts";
+import { photoRelief, RELIEF_SIDE, soften } from "./photoRelief.ts";
 
 /**
  * The visitor's photos on the graphics card, for whoever draws them: the one
@@ -41,15 +41,17 @@ async function loadPhotoTexture(gl: WebGL2RenderingContext, id: string, longSide
   }
 }
 
-/** Puts a picture, and the relief guessed from it, on the graphics card. */
-export function uploadPhoto(gl: WebGL2RenderingContext, source: ImageBitmap | HTMLCanvasElement, w: number, h: number): PhotoTexture {
+/** Puts a picture on the graphics card, with what is near in it: guessed, or as `near` has it in greys. */
+export function uploadPhoto(gl: WebGL2RenderingContext, source: ImageBitmap | HTMLCanvasElement, w: number, h: number, near?: HTMLCanvasElement): PhotoTexture {
   const small = document.createElement("canvas");
   const scale = Math.min(1, RELIEF_SIDE / Math.max(w, h));
   small.width = Math.max(1, Math.round(w * scale));
   small.height = Math.max(1, Math.round(h * scale));
   const ctx = small.getContext("2d", { willReadFrequently: true })!;
-  ctx.drawImage(source, 0, 0, small.width, small.height);
-  const relief = photoRelief(ctx.getImageData(0, 0, small.width, small.height).data, small.width, small.height);
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(near ?? source, 0, 0, small.width, small.height);
+  const { data } = ctx.getImageData(0, 0, small.width, small.height);
+  const relief = near ? greysOf(data, small.width, small.height) : photoRelief(data, small.width, small.height);
 
   const make = (minFilter: number, fill: () => void): WebGLTexture => {
     const texture = gl.createTexture()!;
@@ -78,18 +80,29 @@ export function uploadPhoto(gl: WebGL2RenderingContext, source: ImageBitmap | HT
   return texture;
 }
 
+function greysOf(rgba: Uint8ClampedArray, w: number, h: number): Uint8Array<ArrayBuffer> {
+  const near = Float32Array.from({ length: w * h }, (_, i) => rgba[i * 4]!);
+  soften(near, w, h);
+  return Uint8Array.from(near);
+}
+
+export function freePhoto(gl: WebGL2RenderingContext, texture: PhotoTexture): void {
+  gl.deleteTexture(texture.picture);
+  gl.deleteTexture(texture.relief);
+}
+
 export interface PhotoRoll {
   /** Call it every frame. `step` moves on by one photo, as music does. */
   now(dtSec: number, step: boolean): {
-    /** Null while there is none, or none has arrived yet. */
+    /** Null while none has arrived yet. */
     shown: PhotoTexture | null;
     from: PhotoTexture | null;
     /** 0 is `from`, 1 is `shown`. */
     arrived: number;
-    /** Whether the visitor has photos at all. */
+    /** Whether the visitor has any photo that can be shown. */
     any: boolean;
   };
-  /** Place of the photo on screen in the list. */
+  /** Place in the visitor's list of the photo on screen, -1 without one. */
   place(): number;
   dispose(): void;
 }
@@ -97,9 +110,17 @@ export interface PhotoRoll {
 /** Seconds a photo takes to give way to the next. */
 const CHANGE_SEC = 0.45;
 
-export function createPhotoRoll(gl: WebGL2RenderingContext, longSide: number): PhotoRoll {
-  /** Undefined while on its way, null when it can't be had. */
-  const loaded = new Map<string, PhotoTexture | null | undefined>();
+export const createPhotoRoll = (gl: WebGL2RenderingContext, longSide: number): PhotoRoll =>
+  rollPhotos(
+    (id) => loadPhotoTexture(gl, id, longSide),
+    (texture) => freePhoto(gl, texture),
+  );
+
+/** `load` gives null for a photo that can't be had: it is passed over from then on. */
+export function rollPhotos(load: (id: string) => Promise<PhotoTexture | null>, free: (texture: PhotoTexture) => void): PhotoRoll {
+  /** Undefined while on its way. */
+  const loaded = new Map<string, PhotoTexture | undefined>();
+  const lost = new Set<string>();
   let disposed = false;
   let photos = getUserPhotos();
   let steps = 0;
@@ -107,56 +128,57 @@ export function createPhotoRoll(gl: WebGL2RenderingContext, longSide: number): P
   let from: string | null = null;
   let arrived = 1;
 
-  const free = (texture: PhotoTexture | null | undefined): void => {
-    if (!texture) return;
-    gl.deleteTexture(texture.picture);
-    gl.deleteTexture(texture.relief);
-  };
   const want = (id: string): void => {
     if (loaded.has(id)) return;
     loaded.set(id, undefined);
-    void loadPhotoTexture(gl, id, longSide).then((texture) => {
-      if (disposed || !loaded.has(id)) free(texture);
-      else loaded.set(id, texture);
+    void load(id).then((texture) => {
+      if (texture && !disposed && loaded.has(id)) loaded.set(id, texture);
+      else if (texture) free(texture);
+      else {
+        loaded.delete(id);
+        lost.add(id);
+      }
     });
   };
-  /** The photo `ahead` of the one that is up, past those that can't be had. */
-  const placeOf = (ahead: number): number => {
-    const start = photos.list.findIndex((p) => p.id === photos.up);
-    return (Math.max(0, start) + ahead) % Math.max(1, photos.list.length);
+  /** From the photo that is up, once round the list. */
+  const inOrder = (): string[] => {
+    const ids = photos.list.map((p) => p.id);
+    const start = Math.max(0, ids.indexOf(photos.up ?? ""));
+    return [...ids.slice(start), ...ids.slice(0, start)].filter((id) => !lost.has(id));
   };
 
   return {
     now(dtSec, step) {
       const latest = getUserPhotos();
       if (latest !== photos) {
+        const picked = latest.picks !== photos.picks;
         photos = latest;
-        steps = 0;
-      } else if (step && photos.list.length > 1) steps++;
-      const next = photos.list[placeOf(steps)]?.id ?? null;
-      const after = photos.list[placeOf(steps + 1)]?.id ?? null;
+        steps = picked ? 0 : Math.max(0, inOrder().indexOf(shown ?? ""));
+      } else if (step) steps++;
+      const ids = inOrder();
+      const next = ids[steps % ids.length] ?? null;
+      const after = ids[(steps + 1) % ids.length] ?? null;
       if (next) want(next);
-      if (after && loaded.get(next ?? "") !== undefined) want(after);
-      if (next === null) {
-        shown = from = null;
-      } else if (next !== shown && loaded.get(next) !== undefined) {
-        from = loaded.get(shown ?? "") ? shown : null;
+      if (next && after && loaded.get(next)) want(after);
+      if (next === null) shown = from = null;
+      else if (next !== shown && loaded.get(next)) {
+        from = shown !== null && loaded.get(shown) ? shown : null;
         shown = next;
         arrived = from ? 0 : 1;
       }
       arrived = Math.min(1, arrived + dtSec / CHANGE_SEC);
       if (arrived === 1) from = null;
       for (const [id, texture] of loaded) {
-        if (id === next || id === after || id === shown || id === from || texture === undefined) continue;
+        if (!texture || id === next || id === after || id === shown || id === from) continue;
         free(texture);
         loaded.delete(id);
       }
-      return { shown: loaded.get(shown ?? "") ?? null, from: loaded.get(from ?? "") ?? null, arrived, any: photos.list.length > 0 };
+      return { shown: loaded.get(shown ?? "") ?? null, from: loaded.get(from ?? "") ?? null, arrived, any: ids.length > 0 };
     },
-    place: () => placeOf(steps),
+    place: () => photos.list.findIndex((p) => p.id === shown),
     dispose() {
       disposed = true;
-      for (const texture of loaded.values()) free(texture);
+      for (const texture of loaded.values()) if (texture) free(texture);
       loaded.clear();
     },
   };

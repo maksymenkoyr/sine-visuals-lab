@@ -34,8 +34,7 @@ export function photoRelief(rgba: Uint8ClampedArray | Uint8Array, w: number, h: 
     const down = Math.floor(i / w) / Math.max(1, h - 1);
     return (1 - GROUND) * Math.sqrt(v / top) + GROUND * down * down;
   });
-  const radius = Math.max(1, Math.round(Math.max(w, h) / 32));
-  for (let i = 0; i < 2; i++) blur(near, w, h, radius);
+  soften(near, w, h);
   let low = Infinity;
   let high = -Infinity;
   for (const v of near) {
@@ -83,6 +82,12 @@ function borderBarrier(rgba: Uint8ClampedArray | Uint8Array, w: number, h: numbe
     }
   }
   return span;
+}
+
+/** Takes the steps out of a map of nearness, in place. */
+export function soften(near: Float32Array, w: number, h: number): void {
+  const radius = Math.max(1, Math.round(Math.max(w, h) / 32));
+  for (let i = 0; i < 2; i++) blur(near, w, h, radius);
 }
 
 /** One box blur, in place, the edges held. */

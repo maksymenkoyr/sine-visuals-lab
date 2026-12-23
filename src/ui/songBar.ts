@@ -6,7 +6,8 @@ import { setLiveText } from "./liveText.ts";
 /**
  * The bar that is up while this page plays a song file (audio/fileSource.ts):
  * pause, a line to jump along, the song's name, the next song, and stop. Also
- * the two ways a file gets in: dropped anywhere on the window, or picked.
+ * the ways a file gets in, a song or a photo: dropped anywhere on the window,
+ * pasted, or, for songs, picked.
  *
  * The bar has a row to itself above the scene's bottom buttons: --song-row makes
  * index.html's --bottom-rows that much taller, so whatever stands above those
@@ -90,13 +91,28 @@ const ICONS = {
   stop: "M3.4 2.2 8 6.8l4.6-4.6 1.2 1.2L9.2 8l4.6 4.6-1.2 1.2L8 9.2l-4.6 4.6-1.2-1.2L6.8 8 2.2 3.4z",
 } as const;
 
+/** What the window says while files are held over it. */
+const DROP_WORDS = {
+  song: ["Drop to play", "The song stays on this device"],
+  photo: ["Drop to show", "The photo stays on this device"],
+  any: ["Drop a song or a photo", "It stays on this device"],
+};
+
+/** Before the drop a browser tells no more than each file's type, and that not always. */
+function dropWords(held: DataTransfer): string[] {
+  const types = [...held.items].map((item) => item.type);
+  if (types.length > 0 && types.every((type) => type.startsWith("image/"))) return DROP_WORDS.photo;
+  if (types.length > 0 && types.every((type) => type.startsWith("audio/"))) return DROP_WORDS.song;
+  return DROP_WORDS.any;
+}
+
 /** Firefox says only every third of a second that a file is still held over the window. */
 const HELD_MS = 500;
 
 export interface SongBarDeps {
   /** Null while no song is the source. */
   player(): SongPlayer | null;
-  /** Files dropped or picked, songs or not. */
+  /** Files dropped, pasted or picked, whatever they are. */
   onFiles(files: File[]): void;
   onStop(): void;
 }
@@ -155,8 +171,9 @@ export function createSongBar(deps: SongBarDeps): SongBar {
 
   const drop = document.createElement("div");
   drop.id = "songDrop";
-  drop.append("Drop to play", document.createElement("small"));
-  drop.lastElementChild!.textContent = "The song stays on this device";
+  const dropWord = document.createElement("span");
+  const dropStays = document.createElement("small");
+  drop.append(dropWord, dropStays);
 
   const picker = document.createElement("input");
   picker.type = "file";
@@ -190,8 +207,9 @@ export function createSongBar(deps: SongBarDeps): SongBar {
   for (const type of ["pointerup", "pointercancel", "blur"]) window.addEventListener(type, () => setTimeout(letGo));
 
   let heldTimer = 0;
-  const showDrop = (up: boolean): void => {
+  const showDrop = (up: boolean, words = DROP_WORDS.any): void => {
     window.clearTimeout(heldTimer);
+    if (up) [dropWord.textContent, dropStays.textContent] = words;
     drop.classList.toggle("up", up);
     if (up) heldTimer = window.setTimeout(() => showDrop(false), HELD_MS);
   };
@@ -205,7 +223,7 @@ export function createSongBar(deps: SongBarDeps): SongBar {
   window.addEventListener("dragover", (e) => {
     if (!bringsFiles(e)) return;
     e.preventDefault();
-    showDrop(true);
+    showDrop(true, dropWords(e.dataTransfer!));
   });
   window.addEventListener("dragleave", (e) => {
     if (e.relatedTarget === null) showDrop(false);
@@ -215,6 +233,13 @@ export function createSongBar(deps: SongBarDeps): SongBar {
     e.preventDefault();
     showDrop(false);
     deps.onFiles([...e.dataTransfer!.files]);
+  });
+  window.addEventListener("paste", (e) => {
+    const files = [...(e.clipboardData?.files ?? [])];
+    // Text copied with its look carries a picture of itself: in a text field the text is meant.
+    if (files.length === 0 || (e.target as Element | null)?.closest?.("input, textarea, [contenteditable]")) return;
+    e.preventDefault();
+    deps.onFiles(files);
   });
 
   return {

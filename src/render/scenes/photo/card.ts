@@ -116,6 +116,7 @@ export const card: SceneCard = {
   name: "Your Photo",
   energy: 0.35,
   settings: SETTINGS,
+  panel: [{ widget: "photos", title: "Photos" }],
 };
 
 export const loadBody = (): Promise<Scene> => import("./index.ts").then((m) => m.photoScene);

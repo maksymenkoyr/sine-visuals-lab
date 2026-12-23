@@ -12,3 +12,4 @@ import "./alienPlay.ts";
 import "./sweepPath.ts";
 import "./presetPills.ts";
 import "./modeLadder.ts";
+import "./photos.ts";
