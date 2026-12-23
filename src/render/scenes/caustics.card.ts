@@ -363,7 +363,7 @@ const SETTINGS: SceneSetting[] = [
   {
     key: "contour",
     label: "Contour",
-    description: "On each snare or clap the light snaps into flat steps with a bright line along each edge, like a contour map, then melts back",
+    description: "On each new chord or stab the light snaps into flat steps with a bright line along each edge, like a contour map, then melts back",
     group: "Look",
     min: 0,
     max: 1,
