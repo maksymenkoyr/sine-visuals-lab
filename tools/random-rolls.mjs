@@ -12,16 +12,18 @@
 // same recorded songs, so the same roll gives the same numbers twice. All rolls
 // hear one loud stretch of one song, after the scene has drawn for a while.
 //
-// The scene as it comes is played on that stretch first: a fault it already has
-// there is the scene's, and no roll is blamed for it.
+// The scene as it comes is played on that stretch first. What it does there is
+// the scene's own: a roll is blamed only for being worse, and on a dark scene
+// only for being much darker.
 //
 // The page does the rolling: the app's modules read Vite's build flags, so Node
 // can't import them. The page is tools/scene-check's with a little on top
 // (ENTRY), added here rather than in its app.ts, which has to build against
 // older checkouts too.
 //
-// Under a scene with many unusable rolls are the settings whose values differ
-// most between its usable and unusable ones: where to look first for a `random`
+// Under a scene with many unusable rolls is what cures them: a few of those are
+// played again and again, each time with one of their settings back at its
+// default. The settings that cure most are where to look first for a `random`
 // range (SceneSetting) to narrow. Nothing is Auto in this page, so every setting
 // a roll may touch is rolled.
 //
@@ -50,13 +52,15 @@ const RUNS_PER_PAGE = 90;
 
 const BLACK_LIGHT = 0.03;
 const BLACK_SEC = 1;
+/** A roll of a dark scene is black below this share of the light the scene has as it comes. */
+const BLACK_SHARE = 0.4;
 const WHITE_SEC = 1;
 const FLASHES_PER_SEC = 3;
 const FAULTS = ["black", "white", "strobing"];
-/** Past this share of unusable rolls, the table says which settings to look at. */
+/** Past this share of unusable rolls, the table says what cures them. */
 const TOLERATED = 0.02;
-/** How far apart usable and unusable rolls must be on a setting to name it, and how many are named. */
-const TELLING = 0.15;
+/** How many unusable rolls are tried for a cure, and how many cures are named. */
+const TRIED = 5;
 const NAMED = 4;
 
 const SHEET_ROLLS = 24;
@@ -214,36 +218,34 @@ function loudStretch({ index }) {
   return { feed: feed.id, from: best.from, synthetic: feed.kind === "synthetic" };
 }
 
-const faultsOf = (m) => ({
-  black: m.light < BLACK_LIGHT || m.blackSec > BLACK_SEC,
-  white: m.whiteSec > WHITE_SEC,
-  strobing: m.flashesPerSec > FLASHES_PER_SEC,
+/** `own`: the scene as it comes, which a roll is held against. */
+const faultsOf = (m, own) => ({
+  black: (m.light < BLACK_LIGHT || m.blackSec > BLACK_SEC) && (!own || m.light < own.light * BLACK_SHARE),
+  white: m.whiteSec > WHITE_SEC && (!own || m.whiteSec > own.whiteSec),
+  strobing: m.flashesPerSec > FLASHES_PER_SEC && (!own || m.flashesPerSec > own.flashesPerSec),
 });
 
-const median = (values) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
-const round = (v) => Number(v.toPrecision(3));
-
-/** The settings that set the unusable rolls apart from the usable ones, the most first. */
-function telling(specs, rolls) {
-  const bad = rolls.filter((r) => r.unusable);
-  const good = rolls.filter((r) => !r.unusable);
-  if (!bad.length || !good.length) return [];
-  const found = [];
-  for (const spec of specs) {
-    const [b, g] = [bad, good].map((set) => set.map((r) => r.values[spec.key]).filter((v) => v !== undefined));
-    if (!b.length || !g.length) continue;
-    if (spec.type === "enum" || spec.type === "boolean") {
-      const share = (values, v) => values.filter((x) => x === v).length / values.length;
-      const [value, gap] = [...new Set(b)].map((v) => [v, share(b, v) - share(g, v)]).sort((x, y) => y[1] - x[1])[0];
-      const name = spec.options?.[value] ?? (value ? "on" : "off");
-      found.push({ gap, line: `${spec.key}: ${name} in ${percent(share(b, value))} of the unusable rolls, ${percent(share(g, value))} of the others` });
-    } else {
-      const mean = (values) => values.reduce((x, y) => x + y, 0) / values.length;
-      const gap = Math.abs(mean(b) - mean(g)) / (spec.max - spec.min);
-      found.push({ gap, line: `${spec.key}: unusable from ${round(Math.min(...b))} to ${round(Math.max(...b))}, middle ${round(median(b))} (usable middle ${round(median(g))})` });
-    }
-  }
-  return found.filter((f) => f.gap >= TELLING).sort((a, b) => b.gap - a.gap).slice(0, NAMED).map((f) => f.line);
+/** What cures the first few unusable rolls when it alone goes back to the
+ *  scene's default, the best cure first. */
+async function cures(pool, scene, base, own, rolls, warm) {
+  const bad = rolls.filter((r) => r.blamed.length).slice(0, TRIED);
+  const defaults = new Map(scene.settings.map((s) => [s.key, s.default]));
+  const tries = bad.flatMap((r) => [
+    ...Object.keys(r.values)
+      .filter((key) => r.values[key] !== defaults.get(key))
+      .map((key) => ({ name: key, was: r.values[key], run: { set: { ...r.values, [key]: defaults.get(key) }, palette: r.paletteId ?? undefined } })),
+    { name: "the palette", was: r.paletteId, run: { set: r.values } },
+  ]);
+  const results = await pool.all(tries.map((t) => (p) => p.run({ ...base, ...t.run })), warm);
+  const found = new Map();
+  results.forEach((r, i) => {
+    if (r.error || Object.values(faultsOf(r.metrics, own)).some(Boolean)) return;
+    const { name, was } = tries[i];
+    found.set(name, [...(found.get(name) ?? []), was]);
+  });
+  const lines = [...found].sort((a, b) => b[1].length - a[1].length).slice(0, NAMED);
+  if (!lines.length) return [`nothing alone cures any of ${bad.length}`];
+  return lines.map(([name, was]) => `${name} back at its default cures ${was.length} of ${bad.length} (it was ${was.sort().join(", ")})`);
 }
 
 const percent = (share) => `${Math.round(share * 100)}%`;
@@ -306,10 +308,10 @@ async function checkScene(pool, scene, stretch, o, outRoot) {
       if (pictured) await p.drop(["roll"]);
       process.stderr.write(`${scene.id} ${++done}/${seeds.length}\r`);
       if (r.error) return { seed, values, paletteId, picture, error: r.error };
-      const faults = faultsOf(r.metrics);
-      const blamed = FAULTS.filter((f) => faults[f] && !had[f]);
-      const { light, blackSec, whiteSec, flashesPerSec } = r.metrics;
-      return { seed, values, paletteId, picture, metrics: { light, blackSec, whiteSec, flashesPerSec }, blamed, unusable: blamed.length > 0 };
+      const faults = faultsOf(r.metrics, asItComes.metrics);
+      const blamed = FAULTS.filter((f) => faults[f]);
+      const { light, used, blackSec, whiteSec, flashesPerSec } = r.metrics;
+      return { seed, values, paletteId, picture, metrics: { light, used, blackSec, whiteSec, flashesPerSec }, blamed, unusable: blamed.length > 0 };
     }),
     warm,
   );
@@ -333,7 +335,7 @@ async function checkScene(pool, scene, stretch, o, outRoot) {
   const failed = rolls.filter((r) => r.error).length;
   const unusable = rolls.filter((r) => r.unusable).length / rolls.length;
   const already = FAULTS.filter((f) => had[f]);
-  const look = unusable > TOLERATED ? telling(scene.settings, rolls) : [];
+  const look = unusable > TOLERATED ? await cures(pool, scene, base, asItComes.metrics, rolls, warm) : [];
   writeFileSync(join(dir, "rolls.json"), JSON.stringify({ id: scene.id, synthetic: stretch.synthetic, asItComes: asItComes.metrics, count, failed, unusable, look, rolls }, null, 1));
   return { count, failed, unusable, already, look, dir };
 }
@@ -373,7 +375,7 @@ async function main() {
         continue;
       }
       const notes = [
-        ...(r.already.length ? [`${r.already.join(" and ")} as it comes, not counted`] : []),
+        ...(r.already.length ? [`${r.already.join(" and ")} as it comes: only worse counts`] : []),
         ...(r.failed ? [`${r.failed} did not draw`] : []),
       ];
       console.log(`| ${scene.id} | ${o.rolls} | ${r.count.black} | ${r.count.white} | ${r.count.strobing} | ${percent(r.unusable)}${notes.length ? ` (${notes.join("; ")})` : ""} |`);

@@ -770,6 +770,9 @@ body.vc-keys-reveal [data-keycap]::after {
  * the Heat history card. */
 .vc-heat-strip { height: 2px; margin-top: 3px; border-radius: 1px; background: rgba(255,255,255,0.06); }
 .vc-heat-strip[hidden] { display: none; }
+/* The Whole picture sliders come with nothing plugged in, so their rows save
+ * the words and the flat graph that say so until a wire is there. */
+.vc-whole-picture .vc-unwired :is(.vc-drive-summary, .vc-drive-graph, .vc-heat-strip) { display: none; }
 /* A signal monitor's strips (audioMeters.ts): one line per signal, led by a dot in its colour (--c). */
 .vc-heat-monitor { display: grid; gap: 3px; margin-top: 5px; }
 .vc-heat-monitor-line { display: flex; align-items: center; gap: 5px; }

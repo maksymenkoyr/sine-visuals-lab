@@ -12,11 +12,15 @@ import { isWholeSetting } from "./sharedSettings.ts";
  *
  * Most rolls should be worth looking at, so:
  *
- * - A number stays off the outer tenths of its slider. Where even that gives an
- *   empty, white or strobing picture, its setting declares a smaller `random`
- *   range, or none at all; tools/random-rolls.mjs finds those.
+ * - A number stays off the outer tenths of its slider, and is drawn part of the
+ *   way back to its default. Where even that gives an empty, white or strobing
+ *   picture, its setting declares a smaller `random` range, or none at all;
+ *   tools/random-rolls.mjs finds those.
  * - About a third of the settings go to their default, which keeps the scene
  *   recognisable.
+ * - A switch that is on by default stays on: off, it would take something away
+ *   that the scene does.
+ * - A scene that can take the room's palette does, or the new one wouldn't show.
  * - At most two of the Whole picture sliders leave their rest. All seven at once
  *   turn every scene into the same kaleidoscope.
  *
@@ -28,6 +32,8 @@ import { isWholeSetting } from "./sharedSettings.ts";
 const EDGE = 0.1;
 /** How often a setting goes to its default instead. */
 const DEFAULT_SHARE = 0.35;
+/** The least of the way from its default that a number is moved towards the value drawn for it. */
+const REACH = 0.3;
 /** How often no Whole picture slider leaves its rest, and how often one does. Two is the remainder. */
 const WHOLE_NONE = 0.3;
 const WHOLE_ONE = 0.45;
@@ -62,17 +68,28 @@ function rng(seed: number): () => number {
   };
 }
 
-function rolled(spec: SceneSetting, rnd: () => number): number {
-  if (spec.type === "boolean") return rnd() < 0.5 ? 0 : 1;
+function rolled(spec: SceneSetting, home: number, rnd: () => number): number {
+  // "Room" is every scene's word for the palette picked in the Palette card.
+  if (spec.type === "boolean") return home || spec.label.startsWith("Room ") || rnd() < 0.5 ? 1 : 0;
   if (spec.type === "enum") {
-    const free = (spec.options ?? []).map((_, i) => i).filter((i) => !isProLocked(spec, i));
-    return free[Math.floor(rnd() * free.length)] ?? spec.default;
+    const options = spec.options ?? [];
+    const free = options.map((_, i) => i).filter((i) => !isProLocked(spec, i));
+    const room = options.indexOf("Room");
+    return free.includes(room) ? room : (free[Math.floor(rnd() * free.length)] ?? home);
   }
-  const off = EDGE * (spec.max - spec.min);
-  const [lo, hi] = spec.random || [spec.min + off, spec.max - off];
-  const steps = Math.round((lo + rnd() * (hi - lo) - spec.min) / spec.step);
-  // Off the float noise a step like 0.05 leaves behind.
-  return Math.min(spec.max, Number((spec.min + steps * spec.step).toFixed(6)));
+  let to: number;
+  if (spec.random) {
+    const [lo, hi] = spec.random;
+    to = lo + rnd() * (hi - lo);
+  } else {
+    const off = EDGE * (spec.max - spec.min);
+    const drawn = spec.min + off + rnd() * (spec.max - spec.min - 2 * off);
+    to = home + (drawn - home) * (REACH + (1 - REACH) * rnd());
+  }
+  const steps = Math.round((to - spec.min) / spec.step);
+  // Off the float noise a step like 0.05 leaves behind, and on the slider: a
+  // default may lie beyond its end.
+  return Math.max(spec.min, Math.min(spec.max, Number((spec.min + steps * spec.step).toFixed(6))));
 }
 
 export function rollLook({ specs, seed, isAuto, defaultOf, paletteIds }: RollFrom): Roll {
@@ -80,14 +97,14 @@ export function rollLook({ specs, seed, isAuto, defaultOf, paletteIds }: RollFro
   const values: Record<string, number> = {};
   const mine = specs.filter((s) => s.random !== false && !s.variant && !s.advanced && !s.dev && !s.item && !isAuto(s));
   for (const spec of mine) {
-    const keeps = isWholeSetting(spec) || rnd() < DEFAULT_SHARE;
-    values[spec.key] = keeps ? defaultOf(spec) : rolled(spec, rnd);
+    const home = defaultOf(spec);
+    values[spec.key] = isWholeSetting(spec) || rnd() < DEFAULT_SHARE ? home : rolled(spec, home, rnd);
   }
   const whole = mine.filter(isWholeSetting);
   const pick = rnd();
   for (let n = pick < WHOLE_NONE ? 0 : pick < WHOLE_NONE + WHOLE_ONE ? 1 : 2; n > 0 && whole.length > 0; n--) {
     const [spec] = whole.splice(Math.floor(rnd() * whole.length), 1);
-    values[spec.key] = rolled(spec, rnd);
+    values[spec.key] = rolled(spec, spec.default, rnd);
   }
   return { values, paletteId: paletteIds[Math.floor(rnd() * paletteIds.length)] ?? null };
 }

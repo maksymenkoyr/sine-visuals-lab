@@ -3929,10 +3929,12 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
     port.addEventListener("focus", () => showTooltip(port, driveRowAccent(deps.getDriveSetting(sceneId, spec)), portTooltip()));
     port.addEventListener("blur", hideTooltip);
     const summary = document.createElement("span");
+    summary.className = "vc-drive-summary";
     summary.style.cssText = driveSummaryStyle;
 
     const below = document.createElement("div");
     const sparkWrap = document.createElement("div");
+    sparkWrap.className = "vc-drive-graph";
     sparkWrap.style.cssText = driveSparkWrapStyle;
     const sparkCanvas = document.createElement("canvas");
     sparkCanvas.className = "vc-drive-spark";
@@ -3988,6 +3990,7 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
         ? "Pinned — click again or press Esc to close."
         : "Click to pin this setting and choose what it listens to.";
       summary.textContent = driveSummaryForRow(sceneId, spec, setting);
+      boundRowEl?.classList.toggle("vc-unwired", setting !== "scene" && setting.sources.length === 0);
       // --vc-pin-color: read by controlsTheme.ts; set even at "none" so it is
       // right the instant a class lands.
       boundRowEl?.style.setProperty("--vc-pin-color", driveRowAccent(setting));
@@ -5689,6 +5692,7 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
     onRenameLook: deps.onRenameLook,
     onApplyLook: (look) => {
       deps.onApplyLook(look);
+      renderPalettes();
       renderSceneSettings();
     },
     onDeleteLook: deps.onDeleteLook,
@@ -6127,6 +6131,7 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
       const on = open ? 0 : whole.filter(isOn).length;
       return `${open ? "▾" : "▸"} Whole picture${on > 0 ? ` · ${on} on` : ""}`;
     });
+    section.body.className = "vc-whole-picture";
     sharedRows.appendChild(section.el);
     whole.forEach((spec, i) => {
       if (i > 0) section.body.appendChild(spacer());

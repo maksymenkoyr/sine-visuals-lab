@@ -22,9 +22,10 @@ function fault(spec: SceneSetting, value: number): string | null {
   if (value < spec.min || value > spec.max) return "is off the slider";
   const steps = (value - spec.min) / spec.step;
   if (Math.abs(steps - Math.round(steps)) > 1e-6) return "is between two steps";
-  if (spec.type === "boolean" || spec.type === "enum") return null;
+  if (spec.type === "boolean") return spec.default && !value ? "is switched off" : null;
+  if (spec.type === "enum") return null;
   const off = 0.1 * (spec.max - spec.min);
-  const [lo, hi] = spec.random || [spec.min + off, spec.max - off];
+  const [lo, hi] = spec.random || [Math.min(spec.default, spec.min + off), Math.max(spec.default, spec.max - off)];
   return value < lo - spec.step || value > hi + spec.step ? "is outside its range" : null;
 }
 
@@ -51,6 +52,19 @@ describe("a roll", () => {
       }
     }
     expect([...faults]).toEqual([]);
+  });
+
+  it("takes the room's palette wherever a scene can, or the scene's own", () => {
+    const found: string[] = [];
+    for (const scene of listScenes()) {
+      for (const spec of scene.settings!) {
+        const room = spec.type === "boolean" ? (spec.label.startsWith("Room ") ? 1 : -1) : (spec.options ?? []).indexOf("Room");
+        if (room < 0) continue;
+        found.push(scene.id);
+        for (let seed = 1; seed <= SEEDS; seed++) expect([room, spec.default], scene.id).toContain(roll(scene, seed).values[spec.key]);
+      }
+    }
+    expect(found).toEqual(expect.arrayContaining(["chrome", "ember", "oildrops", "plasma", "sweep"]));
   });
 
   it("leaves every wire as it was", () => {
