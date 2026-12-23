@@ -8,6 +8,7 @@ import {
   SCENE_SETTINGS_KEY,
 } from "../render/sceneSettings.ts";
 import type { OutputParams, OutputState } from "./outputSync.ts";
+import { isScopeOf } from "./syncedStores.ts";
 
 /**
  * The output window's smooth arrival: Play held for a moment sends the look
@@ -128,7 +129,7 @@ export function createGlide(
   const settings: SettingChannel[] = [];
   const scopes = new Set([...Object.keys(fromStore), ...Object.keys(toStore)]);
   for (const scope of scopes) {
-    if (scope !== scene && !scope.startsWith(`${scene}@`)) continue;
+    if (!isScopeOf(scope, scene)) continue;
     for (const spec of safe) {
       const a = num(fromStore[scope]?.[spec.key]) ?? spec.default;
       const b = num(toStore[scope]?.[spec.key]) ?? spec.default;

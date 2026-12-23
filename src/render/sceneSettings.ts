@@ -337,12 +337,14 @@ export function settingScope(sceneId: string, key: string): string {
   return `${sceneId}@${currentVariant(sceneId)}`;
 }
 
-/** A setting's resting value under the scene's current variant — see
- *  SceneSetting.variantDefaults. */
+/** A setting's resting value under the scene's current variant. */
 export function settingDefault(sceneId: string, spec: SceneSetting): number {
-  if (!spec.variantDefaults) return spec.default;
-  const variant = currentVariant(sceneId);
-  const value = variant === undefined ? undefined : spec.variantDefaults[variant];
+  return spec.variantDefaults ? variantDefault(spec, currentVariant(sceneId)) : spec.default;
+}
+
+/** The same under a given variant — see SceneSetting.variantDefaults. */
+export function variantDefault(spec: SceneSetting, variant: string | undefined): number {
+  const value = variant === undefined ? undefined : spec.variantDefaults?.[variant];
   return value === undefined ? spec.default : value;
 }
 

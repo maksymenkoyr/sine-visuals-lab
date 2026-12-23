@@ -51,6 +51,15 @@ describe("createCueController", () => {
     expect(c.held()?.scene).toBe("a");
   });
 
+  it("tells two looks apart by the key it is given", () => {
+    const c = createCueController(() => undefined, (s) => s.scene);
+    c.preview(state("a"));
+    c.preview(state("a", { k: "v" }));
+    expect(c.differs()).toBe(false);
+    c.preview(state("b"));
+    expect(c.differs()).toBe(true);
+  });
+
   it("holding Cue puts the preview on the output and follows live edits", () => {
     const sent: string[] = [];
     const c = createCueController((s) => void sent.push(s.scene));
