@@ -10,7 +10,7 @@ import {
   type SceneSetting,
 } from "../render/sceneSettings.ts";
 import type { SceneLook } from "../render/sceneLooks.ts";
-import { FILTER_KEY, isFilterSetting } from "../render/sharedSettings.ts";
+import { FILTER_KEY, isFilterSetting, isWholeSetting } from "../render/sharedSettings.ts";
 import type { Scene } from "../render/scene.ts";
 import { createLooksCard } from "./looksCard.ts";
 import { createMidiCard } from "./midiCard.ts";
@@ -140,6 +140,7 @@ import {
   createChipButton,
   createPickerRow,
   createSignalStrip,
+  type AdvancedSection,
   digitsStyle,
   digitsTextStyle,
   groupHeading,
@@ -510,6 +511,7 @@ export interface DeviceMenuDeps {
   buildShareCode: (look: SceneLook) => string;
   hasLookUndo: (sceneId: string) => boolean;
   onUndoLook: (sceneId: string) => void;
+  onRandomLook: (sceneId: string) => void;
   /** See src/ui/setCard.ts. */
   set: Omit<SetCardDeps, "sceneName">;
   overlay: OverlayCardDeps;
@@ -2114,6 +2116,11 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
   // feed. update() calls through it rather than iterating rows, since only the
   // pinned row has a graph.
   let activeOutputTick: ((drives: SceneDrives, slots: number) => void) | null = null;
+
+  // The Master card's Whole picture fold, rebuilt by renderSceneSettings. Its
+  // line counts what is on while closed, so whatever writes one of those
+  // settings or wires without a rebuild retitles it.
+  let wholeSection: AdvancedSection | null = null;
 
   // Every drive row appendSettingRow builds; reset at the top of
   // renderSceneSettings with sceneRowHandles (any rebuild remakes the Scene card).
@@ -4843,6 +4850,8 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
    *  change, a patch edit, and from renderSceneSettings's tail. Content only;
    *  scheduleCableRecompute() does the measuring. */
   function refreshPatchHighlight(): void {
+    // Every wire plugged or pulled ends up here, and the fold counts wires.
+    wholeSection?.retitle();
     audioMeters.refreshPatchView();
     refreshSpectrumDriveHighlight();
     spectrumCol.classList.toggle("vc-patching", isAnythingShown());
@@ -5076,7 +5085,7 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
   leashRow.className = "vc-row";
   leashRow.append(leashGauge.el);
   const leashOnScreen = watchOnScreen(leashRow);
-  // The scene's shared sliders (render/sharedSettings.ts), refilled by renderSceneSettings.
+  // The scene's shared sliders (render/sharedSettings.ts) that stay in this card, refilled by renderSceneSettings.
   const sharedRows = document.createElement("div");
   masterCard.body.append(masterRow.el, masterExpansionRow.el, masterShapeRow.el, leashRow, sharedRows);
 
@@ -5689,6 +5698,12 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
     hasUndo: deps.hasLookUndo,
     onUndoLook: (sceneId) => {
       deps.onUndoLook(sceneId);
+      renderPalettes();
+      renderSceneSettings();
+    },
+    onRandomLook: (sceneId) => {
+      deps.onRandomLook(sceneId);
+      renderPalettes();
       renderSceneSettings();
     },
   });
@@ -5787,6 +5802,7 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
     function setLinkedValue(value: number): void {
       deps.onSceneSettingChange(sceneId, spec, value);
       for (const l of linked) deps.onSceneSettingChange(sceneId, l.spec, value);
+      if (isWholeSetting(spec)) wholeSection?.retitle();
     }
 
     // A sibling setting's live value by key, for SignalLink.activeWhen
@@ -6095,6 +6111,30 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
     };
   }
 
+  /** The Whole picture sliders, folded away under the Master card's other
+   *  shared row. Closed, the fold's own line counts those that are on. */
+  function appendWholePicture(sceneId: string, all: SceneSetting[]): void {
+    const whole = all.filter(isWholeSetting);
+    if (whole.length === 0) return;
+    const isOn = (spec: SceneSetting): boolean => {
+      const wire = deps.getDriveSetting(sceneId, spec);
+      return (
+        Math.abs(deps.getSceneSettingValue(sceneId, spec) - deps.getSceneSettingDefault(sceneId, spec)) > 1e-6 ||
+        (wire !== "scene" && wire.sources.length > 0)
+      );
+    };
+    const section = createAdvancedSection("whole-picture", "whole picture", (open) => {
+      const on = open ? 0 : whole.filter(isOn).length;
+      return `${open ? "▾" : "▸"} Whole picture${on > 0 ? ` · ${on} on` : ""}`;
+    });
+    sharedRows.appendChild(section.el);
+    whole.forEach((spec, i) => {
+      if (i > 0) section.body.appendChild(spacer());
+      appendSettingRow(section.body, sceneId, spec, all);
+    });
+    wholeSection = section;
+  }
+
   function renderSceneSettings(): void {
     const sceneId = deps.currentSceneId();
     renderedSceneId = sceneId;
@@ -6102,6 +6142,7 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
     const specs = all.filter((s) => !s.shared);
     sceneRows.innerHTML = "";
     sharedRows.innerHTML = "";
+    wholeSection = null;
     filterRowsHost.innerHTML = "";
     filterRows = null;
     sceneWidgetCardsHost.innerHTML = "";
@@ -6248,7 +6289,10 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
       first = false;
       appendSettingRow(sceneRows, sceneId, spec, specs, accent);
     }
-    for (const spec of all) if (spec.shared && !isFilterSetting(spec)) appendSettingRow(sharedRows, sceneId, spec, all);
+    for (const spec of all) {
+      if (spec.shared && !isFilterSetting(spec) && !isWholeSetting(spec)) appendSettingRow(sharedRows, sceneId, spec, all);
+    }
+    appendWholePicture(sceneId, all);
     filterTiles.sync();
 
     // The Scene card title is the block only when the scene has settings but
@@ -6806,7 +6850,10 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
       if (isOpen) syncToScene();
     },
     settingChanged(sceneId, key) {
-      if (isOpen && renderedSceneId === sceneId) sceneRowSyncs.get(key)?.();
+      if (isOpen && renderedSceneId === sceneId) {
+        sceneRowSyncs.get(key)?.();
+        wholeSection?.retitle();
+      }
     },
     applyMidiCc: (target, cc) => midiCard?.applyCc(target, cc),
     isStemsRowOnScreen: () => isOpen && audioMeters.stemRowsOnScreen(),

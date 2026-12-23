@@ -144,6 +144,7 @@ import {
   type SceneSetting,
 } from "./render/sceneSettings.ts";
 import { settingsInPlay } from "./render/sharedSettings.ts";
+import { lateModule } from "./render/lateModule.ts";
 import {
   createPictureMeter,
   createPictureAverager,
@@ -705,6 +706,8 @@ function deskLiveValue(storageKey: string, fallback: number, scope?: string, sub
   }
   return typeof v === "number" && Number.isFinite(v) ? v : fallback;
 }
+
+const random = lateModule("Random", () => import("./render/randomLook.ts"));
 
 const panelSettings = (sceneId: string): SceneSetting[] =>
   settingsInPlay(getScene(sceneId)?.settings ?? [], (spec) => getSceneSetting(sceneId, spec));
@@ -1967,6 +1970,24 @@ function wireDeviceMenu(): void {
       const look = takeUndo(sceneId);
       if (look) applyLookAndPalette(look);
     },
+    onRandomLook: (sceneId) => {
+      const rolls = random.now();
+      if (!rolls) {
+        showHud("Random is still loading — try again");
+        return;
+      }
+      const specs = getScene(sceneId)?.settings ?? [];
+      primeUndo(sceneId, specs, palette.id);
+      const roll = rolls.rollLook({
+        specs,
+        seed: Math.floor(Math.random() * 2 ** 32),
+        isAuto: (s) => (s.auto !== undefined || s.macro !== undefined) && isAutoEnabled(sceneId, s.key),
+        defaultOf: (s) => settingDefault(sceneId, s),
+        paletteIds: PALETTES.map((p) => p.id).filter((id) => id !== palette.id),
+      });
+      rolls.applyRoll(sceneId, specs, roll);
+      applyCarriedPalette(roll.paletteId ?? undefined);
+    },
     set: {
       pads: () => listPads(),
       onAddPad: addPadFromScreen,
@@ -2630,7 +2651,7 @@ async function boot(): Promise<void> {
   // (pinnedAssets.ts header). Scene media waits for its scene or a show
   // (pinMediaOncePaired, the pop-out's onStatus). The sweep waits for the
   // scene bodies, which get the bandwidth first.
-  void preloadScenes().then(pinEverything);
+  void preloadScenes().then(random.load).then(pinEverything);
 
   // Started first so it resolves alongside detectQuality()'s await; awaited
   // before routing, since a deep-linked scene's enterViz() makes the first
