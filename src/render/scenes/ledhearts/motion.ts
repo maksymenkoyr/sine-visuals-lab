@@ -210,7 +210,7 @@ export interface Carry {
   /** Seconds since a kick last lit the wall. */
   since: number;
   /** How much of the light the kicks carry, 0 to 1. While they do, the wall is
-   *  nearly dark between two of them; without any it must not stay so. */
+   *  dim between two of them; without any it must not stay so. */
   share: number;
 }
 

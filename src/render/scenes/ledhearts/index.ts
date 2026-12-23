@@ -10,7 +10,7 @@
  * own: the level speeds the zoom and lifts the light, a kick pushes the zoom,
  * lights the hearts for a moment, makes the near ones beat and runs a
  * heart-shaped ring of light outward, a chord hit swings the hearts, and a drop
- * sends a bigger wave of light out. Between two kicks the wall is nearly dark;
+ * sends a bigger wave of light out. Between two kicks the wall is dim;
  * when none come, the level lights it alone.
  *
  * Over a song the field travels between a few giant hearts and a deep field of

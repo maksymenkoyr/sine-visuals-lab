@@ -338,7 +338,7 @@ has by design.
   lingering ring also reads as a filled disc.
 - Near hearts sit close to the tone curve's top. Light added to them flattens to
   pastel, so the ring and the drop's wave give them less than the far ones.
-- The light swings only if the wall is nearly dark between two kicks. More resting
+- The light swings only if the wall is dim between two kicks. More resting
   light (`LEVEL_QUIET`, `LEVEL_SWING`) takes the swing away faster than more kick
   light brings it back.
 - Flashes: a kick at the near end lights the most of the wall, so `LIGHT_GAP_SEC`
