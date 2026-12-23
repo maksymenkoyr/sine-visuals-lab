@@ -452,6 +452,9 @@ export interface PickerRowSpec {
    *  hovered chip's option text, else the chosen one's. Pair with `icons`,
    *  whose tooltips name each choice. */
   compact?: boolean;
+  /** Each chip is a picture tile, `icons` its whole content; the class rules
+   *  under .vc-tiles (controlsTheme.ts) draw it and the chosen one. */
+  tiles?: boolean;
 }
 
 /** An enum setting's row: same head as a toggle row, a strip of named chips
@@ -498,11 +501,11 @@ export function createPickerRow(spec: PickerRowSpec): PickerRow {
   head.append(label, right);
 
   const strip = document.createElement("div");
-  strip.className = "vc-picker";
+  strip.className = spec.tiles ? "vc-picker vc-tiles" : "vc-picker";
   strip.tabIndex = 0;
   strip.setAttribute("role", "radiogroup");
   strip.setAttribute("aria-label", spec.label);
-  strip.style.cssText = paletteListStyle;
+  if (!spec.tiles) strip.style.cssText = paletteListStyle;
   el.style.setProperty("--vc-accent", spec.accent);
   const isLocked = (i: number): boolean => spec.locked?.(i) ?? false;
   if (spec.compact && spec.description) strip.title = spec.description;
@@ -564,11 +567,13 @@ export function createPickerRow(spec: PickerRowSpec): PickerRow {
   let onScreen: number | null = null;
   function paint(): void {
     chips.forEach((chip, i) => {
-      chip.style.cssText =
-        (i === current ? paletteChipLitStyle : paletteChipStyle) +
-        (i === onScreen ? pickerOnScreenStyle : "") +
-        (spec.icons?.[i] ? pickerIconChipStyle : "") +
-        (isLocked(i) ? " opacity: 0.4; cursor: not-allowed;" : "");
+      if (!spec.tiles) {
+        chip.style.cssText =
+          (i === current ? paletteChipLitStyle : paletteChipStyle) +
+          (i === onScreen ? pickerOnScreenStyle : "") +
+          (spec.icons?.[i] ? pickerIconChipStyle : "") +
+          (isLocked(i) ? " opacity: 0.4; cursor: not-allowed;" : "");
+      }
       chip.setAttribute("aria-checked", String(i === current));
       if (i === onScreen) chip.setAttribute("aria-current", "true");
       else chip.removeAttribute("aria-current");

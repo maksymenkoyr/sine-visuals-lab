@@ -55,7 +55,7 @@ flowchart LR
   corner --> rec["Record a clip"]
 
   panel --> soundIn["Sound in: Input, Bands, meters"]
-  panel --> look["Look: Master, Scene, Looks, Palette"]
+  panel --> look["Look: Master, Filter, Scene, Looks, Palette"]
   panel --> wires["Wires: signal to setting"]
   panel --> power["Machine: Power, Output"]
   panel --> show["Show: Set pads + Autopilot, Overlay, MIDI"]
@@ -156,6 +156,10 @@ Darker means more important.
       scene, its Finish (a soft glow, grain and darker edges over the
       picture), and Auto for everything · `src/ui/leashGauge.ts`,
       `src/render/pictureStage.ts`
+    - ●●○ **Filter card** — any scene drawn again in another material: blocks,
+      cracked glass, print dots, an old TV. Tap a tile to keep it, hold it to see
+      it only while pressed; it moves with the hits. For both audiences: the scenes
+      they know in a new look · `src/ui/filterCard.ts`, `src/render/filterStage.ts`
     - ●○○ **Scene card** — the scene's own settings, each with Auto and
       Reset, plus any custom widget the scene declares ·
       `src/render/sceneSettings.ts`, `src/ui/widgets/registry.ts`

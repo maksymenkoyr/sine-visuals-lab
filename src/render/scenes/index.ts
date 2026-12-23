@@ -1,6 +1,6 @@
 import { listScenes, registerScene, type Scene, type SceneStage } from "../scene.ts";
 import { loadScene } from "../lazyScene.ts";
-import { loadFilters } from "../filterStage.ts";
+import { loadFilters } from "../filterLook.ts";
 import { afterLoadAtIdle } from "../../pinnedAssets.ts";
 import { collectPrivateScenes } from "./privateScenes.ts";
 import { collectScenes } from "./sceneModules.ts";

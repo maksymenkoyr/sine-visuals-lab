@@ -21,7 +21,6 @@ import {
 import { applySensitivity } from "../../src/audio/sensitivity.ts";
 import { toggleDriveMute } from "../../src/render/driveMute.ts";
 import { createDriveEngine, PASSTHROUGH_DRIVES } from "../../src/render/drives.ts";
-import { loadFilters } from "../../src/render/filterStage.ts";
 import { createGL } from "../../src/render/gl.ts";
 import { getHitShape } from "../../src/audio/hitStrength.ts";
 import { loadScene } from "../../src/render/lazyScene.ts";
@@ -51,7 +50,7 @@ interface OpenOptions {
 async function open(gl: WebGL2RenderingContext, o: OpenOptions) {
   const scene = listScenes().find((s) => s.id === o.scene);
   if (!scene) throw new Error(`no scene "${o.scene}"`);
-  await Promise.all([loadScene(scene), loadFilters()]);
+  await loadScene(scene);
   for (const [k, v] of Object.entries(o.set)) setOverride(scene.id, k, v);
   for (const k of o.mute) toggleDriveMute(scene.id, k);
   for (const spec of [getSensitivitySpec(), getExpansionSpec(), getSmoothingSpec()]) seedAuto(scene.id, spec.key, spec.default);

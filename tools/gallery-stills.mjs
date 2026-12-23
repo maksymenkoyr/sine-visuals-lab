@@ -9,6 +9,11 @@
 // scenes differently or black).
 //
 //   npm run gallery-stills [-- id,id] [--at S] [--port P] [--base URL]
+//   npm run gallery-stills -- --filters
+//
+// --filters shoots the panel's filter tiles instead (src/ui/filterCard.ts):
+// FILTER_SCENE plain and through each picture filter, into
+// src/ui/filterStills/. Run it when a filter is added or changes its look.
 //
 // Starts its own dev server on --port (default 5299), or uses the one at
 // --base. Each scene gets a fresh browser context on synthetic audio at
@@ -28,9 +33,11 @@ import { mkdirSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { request } from "node:https";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { FILTER_KEY, FILTER_NAMES, FILTER_PUNCH_KEY, FILTER_SIZE_KEY, filterFile } from "../src/render/sharedSettings.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const OUT_DIR = join(ROOT, "src/ui/stills");
+const FILTER_DIR = join(ROOT, "src/ui/filterStills");
 
 // Must equal PREVIEW_W / PREVIEW_H in src/ui/gallery.ts: the tile draws its
 // live canvas at that size, so a still of another size would jump on swap.
@@ -42,6 +49,16 @@ const BPM = 120;
 /** Scenes whose default moment is dark, empty or mid-transition get their own. */
 const AT_BY_SCENE = {};
 
+/** Bright shapes on black in the panel's own violet: every filter reads on it. */
+const FILTER_SCENE = "nebula";
+/** Twice a tile's width in the panel, for a dense screen. */
+const TILE_W = 192;
+const TILE_H = 120;
+/** Shot this much bigger and scaled down, so the thin lines stay smooth. */
+const TILE_SHOT_SCALE = 4;
+/** Cells twice their usual size, or a tile this small shows a grey haze. */
+const TILE_FILTER_SIZE = 2;
+
 const args = process.argv.slice(2);
 const opt = (k, d) => {
   const i = args.indexOf(k);
@@ -50,7 +67,7 @@ const opt = (k, d) => {
 const port = opt("--port", "5299");
 const baseArg = opt("--base", null);
 const atArg = opt("--at", null);
-const idsArg = args.find((a, i) => !a.startsWith("--") && !(i > 0 && args[i - 1].startsWith("--")));
+const idsArg = args.find((a, i) => !a.startsWith("--") && !(i > 0 && args[i - 1].startsWith("--") && args[i - 1] !== "--filters"));
 const base = (baseArg ?? `https://localhost:${port}`).replace(/\/$/, "");
 
 if (atArg !== null && !(Number(atArg) >= 0)) {
@@ -88,23 +105,59 @@ async function startServer() {
   throw new Error("dev server did not answer within 60 s");
 }
 
-const server = baseArg ? null : await startServer();
-let browser = null;
-let failed = false;
-try {
-  browser = await chromium.launch({
-    channel: "chromium",
-    args: [
-      "--use-fake-device-for-media-stream",
-      "--use-fake-ui-for-media-stream",
-      "--autoplay-policy=no-user-gesture-required",
-      "--enable-gpu",
-      "--use-angle=metal",
-      "--enable-gpu-rasterization",
-      "--ignore-gpu-blocklist",
-    ],
-  });
+/** Opens `id` on synthetic audio with the app's chrome hidden and waits `atS` seconds. */
+async function openScene(browser, id, width, height, atS) {
+  const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width, height }, deviceScaleFactor: 1 });
+  const page = await context.newPage();
+  await page.goto(`${base}/?audio=synthetic&bpm=${BPM}&quality=high#/v/${id}`, { waitUntil: "load", timeout: 60000 });
+  await page.waitForFunction(() => typeof window.__viz !== "undefined", null, { timeout: 20000 });
+  // The cursor overlay hangs off <html>, outside body.
+  await page.addStyleTag({ content: "body > :not(canvas), #__cur { visibility: hidden !important; }" });
+  await page.waitForTimeout(atS * 1000);
+  const probe = await page.evaluate(() => window.__viz.probe());
+  if (probe?.scene && probe.scene !== id) {
+    throw new Error(`rendered scene is "${probe.scene}", not "${id}": it likely failed to compile`);
+  }
+  return page;
+}
 
+/** What `page` shows now, as a `width` x `height` WebP. */
+async function shootWebp(page, width, height) {
+  const png = await page.screenshot({ type: "png" });
+  const webpBase64 = await page.evaluate(
+    async ({ b64, quality, width, height }) => {
+      const png = await (await fetch(`data:image/png;base64,${b64}`)).blob();
+      const bitmap = await createImageBitmap(png, { resizeWidth: width, resizeHeight: height, resizeQuality: "high" });
+      const canvas = new OffscreenCanvas(width, height);
+      canvas.getContext("2d").drawImage(bitmap, 0, 0);
+      const blob = await canvas.convertToBlob({ type: "image/webp", quality });
+      const out = new Uint8Array(await blob.arrayBuffer());
+      let s = "";
+      for (let i = 0; i < out.length; i += 0x8000) s += String.fromCharCode(...out.subarray(i, i + 0x8000));
+      return btoa(s);
+    },
+    { b64: png.toString("base64"), quality: STILL_QUALITY, width, height },
+  );
+  return Buffer.from(webpBase64, "base64");
+}
+
+/** The filter tiles' stills: a page each, all at once, so they show the same moment of FILTER_SCENE. */
+async function shootFilters(browser) {
+  mkdirSync(FILTER_DIR, { recursive: true });
+  const shoot = async (name, index) => {
+    const page = await openScene(browser, FILTER_SCENE, TILE_W * TILE_SHOT_SCALE, TILE_H * TILE_SHOT_SCALE, DEFAULT_AT_S);
+    const settings = { [FILTER_KEY]: index, [FILTER_SIZE_KEY]: TILE_FILTER_SIZE, [FILTER_PUNCH_KEY]: 0 };
+    await page.evaluate((params) => window.__viz.setParams(params), { scene: FILTER_SCENE, autoPin: true, settings });
+    await page.waitForTimeout(500);
+    const webp = await shootWebp(page, TILE_W, TILE_H);
+    writeFileSync(join(FILTER_DIR, filterFile(name)), webp);
+    console.log(`${filterFile(name)}  ${(webp.length / 1024).toFixed(1)} kB`);
+  };
+  await Promise.all(["None", ...FILTER_NAMES].map(shoot));
+}
+
+/** The gallery's stills: every free scene, or those named. */
+async function shootScenes(browser) {
   const bootCtx = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: STILL_W, height: STILL_H } });
   const bootPage = await bootCtx.newPage();
   await bootPage.goto(`${base}/?audio=synthetic&bpm=${BPM}`, { waitUntil: "load", timeout: 60000 });
@@ -127,41 +180,11 @@ try {
   mkdirSync(OUT_DIR, { recursive: true });
   let totalKb = 0;
   for (const id of ids) {
-    const context = await browser.newContext({
-      ignoreHTTPSErrors: true,
-      viewport: { width: STILL_W, height: STILL_H },
-      deviceScaleFactor: 1,
-    });
+    let page = null;
     try {
-      const page = await context.newPage();
-      await page.goto(`${base}/?audio=synthetic&bpm=${BPM}&quality=high#/v/${id}`, { waitUntil: "load", timeout: 60000 });
-      await page.waitForFunction(() => typeof window.__viz !== "undefined", null, { timeout: 20000 });
-      // The cursor overlay hangs off <html>, outside body.
-      await page.addStyleTag({ content: "body > :not(canvas), #__cur { visibility: hidden !important; }" });
       const atS = atArg !== null ? Number(atArg) : (AT_BY_SCENE[id] ?? DEFAULT_AT_S);
-      await page.waitForTimeout(atS * 1000);
-      const probe = await page.evaluate(() => window.__viz.probe());
-      if (probe?.scene && probe.scene !== id) {
-        throw new Error(`rendered scene is "${probe.scene}", not "${id}": it likely failed to compile`);
-      }
-      const png = await page.screenshot({ type: "png" });
-      const webpBase64 = await page.evaluate(
-        async ({ b64, quality }) => {
-          const bin = atob(b64);
-          const bytes = new Uint8Array(bin.length);
-          for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-          const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
-          const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
-          canvas.getContext("2d").drawImage(bitmap, 0, 0);
-          const blob = await canvas.convertToBlob({ type: "image/webp", quality });
-          const out = new Uint8Array(await blob.arrayBuffer());
-          let s = "";
-          for (let i = 0; i < out.length; i += 0x8000) s += String.fromCharCode(...out.subarray(i, i + 0x8000));
-          return btoa(s);
-        },
-        { b64: png.toString("base64"), quality: STILL_QUALITY },
-      );
-      const webp = Buffer.from(webpBase64, "base64");
+      page = await openScene(browser, id, STILL_W, STILL_H, atS);
+      const webp = await shootWebp(page, STILL_W, STILL_H);
       writeFileSync(join(OUT_DIR, `${id}.webp`), webp);
       totalKb += webp.length / 1024;
       console.log(`${id}  ${(webp.length / 1024).toFixed(1)} kB`);
@@ -169,7 +192,7 @@ try {
       failed = true;
       console.error(`${id}  ERROR: ${err?.message ?? err}`);
     } finally {
-      await context.close();
+      await page?.context().close();
     }
   }
   console.log(`gallery-stills: ${ids.length} scene(s), ${totalKb.toFixed(1)} kB`);
@@ -183,6 +206,27 @@ try {
       }
     }
   }
+}
+
+const server = baseArg ? null : await startServer();
+let browser = null;
+let failed = false;
+try {
+  browser = await chromium.launch({
+    channel: "chromium",
+    args: [
+      "--use-fake-device-for-media-stream",
+      "--use-fake-ui-for-media-stream",
+      "--autoplay-policy=no-user-gesture-required",
+      "--enable-gpu",
+      "--use-angle=metal",
+      "--enable-gpu-rasterization",
+      "--ignore-gpu-blocklist",
+    ],
+  });
+
+  if (args.includes("--filters")) await shootFilters(browser);
+  else await shootScenes(browser);
 } catch (err) {
   failed = true;
   console.error(`gallery-stills: ${err?.message ?? err}`);

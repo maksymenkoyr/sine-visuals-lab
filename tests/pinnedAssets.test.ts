@@ -17,6 +17,7 @@ const GLOB_URL_QUERY_RE = /query:\s*["']\?(?:worker&)?url(?:&no-inline)?["']/;
 /** Files whose `?url` glob is deliberately left unpinned, with the reason. */
 const UNPINNED_URL_GLOBS = new Map([
   ["src/ui/galleryStills.ts", "a gallery still that 404s after a deploy just leaves its tile to the live preview"],
+  ["src/ui/filterCard.ts", "a filter tile whose still 404s after a deploy still has its name"],
 ]);
 
 describe("every ?url / ?worker&url import is pinned", () => {

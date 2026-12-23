@@ -1,9 +1,9 @@
+import type { FilterLook } from "./filterLook.ts";
+import { FILTER_SHADERS } from "./filters/index.ts";
 import { createFullscreenQuad, createProgram, createTargetList, drawFullscreenQuad, type ColorTarget, type ColorTargetOptions, type GLProgram } from "./gl.ts";
 import { NOISE_HASH_GLSL, NOISE_MASK } from "./noiseHash.ts";
-import { FILTER_AMOUNT_KEY, FILTER_KEY, FILTER_NAMES, FILTER_PUNCH_KEY, FILTER_SIZE_KEY, type FilterName } from "./sharedSettings.ts";
-import { resolveSceneSetting } from "./autoTune.ts";
-import type { Scene } from "./scene.ts";
-import type { SceneDrives } from "./drives.ts";
+import { deferProgramChecks } from "./programCache.ts";
+import type { FilterName } from "./sharedSettings.ts";
 
 /**
  * The picture filters: a scene's finished picture drawn again in another
@@ -14,9 +14,9 @@ import type { SceneDrives } from "./drives.ts";
  * filter picked nothing here runs.
  *
  * Which filter a scene has, how big, how much and how hard a hit moves it are
- * shared settings (sharedSettings.ts). The shaders are in filters/, one file
- * each, loaded together after the page's first paint; until they are here the
- * scene shows plain.
+ * shared settings (sharedSettings.ts), read by filterLook.ts. The shaders are
+ * in filters/, one file each. All of this loads after a page's first paint:
+ * import it nowhere but through filterLook.ts's `loadFilters`.
  *
  * First the stage makes a small copy of the picture with all its smaller sizes
  * (mipmaps), so a filter reads the light of a whole cell in one tap and a thin
@@ -56,16 +56,6 @@ const MOVES_FROM = 0.3;
 const HIT_GAP_SEC = 0.38;
 /** A rise smaller than this isn't a new hit. */
 const HIT_RISE = 0.1;
-
-export interface FilterLook {
-  name: FilterName;
-  size: number;
-  amount: number;
-  /** The Punch slider. */
-  punch: number;
-  /** What the Punch slider's wire reads now, 0..1. */
-  reading: number;
-}
 
 /** What a filter gets to see of its wire. */
 export interface FilterHit {
@@ -110,41 +100,6 @@ export interface FilterShader {
   firstScale?: number;
   /** `vec3 filtered(vec2 uv)`, the filtered picture's colour. */
   body: string;
-}
-
-let shaders: Readonly<Record<FilterName, FilterShader>> | null = null;
-let loading: Promise<void> | null = null;
-
-/** Fetches the filters' shaders, once. A failed fetch is tried again by the next call. */
-export function loadFilters(): Promise<void> {
-  loading ??= import("./filters/index.ts").then(
-    (m) => {
-      shaders = m.FILTER_SHADERS;
-    },
-    (err) => {
-      loading = null;
-      console.warn("Filters could not be loaded:", err);
-    },
-  );
-  return loading;
-}
-
-/** What `scene` is filtered with now, or null for the plain picture. */
-export function filterLook(scene: Scene, drives: () => SceneDrives): FilterLook | null {
-  const read = (key: string): number => {
-    const spec = scene.settings?.find((s) => s.shared && s.key === key);
-    return spec ? resolveSceneSetting(scene.id, spec) : 0;
-  };
-  const name = FILTER_NAMES[Math.round(read(FILTER_KEY)) - 1];
-  if (!name) return null;
-  const amount = read(FILTER_AMOUNT_KEY);
-  if (amount <= 0) return null;
-  if (!shaders) {
-    void loadFilters();
-    return null;
-  }
-  const reading = Math.min(1, Math.max(0, drives().value(FILTER_PUNCH_KEY, 0)));
-  return { name, amount, size: read(FILTER_SIZE_KEY), punch: read(FILTER_PUNCH_KEY), reading };
 }
 
 /** How fast the filters' clock runs for a reading of AnimSong.playing. */
@@ -286,18 +241,20 @@ export function createFilterStage(gl: WebGL2RenderingContext): FilterStage {
   }
 
   function programsFor(name: FilterName): GLProgram[] {
-    let list = programs.get(name);
-    if (!list) {
-      list = filterShaders(shaders![name]).map((source) => {
-        const p = createProgram(gl, source);
-        p.use();
-        p.setI("uPic", 0);
-        p.setI("uSmall", 1);
-        p.setI("uFirst", 2);
-        return p;
-      });
-      programs.set(name, list);
+    const known = programs.get(name);
+    if (known) return known;
+    const list: GLProgram[] = [];
+    // Both passes compile at once: a filter is picked mid-show.
+    deferProgramChecks(() => {
+      for (const source of filterShaders(FILTER_SHADERS[name])) list.push(createProgram(gl, source));
+    });
+    for (const p of list) {
+      p.use();
+      p.setI("uPic", 0);
+      p.setI("uSmall", 1);
+      p.setI("uFirst", 2);
     }
+    programs.set(name, list);
     return list;
   }
 
@@ -322,7 +279,7 @@ export function createFilterStage(gl: WebGL2RenderingContext): FilterStage {
       }
       const copy = smallFor(w, h);
       const passes = programsFor(look.name);
-      const first = passes.length > 1 ? firstFor(copy, shaders![look.name].firstScale ?? 1) : null;
+      const first = passes.length > 1 ? firstFor(copy, FILTER_SHADERS[look.name].firstScale ?? 1) : null;
       for (const unit of [2, 1]) bind(unit, null);
       bind(0, from);
       gl.bindFramebuffer(gl.FRAMEBUFFER, copy.fbo);
