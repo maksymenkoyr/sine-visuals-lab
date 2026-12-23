@@ -1,6 +1,7 @@
 import { listScenes, registerScene, type Scene, type SceneStage } from "../scene.ts";
 import { loadScene } from "../lazyScene.ts";
 import { loadFilters } from "../filterLook.ts";
+import { loadWholePicture } from "../wholePicture.ts";
 import { afterLoadAtIdle } from "../../pinnedAssets.ts";
 import { collectPrivateScenes } from "./privateScenes.ts";
 import { collectScenes } from "./sceneModules.ts";
@@ -74,7 +75,7 @@ export function preloadScenes(): Promise<void> {
       const rest = all.filter((s) => sceneStage(s.id) !== "released");
       void loadAll(released)
         .then(() => loadAll(rest))
-        .then(loadFilters)
+        .then(() => Promise.all([loadFilters(), loadWholePicture()]))
         .then(() => resolve());
     });
   });

@@ -7,8 +7,9 @@ import type { SceneSetting } from "./sceneSettings.ts";
  * per scene, saved in looks and share codes, sent to the pop-out and a TV,
  * glided and reset by the code that already does it for the scene's own. The
  * body never sees them: whoever draws the finished picture reads them
- * (compositor.ts). The panel shows them in the Master card and the filter's in
- * the Filter card, not with the scene's own rows.
+ * (compositor.ts). The panel shows them in the Master card, the Whole picture
+ * sliders folded away there, and the filter's in the Filter card, not with the
+ * scene's own rows.
  */
 
 export const FINISH_KEY = "finish";
@@ -29,6 +30,38 @@ function finishSetting(rest: number): SceneSetting {
     shared: true,
   };
 }
+
+/** The Whole picture sliders (wholePictureStage.ts), in the order they work on
+ *  the picture. Each rests where it changes nothing. Their keys carry a prefix
+ *  because some scenes have a Symmetry or a Twist of their own. */
+const wholeSetting = (key: string, label: string, description: string, range: Pick<SceneSetting, "min" | "max" | "default"> & { step?: number }): SceneSetting => ({
+  key,
+  label,
+  description,
+  group: "Post",
+  step: 0.05,
+  ...range,
+  hardEnds: true,
+  masterScale: false,
+  shared: true,
+  drive: { default: { mix: "add", sources: [] } },
+});
+
+export const WHOLE_SETTINGS = {
+  symmetry: wholeSetting("wholeSymmetry", "Symmetry", "Folds the picture like a mirror. 1 is left and right, 2 adds top and bottom, from 3 on a kaleidoscope with that many arms.", { min: 0, max: 8, step: 1, default: 0 }),
+  tiles: wholeSetting("wholeTiles", "Tiles", "Repeats the picture side by side, every other copy mirrored so that no joins show.", { min: 1, max: 4, default: 1 }),
+  twist: wholeSetting("wholeTwist", "Twist", "Swirls the picture round its middle. Left of 0 it turns the other way.", { min: -1, max: 1, default: 0 }),
+  trails: wholeSetting("wholeTrails", "Trails", "Light leaves a tail behind. Further right it fades more slowly.", { min: 0, max: 1, default: 0 }),
+  hue: wholeSetting("wholeHue", "Hue drift", "How far the colours wander from their own and back, slowly.", { min: 0, max: 1, default: 0 }),
+  brightness: wholeSetting("wholeBrightness", "Brightness", "Lifts the dark parts and leaves white as it is. Left of 1 the whole picture gets darker.", { min: 0, max: 2, default: 1 }),
+  vignette: wholeSetting("wholeVignette", "Vignette", "Darkens the picture towards its edges.", { min: 0, max: 1, default: 0 }),
+} as const;
+export type WholeName = keyof typeof WHOLE_SETTINGS;
+
+const WHOLE_KEYS: ReadonlySet<string> = new Set(Object.values(WHOLE_SETTINGS).map((s) => s.key));
+
+/** Whether a setting is one of the Whole picture sliders, which the panel folds away in the Master card. */
+export const isWholeSetting = (spec: SceneSetting): boolean => spec.shared === true && WHOLE_KEYS.has(spec.key);
 
 /** The picture filters (filterStage.ts). A look and a share code hold a
  *  filter as its place in this list: add at the end, never reorder. */
@@ -115,5 +148,5 @@ export function settingsInPlay(specs: SceneSetting[], value: (spec: SceneSetting
 }
 
 export function sharedSettings(card: { finish?: number }): SceneSetting[] {
-  return [finishSetting(card.finish ?? 0), ...FILTER_SETTINGS];
+  return [finishSetting(card.finish ?? 0), ...Object.values(WHOLE_SETTINGS), ...FILTER_SETTINGS];
 }
