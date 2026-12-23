@@ -314,7 +314,7 @@ their 2026-10-06 ask for a trail in dim − 1 directions, left open until now:
   | Cube | 2.98 / 4.51 → 5.56 / 8.86 | 0.81 / 1.20 → 1.01 / 1.44 | 3.8× → 6.2× |
   | Tesseract | 1.99 / 3.04 → 5.74 / 8.11 | 0.58 / 0.89 → 0.65 / 0.84 | 3.4× → 9.6× |
 
-2026-12-22 — the owner, about all their scenes: "even thos i 'release' they are
+2026-12-22 (#906) — the owner, about all their scenes: "even thos i 'release' they are
 quite unfinished. some controls are unneded. some have bad range either to narrow
 or to wide and default setup is behind"; "delete useles controls". The bar is a
 finished scene in commercial VJ software (`docs/scene-factory.md`):
@@ -382,7 +382,7 @@ finished scene in commercial VJ software (`docs/scene-factory.md`):
   very end, where most palettes are nearly white and Colours changed nothing
   past a third; the ground rising with the square of Colours, which bunched the
   slider's change near its end.
-- 2026-12-23, two blind judges chose the new look (82% and 88% sure); a third
+- 2026-12-23 (#906), two blind judges chose the new look (82% and 88% sure); a third
   scored it 25 of 32 on the bar, against 15. Their one complaint: every ten
   seconds it was much the same figure with a tail to the left. So the row now
   turns like a compass needle seen from the side (`rowCourse`): it crosses the
@@ -392,7 +392,7 @@ finished scene in commercial VJ software (`docs/scene-factory.md`):
   cut it off at the top with an empty frame beside it. With Mirror on the row
   stays across the frame, since its arms need a figure off the centre. Judged
   again: both chose the new look, 80% and 92% sure, 25 of 32 against 18.
-- 2026-12-23, after a review: a kick now grows the figure as much in the tunnel as
+- 2026-12-23 (#906), after a review: a kick now grows the figure as much in the tunnel as
   across the frame, about 40% (it was 8%), so at rest the tunnel's mouth is smaller.
   At the frame's edge the figure grows inward, and strong wires level off
   (`heldReading`, `poppedRadius`). Flow goes down to 0 again, the Master's Scale

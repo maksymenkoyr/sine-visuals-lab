@@ -206,7 +206,7 @@ onsets (106 in the window, ≈6.6/s):
     1.75 → 1.74 in silence; hits a minute 414 → 416 on the song, 0 → 0 in
     silence.
 
-- 2026-12-23, finishing pass. The owner, 2026-12-22, about all their scenes:
+- 2026-12-23 (#906), finishing pass. The owner, 2026-12-22, about all their scenes:
   "even thos i 'release' they are quite unfinished. some controls are unneded.
   some have bad range either to narrow or to wide and default setup is behind".
   Before, every song and silence alike ended in one small white ball.

@@ -142,7 +142,7 @@ the reference's sparse still state while the music plays, by design.
     0.80 → 0.80, p95 1.07 → 1.07; hits a minute on the song
     365 → 362, in silence 0 → 0; drops a minute on the song
     0 → 2, in silence 0 → 0.
-- 2026-12-23, finishing pass (`docs/scene-factory.md`). Fast check, before and
+- 2026-12-23 (#906), finishing pass (`docs/scene-factory.md`). Fast check, before and
   after:
 
   | Scene | Frame used | Song against silence | After a kick | Lightness | Flashes/s | Verdict |
