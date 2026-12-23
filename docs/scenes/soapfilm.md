@@ -116,7 +116,7 @@ Only the ratio means anything there: under half of Ember.
 
 ## Decisions and pivots
 
-2026-12-23, second round: the deep check's plan, carried out.
+2026-12-23 (#912), second round: the deep check's plan, carried out.
 
 - Scene line before and after: the first table under "Measurements".
 - Rise and fall (`swell`) is new: the black's edge climbs in a loud part, sinks
@@ -151,7 +151,7 @@ Only the ratio means anything there: under half of Ember.
   noiseHash.ts's, which made other folds (`LATTICE`). A look saved before this may open as a
   different picture.
 
-First round, 2026-12-23:
+First round, 2026-12-23 (#912):
 
 - Passes of its own, not `fluidSim.ts`: the film acts on the flow (at every
   point thick film sinks and thin film rises), and the shared solver takes its
