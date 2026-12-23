@@ -32,7 +32,7 @@ export const ZOOM_LAYERS = 3;
 /** Octaves per minute at Zoom out 1 with its drive reading 1. Music's All
  *  level sits well under 1 (docs/scenes/chladni.md, Measurements), so full
  *  speed on real music is that share of this. */
-export const ZOOM_OCTAVES_PER_MIN = 3;
+export const ZOOM_OCTAVES_PER_MIN = 9;
 
 /** How peaked the layer bell is: zoomBell is sin(pi x) to twice this power.
  *  Peaked, so most of the time one layer carries the plate and the figure

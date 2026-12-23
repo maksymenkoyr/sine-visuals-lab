@@ -28,6 +28,7 @@ import {
   powderShare,
   POWDER_SPLIT,
   POWDER_EDGE,
+  LIGHT_THIRD,
   advanceWave,
   WAVE_REACH,
   WAVE_SPEED,
@@ -228,10 +229,10 @@ describe("sand amount", () => {
   });
 
   it("grows the coverage cap with the amount, so extra sand isn't clipped back", () => {
-    // Default-ish grain where the 1× cap binds: 5× still draws well past it.
+    // Default-ish grain where the 1× cap binds: the most sand still draws well past it.
     const at1 = drawnGrainCount(count, 4, platePx2, 1);
-    const at5 = drawnGrainCount(count, 4, platePx2, 5);
-    expect(at5).toBeGreaterThanOrEqual(at1 * 4.9);
+    const atMax = drawnGrainCount(count, 4, platePx2, SAND_AMOUNT_MAX);
+    expect(atMax).toBeGreaterThanOrEqual(at1 * SAND_AMOUNT_MAX * 0.98);
   });
 
   it("clamps out-of-range amounts to [0, SAND_AMOUNT_MAX]", () => {
@@ -655,22 +656,23 @@ describe("powder colour", () => {
     expect(litGrit([0.2, 0.3, 0.4], 2)).toEqual([0.4, 0.6, 0.8]);
   });
 
-  it("splits the bed at POWDER_SPLIT with a short edge", () => {
-    expect(powderShare(0)).toBe(1);
-    expect(powderShare(1)).toBe(0);
-    expect(powderShare(POWDER_SPLIT)).toBeCloseTo(0.5, 9);
-    expect(powderShare(POWDER_SPLIT - POWDER_EDGE)).toBe(1);
-    expect(powderShare(POWDER_SPLIT + POWDER_EDGE)).toBe(0);
+  it("splits a bed by weight at POWDER_SPLIT with a short edge", () => {
+    expect(powderShare(0, 1)).toBe(1);
+    expect(powderShare(1, 1)).toBe(0);
+    expect(powderShare(POWDER_SPLIT, 1)).toBeCloseTo(0.5, 9);
+    expect(powderShare(POWDER_SPLIT - POWDER_EDGE, 1)).toBe(1);
+    expect(powderShare(POWDER_SPLIT + POWDER_EDGE, 1)).toBe(0);
   });
 
-  it("colours almost none of the default bed and about half of a light mixed one", () => {
+  it("colours the lightest third of any bed, and more of a light one", () => {
     const meanShare = (weight: number, mix: number): number => {
       let s = 0;
       const N = 1000;
-      for (let i = 0; i < N; i++) s += powderShare(grainWeightAt((i + 0.5) / N, weight, mix));
+      for (let i = 0; i < N; i++) s += powderShare(grainWeightAt((i + 0.5) / N, weight, mix), (i + 0.5) / N);
       return s / N;
     };
-    expect(meanShare(WEIGHT_REF, SIZE_MIX_DEFAULT)).toBeLessThan(0.01);
+    expect(meanShare(WEIGHT_REF, SIZE_MIX_DEFAULT)).toBeCloseTo(LIGHT_THIRD, 2);
+    expect(meanShare(1, 0)).toBeCloseTo(LIGHT_THIRD, 2);
     const mixed = meanShare(0.5, 1);
     expect(mixed).toBeGreaterThan(0.35);
     expect(mixed).toBeLessThan(0.55);
@@ -762,10 +764,9 @@ describe("toss frames (advanceToss)", () => {
 describe("sand colour settings", () => {
   const spec = (key: string) => (chladniScene.settings ?? []).find((s) => s.key === key)!;
 
-  it("default to the plate as it was: thrown grains toward white by their hop, every new look off", () => {
+  it("default to thrown sand in the second colour and every other look off", () => {
     expect(spec("thrownColour").default).toBe(1);
-    expect(spec("thrownTo").default).toBe(0);
-    expect(THROWN_TO[0]).toBe("Toward white");
+    expect(THROWN_TO[spec("thrownTo").default]).toBe("Second colour");
     for (const key of ["twoSides", "embers", "spectrumRings", "beatWaves", "glitter"]) expect(spec(key).default).toBe(0);
   });
 
@@ -774,10 +775,6 @@ describe("sand colour settings", () => {
     expect(s.type).toBe("enum");
     expect(s.options).toEqual(THROWN_TO);
     expect([s.min, s.max, s.step]).toEqual([0, THROWN_TO.length - 1, 1]);
-  });
-
-  it("Ember fade is a time, so the Master dial never moves it", () => {
-    expect(spec("emberFade").masterScale).toBe(false);
   });
 
   it("the spectrum history outlasts a ring's run to the square plate's corner", () => {

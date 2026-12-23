@@ -23,8 +23,8 @@
 // scaled back and lifted a little toward white (litGrit), while powder is
 // scaled back by the bed's brightest shade. That can pull two colours
 // together (a pale ink and pale grit both lit near white) or push them apart.
-// So the distance is the smaller of the two: the colours as they are, which is
-// what a low Grain brightness shows, and both lit at POWDER_LIT_GAIN.
+// So the distance is the smaller of the two: the colours as they are, as in a
+// sprite's soft edge, and both lit at GRAIN_BRIGHT.
 // tests/chladni.test.ts holds every library palette to both promises.
 
 import { paletteVecs, PALETTE_RAMP_STOPS, type Palette } from "../palette.ts";
@@ -47,9 +47,10 @@ export const OVER_WHITE = 0.3;
 export const POWDER_MIN_DISTANCE = 0.1;
 /** ...and at least this light (OKLab L), since powder is drawn small. */
 export const POWDER_L_MIN = 0.55;
-/** About the brightness gain POINT_VERT gives a grain at the default Grain
- *  brightness: what the "lit" comparison in distanceFromGrit assumes. */
-const POWDER_LIT_GAIN = 1.8;
+/** The brightness gain POINT_VERT gives a settled grain, and the one the
+ *  "lit" comparison in distanceFromGrit assumes. Higher lights the sand past
+ *  full scale at rest, and keepHue then pales it toward white. */
+export const GRAIN_BRIGHT = 1.4;
 /** The made colour when no ink or accent qualifies: see the header. */
 const POWDER_HUE_TURN = Math.PI;
 const POWDER_FALLBACK_L = 0.62;
@@ -77,7 +78,7 @@ function gritColour(p: Palette, motion: number): Rgb {
 /** Grit lit by this gain as POINT_VERT's keepHue does: past full scale the
  *  colour is scaled back, not clipped per channel, and only OVER_WHITE of
  *  how far it overshot lifts it toward white. */
-export function litGrit(c: Rgb, gain = POWDER_LIT_GAIN): Rgb {
+export function litGrit(c: Rgb, gain = GRAIN_BRIGHT): Rgb {
   const m = Math.max(c[0] * gain, c[1] * gain, c[2] * gain);
   if (m <= 1) return [c[0] * gain, c[1] * gain, c[2] * gain];
   const w = OVER_WHITE * (1 - 1 / m);
@@ -86,7 +87,7 @@ export function litGrit(c: Rgb, gain = POWDER_LIT_GAIN): Rgb {
 
 /** Powder at the bed's brightest shade, lit by this gain and scaled back into
  *  range as POINT_VERT does, so it keeps its hue. */
-export function litPowder(c: Rgb, gain = POWDER_LIT_GAIN): Rgb {
+export function litPowder(c: Rgb, gain = GRAIN_BRIGHT): Rgb {
   const s = Math.max(1, c[0] * gain, c[1] * gain, c[2] * gain);
   return [(c[0] * gain) / s, (c[1] * gain) / s, (c[2] * gain) / s];
 }
