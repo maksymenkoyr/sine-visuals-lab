@@ -1,18 +1,7 @@
 # Video house style
 
-The app has three promo videos, one skill each, all made by the engine in `tools/promo/` (its map is
-the header of `tools/promo/promo.mjs`):
-
-| Video | Skill | For | What it does |
-|---|---|---|---|
-| Release | `/video-release` | people who already follow the app | shows what the last Stable release changed |
-| Hook | `/video-hook` | strangers scrolling | the main ad: one viral hook, then proofs |
-| Explainer | `/video-explainer` | someone already interested | calmly shows what the app is, its functions and use cases |
-
-Each skill holds its own Shape (the user's calls for that video, with what they turned down). This
-file holds the calls that apply to every video. When a Shape and this file disagree, the Shape wins
-for that video, and it says so. Formats, frame rate and the length limit of each video are in
-`tools/promo/style.json` under `videos.<video>`.
+The calls that apply to every promo video of the app, however it is made. `tools/promo/` records the
+app for one: `capture.mjs` films it reacting to a song, `shots/stills.mjs` takes pictures.
 
 ## Who watches
 
@@ -30,25 +19,24 @@ situation and their words, never the panel's names.
 - Change only what was asked, narrowly. A round that added shots nobody asked for was "further from
   what I wanted". "Same X but …" keeps X's look and changes only the named behaviour.
 - Judge a look change on frames side by side with the previous round, not by numbers.
-- Record each new call in the video's Shape, dated, with what it replaced.
+- Record each new call that holds for every video here, dated, with what it replaced.
 
 ## Type
 
 The system font (SF Pro on the Mac), sentence case. Never the app's Chakra Petch or Share Tech Mono
-("I hate it"). The font stacks live in `tools/promo/cards/*.mjs`.
+("I hate it").
 
 ## Time and sound
 
-- Every cut lands on a beat of the song. Each Shape sets its own pace; one-beat cuts were "too
-  dynamic" wherever they were tried.
-- Nothing fades out, picture or music, unless the video's Shape names the fade. The music plays at
+- Every cut lands on a beat of the song. One-beat cuts were "too dynamic" wherever they
+  were tried.
+- Nothing fades out, picture or music, unless the user asks for the fade. The music plays at
   full level to the last frame and the video stops on a bar line.
 
 ## Placement
 
-In 9:16, text sits where it covers no action. For videos whose `style.json` entry has `safeBand`,
-captions stay inside `storiesBand` (Stories covers the top and bottom of the frame with its own UI);
-`check.py safe` checks it.
+In 9:16, text sits where it covers no action. Stories covers the top and bottom of the frame with its
+own UI, so in a 1080×1920 video for Stories, captions stay between 250 and 1530 px from the top.
 
 ## Footage
 
@@ -59,8 +47,8 @@ captions stay inside `storiesBand` (Stories covers the top and bottom of the fra
   synthetic feed.
 - One capture at a time, on the user's Mac (Metal GPU), never CI. Another job's encode makes takes
   stutter: wait for it rather than keep a choppy take.
-- Check every take before using it: its gate line, motion and sync for scene takes, and a few tiled
-  frames, because a reworked panel can make a take silently do nothing.
+- Check every take before using it: the frame rate and longest gap `capture.mjs` prints, and a few
+  tiled frames, because a reworked panel can make a take silently do nothing.
 - No macOS "show mouse clicks" markers ("too ugly").
 
 ## Second screens
@@ -80,12 +68,12 @@ Whether a video shows pairing a TV is that video's call.
 
 ## Songs
 
-The user's songs are usually commercial. Say once that posting needs their rights, offer the silent
-master and `CUES.md` for adding licensed music in the platform's editor, and never commit songs,
+The user's songs are usually commercial. Say once that posting needs their rights, offer a silent
+master and a cue sheet for adding licensed music in the platform's editor, and never commit songs,
 takes, clips or recordings.
 
 ## Delivery
 
-`promo.mjs deliver` writes the master, a share copy, a silent copy, a small preview and `CUES.md`.
-Send the preview: the master is over the send limit (`style.json` `delivery.sendLimitMB`). Give the
+Hand over the master, a smaller share copy, a silent copy and a cue sheet (what plays when, with the
+song and its time). Send a small preview, since the master is usually too big to send. Give the
 path, the length and what was reused or is a stand-in. Post nothing.
