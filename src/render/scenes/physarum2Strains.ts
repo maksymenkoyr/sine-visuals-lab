@@ -4,6 +4,8 @@
 // the card (physarum2.card.ts) and the panel's widgets (src/ui/widgets/previews.ts)
 // share it and none of them pulls in the body.
 
+import type { Palette } from "../palette.ts";
+
 export const DEG = Math.PI / 180;
 
 /** A strain's fixed identity — code, base render colour, and the sensor
@@ -159,6 +161,39 @@ export function hueRotateRGB(rgb: readonly [number, number, number], shift: numb
   const [h, s, l] = rgbToHsl(rgb);
   const hh = (((h + shift) % 1) + 1) % 1;
   return hslToRgb(hh, s, l);
+}
+
+function toHsv(r: number, g: number, b: number): [number, number, number] {
+  const v = Math.max(r, g, b);
+  const d = v - Math.min(r, g, b);
+  return [rgbToHsl([r, g, b])[0], v > 0 ? d / v : 0, v];
+}
+
+/** Where each strain reads the palette's curve for Palette tint. */
+const TINT_AT = [0.1, 0.35, 0.6, 0.85];
+
+/** Strain `k`'s colour (`rgb`, with Stain in it) taken `amount`, 0..1, of the way to
+ *  the palette's: round the colour wheel, because a plain mix of two opposite hues is
+ *  beige. `driven` is what Stain's wire added to the hue. The way round is chosen
+ *  without it, or the colour would jump across the wheel each time a band pushes the
+ *  hue past the opposite of the palette's. */
+export function tintStrain(rgb: ArrayLike<number>, driven: number, k: number, pal: Pick<Palette, "a" | "b" | "c" | "d">, amount: number): [number, number, number] {
+  if (amount <= 0) return [rgb[0]!, rgb[1]!, rgb[2]!];
+  const to = [0, 1, 2].map((i) => Math.min(1, Math.max(0, pal.a[i]! + pal.b[i]! * Math.cos(2 * Math.PI * (pal.c[i]! * TINT_AT[k]! + pal.d[i]!)))));
+  const a = toHsv(rgb[0]!, rgb[1]!, rgb[2]!);
+  const b = toHsv(to[0]!, to[1]!, to[2]!);
+  const from = a[0] - driven;
+  const way = b[0] - from - Math.round(b[0] - from);
+  // A grey has no hue to go to: the strain keeps its own and only pales.
+  const coloured = Math.min(1, b[1] / 0.15);
+  const h = a[0] + (way - driven) * amount * (coloured + (1 - coloured) * amount ** 4);
+  const s = a[1] + (b[1] - a[1]) * amount;
+  const v = a[2] + (b[2] - a[2]) * amount;
+  return [0, 2 / 3, 1 / 3].map((o) => {
+    const x = h + o;
+    const wave = Math.min(1, Math.max(0, Math.abs((x - Math.floor(x)) * 6 - 3) - 1));
+    return v * (1 - s + s * wave);
+  }) as [number, number, number];
 }
 
 // ---------------------------------------------------------------------

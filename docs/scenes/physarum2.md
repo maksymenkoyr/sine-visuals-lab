@@ -1267,6 +1267,14 @@ configs are used.
     | after | 97% | 4.1x | +27% | 1.9x | 4.1 | 25% | 0.59 | 0.5 | pass |
     | after, two minutes into the songs | 98% | 5.1x | +31% | 1.8x | 4.1 | 32% | 0.67 | 1.5 | pass |
     | after, Beat flash at 0 | 87% | 2.4x | +30% | 1.6x | 3.6 | 20% | 0.47 | 0.5 | pass |
+  - The review: soft hits had left the net darker than no hits at all, so a hit
+    takes the light from loudness only by its size (`HIT_CARRIES`). Slow change at 0
+    now holds the lit place still too, and past the slider's end it no longer leaves
+    the screen. Palette tint is worked out in `tintStrain` instead of the shader: a
+    grey palette pales a strain where it had turned it red, and a strain whose hue a
+    band moves no longer jumps across the wheel. Not changed: the rings and the
+    swell of the roads follow every hit, because with a kick every 0.2 to 0.35 s and
+    Beat flash at its top the frame still flashes once a second.
   - Two blind judges, old against new: both chose the new one, 82 and 82 sure. Two
     blind markers gave the old 19 of 32 and the new 24, finished scenes 23 in the
     same sets. They found the silence nearly too dim; it is lighter since

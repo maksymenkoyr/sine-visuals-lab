@@ -62,6 +62,10 @@ export function advanceLean(lean: number, dtSec: number, reading: number, loud: 
   return to + (lean - to) * Math.exp((-Math.max(0, dtSec) * awake(loud)) / PATH_LEAN_SEC);
 }
 
+/** How much of the path's pace and of the lean a Slow change of `reach` lets
+ *  through: none at 0, where the picture stands, and all from a tenth up. */
+export const travelShare = (reach: number): number => clamp01(reach / 0.1);
+
 /** What the combed end of the path takes off Wander: a difference and not a
  *  share, or the slider would do nothing there. */
 const COMB_WANDER = 0.68;
@@ -86,7 +90,8 @@ export function pathNet(at: number, reach: number, wander: number, scale: number
  *  of the frame and a radius, in room heights, then 0. They lie on one another as
  *  one wide region and part into two small ones; `aspect` keeps both inside a
  *  narrow frame. */
-export function litRegion(at: number, reach: number, aspect: number, out: Float32Array = new Float32Array(8)): Float32Array {
+export function litRegion(at: number, travel: number, aspect: number, out: Float32Array = new Float32Array(8)): Float32Array {
+  const reach = clamp01(travel); // a typed value may go past the slider's end
   const split = reach * smooth(0.25, 0.75, 0.5 - 0.5 * Math.cos(TURN * (at * 1.3 + 0.05)));
   const wideness = Math.min(1.78, Math.max(0.4, aspect));
   const fit = Math.min(1, wideness / 1.6);
@@ -128,6 +133,9 @@ export const HITS_GONE_SEC = 2.5;
 const HIT_READS = 0.12;
 /** The Beat flash from which hits carry all of the light: its default. */
 const FLASH_CARRIES = 0.6;
+/** The light of a hit from which they do. Softer ones leave a part to loudness, or
+ *  a song of soft hits would be darker than one without any. */
+const HIT_CARRIES = 0.5;
 const SHARE_RISE_SEC = 0.4;
 const SHARE_FALL_SEC = 1.5;
 /** Two flashes closer than this, in seconds, and the light stays up for FLASH_HELD
@@ -147,13 +155,15 @@ export interface InkLight {
   held: number;
   /** Seconds since a hit was last read. */
   since: number;
+  /** The light of the strongest hit lately. */
+  size: number;
   /** How much of the light the hits carry, 0 to 1: none with Beat flash at 0, its
    *  wire out or a song without hits. */
   share: number;
 }
 
 export function createInkLight(): InkLight {
-  return { loud: 0, beat: 0, flashed: Number.POSITIVE_INFINITY, held: 0, since: Number.POSITIVE_INFINITY, share: 0 };
+  return { loud: 0, beat: 0, flashed: Number.POSITIVE_INFINITY, held: 0, since: Number.POSITIVE_INFINITY, size: 0, share: 0 };
 }
 
 /** The light Brightness gives by itself: all of it from its default up, where
@@ -179,7 +189,8 @@ export function advanceInkLight(st: InkLight, dtSec: number, loud: number, hit: 
   }
   st.beat = Math.max(light, kept);
   st.since = h > HIT_READS ? 0 : st.since + dt;
-  const share = st.since < HITS_GONE_SEC ? clamp01(flash / FLASH_CARRIES) : 0;
+  st.size = Math.max(light, st.size * Math.exp(-dt / HITS_GONE_SEC));
+  const share = st.since < HITS_GONE_SEC ? clamp01(flash / FLASH_CARRIES) * clamp01(st.size / HIT_CARRIES) : 0;
   st.share = share + (st.share - share) * Math.exp(-dt / (share > st.share ? SHARE_RISE_SEC : SHARE_FALL_SEC));
 }
 

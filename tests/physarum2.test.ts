@@ -53,6 +53,8 @@ import {
 import {
   STRAINS,
   hueRotateRGB,
+  rgbToHsl,
+  tintStrain,
   sensorSliderToDist,
   turnSliderToDeg,
   resolveStrainEffective,
@@ -63,6 +65,7 @@ import {
   type StrainRawValues,
   type StrainDriveValues,
 } from "../src/render/scenes/physarum2Strains.ts";
+import type { Palette } from "../src/render/palette.ts";
 import { FULL_VIEWPORT, type Viewport } from "../src/render/scene.ts";
 import { computeAutoTarget, setAutoEnabled } from "../src/render/autoTune.ts";
 import { NEUTRAL } from "../src/render/musicProfile.ts";
@@ -205,6 +208,36 @@ describe("STRAINS / ATTRACT_ROWS shape", () => {
     const codes = STRAINS.map((s) => s.code);
     expect(new Set(codes).size).toBe(codes.length);
     for (const code of codes) expect(code.length).toBeGreaterThan(0);
+  });
+});
+
+describe("tintStrain", () => {
+  const teal = STRAINS[2]!.color;
+  const hue = (rgb: readonly number[]) => rgbToHsl([rgb[0]!, rgb[1]!, rgb[2]!])[0];
+  const flat = (r: number, g: number, b: number) => ({ a: [r, g, b], b: [0, 0, 0], c: [0, 0, 0], d: [0, 0, 0] }) as unknown as Palette;
+  const gap = (x: number, y: number) => Math.abs(x - y - Math.round(x - y));
+
+  it("is the strain's own colour at 0 and the palette's at 1", () => {
+    expect(tintStrain(teal, 0.1, 2, flat(0.9, 0.2, 0.1), 0)).toEqual([...teal]);
+    tintStrain(teal, 0.1, 2, flat(0.9, 0.2, 0.1), 1).forEach((v, i) => expect(v).toBeCloseTo([0.9, 0.2, 0.1][i]!, 6));
+  });
+
+  it("pales toward a grey palette and keeps the strain's hue", () => {
+    for (const grey of [flat(0.5, 0.5, 0.5), flat(0.5, 0.51, 0.5)]) {
+      const half = tintStrain(teal, 0, 2, grey, 0.5);
+      expect(gap(hue(half), hue(teal))).toBeLessThan(0.02);
+      expect(rgbToHsl(half)[1]).toBeLessThan(rgbToHsl([...teal])[1]);
+    }
+  });
+
+  it("never jumps across the wheel while a band moves the strain's hue", () => {
+    const opposite = hueRotateRGB(teal, 0.499);
+    let before: number | null = null;
+    for (let driven = -0.2; driven <= 0.2; driven += 0.002) {
+      const h = hue(tintStrain(hueRotateRGB(teal, driven), driven, 2, flat(...opposite), 0.5));
+      if (before !== null) expect(gap(h, before)).toBeLessThan(0.01);
+      before = h;
+    }
   });
 });
 

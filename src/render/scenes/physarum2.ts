@@ -1,6 +1,5 @@
 import { NUM_BANDS } from "../../audio/types.ts";
 import { createProgram, createFullscreenQuad, drawFullscreenQuad, type GLProgram } from "../gl.ts";
-import { PALETTE_GLSL } from "../palette.ts";
 import type { SceneSetting } from "../sceneSettings.ts";
 import type { Scene, SceneContext, Viewport } from "../scene.ts";
 import { FULL_VIEWPORT } from "../scene.ts";
@@ -33,6 +32,7 @@ import {
   loudLight,
   PATH_LEAN_REST,
   pathNet,
+  travelShare,
   RING_COUNT,
 } from "./physarum2Path.ts";
 import { createSynergyTracker, wrapTurn } from "./physarum2Synergy.ts";
@@ -56,6 +56,7 @@ import {
   clamp01,
   DEPOSIT,
   hueRotateRGB,
+  tintStrain,
   resolveStrainEffective,
   rgbToHsl,
   STRAINS,
@@ -1256,7 +1257,6 @@ uniform vec4 uLevelGain;
 // Per-strain spotlight visibility (1 = normal, SPOT_DIM = dimmed) — see
 // command("spotlight") in the file header.
 uniform vec4 uStrainVis;
-${PALETTE_GLSL}
 ${ROOM_UV_GLSL}
 ${PHYSARUM2_GLSL}
 
@@ -1310,23 +1310,6 @@ float litMask(vec2 p) {
   return 1.0 - (1.0 - a) * (1.0 - b);
 }
 
-vec3 toHsv(vec3 c) {
-  float v = max(c.r, max(c.g, c.b));
-  float d = v - min(c.r, min(c.g, c.b));
-  if (d < 1e-5) return vec3(0.0, 0.0, v);
-  float h = c.r == v ? (c.g - c.b) / d : c.g == v ? 2.0 + (c.b - c.r) / d : 4.0 + (c.r - c.g) / d;
-  return vec3(fract(h / 6.0), d / v, v);
-}
-// Halfway between two hues by way of the wheel: a plain mix of opposite ones is beige.
-vec3 tint(vec3 from, vec3 to, float amount) {
-  vec3 a = toHsv(from);
-  vec3 b = toHsv(clamp(to, 0.0, 1.0));
-  float h = a.x + (fract(b.x - a.x + 0.5) - 0.5) * amount;
-  vec2 sv = mix(a.yz, b.yz, amount);
-  vec3 k = clamp(abs(fract(h + vec3(0.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0) - 1.0, 0.0, 1.0);
-  return sv.y * mix(vec3(1.0), k, sv.x);
-}
-
 void main() {
   vec2 ruv = roomUv(vUv);
   vec2 fuv = fract(coverUv(ruv));
@@ -1355,10 +1338,10 @@ void main() {
   vec4 exposure = mix(GLOW_MIN, GLOW_MAX, uGlow) * (1.0 + punch) * mix(SHADE_INK, 1.0, inside);
   vec4 t = pow(clamp(trail * exposure * uLevelGain, 0.0, 1.0), vec4(GAMMA_INV));
 
-  vec3 col0 = tint(uStrainColor[0], palette(0.1, uPalA, uPalB, uPalC, uPalD), uPaletteMix);
-  vec3 col1 = tint(uStrainColor[1], palette(0.35, uPalA, uPalB, uPalC, uPalD), uPaletteMix);
-  vec3 col2 = tint(uStrainColor[2], palette(0.6, uPalA, uPalB, uPalC, uPalD), uPaletteMix);
-  vec3 col3 = tint(uStrainColor[3], palette(0.85, uPalA, uPalB, uPalC, uPalD), uPaletteMix);
+  vec3 col0 = uStrainColor[0];
+  vec3 col1 = uStrainColor[1];
+  vec3 col2 = uStrainColor[2];
+  vec3 col3 = uStrainColor[3];
 
   // Fogleman's own render step (see the file header): gamma each channel,
   // weight by its strain's colour, sum, then a hard clamp rather than
@@ -2299,13 +2282,14 @@ function createPhysarum2Scene(): Scene {
         pumpVel: crawlPump.vel,
       });
       const travel = resolveSceneSetting(ID, settingFor("travel"));
-      pathAt = advancePath(pathAt, dt, {
+      const travels = travelShare(travel);
+      pathAt = advancePath(pathAt, dt * travels, {
         bpm: anim.tempoBpm,
         lock: anim.tempoLock,
         loud: levelOf(frame),
       });
       pathLean = advanceLean(pathLean, dt, d.value("travel", anim.sectionIntensity, PATH_LEAN_REST), levelOf(frame));
-      const place = pathAt + pathLean;
+      const place = pathAt + pathLean * travels;
       const net = pathNet(place, travel, resolveSceneSetting(ID, settingFor("wander")), resolveSceneSetting(ID, settingFor("scale")));
 
       // The page's clock, not the music's: that one can stand still.
@@ -2490,8 +2474,10 @@ function createPhysarum2Scene(): Scene {
         spotVis[k] = easeSpot(spotVis[k]!, target, dt * 1000);
       }
       compositeProg.setV4("uStrainVis", spotVis[0]!, spotVis[1]!, spotVis[2]!, spotVis[3]!);
+      const tintAmount = resolveSceneSetting(ID, settingFor("paletteMix"));
       for (let k = 0; k < SPECIES_COUNT; k++) {
-        compositeProg.setV3v(`uStrainColor[${k}]`, strainColor.subarray(k * 3, k * 3 + 3));
+        const rgb = strainColor.subarray(k * 3, k * 3 + 3);
+        compositeProg.setV3v(`uStrainColor[${k}]`, tintStrain(rgb, strainStainDrive[k]!, k, palette, tintAmount));
       }
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, trailTex[trailReadIdx]);

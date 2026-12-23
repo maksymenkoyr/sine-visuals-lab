@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { advanceInkLight, advanceInkRings, advanceLean, advancePath, brightnessLight, createInkLight, createInkRings, HITS_GONE_SEC, lineAlone, litRegion, loudLight, PATH_LEAN_REST, pathNet, RING_COUNT } from "../src/render/scenes/physarum2Path.ts";
+import { advanceInkLight, advanceInkRings, advanceLean, advancePath, brightnessLight, createInkLight, createInkRings, HITS_GONE_SEC, lineAlone, litRegion, loudLight, PATH_LEAN_REST, pathNet, RING_COUNT, travelShare } from "../src/render/scenes/physarum2Path.ts";
 import { physarum2Scene } from "../src/render/scenes/physarum2.ts";
 
 const song = { bpm: 120, lock: 1, loud: 0.7 };
@@ -35,6 +35,13 @@ describe("the slow path", () => {
     }
   });
 
+  it("stands still at Slow change 0, and runs at its whole pace from a tenth up", () => {
+    expect(travelShare(0)).toBe(0);
+    expect(travelShare(0.05)).toBeCloseTo(0.5, 9);
+    expect(travelShare(0.1)).toBe(1);
+    expect(travelShare(2)).toBe(1);
+  });
+
   it("stays inside the ranges the net lives in, at the defaults and at both ends of the sliders", () => {
     const { min, max } = spec("scale");
     for (const scale of [min, spec("scale").default, max]) {
@@ -52,6 +59,7 @@ describe("the slow path", () => {
     for (const aspect of [21 / 9, 16 / 9, 1, 9 / 19.5]) {
       for (let at = 0; at < 8; at += 0.05) {
         const r = litRegion(at, 1, aspect);
+        expect(litRegion(at, 2, aspect)).toEqual(r); // a typed value past the slider's end
         for (const i of [0, 4]) {
           expect(Math.abs(r[i]!), `x at ${aspect}`).toBeLessThan(aspect / 2);
           expect(Math.abs(r[i + 1]!)).toBeLessThan(0.5);
@@ -117,6 +125,18 @@ describe("the light on the lines", () => {
     for (let t = 0; t < 1.5; t += 1 / 60) advanceInkLight(slow, 1 / 60, 0.9, 0, 0.6);
     expect(1.5).toBeLessThan(HITS_GONE_SEC);
     expect(lineAlone(slow)).toBeLessThan(0.01);
+  });
+
+  it("leaves a part of the light to loudness when the hits are soft", () => {
+    const lit = (size: number) => {
+      const st = createInkLight();
+      for (let t = 0; t < 10; t += 1 / 60) advanceInkLight(st, 1 / 60, 0.9, size * Math.exp(-(t % 0.5) / 0.15), 0.6);
+      return lineAlone(st);
+    };
+    expect(lit(1)).toBeLessThan(0.01);
+    expect(lit(0.75)).toBeLessThan(0.03);
+    expect(lit(0.3)).toBeGreaterThan(0.5);
+    expect(lit(0.5)).toBeGreaterThan(lit(0.65));
   });
 
   it("Brightness dims below its default and changes nothing above it", () => {
