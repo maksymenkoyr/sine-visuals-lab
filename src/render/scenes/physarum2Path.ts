@@ -105,8 +105,13 @@ export function litRegion(at: number, reach: number, aspect: number, out: Float3
   return out;
 }
 
-/** The light left in silence. */
+/** The light left in silence, while hits land and without them: loudness then has
+ *  the light to itself, and a net that only a hit could light would stay dim. */
 const LOUD_REST = 0.75;
+const LOUD_REST_ALONE = 0.45;
+/** The most loudness lights a line by when no hit does, on top of LINE_REST
+ *  (COMPOSITE_FRAG in physarum2.ts). */
+const LINE_ALONE = 0.76;
 /** Above 1 keeps a verse dim and saves the light for the loud part. */
 const LOUD_CURVE = 2.5;
 /** Seconds the loudness part takes to rise and to fall: any slower and it stands
@@ -114,10 +119,28 @@ const LOUD_CURVE = 2.5;
 const LOUD_RISE_SEC = 0.05;
 const LOUD_FALL_SEC = 0.3;
 const BEAT_FALL_SEC = 0.18;
+/** Seconds without a hit until loudness has the light: longer than the gap between
+ *  two hits of a slow song. */
+export const HITS_GONE_SEC = 2.5;
+/** A reading under this is a hit's tail, not a hit. */
+const HIT_READS = 0.12;
+/** The Beat flash from which hits carry all of the light: its default. */
+const FLASH_CARRIES = 0.6;
+const SHARE_RISE_SEC = 0.4;
+const SHARE_FALL_SEC = 1.5;
 
 export interface InkLight {
   loud: number;
   beat: number;
+  /** Seconds since a hit was last read. */
+  since: number;
+  /** How much of the light the hits carry, 0 to 1: none with Beat flash at 0, its
+   *  wire out or a song without hits. */
+  share: number;
+}
+
+export function createInkLight(): InkLight {
+  return { loud: 0, beat: 0, since: Number.POSITIVE_INFINITY, share: 0 };
 }
 
 /** The light Brightness gives by itself: all of it from its default up, where
@@ -127,19 +150,27 @@ export function brightnessLight(glow: number): number {
 }
 
 /** Steps the light by one frame: `loud` and `hit` are the readings of
- *  Brightness's and Beat flash's wires. */
-export function advanceInkLight(st: InkLight, dtSec: number, loud: number, hit: number): void {
+ *  Brightness's and Beat flash's wires, `flash` is Beat flash itself. */
+export function advanceInkLight(st: InkLight, dtSec: number, loud: number, hit: number, flash: number): void {
   const dt = Math.max(0, dtSec);
   const to = clamp01(loud);
   st.loud = to + (st.loud - to) * Math.exp(-dt / (to > st.loud ? LOUD_RISE_SEC : LOUD_FALL_SEC));
   const h = clamp01(hit);
   // Squared: a pulse's own long tail would keep the lines lit until the next hit.
   st.beat = Math.max(h * h, st.beat * Math.exp(-dt / BEAT_FALL_SEC));
+  st.since = h > HIT_READS ? 0 : st.since + dt;
+  const share = st.since < HITS_GONE_SEC ? clamp01(flash / FLASH_CARRIES) : 0;
+  st.share = share + (st.share - share) * Math.exp(-dt / (share > st.share ? SHARE_RISE_SEC : SHARE_FALL_SEC));
 }
 
-/** The loudness part of the light, LOUD_REST to 1. */
-export function loudLight(loud: number): number {
-  return lerp(LOUD_REST, 1, clamp01(loud) ** LOUD_CURVE);
+/** The loudness part of the light, up to 1. */
+export function loudLight(st: InkLight): number {
+  return lerp(lerp(LOUD_REST_ALONE, LOUD_REST, st.share), 1, clamp01(st.loud) ** LOUD_CURVE);
+}
+
+/** What the lines get while no hit lights them. */
+export function lineAlone(st: InkLight): number {
+  return LINE_ALONE * (1 - st.share);
 }
 
 export const RING_COUNT = 3;

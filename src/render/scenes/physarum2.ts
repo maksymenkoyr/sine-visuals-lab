@@ -26,8 +26,9 @@ import {
   advanceLean,
   advancePath,
   brightnessLight,
+  createInkLight,
   createInkRings,
-  type InkLight,
+  lineAlone,
   litRegion,
   loudLight,
   PATH_LEAN_REST,
@@ -1276,11 +1277,12 @@ const float GLOSS = 0.4;
 const float GLOSS_POWER = 26.0;
 const float SHADE_INK = 0.32; // exposure left outside the lit region: its lines thin out
 const float SHADE = 0.22; // light left there
-const float LINE_REST = 0.34; // the lines' light between hits; the rest of it is the hit's
+const float LINE_REST = 0.34; // the lines' light between hits; the rest is the hit's, or uAlone's when none lands
 const float BEAT_LIGHT = 3.4;
 const float RING_LIGHT = 1.5;
 const float RING_BAND = 0.1; // half a ring's width, in room heights
 uniform float uLight; // Brightness and loudness (physarum2Path.ts)
+uniform float uAlone; // the lines' light while no hit lights them
 uniform float uBeat; // Beat flash times its hit, falling
 uniform vec4 uRegion[2]; // xy, radius
 uniform vec4 uRings[${RING_COUNT}]; // xy, radius, strength
@@ -1402,7 +1404,7 @@ void main() {
     float off = (length(p - uRings[i].xy) - uRings[i].z) / RING_BAND;
     ring += uRings[i].w * exp(-off * off);
   }
-  float light = uLight * mix(SHADE, 1.0, inside) * (LINE_REST + road * (BEAT_LIGHT * uBeat * mix(0.9, 1.0, inside) + RING_LIGHT * ring));
+  float light = uLight * mix(SHADE, 1.0, inside) * (LINE_REST + road * (uAlone + BEAT_LIGHT * uBeat * mix(0.9, 1.0, inside) + RING_LIGHT * ring));
   outColor = vec4(min(col * min(light, 1.0 / full), vec3(1.0)) * uOpen, 1.0);
 }
 `;
@@ -1708,7 +1710,7 @@ function createPhysarum2Scene(): Scene {
   // The slow path's place, the light and the rings (physarum2Path.ts).
   let pathAt = PATH_START;
   let pathLean = 0;
-  const inkLight: InkLight = { loud: 0, beat: 0 };
+  let inkLight = createInkLight();
   let inkRings = createInkRings();
   const region = new Float32Array(8);
   const ringData = new Float32Array(RING_COUNT * 4);
@@ -2194,8 +2196,7 @@ function createPhysarum2Scene(): Scene {
       crawlPump.vel = 0;
       pathAt = PATH_START;
       pathLean = 0;
-      inkLight.loud = 0;
-      inkLight.beat = 0;
+      inkLight = createInkLight();
       inkRings = createInkRings();
 
       // Phase 3 state — see the file header. The territory and headcount
@@ -2468,15 +2469,16 @@ function createPhysarum2Scene(): Scene {
       compositeProg.setF("uTrailTexel", 1 / trailSideCur);
       compositeProg.setF("uOpen", openLight(openSec));
       const hit = d.value("flash", anim.beatPulse);
-      advanceInkLight(inkLight, dt, d.value("glow", levelOf(frame), 1), hit);
+      const flash = resolveSceneSetting(ID, settingFor("flash"));
+      advanceInkLight(inkLight, dt, d.value("glow", levelOf(frame), 1), hit, flash);
       litRegion(place, travel, roomAspectJs(lastResW, lastResH, viewport), region);
       advanceInkRings(inkRings, dt, hit, region, ringData);
-      const flash = resolveSceneSetting(ID, settingFor("flash"));
       for (let i = 0; i < RING_COUNT; i++) {
         compositeProg.setV4(`uRings[${i}]`, ringData[i * 4]!, ringData[i * 4 + 1]!, ringData[i * 4 + 2]!, ringData[i * 4 + 3]! * flash);
       }
       for (let i = 0; i < 2; i++) compositeProg.setV4(`uRegion[${i}]`, region[i * 4]!, region[i * 4 + 1]!, region[i * 4 + 2]!, 0);
-      compositeProg.setF("uLight", brightnessLight(resolveSceneSetting(ID, settingFor("glow"))) * loudLight(inkLight.loud));
+      compositeProg.setF("uLight", brightnessLight(resolveSceneSetting(ID, settingFor("glow"))) * loudLight(inkLight));
+      compositeProg.setF("uAlone", lineAlone(inkLight));
       compositeProg.setF("uBeat", inkLight.beat * flash);
       compositeProg.setF("uDrift", ((place * 3) % 1) * TWO_PI);
       compositeProg.setV4("uLevelGain", levelNow[0]!, levelNow[1]!, levelNow[2]!, levelNow[3]!);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { advanceInkLight, advanceInkRings, advanceLean, advancePath, brightnessLight, createInkRings, type InkLight, litRegion, loudLight, PATH_LEAN_REST, pathNet, RING_COUNT } from "../src/render/scenes/physarum2Path.ts";
+import { advanceInkLight, advanceInkRings, advanceLean, advancePath, brightnessLight, createInkLight, createInkRings, HITS_GONE_SEC, lineAlone, litRegion, loudLight, PATH_LEAN_REST, pathNet, RING_COUNT } from "../src/render/scenes/physarum2Path.ts";
 import { physarum2Scene } from "../src/render/scenes/physarum2.ts";
 
 const song = { bpm: 120, lock: 1, loud: 0.7 };
@@ -58,16 +58,39 @@ describe("the slow path", () => {
 
 describe("the light on the lines", () => {
   it("rises with a hit in one frame and is down to a tenth of a beat's light within half a second", () => {
-    const st: InkLight = { loud: 0.5, beat: 0 };
-    advanceInkLight(st, 1 / 60, 0.5, 1);
+    const st = createInkLight();
+    advanceInkLight(st, 1 / 60, 0.5, 1, 0.6);
     expect(st.beat).toBe(1);
-    for (let i = 0; i < 30; i++) advanceInkLight(st, 1 / 60, 0.5, 0);
+    for (let i = 0; i < 30; i++) advanceInkLight(st, 1 / 60, 0.5, 0, 0.6);
     expect(st.beat).toBeLessThan(0.1);
   });
 
-  it("dims in silence and is full for a loud song and for an unplugged wire", () => {
-    expect(loudLight(0)).toBeLessThan(0.85);
-    expect(loudLight(1)).toBe(1);
+  // Ten seconds of a song at `loud`, a hit every half second or none.
+  const after = (loud: number, hits: boolean, flash: number) => {
+    const st = createInkLight();
+    for (let i = 0; i < 600; i++) advanceInkLight(st, 1 / 60, loud, hits && i % 30 === 0 ? 1 : 0, flash);
+    return st;
+  };
+
+  it("dims in silence and is full for a loud song, with hits and without", () => {
+    for (const hits of [true, false]) {
+      expect(loudLight(after(0, hits, 0.6))).toBeLessThan(0.85);
+      expect(loudLight(after(1, hits, 0.6))).toBeCloseTo(1, 6);
+    }
+  });
+
+  it("goes back to loudness with no hits, Beat flash at 0 or its wire out, so the net never stays dim", () => {
+    const carried = after(0.9, true, spec("flash").default);
+    expect(lineAlone(carried)).toBeLessThan(0.01);
+    for (const st of [after(0.9, false, spec("flash").default), after(0.9, true, 0)]) {
+      expect(lineAlone(st)).toBeGreaterThan(0.7);
+      expect(loudLight(st)).toBeLessThan(loudLight(carried)); // it has further to fall, so loudness shows
+    }
+    // Between two hits of a slow song it stays the hits'.
+    const slow = after(0.9, true, 0.6);
+    for (let t = 0; t < 1.5; t += 1 / 60) advanceInkLight(slow, 1 / 60, 0.9, 0, 0.6);
+    expect(1.5).toBeLessThan(HITS_GONE_SEC);
+    expect(lineAlone(slow)).toBeLessThan(0.01);
   });
 
   it("Brightness dims below its default and changes nothing above it", () => {
