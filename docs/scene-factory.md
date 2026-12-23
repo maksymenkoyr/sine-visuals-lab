@@ -93,5 +93,29 @@ one size of detail, no focus, washed-out or muddy light, a bare diagram of the
 sound with no world around it, a first second of noise or black, a silence as busy
 as the song, the same composition ten seconds later.
 
+### How close the first run came
+
+Measured on 2026-12-23. Blind agents scored each scene on the bar beside its old
+version and one of eight finished scenes, and once more beside another one. Of 32
+points the scenes held 16.5 before, 24.5 after; the finished ones hold 26.6. Two
+marks of the same picture are 1.6 points apart on average, so one scene's mark
+says little and the mean of a point over all scenes says a lot:
+
+| Point | Before | After | Finished scenes |
+|---|---|---|---|
+| 15. Another layout | 43% | 46% | 96% |
+| 12. The light swings | 18% | 37% | 76% |
+| 14. Changed after half a minute | 64% | 69% | 100% |
+| 6. Surfaces are lit | 32% | 81% | 96% |
+| 9. Any frame a poster | 31% | 82% | 54% |
+| 8. A chosen palette | 70% | 98% | 64% |
+
+The footage shows someone turning the knobs and ours ran untouched, so part of
+the gap in layouts is the footage. The rest came from the line itself. The agent
+with eyes asked for change over the song in twelve scenes, and nine plans put it
+off, because the surer picture changes came first and nobody came back. The deep
+check now keeps one place for it. What a plan still puts off starts with "Next
+round:" under `leave`; a second round begins there.
+
 A scene that is calm on purpose says so in its record, on a line starting "Calm
 on purpose". It is then held to the loudness of the song instead of the kick.

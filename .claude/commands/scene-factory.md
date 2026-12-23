@@ -20,8 +20,9 @@ already under it: older directions still hold unless a newer one replaces them.
    `{ scenes, reports: "<cache>/scene-check/now", repo: "<this checkout>", steer,
    notes }`. The script prints the folder; `steer` maps a scene id to its
    directions, `notes` to what you saw yourself and where you would take it,
-   which only the weighing agent reads. At most three scenes a run: each takes
-   three agents.
+   which only the weighing agent reads. On a second round `notes` opens with
+   what the last plan (`plans/<id>.json`) put off as "Next round:". At most
+   three scenes a run: each takes three agents.
 3. `npm run scene-check -- --plans <the run's result file>` keeps each plan as
    `plans/<id>.json`. Check it against the strips, and edit the file where you can
    see it is wrong. Show the owner the list in a few lines and go on; they can
@@ -45,7 +46,8 @@ already under it: older directions still hold unless a newer one replaces them.
    once, with their reasons as `notes` and `from: "scene-<id>"`, which puts the
    second round on `scene-<id>-2`; so does one that still misses a bold point
    of the bar. Refused twice, the picture goes back to what it was and the control
-   fixes stay.
+   fixes stay. To raise a scene that passed, run steps 1 to 3 again on it, then
+   step 4 with `from` its branch and `replanned: true`.
 7. The record: what changed, what was cut and why, the numbers before and after,
    what was refused. Then `/finish-changes`, one draft per scene, with the
    before and after sheets in it.

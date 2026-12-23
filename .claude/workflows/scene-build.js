@@ -16,11 +16,12 @@ export const meta = {
 //
 // args: { base: '<branch or sha that holds tools/scene-check.mjs>',
 //         reports: '<cache>/scene-check',      // holds plans/<id>.json (scene-check --plans)
-//         scenes: [{ id, steer, notes, from }] }
+//         scenes: [{ id, steer, notes, from, replanned }] }
 // steer: the owner's own words; notes: whoever runs the line; from: for a second
 // round, the branch the first one ended on. The builder goes on from there, on
 // `<from>-2`, because the first branch is still checked out in its worktree, and
-// takes in `base` again for a newer scene-check.
+// takes in `base` again for a newer scene-check. replanned: the deep check ran
+// again since, so plans/<id>.json is new; without it the notes are the work.
 
 const { scenes, base, reports } = args
 
@@ -42,17 +43,18 @@ const RESULT = {
   },
 }
 
-const build = ({ id, steer, notes, from }) =>
+const build = ({ id, steer, notes, from, replanned }) =>
   agent(
     `Row 3 (Opus 5.6 · medium): a build that needs an eye for the picture at every step; not row 4 because each change has to be looked at and judged, not only applied.\n\n` +
       `You finish one scene of a browser music visualizer: "${id}". You are in a fresh git worktree of the repo.\n\n` +
       `SET UP\n` +
-      `1. \`pwd\` and remember it; work only there. \`git merge --ff-only ${from ?? base}\`, then \`git checkout -b ${from ? `${from}-2` : `scene-${id}`}\`${from ? `, then \`git merge --no-edit ${base}\` (in a conflict outside the scene's own files take ${base}'s side)` : ''}. If node_modules is missing, symlink the main checkout's (\`git worktree list\`, first line).\n` +
+      `1. \`pwd\` and remember it; work only there. \`git checkout -b ${from ? `${from}-2 ${from}` : `scene-${id} ${base}`}\`${from ? `, then \`git merge --no-edit ${base}\` (in a conflict outside the scene's own files take ${base}'s side)` : ''}. If node_modules is missing, symlink the main checkout's (\`git worktree list\`, first line).\n` +
       `2. Read docs/scene-factory.md (the rules for controls and the bar) and the header of tools/scene-check.mjs.\n` +
       `3. \`mkdir -p ${reports}/before && cp -R ${reports}/now/${id} ${reports}/before/\` unless before/${id} exists. Look at before/${id}/moments.jpg.\n` +
       `4. Read ${reports}/plans/${id}.json. \`plan\` is the list of changes three agents weighed, in the order to build them, with what each rests on and the check that proves it. \`keep\` is what the owner asked for, approved, or turned down the opposite of: a control named there may change its range, default or place, and must still do its job.\n` +
       `5. Read the scene's card and body in src/render/scenes/, and in docs/scenes/${id}.md the sections "Resume here", "Direction" and the newest decisions.\n\n` +
-      (from ? `THIS IS THE SECOND ROUND. A first builder already worked through the plan; its entry in the record says what it did. What was still wrong is in the notes at the end: do that, and of A to C below only what it takes.\n\n` : '') +
+      (from && replanned ? `THIS SCENE HAS BEEN THROUGH THE LINE ONCE. The newest entry in its record says what was done. The plan is a new one, made from the scene as it is now: work through it.\n\n` : '') +
+      (from && !replanned ? `THIS IS THE SECOND ROUND. A first builder already worked through the plan; its entry in the record says what it did. What was still wrong is in the notes at the end: do that, and of A to C below only what it takes.\n\n` : '') +
       `BUILD, in this order\n` +
       `A. Controls: what the plan deletes, merges, repairs, re-ranges, renames or tucks behind \`advanced\`. A deleted control goes with everything only it used: uniform, code path, tests, doc comment. Fold its default in as a named constant if the picture needs it. When a range changes, the slider's old default must keep drawing the same picture unless the plan changes the default too. Then \`node tools/scene-check.mjs ${id} --only controls --controls <the ones you touched>\` and look at their strips in ${reports}/now/${id}/controls/.\n` +
       `B. Defaults, together: \`node tools/scene-check.mjs ${id} --only scene\` and LOOK at ${reports}/now/${id}/moments.jpg with the Read tool beside before/${id}/moments.jpg.\n` +

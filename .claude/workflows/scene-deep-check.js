@@ -194,9 +194,10 @@ const weigh = (id, kept, seen) =>
       `- range: new min and max such that both ends are worth visiting and every step shows. Keep the default's picture where it is unless you also change the default.\n` +
       `- default: only where another value plainly makes a better first picture or a clearer answer to the music. Check the values together: two better defaults can be worse at once.\n` +
       `- picture: at most three, the ones that raise the scene most for the work. Concrete: what is drawn, where in the code, how bright, what moves it. Within the scene's own idea, never a new scene.\n` +
+      `- If the pictures report scores 12, 14 and 15 all below 2, one of the three goes to them. A slow signal moves the scene to a framing, a scale, an arrangement or a light it can already be brought to by hand: that is not a new scene.\n` +
       `- Aim for a scene a person can learn in a minute: about eight controls in plain view, never more than twelve; what is worth keeping but rarely touched goes behind \`advanced\`.\n` +
       `- Every change names what it rests on and what the next scene-check run must show if it worked.\n` +
-      `- leave: findings you don't act on, with the reason. ask: only what undoes something the owner asked for.\n\n` +
+      `- leave: findings you don't act on, with the reason. One put off for room and not for taste starts with "Next round:". ask: only what undoes something the owner asked for.\n\n` +
       (notes[id] ? `NOTES FROM WHOEVER RUNS THE LINE, not the owner's words; weigh them like any finding: ${notes[id]}\n\n` : '') +
       `Edit nothing.\n\nWHAT MUST STAY AND WHAT THE CODE DOES:\n${JSON.stringify(kept)}\n\nWHAT THE PICTURES SHOW (written without knowing the record):\n${JSON.stringify(seen)}`,
     { label: `weigh ${id}`, phase: 'Weigh', agentType: 'worker', model: 'opus', effort: 'medium', schema: PLAN },
