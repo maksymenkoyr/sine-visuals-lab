@@ -291,7 +291,7 @@ const stylesheet = `
   .vc-root {
     flex-direction: column; width: min(320px, 88vw); overflow-y: auto;
     pointer-events: auto;
-    max-height: calc(var(--vc-vh) - 74px);
+    max-height: calc(var(--vc-vh) - 16px - var(--bottom-rows));
   }
   .vc-root > *, .vc-spectrum-col > * { flex-shrink: 0; }
   /* Dissolve the spectrum column so the bands block and the meters become root
@@ -307,6 +307,18 @@ const stylesheet = `
   .vc-cols-wrap.vc-cols-folded > .vc-power-col { display: block; }
   .vc-cols-wrap.vc-cols-folded > .vc-spectrum-col { display: contents; }
   .vc-cols-wrap.vc-cols-folded > .vc-cols-toggle { display: none; }
+}
+/* The glass is see-through, so what the open panel would lie over (index.html) makes way: the card
+ * that asks for a sound source, which the Input card does too; on a phone the scene's row of
+ * buttons; beside the meters column the scene's name, which that row says, and the effect buttons.
+ * Each width is where the two would touch. */
+@media (max-width: 1250px) { body:has(.vc-root.vc-open) #audioPrompt { display: none !important; } }
+@media (max-width: 800px) { body:has(.vc-root.vc-open) #sceneNav { visibility: hidden; } }
+@media (min-width: ${STACK_BELOW_PX + 1}px) {
+  body:has(.vc-root.vc-open) #sceneTag { visibility: hidden; }
+}
+@media (min-width: ${STACK_BELOW_PX + 1}px) and (max-width: 1140px) {
+  body:not(.desk):has(.vc-root.vc-open) #fxBar { left: calc(50% + 75px); }
 }
 
 /* Header margin and pad padding live here, not inline (controlsKit.ts createCard):
@@ -934,7 +946,7 @@ body.vc-keys-reveal [data-keycap]::after {
 
 /* "Pick a setting first": a jack clicked with nothing pinned or previewed (showToast). */
 .vc-toast {
-  position: fixed; left: 50%; bottom: 84px; transform: translate(-50%, 6px);
+  position: fixed; left: 50%; bottom: calc(var(--bottom-rows) + 26px); transform: translate(-50%, 6px);
   background: rgba(8, 11, 10, 0.92); border: 1px solid rgba(255, 255, 255, 0.18); border-radius: 6px;
   padding: 8px 14px; font: 400 12px/1.3 ${FONT_LABEL}; color: #fff; z-index: 32;
   opacity: 0; pointer-events: none; transition: opacity 0.18s ease, transform 0.18s ease;
