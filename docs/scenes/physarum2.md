@@ -1208,6 +1208,9 @@ configs are used.
     Fast check after it: 2.2x, +30%, lightness 47%, 1.5 flashes a second, pass.
     tune-real after it, the same song: change median 5.09 and p95 9.60 against 2.30
     and 3.11 in silence; hits a minute 369 against 0.
+  - GPU at 1920x1080, four interleaved rounds of 500 frames: median 2.50 ms
+    before this entry and the last, 2.13 after. The first two seconds, while
+    the net grows, went from 2.95 to 3.95.
   - Fast check with the light: 2.4x, +32%, lightness 48%, 1.5 flashes a second,
     pass. tune-real, a 121 BPM song then silence: change median 5.48 and p95
     9.99 against 2.24 and 2.94; hits a minute 429 against 0.
