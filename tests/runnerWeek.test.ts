@@ -36,8 +36,9 @@ describe("weekPage", () => {
 
   it("says how much went in, how much of it alone, and what the week took", () => {
     const page = weekPage({ ...week, merged: [change(1, { alone: true }), change(2, { img: "img/2.png", alt: "two" }), change(3)] });
-    for (const said of ["3 changes went to Insiders this week", "The week from 21 December. 1 of them was merged with nobody looking", "30M of the week's 150M tokens used", "width:20%", 'src="img/2.png"', "Also in"]) expect(page).toContain(said);
+    for (const said of ["3 changes went to Insiders this week", "The week from 21 December. 1 of them was merged with nobody looking", "took 30M of its 150M tokens", "width:20%", 'src="img/2.png"', "Also in"]) expect(page).toContain(said);
     expect(weekPage(week)).toContain("Nothing went to Insiders this week");
+    expect(weekPage({ ...week, tokens: 0 })).not.toContain("tokens for the week");
   });
 
   it("puts what waits for the owner first, then what was held back", () => {

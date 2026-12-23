@@ -74,7 +74,8 @@ const list = (heading, items) => (items.length ? `<section class=rest><h2>${head
 /**
  * The page. `since` is the week's Monday as a Date. `merged`, `held` and `waiting` hold
  * `{ number, title, url, say }`; a merged one also `img` (its file beside the page) with `alt`, and
- * `alone` when it went in with nobody looking.
+ * `alone` when it went in with nobody looking. `tokens` is what the runner logged, not the owner's
+ * own sessions.
  */
 export function weekPage({ since, merged, held, waiting, tokens, limit }) {
   const day = since.toLocaleDateString("en-GB", { day: "numeric", month: "long" });
@@ -90,7 +91,7 @@ export function weekPage({ since, merged, held, waiting, tokens, limit }) {
 <header class="band top"><div class=in>
 <div><h1>${merged.length ? `${count(merged.length, "change")} went to Insiders this week` : "Nothing went to Insiders this week"}</h1>
 <p>The week from ${esc(day)}.${alone ? ` ${alone === merged.length ? "All of them were" : `${alone} of them ${alone === 1 ? "was" : "were"}`} merged with nobody looking, after every check passed.` : ""}</p>
-<div class=bar role=img aria-label="${share}% of the week's tokens"><i style="width:${share}%"></i></div><p>${millions(tokens)} of the week's ${millions(limit)} tokens used</p></div>
+${tokens ? `<div class=bar><i style="width:${share}%"></i></div><p>Building with nobody there took ${millions(tokens)} of its ${millions(limit)} tokens for the week.</p>` : ""}</div>
 <div>${waiting.length ? `<h2>Waiting for you</h2><ul>${waiting.map((w) => `<li>${link(w)}${w.say ? `<p>${esc(w.say)}</p>` : ""}</li>`).join("")}</ul>` : "<h2>Nothing waits for you</h2>"}</div>
 </div></header>
 <main class=band><div class=in>
