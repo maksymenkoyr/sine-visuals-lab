@@ -73,6 +73,7 @@ describe("judge", () => {
     ["the owner's call", "a paid scene's file", { files: ["src/render/scenes/private/x.ts"] }],
     ["the owner's call", "a change to this gate", { files: ["tools/runnerGateLib.mjs"] }],
     ["the owner's call", "a change to the other checks", { files: ["tools/check.mjs"] }],
+    ["the owner's call", "a change to the test GitHub runs on every scene", { files: ["tools/scene-smoke.mjs"] }],
     ["the owner's call", "a change to what the agents are told", { files: [".claude/settings.json"] }],
     ["the owner's call", "a change to what gets installed", { files: ["package.json"], installs: true }],
     ["the owner's call", "a finding added to the ones let through", { files: ["check-baseline.json"], excuses: true }],

@@ -37,7 +37,7 @@ const OWNERS_FILES = [
   [/^wrangler\.toml$/, "how the live sites are set up"],
   [/^package-lock\.json$/, "what gets installed"],
   // Not knip.jsonc: every new tool needs a line there, and all it can hide is an export nobody uses.
-  [/^(tools\/(check|checkLib|dupes|dupesLib|difficultyLib|runner-gate|runnerGateLib)\.|\.githooks\/|rules\/|sgconfig\.yml$|biome\.json$|(server\/)?tsconfig\.json$|vitest\.config\.ts$)/, "what a change has to pass"],
+  [/^(tools\/(check|checkLib|dupes|dupesLib|difficultyLib|runner-gate|runnerGateLib|scene-smoke)\.|\.githooks\/|rules\/|sgconfig\.yml$|biome\.json$|(server\/)?tsconfig\.json$|vitest\.config\.ts$)/, "what a change has to pass"],
   [/^(CLAUDE\.md|AGENTS\.md|\.claude\/)/, "what the agents are told"],
 ];
 /** Scripts npm starts by itself, on an install or around another script. */
