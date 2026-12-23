@@ -338,7 +338,7 @@ export interface DropSim {
 }
 
 /** `x` up to `knee`, then easing toward `top`, with no kink where it starts. */
-export function easeOver(x: number, knee: number, top: number): number {
+function easeOver(x: number, knee: number, top: number): number {
   return x <= knee ? x : knee + (top - knee) * (1 - Math.exp((knee - x) / (top - knee)));
 }
 
