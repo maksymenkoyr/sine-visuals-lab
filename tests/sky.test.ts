@@ -612,15 +612,35 @@ describe("the light on the clouds", () => {
     expect(flashAt(3)).toBeLessThan(0.01);
   });
 
-  it("flashes at most three times a second, and a weak kick never costs a strong one its flash", () => {
-    const flash = (t0: number, size: number) => ({ source: 0, t0, size });
-    const none = { source: -1, t0: 0, size: 1 };
-    expect(flashMayStart([none], 0, 1)).toBe(true);
-    expect(flashMayStart([flash(10, 1), none], 10.3, 1)).toBe(false);
-    expect(flashMayStart([flash(10, 1), none], 10 + 20 / 60, 1)).toBe(true); // three a second, on whole frames
-    expect(flashMayStart([flash(10, 0.1), none], 10.1, 1)).toBe(true);
-    expect(flashMayStart([flash(10, 1), none], 10.1, 0.1)).toBe(true);
-    expect(flashMayStart([none], 0, 0)).toBe(false); // no kick
+  it("lights a cloud on every kick up to dance tempos, and never more than three a second, weak ones too", () => {
+    /** Hits of `size` every `gap` seconds, with weak ones between them: when they lit a cloud. */
+    const lit = (gap: number, size: number, fps: number, between = 0) => {
+      const flashes = Array.from({ length: 4 }, () => ({ source: -1, t0: 0, size: 0 }));
+      const at: { t: number; size: number }[] = [];
+      let hits = 0;
+      for (let i = 0; i < 10 * fps; i++) {
+        const t = i / fps;
+        const step = Math.floor((t + 1e-6) / (gap / 2));
+        const was = Math.floor((t - 1 / fps + 1e-6) / (gap / 2));
+        const now = step === was ? 0 : step % 2 ? between : size;
+        if (now === size) hits++;
+        if (!flashMayStart(flashes, t, now)) continue;
+        flashes[at.length % 4] = { source: 0, t0: t, size: now };
+        at.push({ t, size: now });
+      }
+      return { hits, strong: at.filter((f) => f.size === size).length, densest: Math.max(...at.map((f) => at.filter((o) => o.t >= f.t && o.t < f.t + 0.98).length)) };
+    };
+    for (const fps of [30, 60, 100, 144]) {
+      for (const bpm of [80, 128, 150, 175, 180]) {
+        const alone = lit(60 / bpm, 1, fps);
+        expect(alone.strong, `${bpm} BPM at ${fps} fps`).toBe(alone.hits);
+        const among = lit(60 / bpm, 1, fps, 0.1);
+        expect(among.strong, `${bpm} BPM at ${fps} fps, weak hits between`).toBe(among.hits);
+      }
+      for (const size of [0.1, 0.29, 1]) for (let gap = 0.05; gap < 0.33; gap += 0.02) expect(lit(gap, size, fps, 0.1).densest).toBeLessThanOrEqual(3);
+    }
+    expect(lit(0.5, 0.1, 60).strong).toBe(20); // a passage of weak ones alone
+    expect(flashMayStart([], 0, 0)).toBe(false); // no kick
   });
 
   it("each kick lights a cloud in view, never the last one again", () => {

@@ -661,13 +661,15 @@ const FLASH_SLOTS = 4;
 const FLASH_RISE_SEC = 0.06;
 const FLASH_DECAY_SEC = 0.5; // outlasts Cloud light's own fall, or the lit cloud is lost among bright ones
 
-/** Seconds between two flashes at least: on a phone one lit cloud is a quarter of
- *  the frame, and that flashing more than three times a second can trigger
- *  seizures. A little under a third, or a steady 175 BPM would lose some to the
- *  rounding of frames. A hit under FLASH_COUNTS is too weak to count or to hold one
- *  back. */
-const FLASH_GAP_SEC = 0.33;
-const FLASH_COUNTS = 0.3;
+/** How many may start within the span: on a phone one lit cloud is a quarter of the
+ *  frame, and that flashing more than three times a second can trigger seizures. The
+ *  span is a little under a second, or a steady 180 BPM would lose some to the
+ *  rounding of frames. */
+const FLASHES_A_SECOND = 3;
+const FLASH_SPAN_SEC = 0.99;
+/** A hit weaker than this gives way to the strong ones: it lights no cloud within the
+ *  span of one, and leaves the next its place. */
+const FLASH_STRONG = 0.3;
 
 export interface CloudFlash {
   /** Which cloud, -1 for none. */
@@ -678,8 +680,10 @@ export interface CloudFlash {
 
 /** Whether a hit of `size` may light a cloud `now`. */
 export function flashMayStart(flashes: readonly CloudFlash[], now: number, size: number): boolean {
-  if (size < FLASH_COUNTS) return size > 0;
-  return flashes.every((f) => f.source < 0 || f.size < FLASH_COUNTS || now - f.t0 >= FLASH_GAP_SEC);
+  if (!(size > 0)) return false;
+  const recent = flashes.filter((f) => f.source >= 0 && now - f.t0 < FLASH_SPAN_SEC);
+  if (size >= FLASH_STRONG) return recent.length < FLASHES_A_SECOND;
+  return recent.length < FLASHES_A_SECOND - 1 && recent.every((f) => f.size < FLASH_STRONG);
 }
 
 /** A flash's strength `ageSec` after its kick. */
@@ -1216,6 +1220,7 @@ const float SPRITE_MIN_PX = 1.1;
 const float SPRITE_SURGE_C = ${SPRITE_SURGE.toFixed(1)};
 const float SPRITE_SURGE_GAIN = 1.5;
 const float SPRITE_SURGE_R = 0.4;
+const float SPRITE_R_REST = SPRITE_R_FIT / (1.0 + SPRITE_SURGE_R); // the widest at rest, so the swell fits too
 // Light specks' curve: the low half of a straight slider looked empty.
 const float SPRITE_AMOUNT_TOP = 1.25;
 const float SPRITE_AMOUNT_CURVE = 0.6;
@@ -1540,7 +1545,8 @@ vec2 spriteArc(vec2 start, float h0, float bend, float len, float u) {
 float spritesAt(vec2 p, float amount, float surge) {
   float px = 1.0 / max(uResolution.y, 1.0);
   float fill = SPRITE_FILL * pow(amount, 1.4); // the low half stays sparse, or still frames look like stars
-  float r = min(max(mix(SPRITE_R_MIN, SPRITE_R_MAX, pow(amount, 1.4)), SPRITE_MIN_PX * px) * (1.0 + SPRITE_SURGE_R * surge), SPRITE_R_FIT);
+  float rest = min(max(mix(SPRITE_R_MIN, SPRITE_R_MAX, pow(amount, 1.4)), SPRITE_MIN_PX * px), SPRITE_R_REST);
+  float r = min(rest * (1.0 + SPRITE_SURGE_R * surge), SPRITE_R_FIT);
   vec2 base = floor(p / SPRITE_CELL - 0.5);
   float glow = 0.0;
   for (int j = 0; j <= 1; j++) {
