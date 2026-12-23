@@ -181,9 +181,8 @@ the reference's sparse still state while the music plays, by design.
   - GPU at 1920x1080, median of six alternating runs of `tools/gpu-bench.mjs`:
     3.4 ms before, 3.5 ms after. The outer tangle first cost about a fifth;
     clipping its unlit near half and drawing narrower quads paid for it.
-  - tune-real on a real song (121 BPM, 20 s) then silence, before the last two
-    speed changes: change median 3.22 and p95 4.61 against 1.23 and 1.42; hits a
-    minute 444 against 0.
+  - tune-real on a real song (121 BPM, 20 s) then silence: change median 3.06 and
+    p95 4.54 against 1.24 and 1.38; hits a minute 429 against 0.
   - Two blind judges, shown both versions unlabelled, chose the new look (92 %
     and 88 % sure); a third scored it 26 of 32 on the bar, against 19. What the
     old one did better: its crisp white knots flared harder on a hit. Still

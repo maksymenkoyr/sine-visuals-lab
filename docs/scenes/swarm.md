@@ -233,9 +233,8 @@ onsets (106 in the window, ≈6.6/s):
     |---|---|---|---|---|---|
     | swarm | 64% | 2.3x | +35% | 6% | black for 2.4 s |
     | swarm | 93% | 5.7x | +21% | 19% | pass |
-  - tune-real, a 121 bpm song then silence, 20 s each, run just before the last
-    speed-up of the pair loop: change median 7.67 against
-    1.83, p95 11.27 against 2.26; hits a minute 453 against 0, kicks 117
+  - tune-real, a 121 bpm song then silence, 20 s each: change median 7.46 against
+    1.82, p95 10.85 against 2.31; hits a minute 429 against 0, kicks 114
     against 0; no drop fell in that stretch.
   - The gathered body was one flat white from edge to edge at full size, because
     every particle in it has more neighbours than the ramp's dense end. The
