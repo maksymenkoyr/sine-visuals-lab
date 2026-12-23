@@ -26,11 +26,20 @@
 
 import { NOISE_HASH_GLSL, NOISE_MASK } from "../../noiseHash.ts";
 import { BLUR_MAX } from "./card.ts";
-import { LAYER_STEP, LAYERS, MIN_SCALE, SPIN_RATE_UNIT } from "./motion.ts";
+import { LAYER_STEP, LAYERS, MIN_SCALE, RINGS, SPIN_RATE_UNIT } from "./motion.ts";
 
 /** The LED's diameter as a share of the grid pitch: the reference's lit dots
  *  fill 31% of a heart's area, which is a round dot of 0.63 pitch. */
 const DOT_DIAMETER = 0.63;
+/** The white bulb in the middle of the brightest LEDs, in LED pitches: its
+ *  radius and the half-width of its soft edge. The edge is never narrower than
+ *  `aa`, or on a small tile only some LEDs have a pixel inside the bulb and
+ *  the hearts fill with specks. */
+const BULB_RADIUS = 0.14;
+const BULB_EDGE = 0.06;
+/** The least of its own light an LED keeps at any LED glow: below 0 the dots
+ *  would be holes in the haze. Only a value past the slider gets this low. */
+const DOT_SHARE_MIN = 0.3;
 /** Haze inside a heart, relative to a lit dot: the reference's gaps read
  *  0.25 against 0.76 at the dot centres. */
 const HAZE_SHARE = 0.5;
@@ -117,6 +126,10 @@ const RING_LIGHT = 3;
 export const BEAT_SWELL = 0.13;
 
 const SPAN = LAYERS * LAYER_STEP;
+
+/** The light, over pi, of a disc whose edge falls by smoothstep from radius
+ *  `a` to `b`. A wider bulb divides by it, so an LED stays as bright. */
+const bulbArea = (a: number, b: number): number => (a + b) ** 2 / 4 + (b - a) ** 2 / 20;
 
 export const FRAG = `
 ${NOISE_HASH_GLSL}
@@ -239,11 +252,20 @@ vec4 layerLight(vec2 p, int k, bool halo) {
   return vec4(acc, cover);
 }
 
-// The ring of light a kick sends out, at distance r from the centre.
+// bulbArea in TS above, for this frame's edge.
+float bulbArea(float a, float b) {
+  return 0.25 * (a + b) * (a + b) + 0.05 * (b - a) * (b - a);
+}
+
+// The rings of light the last kicks sent out, at distance r from the centre.
 float kickRing(float r) {
-  float x = r - ${RING_START.toFixed(2)} - ${RING_SPEED.toFixed(2)} * uKickAge;
-  x /= x > 0.0 ? ${RING_AHEAD.toFixed(2)} : ${RING_BEHIND.toFixed(2)};
-  return uKickLvl * exp(-x * x);
+  float sum = 0.0;
+  for (int i = 0; i < ${RINGS}; i++) {
+    float x = r - ${RING_START.toFixed(2)} - ${RING_SPEED.toFixed(2)} * uRingAge[i];
+    x /= x > 0.0 ? ${RING_AHEAD.toFixed(2)} : ${RING_BEHIND.toFixed(2)};
+    sum += uRingLight[i] * exp(-x * x);
+  }
+  return sum;
 }
 
 void main() {
@@ -258,7 +280,8 @@ void main() {
 
   // A wire lifts the slider toward the softest blur, so an empty jack reads the
   // slider alone (drives.ts, "Nothing plugged in").
-  float blur = clamp(uBlur + (${BLUR_MAX.toFixed(3)} - uBlur) * blurDrive(0.0), 0.0, ${BLUR_MAX.toFixed(3)});
+  float blurSet = min(uBlur, ${BLUR_MAX.toFixed(3)});
+  float blur = clamp(blurSet + (${BLUR_MAX.toFixed(3)} - blurSet) * blurDrive(0.0), 0.0, ${BLUR_MAX.toFixed(3)});
   gEdge = mix(${EDGE_SHARP_LEDS.toFixed(3)} * pitch, ${EDGE_SOFT.toFixed(3)}, blur);
   gHazeEfold = mix(${HAZE_EFOLD_SHARP.toFixed(3)}, ${HAZE_EFOLD_SOFT.toFixed(3)}, blur);
   gNearBlur = ${NEAR_BLUR.toFixed(3)} * blur;
@@ -279,14 +302,18 @@ void main() {
   haze *= 1.0 + ${(0.3 * RING_LIGHT).toFixed(2)} * kickRing(length(p));
   // The brightest LEDs burn white in the middle of the dot.
   float hot = smoothstep(0.9, 1.5, max(core.r, max(core.g, core.b)));
-  float bulb = 1.0 - smoothstep(0.08, 0.2, length(fract(g) - 0.5));
+  float bulbEdge = max(aa, ${BULB_EDGE.toFixed(3)});
+  float bulbIn = max(${BULB_RADIUS.toFixed(3)} - bulbEdge, 0.0);
+  float bulbOut = min(${BULB_RADIUS.toFixed(3)} + bulbEdge, 0.5);
+  float bulb = (1.0 - smoothstep(bulbIn, bulbOut, length(fract(g) - 0.5)))
+    * ${bulbArea(BULB_RADIUS - BULB_EDGE, BULB_RADIUS + BULB_EDGE).toFixed(5)} / bulbArea(bulbIn, bulbOut);
 
   // The ground is lifted a little toward the centre, and unlit LEDs show
   // faintly against it, as on the reference's dark gaps.
   vec3 ground = GROUND * (1.0 + 1.2 * (1.0 - smoothstep(0.0, 1.6, length(p))));
   // LED glow moves light from the dots to the gaps, or it would only be a
   // second brightness slider.
-  float dotShare = 1.7 - 0.55 * uHaze;
+  float dotShare = max(1.7 - 0.55 * uHaze, ${DOT_SHARE_MIN.toFixed(2)});
   vec3 col = ground * (1.0 + 0.8 * dotMask)
     + (dotShare * core * dotMask + HOT * 0.6 * hot * bulb + haze * uHaze * ${HAZE_SHARE.toFixed(3)}) * uLevel;
   col = max(hueShift(col, uHue), 0.0);

@@ -1,7 +1,7 @@
 /**
  * LED Hearts' motion, kept apart from the shader so it can be tested: the
- * endless zoom's layers, the spin clock, and the envelopes a kick, a hit and
- * a drop start.
+ * endless zoom's layers, the spin clock, a kick's rings of light, and the
+ * envelopes a kick, a hit and a drop start.
  *
  * The zoom is a flat zoom out from the centre (every heart's radial speed is
  * the same multiple of its distance, as measured on the reference; see
@@ -65,6 +65,47 @@ export function farthestLayer(zoomLog: number): number {
 /** A value an event raised that sinks back to 0 with time constant `tauSec`. */
 export function decay(v: number, dtSec: number, tauSec: number): number {
   return v * Math.exp(-dtSec / tauSec);
+}
+
+/** `v` as it is up to `knee`; past it the rest is squeezed into `room`, so a
+ *  strong wire still shows but never runs away. */
+export function levelOff(v: number, knee: number, room: number): number {
+  return v <= knee ? v : knee + room * (1 - Math.exp((knee - v) / room));
+}
+
+/** Rings of light on the wall at once. A ring takes about a third of a second
+ *  to cross a 16:9 wall, so this many let each one finish at up to nine hits a
+ *  second; the shader pays for every one at each pixel. */
+export const RINGS = 3;
+/** How fast a ring of light dies away. */
+const RING_TAU_SEC = 0.2;
+
+export interface Rings {
+  /** Seconds since each ring left the centre. */
+  age: Float32Array;
+  /** Each ring's light now; 0 is no ring. */
+  light: Float32Array;
+}
+
+export function createRings(): Rings {
+  return { age: new Float32Array(RINGS), light: new Float32Array(RINGS) };
+}
+
+export function advanceRings(rings: Rings, dtSec: number): void {
+  for (let i = 0; i < RINGS; i++) {
+    rings.age[i] += dtSec;
+    rings.light[i] = decay(rings.light[i], dtSec, RING_TAU_SEC);
+  }
+}
+
+/** Starts a ring in the dimmest one's place, unless even that one is brighter:
+ *  a weak hit must not put out a ring still on its way. */
+export function startRing(rings: Rings, light: number): void {
+  let dimmest = 0;
+  for (let i = 1; i < RINGS; i++) if (rings.light[i] < rings.light[dimmest]) dimmest = i;
+  if (light <= rings.light[dimmest]) return;
+  rings.age[dimmest] = 0;
+  rings.light[dimmest] = light;
 }
 
 /** The spin clock wraps at this many radians. Each heart turns at a whole

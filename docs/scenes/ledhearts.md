@@ -22,14 +22,17 @@ the hearts, and a drop sends a bigger wave of light out.
 - `src/render/scenes/ledhearts/motion.ts`: the pure part. `layerAt` turns the
   zoom into the layers (how they wrap and fade, in its header), `farthestLayer`
   says where the far-to-near order starts, `wrapSpin`
-  keeps the spin clock small without a visible jump, `decay` the envelopes.
+  keeps the spin clock small without a visible jump, `startRing` and
+  `advanceRings` run the kick's rings, `decay` the envelopes, and `levelOff`
+  holds a strong wire back.
 - `src/render/scenes/ledhearts/glsl.ts`: `FRAG`. `layerLight` draws one
   lattice of hearts (`heart`, the 2×2 lookup, spin, light and colour by
   depth); `main` lays the layers far to near and adds the kick's ring and the
   drop's wave. It samples them at each LED's centre for the dots and at the pixel
   for the haze.
 - `tests/ledheartsMotion.test.ts`: no pop at a layer wrap, a new seed per
-  wrap, the layer spacing, seed range, and the spin wrap.
+  wrap, the layer spacing, seed range, the spin wrap, rings that outlive the
+  next hit, and a strong wire levelling off.
 - Plugs into: the drive engine (`src/render/drives.ts`; Kick, Spin
   and Drop wave are hit drivers, so `tests/hitDrivers.test.ts` covers them),
   and `src/render/noiseHash.ts` (`hash2Cell` on integer cells, with the
@@ -215,12 +218,14 @@ has by design.
     middle. Layers are drawn far to near and a near heart covers what is behind
     it, with a little shade past its outline (`SHADE`). They stay hot longer
     (`FADE_OUT`) and grow bigger (`LAYER_STEP`) before they fade.
-  - Kick: a ring of light runs to the edge of the wall and the near hearts beat
-    (`BEAT_SWELL`, held under `LOOKUP_REACH` by the test). The ring also wakes
+  - Kick: a ring of light runs out to the edge of a 16:9 wall, dimming on the
+    way, and the near hearts beat (`BEAT_SWELL`, held under `LOOKUP_REACH` by
+    the test). `RINGS` can be out at once; when hits come too fast for that, the
+    dimmest gives way. The ring also wakes
     the unlit LEDs it crosses, dots only: there are too few hearts to draw a
     circle by themselves, and the gaps stay black. The drop's wave does the same.
   - Controls, 12 to 9 in plain view and 2 advanced. Spin and Hit spin are one
-    Spin (key `flip`; a saved `spin` is dropped), and a hit now widens the rock.
+    Spin (key `turning`; a saved `spin` or `flip` is dropped), and a hit now widens the rock.
     Level glow is Level brightness: silence is dim, every step shows. Haze is LED
     glow and moves light from the dots to the gaps. Kick push is Kick. Hearts,
     Zoom speed, Level rush, LED rows and Blur lost the part of their range that
@@ -253,6 +258,11 @@ has by design.
 
     No hit fired on silence. Two real drops were seen in the captures; one was
     looked at frame by frame from start to end.
+  - The review: a kick no longer cuts off the ring before it; strong wires on Level
+    brightness and Level rush level off; the LEDs' white bulbs are evener on small
+    tiles; LED glow and Blur past the slider no longer turn inside out. New keys
+    `levelRush`, `turning`, `levelLight`; a look saved before may open as a different
+    picture. Fast check unchanged.
 
 ## Tuning notes
 
@@ -273,6 +283,8 @@ has by design.
   kick, the others streaming out from behind it? Not built. The reference has no
   centre heart.
 - There is one arrangement and one palette for a whole song; only drops break it.
+- Only one drop wave runs at a time: with Drop wave wired to a fast hit, each
+  hit starts it over from the centre.
 - No auto weight tables yet: every setting is manual.
 
 ## Materials

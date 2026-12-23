@@ -1,11 +1,25 @@
 // LED Hearts' endless zoom (src/render/scenes/ledhearts/motion.ts's header):
 // the layers grow together, wrap back to the smallest size unseen and with a
-// new seed, the spin clock's wrap never shows on a heart, and a heart's light
-// ends inside the cells its lattice lookup reads (glsl.ts).
+// new seed, the spin clock's wrap never shows on a heart, a hit never puts out
+// a brighter ring of light, a strong wire levels off, and a heart's light ends
+// inside the cells its lattice lookup reads (glsl.ts).
 
 import { describe, it, expect } from "vitest";
 import { A_MAX, BEAT_SWELL, HEART_REACH, LOOKUP_REACH } from "../src/render/scenes/ledhearts/glsl.ts";
-import { LAYER_STEP, LAYERS, MIN_SCALE, SPIN_RATE_UNIT, farthestLayer, layerAt, wrapSpin } from "../src/render/scenes/ledhearts/motion.ts";
+import {
+  LAYER_STEP,
+  LAYERS,
+  MIN_SCALE,
+  RINGS,
+  SPIN_RATE_UNIT,
+  advanceRings,
+  createRings,
+  farthestLayer,
+  layerAt,
+  levelOff,
+  startRing,
+  wrapSpin,
+} from "../src/render/scenes/ledhearts/motion.ts";
 
 describe("LED Hearts zoom layers", () => {
   it("never pops: every layer's fade moves only a little per small step, across wraps too", () => {
@@ -67,6 +81,46 @@ describe("LED Hearts spin clock", () => {
         const rate = m * SPIN_RATE_UNIT;
         expect(Math.cos(wrapSpin(phase) * rate)).toBeCloseTo(Math.cos(phase * rate), 6);
       }
+    }
+  });
+});
+
+describe("LED Hearts kick rings", () => {
+  it("lets a ring finish its way when another kick comes", () => {
+    const rings = createRings();
+    startRing(rings, 1);
+    advanceRings(rings, 0.15);
+    const [age, light] = [rings.age[0], rings.light[0]];
+    startRing(rings, 1);
+    expect(rings.age[0]).toBe(age);
+    expect(rings.light[0]).toBe(light);
+    expect([...rings.light].filter((l) => l > 0)).toHaveLength(2);
+  });
+
+  it("drops the dimmest ring when all are out, and never for a weaker hit", () => {
+    const rings = createRings();
+    for (let i = 0; i < RINGS; i++) {
+      startRing(rings, 1);
+      advanceRings(rings, 0.1);
+    }
+    const before = [...rings.light];
+    startRing(rings, Math.min(...before) / 2);
+    expect([...rings.light]).toEqual(before);
+    startRing(rings, 1);
+    expect(rings.light[0]).toBe(1);
+    expect([...rings.light].slice(1)).toEqual(before.slice(1));
+  });
+});
+
+describe("LED Hearts strong wires", () => {
+  it("leaves a reading alone up to the knee, then levels off without turning back", () => {
+    for (const v of [0, 0.4, 1]) expect(levelOff(v, 1, 0.5)).toBe(v);
+    let prev = 1;
+    for (let v = 1.1; v < 6; v += 0.1) {
+      const cur = levelOff(v, 1, 0.5);
+      expect(cur).toBeGreaterThan(prev);
+      expect(cur).toBeLessThan(1.5);
+      prev = cur;
     }
   });
 });

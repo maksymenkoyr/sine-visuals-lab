@@ -8,6 +8,9 @@ export const gallery = { stage: "released", added: "2026-10-21" } as const;
 /** The softest Blur, from the slider or a wire: past it the small hearts lose
  *  their cleft and tip and read as blobs. */
 export const BLUR_MAX = 0.4;
+/** Level brightness' end. Past it, from a typed value or a strong wire, the
+ *  light levels off (index.ts), or the wall burns to a flat pink. */
+export const LEVEL_LIGHT_MAX = 1.5;
 
 const SETTINGS: SceneSetting[] = [
   {
@@ -31,7 +34,7 @@ const SETTINGS: SceneSetting[] = [
     description: "How fast the hearts fly out from the centre when the music is quiet.",
   },
   {
-    key: "rush",
+    key: "levelRush",
     label: "Level rush",
     group: "Motion",
     min: 0,
@@ -50,12 +53,12 @@ const SETTINGS: SceneSetting[] = [
     max: 2,
     step: 0.05,
     default: 1,
-    description: 
+    description:
       "How hard each kick throws the hearts outward, makes the near ones beat and sends a ring of light out.",
     drive: { default: "anim.kickOnset", hit: { reactionLabel: "kick" } },
   },
   {
-    key: "flip",
+    key: "turning",
     label: "Spin",
     group: "Motion",
     min: 0,
@@ -77,11 +80,11 @@ const SETTINGS: SceneSetting[] = [
     drive: { default: "anim.dropOnset", hit: { reactionLabel: "wave" } },
   },
   {
-    key: "glow",
+    key: "levelLight",
     label: "Level brightness",
     group: "Look",
     min: 0,
-    max: 1.5,
+    max: LEVEL_LIGHT_MAX,
     step: 0.05,
     default: 1,
     description: "How much brighter the LEDs burn as the music gets louder. 0 keeps them dim and steady.",

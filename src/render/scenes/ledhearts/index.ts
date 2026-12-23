@@ -14,9 +14,20 @@
  */
 
 import { createFullscreenScene } from "../../fullscreenScene.ts";
-import { card } from "./card.ts";
+import { card, LEVEL_LIGHT_MAX } from "./card.ts";
 import { FRAG } from "./glsl.ts";
-import { decay, farthestLayer, LAYERS, layerAt, wrapSpin } from "./motion.ts";
+import {
+  advanceRings,
+  createRings,
+  decay,
+  farthestLayer,
+  LAYERS,
+  layerAt,
+  levelOff,
+  RINGS,
+  startRing,
+  wrapSpin,
+} from "./motion.ts";
 import { levelOf } from "../../signals.ts";
 
 /** Zoom rate at Zoom speed 1, in log-scale per second: the reference zooms
@@ -28,17 +39,18 @@ const BASE_SPIN = 2;
 /** Zoom rate a full kick adds, and how fast that push dies away. */
 const PUSH_KICK = 1.2;
 const PUSH_TAU_SEC = 0.12;
-/** How fast a kick's ring of light and the near hearts' beat die away. */
-const RING_TAU_SEC = 0.2;
+/** How fast the near hearts' beat dies away. */
 const BEAT_TAU_SEC = 0.09;
-/** Where the kick's age stops counting: its ring is long dark by then. */
-const KICK_LIFE_SEC = 2;
+/** How far above a full level a strong wire can still take Level rush. */
+const RUSH_ROOM = 0.5;
 /** The LEDs' brightness in silence and what a full level adds to it. A pivot
  *  at the songs' own level was tried: the slider then did nothing on a steady
  *  song. With no wire the wall sits where a middling level would put it. */
 const LEVEL_QUIET = 0.48;
 const LEVEL_SWING = 1.2;
 const LEVEL_UNPLUGGED = 0.6;
+/** How far past LEVEL_LIGHT_MAX times a full level the light can still go. */
+const LEVEL_ROOM = 0.3;
 /** Spin rate a full hit adds, and how fast it dies away. */
 const SPIN_KICK = 9;
 const SPIN_TAU_SEC = 0.45;
@@ -61,8 +73,8 @@ let spinVel = 0;
 let swing = 0;
 let waveAge = WAVE_LIFE_SEC;
 let waveLvl = 0;
-let kickAge = KICK_LIFE_SEC;
-let kickLvl = 0;
+let beat = 0;
+const rings = createRings();
 
 const layerScale = new Float32Array(LAYERS);
 const layerSeed = new Float32Array(LAYERS);
@@ -80,8 +92,8 @@ export const ledheartsScene = createFullscreenScene(card.id, card.name, FRAG, {
     "uniform float uSwing;",
     "uniform float uWaveAge;",
     "uniform float uWaveLvl;",
-    "uniform float uKickAge;",
-    "uniform float uKickLvl;",
+    `uniform float uRingAge[${RINGS}];`,
+    `uniform float uRingLight[${RINGS}];`,
     "uniform float uBeat;",
     "uniform float uLevel;",
   ].join("\n"),
@@ -93,25 +105,27 @@ export const ledheartsScene = createFullscreenScene(card.id, card.name, FRAG, {
     swing = 0;
     waveAge = WAVE_LIFE_SEC;
     waveLvl = 0;
-    kickAge = KICK_LIFE_SEC;
-    kickLvl = 0;
+    beat = 0;
+    rings.light.fill(0);
   },
   extraUniforms: (frame, anim, getSetting, drives) => {
     const dt = Math.min(Math.max(anim.dtSec, 0), MAX_DT_SEC);
     // Called every frame, unconditionally: fired() must see every frame.
     const kick = drives.fired("push", anim.song.kickOnset);
-    const hit = drives.fired("flip", anim.song.chordOnset);
+    const hit = drives.fired("turning", anim.song.chordOnset);
     const drop = drives.fired("wave", anim.dropOnset);
 
     pushVel = decay(pushVel, dt, PUSH_TAU_SEC);
-    kickAge = Math.min(kickAge + dt, KICK_LIFE_SEC);
+    beat = decay(beat, dt, BEAT_TAU_SEC);
+    advanceRings(rings, dt);
     if (kick) {
-      kickAge = 0;
-      kickLvl = drives.hitSize("push") * getSetting("push");
+      const kickLvl = drives.hitSize("push") * getSetting("push");
       pushVel += PUSH_KICK * kickLvl;
+      beat = Math.max(beat, Math.min(1, kickLvl));
+      startRing(rings, kickLvl);
     }
     spinVel = decay(spinVel, dt, SPIN_TAU_SEC);
-    if (hit) spinVel += SPIN_KICK * drives.hitSize("flip") * getSetting("flip");
+    if (hit) spinVel += SPIN_KICK * drives.hitSize("turning") * getSetting("turning");
     waveAge = Math.min(waveAge + dt, WAVE_LIFE_SEC);
     if (drop) {
       waveAge = 0;
@@ -119,14 +133,15 @@ export const ledheartsScene = createFullscreenScene(card.id, card.name, FRAG, {
       pushVel += WAVE_PUSH * waveLvl * getSetting("wave");
     }
 
-    const rush = getSetting("rush") * Math.max(0, drives.value("rush", levelOf(frame)));
+    const rush = getSetting("levelRush") * levelOff(Math.max(0, drives.value("levelRush", levelOf(frame))), 1, RUSH_ROOM);
     zoomLog += dt * (BASE_ZOOM * (getSetting("zoom") + rush) + pushVel);
-    spinPhase = wrapSpin(spinPhase + dt * (BASE_SPIN * getSetting("flip") + spinVel));
+    spinPhase = wrapSpin(spinPhase + dt * (BASE_SPIN * getSetting("turning") + spinVel));
     swing += (Math.min(1, (SWING_SHARE * spinVel) / SPIN_KICK) - swing) * (1 - Math.exp(-dt / SWING_TAU_SEC));
 
     const far = farthestLayer(zoomLog);
-    const loud = drives.value("glow", levelOf(frame), LEVEL_UNPLUGGED);
-    const level = LEVEL_QUIET + LEVEL_SWING * getSetting("glow") * Math.max(0, loud);
+    const loud = drives.value("levelLight", levelOf(frame), LEVEL_UNPLUGGED);
+    const light = levelOff(getSetting("levelLight") * Math.max(0, loud), LEVEL_LIGHT_MAX, LEVEL_ROOM);
+    const level = LEVEL_QUIET + LEVEL_SWING * light;
 
     for (let k = 0; k < LAYERS; k++) {
       const l = layerAt(zoomLog, (far + k) % LAYERS);
@@ -142,9 +157,9 @@ export const ledheartsScene = createFullscreenScene(card.id, card.name, FRAG, {
       uLayerNear: layerNear,
       uSpinPhase: spinPhase,
       uSwing: swing,
-      uKickAge: kickAge,
-      uKickLvl: decay(kickLvl, kickAge, RING_TAU_SEC),
-      uBeat: decay(Math.min(1, kickLvl), kickAge, BEAT_TAU_SEC),
+      uRingAge: rings.age,
+      uRingLight: rings.light,
+      uBeat: beat,
       uLevel: level,
       uWaveAge: waveAge,
       uWaveLvl: waveLvl * (1 - waveAge / WAVE_LIFE_SEC),
