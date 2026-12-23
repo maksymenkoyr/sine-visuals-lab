@@ -197,8 +197,9 @@ The silence row's change is the boil the scene has by design.
     broad ribbons on a diagonal and no dome, then the same with the dome on the
     other side and the pair larger. One every 16 beats (9 s without a tempo), 3.5 s to
     pass, none in silence. Split says how far from `HOME` it goes, and 0 is always
-    one dome. The song's section only leans on it: it stays near its top until a
-    break, so on its own it had kept the domes parted all the time.
+    one dome. The song's section only leans on it (`SECTION_LEAN`): it stands near 1
+    for the first 40 s of a song and then sinks for good on most, though they stay as
+    loud, so on its own it held the domes parted and then together.
   - Ripple: only the side facing the big lamp is lit, so a strong kick is an arc on
     metal and no longer a lit rim around a black disc.
   - Fast check, before then after:

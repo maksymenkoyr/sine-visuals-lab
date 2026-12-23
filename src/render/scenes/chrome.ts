@@ -334,6 +334,9 @@ const BEAT_MOST = 1.1;
 /** Seconds between two flares at least, so no song flashes the frame more than
  *  three times a second: a kick that lands sooner sends its ripple only. */
 export const BEAT_GAP_SEC = 0.335;
+/** A kick weaker than this is no flash: it lights by its size and holds nothing
+ *  back, or it would cost a strong kick right after it its light. */
+const KICK_COUNTS = 0.3;
 /** Seconds without a kick until loudness takes the light back: longer than the
  *  gap between kicks in a slow song. */
 export const KICKS_GONE_SEC = 2.5;
@@ -342,15 +345,17 @@ const SHARE_FALL_SEC = 1.5;
 
 export interface BeatLight {
   light: number;
-  /** Seconds since the last flare. */
+  /** Seconds since the last kick. */
   since: number;
+  /** Seconds since the last flare that counts. */
+  flared: number;
   /** How much of the light the kicks carry, 0 to 1: none with Hit ripple at 0,
    *  its wire out or a song without kicks. */
   share: number;
 }
 
 export function createBeatLight(): BeatLight {
-  return { light: 0, since: Number.POSITIVE_INFINITY, share: 0 };
+  return { light: 0, since: Number.POSITIVE_INFINITY, flared: Number.POSITIVE_INFINITY, share: 0 };
 }
 
 /** The kick's light after `dtSec`; `kick` above 0 is one landing, times Hit ripple. */
@@ -358,9 +363,14 @@ export function advanceBeat(b: BeatLight, dtSec: number, kick: number, ripple: n
   const dt = Math.max(0, dtSec);
   b.light *= Math.exp(-dt / BEAT_FALL_SEC);
   b.since += dt;
-  if (kick > 0 && b.since >= BEAT_GAP_SEC) {
-    b.light = Math.max(b.light, Math.min(BEAT_MOST, kick));
+  b.flared += dt;
+  if (kick > 0) {
     b.since = 0;
+    if (kick < KICK_COUNTS) b.light = Math.max(b.light, kick);
+    else if (b.flared >= BEAT_GAP_SEC) {
+      b.light = Math.max(b.light, Math.min(BEAT_MOST, kick));
+      b.flared = 0;
+    }
   }
   b.share = eased(b.share, dt, b.since < KICKS_GONE_SEC ? Math.min(1, Math.max(0, ripple)) : 0, SHARE_RISE_SEC, SHARE_FALL_SEC);
   return b;

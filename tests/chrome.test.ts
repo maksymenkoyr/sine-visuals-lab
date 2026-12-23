@@ -103,6 +103,14 @@ describe("chrome lamps", () => {
     expect(BEAT_GAP_SEC).toBeGreaterThan(1 / 3);
   });
 
+  it("take a weak kick by its size, and never hold a strong one back for it", () => {
+    const b = createBeatLight();
+    expect(advanceBeat(b, 1 / 60, 0.2, 1).light).toBeCloseTo(0.2);
+    expect(advanceBeat(b, 0.15, 1, 1).light).toBeCloseTo(1);
+    expect(advanceBeat(b, 0.15, 1, 1).light).toBeLessThan(0.7); // too soon after a strong one
+    expect(kicks(0.5, 8, 0.25).b.share).toBeCloseTo(0.25, 2); // Hit ripple set low
+  });
+
   it("swing within their reach, each at its own pace", () => {
     const angle = (ph: number, i: number) => {
       const out = chromeLampTurns(ph);
