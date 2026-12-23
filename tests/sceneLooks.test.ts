@@ -377,6 +377,21 @@ describe("primeUndo / takeUndo", () => {
     expect(takeUndo("undoScene")?.paletteId).toBe("neon");
     expect(takeUndo("undoScene")).toBeNull();
   });
+
+  it("gives back the last ten states, newest first, and keeps scenes apart", () => {
+    for (let i = 1; i <= 11; i++) {
+      setSceneSetting("undoMany", FOCUS, i / 20);
+      primeUndo("undoMany", SPECS);
+    }
+    setSceneSetting("undoOther", FOCUS, 0.9);
+    primeUndo("undoOther", SPECS);
+
+    const back: unknown[] = [];
+    for (let look = takeUndo("undoMany"); look; look = takeUndo("undoMany")) back.push(look.manual.focus);
+    expect(back).toEqual([11, 10, 9, 8, 7, 6, 5, 4, 3, 2].map((i) => i / 20));
+    expect(takeUndo("undoOther")?.manual.focus).toBe(0.9);
+    expect(takeUndo("undoOther")).toBeNull();
+  });
 });
 
 describe("wire modifiers in a Look", () => {
