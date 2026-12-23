@@ -44,7 +44,7 @@ describe("Nebula reactions", () => {
     for (let k = 0; k < 5; k++) {
       triggerKick(r, 0.8);
       picks.push(r.kickPick);
-      expect(historyShare(r, 0.12, 1)).toBeGreaterThan(0.3);
+      expect(historyShare(r, 0.12, 1)).toBeGreaterThan(2 * 0.12);
       // Flare 0 is off: a kick must not touch the picture through the resolve either.
       expect(historyShare(r, 0.12, 0)).toBe(0.12);
       run(r, 2 * DT);
@@ -54,6 +54,20 @@ describe("Nebula reactions", () => {
       expect(r.kick).toBeLessThan(0.05);
     }
     picks.slice(1).forEach((p, i) => expect(p).not.toBe(picks[i]));
+  });
+
+  it("lights and swells the clouds in proportion to a hit's size, and never past a full one", () => {
+    const peak = (size: number) => {
+      const r = createReactions();
+      triggerKick(r, size);
+      run(r, 2 * DT);
+      return { kick: r.kick, lit: Math.max(...r.kickLit) };
+    };
+    const full = peak(1);
+    expect(peak(0.5).kick).toBeCloseTo(full.kick / 2, 5);
+    expect(peak(0).lit).toBe(0);
+    // A wire turned up to its strongest.
+    expect(peak(4)).toEqual(full);
   });
 
   it("leaves a fading kick's light in its own clouds when the next hit lands on top of it", () => {

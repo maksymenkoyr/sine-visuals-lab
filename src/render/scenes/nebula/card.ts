@@ -88,7 +88,7 @@ export const SETTINGS: SceneSetting[] = [
     max: 2,
     step: 0.05,
     default: 1,
-    description: "How hard each kick lights the clouds from inside and burns their edges white.",
+    description: "How hard each kick swells the clouds, lights them from inside and burns their edges white.",
     drive: { default: "anim.kickOnset", hit: { reactionLabel: "flare" } },
   },
   {

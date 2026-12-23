@@ -5,7 +5,7 @@
  * - Twinkle: each hat starts a flash in one of two slots, the older one, so a hat landing while the
  *   last flash fades doesn't cut it off. A slot's seed picks which stars it lights (stars.ts).
  * - Flare: each kick starts a light that climbs in two frames and falls within half a beat, in
- *   pockets inside the clouds. KICK_PATTERNS patterns of pockets take turns, each with a level of its
+ *   pockets inside the clouds, which swell by the same amount (glsl.ts). KICK_PATTERNS patterns of pockets take turns, each with a level of its
  *   own, so a hit landing while the last one still glows doesn't move that glow to other clouds.
  * - Drop shock: a drop fixes a burst centre ahead of the camera, in world units, and starts a clock.
  *   The shader gets the centre as an offset from the camera, so the distance flown never reaches it,
@@ -33,11 +33,12 @@ const TWINKLE_FALL = 0.15;
 const SEED_SPAN = 65536;
 
 /** Flare: how fast a kick's light climbs and falls, in seconds, and how long the resolve takes in
- *  more of each new frame so the light arrives at once instead of over HIST_NEW's eight frames. */
+ *  more of each new frame so the light arrives at once instead of over HIST_NEW's eight frames. A
+ *  bigger KICK_HIST_NEW shows the march's grain along the edges a kick pushes out. */
 const KICK_RISE = 0.03;
 const KICK_FALL = 0.14;
 const KICK_HURRY_SEC = 0.25;
-const KICK_HIST_NEW = 0.45;
+const KICK_HIST_NEW = 0.3;
 /** The pocket patterns the kicks take in turn: the parts of glsl.ts's uKickLit. */
 const KICK_PATTERNS = 4;
 

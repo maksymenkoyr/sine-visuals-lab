@@ -3,7 +3,7 @@
 A slow flight through a glowing gas cloud: violet, blue and magenta masses
 whose crinkled edges burn white-blue with a red-orange fringe, fine veins
 and churning texture inside them, and dark voids full of stars ahead. The music brightens the cloud
-(Glow), lights pockets inside the clouds and burns their edges white on each kick (Flare), speeds the flight up as a
+(Glow), swells and lights pockets of the clouds and burns their edges white on each kick (Flare), speeds the flight up as a
 section builds (Surge), lights the gas from inside with the melody (Inner
 light), sends a burning wave through it on a drop (Drop shock), leans the
 colours with how bright the sound is (Colour tilt) and makes the stars
@@ -609,6 +609,10 @@ again on 11-10 on top of them, both below.
   - Each pattern keeps its own fading light, so fast hits no longer move it to other clouds, and at Flare 0 a kick changes nothing.
   - Flare answers hits, not a level: a level wired to it flashes once each time it climbs, by default at full size.
   - Looks saved before this pass may open as a different picture: Inner light, Glow and Drop shock have new ranges.
+  - A kick now also swells the pockets it lights (`KICK_SWELL`): their edges push out into the sky and settle back with the light. At Flare 0 neither happens; the swell stops growing at `KICK_SWELL_TOP`.
+  - After a kick, by opening, before then after: 0 +22/+30%, 35 +19/+22%, 50 +17/+26%, 80 +18/+28%, 160 +16/+27%, 205 +21/+28%, 215 +20/+23%, 230 +13/+23%, 255 +18/+27%, 275 +14/+21%.
+  - Lit more alone it stayed at +14% from 230. Tried and taken out: a slower settling for the swell (weaker) and a bigger swell (more flashes and grain); a quicker or slower fall of the light changed little.
+  - Edges the swell pushes out show a little grain for about a tenth of a second. `KICK_HIST_NEW` went from 0.45 to 0.3 for it, which left less; the rest is accepted.
   - One opening holds for `OPENING_HOLD_MS`: reopened within it, the scene starts at the same place.
 
 ## Tuning notes

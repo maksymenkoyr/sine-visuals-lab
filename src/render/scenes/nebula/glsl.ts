@@ -47,8 +47,8 @@
  * the depth where the gas turns opaque, which stars.ts reads to hide the
  * stars behind it; its second attachment holds that light-weighted depth.
  *
- * The music's reactions ride on the march (reactions.ts holds their state): Flare lights pockets of
- * the fill, shells and veins and whitens the edges on a kick, while OUT_BODY lifts the filaments and
+ * The music's reactions ride on the march (reactions.ts holds their state): Flare swells
+ * pockets of the gas on a kick, lights their fill, shells and veins and whitens the edges, while OUT_BODY lifts the filaments and
  * holds the glare back so the light doesn't flatten them; Inner light scales the shells, veins
  * and, a little, the fill; Drop shock's front, a sphere around uShockAt, swells the gas it crosses
  * and multiplies the light of the rims, shells and veins there, and the gas behind it burns on as
@@ -171,6 +171,11 @@ const KICK_PALE = 0.2;
 const POCKET_LOW = 0.44;
 const POCKET_HIGH = 0.58;
 const POCKET_REST = 0.15;
+/** The same pockets swell on a kick, so their edges move out and settle with the light: how far, in
+ *  density units at Flare 1, and the Flare past which only the light still grows. More swell brings
+ *  more grain along the moving edges, and flashes. */
+const KICK_SWELL = 0.032;
+const KICK_SWELL_TOP = 1.5;
 /** How much brighter the whole cloud gets at full drive at Glow 1. */
 const GLOW_GAIN = 0.35;
 const EXPOSURE = 1.25;
@@ -317,6 +322,7 @@ void main() {
   float hot = 1.0 + ${f(FLARE_GAIN)} * uFlare * uKick;
   float kickFill = ${f(KICK_FILL)} * uFlare;
   float kickShells = ${f(KICK_SHELLS)} * uFlare;
+  float kickSwell = ${f(KICK_SWELL)} * min(uFlare, ${f(KICK_SWELL_TOP)});
   float kickVeins = ${f(KICK_VEINS)} * uFlare;
   float bright = uGlow * (1.0 + ${f(GLOW_GAIN)} * glowDrive(uEnergy));
   float innerLit = uInner * (${f(1 - INNER_RESPONSE * INNER_HOME)} + ${f(INNER_RESPONSE)} * uInner) * uInnerLevel;
@@ -360,6 +366,12 @@ void main() {
     float det = fine.y;
     float fib = fine.x;
     float dens = textureLod(uVol, qw * BASE_SCALE, 0.0).r + ${f(DETAIL_AMP)} * (det - 0.5) + ${f(WRINKLE)} * (fib - 0.5);
+    // The kick's swell comes before the fine detail's gate, or an edge it pushes into the void would be smooth.
+    float pocket = 0.0;
+    if (uKick > 0.002) {
+      pocket = ${f(POCKET_REST)} * uKick + ${f(1 - POCKET_REST)} * min(dot(uKickLit, smoothstep(${f(POCKET_LOW)}, ${f(POCKET_HIGH)}, vec4(wv.z, 1.0 - wv.z, wv.w, 1.0 - wv.w))), 1.0);
+      dens += kickSwell * pocket;
+    }
     float fineD = 0.0;
     if (dens > th + ${f(VOID_E * BAND - FINE_MAX)}) {
       vec3 pq = qw * BASE_SCALE;
@@ -423,8 +435,6 @@ void main() {
       float inside = 0.5 * (fill + fillPrev);
       float edge = clamp(${f(EDGE_RATE)} * dt / max(abs(de), 1e-3), ${f(EDGE_MIN)}, ${f(EDGE_MAX)});
       float burn = smoothstep(1.0, 1.3, heat);
-      float pocket = 0.0;
-      if (uKick > 0.002) pocket = ${f(POCKET_REST)} * uKick + ${f(1 - POCKET_REST)} * min(dot(uKickLit, smoothstep(${f(POCKET_LOW)}, ${f(POCKET_HIGH)}, vec4(wv.z, 1.0 - wv.z, wv.w, 1.0 - wv.w))), 1.0);
       float shockHot = 1.0 + ${f(SHOCK_GAIN)} * front;
       vec3 emit = DUST * avg.x * ${f(BAND_GAIN[0])}
         + (mix(ROSE, FRINGE, burn) * avg.y * ${f(BAND_GAIN[1])}
