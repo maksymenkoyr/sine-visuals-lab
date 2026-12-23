@@ -44,6 +44,8 @@ body.desk #desk > .desk-top, body.desk #desk > .desk-tag { pointer-events: none;
   pointer-events: none;
 }
 .desk-tag-next { position: fixed; left: 24px; top: 62px; }
+/* The desk's scene button already says it, and its corner is part of the page here. app.ts shows it inline. */
+body.desk #sceneTag { display: none !important; }
 .desk-slot.live .desk-tag { background: #ef4444; color: #fff; }
 .desk-top {
   position: fixed; left: 16px; right: 16px; top: 54px;
@@ -274,18 +276,18 @@ body.desk #fxBar {
 body.desk .fxKey { height: 64px; -webkit-backdrop-filter: none; backdrop-filter: none; background: #0f1412; }
 body.desk .fxKey.on { background: #fff; }
 body.desk.chrome-idle #fxBar { opacity: 1; pointer-events: auto; }
-.desk-pads-row { display: flex; gap: 12px; align-items: flex-start; min-width: 0; }
 .desk-pads-tiles { display: grid; gap: 8px; flex: 1 1 auto; min-width: 0; align-items: start; }
 .desk-pads-tiles-row { grid-template-columns: repeat(8, minmax(0, 1fr)); }
 .desk-pads-tiles-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.desk-pads-tools { display: flex; flex-direction: column; gap: 6px; flex: none; width: 150px; }
+.desk-sec-pads .desk-mid-head { justify-content: flex-start; align-items: center; gap: 12px; }
+.desk-pads-tools { display: flex; align-items: center; gap: 6px; }
 .desk-pads-btn {
   border: 1px solid rgba(232, 238, 234, 0.14); border-radius: 3px;
   background: #0e1311; padding: 4px 9px;
   font: 11px ${FONT_MONO}; letter-spacing: 0.06em; color: #a7b0aa; cursor: pointer;
 }
 .desk-pads-btn:disabled { opacity: 0.35; cursor: default; }
-.desk-pads-note { min-height: 12px; font: 10.5px ${FONT_MONO}; color: #f59e0b; }
+.desk-pads-note { font: 10.5px ${FONT_MONO}; color: #f59e0b; }
 .desk-pad {
   position: relative; display: flex; flex-direction: column; min-width: 0;
   border: 1px solid rgba(232, 238, 234, 0.14); border-radius: 6px; background: #0b0f0d;

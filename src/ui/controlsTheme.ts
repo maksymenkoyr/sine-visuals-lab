@@ -251,6 +251,9 @@ const stylesheet = `
   /* Panel closed: the root stays up for the Power strip alone, however the card was folded
    * (deviceMenu.ts opens the panel from a click on it). */
   .vc-root:not(.vc-open) { display: flex; }
+  /* Nothing is drawn behind the gallery, so the strip has no frame rate to show, and it would
+   * cover the corner of the source buttons. */
+  body.in-gallery .vc-root:not(.vc-open) { display: none; }
   .vc-root:not(.vc-open) > :not(.vc-cols-wrap),
   .vc-root:not(.vc-open) .vc-cols-wrap > :not(.vc-power-col),
   .vc-root:not(.vc-open) .vc-power-col > :nth-child(n+2) { display: none; }

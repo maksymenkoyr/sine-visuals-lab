@@ -114,6 +114,10 @@ export function pinAsset(assetUrl: string): PinnedAsset {
   const fetchBytes = (): Promise<ArrayBuffer> => {
     if (!bytesPromise) {
       bytesPromise = fetch(assetUrl)
+        // Asked again past the browser's cache: a file missing for a moment
+        // during a deploy gets /media/'s headers too (public/_headers), so the
+        // browser would keep the 404 for good.
+        .then((res) => (res.ok ? res : fetch(assetUrl, { cache: "reload" })))
         .then((res) => {
           if (!res.ok) throw new Error(`pinAsset: ${assetUrl} responded ${res.status}`);
           return res.arrayBuffer();
