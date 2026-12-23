@@ -602,8 +602,8 @@ export function sceneVerdict({ songs, quiet, shapes = [], calm = false, errors =
   });
   const notes = [];
   if (n.flashesPerSec > R.flashesPerSec) notes.push(`flashes up to ${n.flashesPerSec} times a second; past ${R.flashesPerSec} can trigger seizures`);
-  if (n.swing < FINISHED.swing.least) notes.push(`its light swings less than in any finished scene (they swing ${FINISHED.swing.middle}x)`);
-  if (later !== null && later < FINISHED.later.least) notes.push(`looks more alike ten seconds later than any finished scene (they reach ${FINISHED.later.middle})`);
+  if (n.swing < FINISHED.swing.least) notes.push(`its light swings less than in any finished scene (the middle one ${FINISHED.swing.middle}x)`);
+  if (later !== null && later < FINISHED.later.least) notes.push(`looks more alike ten seconds later than any finished scene (the middle one changes by ${FINISHED.later.middle})`);
   return { pass: faults.length === 0, faults, notes, numbers: n };
 }
 
