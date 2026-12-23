@@ -795,7 +795,7 @@ hexagon and decagon.
     median 14.1 → 13.03, p95 23.55 → 22.79 on the song, median 4.09 → 4.23,
     p95 5.1 → 5.24 in silence; hits a minute 408 → 408 on the song, 0 → 0 in
     silence.
-- 2026-12-22, scene factory: the scene brought to one bold figure, two colours
+- 2026-12-22 (#896), scene factory: the scene brought to one bold figure, two colours
   and a lit plate, and its panel cut from 32 controls to 28 (12 in plain view).
   Asked for by the owner about all their scenes: "even thos i 'release' they are
   quite unfinished. some controls are unneded. some have bad range either to
