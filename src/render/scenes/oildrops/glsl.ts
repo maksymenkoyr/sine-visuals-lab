@@ -58,6 +58,11 @@ export const WARP_FREQ: readonly number[] = [1.3, 2.6, 3.4];
 /** How many radii the drop's quad spans from its centre: the shadow and
  *  the lens ring reach to about 1.45. */
 const QUAD_PAD = 1.5;
+/** The pixel widths of the veins, the lines on a drop and the flakes are tuned
+ *  on a frame this wide; elsewhere they keep the same share of the frame. Where
+ *  that is too thin to draw they are drawn wider and lose light by as much, or
+ *  they would cover the paint in a small view. */
+const LINE_FRAME_W = 1920;
 /** The soft edge's 10–90% width in width units. The clips have 7–9 px at 1920
  *  wide; a little less here, since that much blurs the lit rim away. */
 const EDGE_WIDTH = 0.003;
@@ -132,6 +137,7 @@ const f = (x: number) => x.toFixed(4);
 
 /** Uniforms both passes declare on top of the common set. */
 const SHARED_DECLS = `
+const float LINE_PX = 1.0 / ${f(LINE_FRAME_W)}; // one pixel of that frame, in width units
 uniform float uRoomAspect; // room height over width
 uniform float uPxW;        // one screen pixel, in width units
 uniform vec3 uPaintDeep;
@@ -143,21 +149,24 @@ uniform float uGlitterAmt; // the Glitter setting with its treble lift applied
 `;
 
 /** The glitter lattice: a flake in some cells, flashing as its facet comes
- *  round. `p` is in width units; `amt` scales how many are lit at once. */
+ *  round. `p` is in width units; `amt` scales how many are lit at once. Only a
+ *  point's own cell is searched, so a flake sits far enough in to be whole. */
 const GLITTER_GLSL = `
 float glitter(vec2 p, float cell, float amt, uint seed) {
   vec2 g = p / cell;
   vec2 i = floor(g);
   float has = hashCell(i, 0xffff, seed);
   if (has > 0.08) return 0.0;
-  vec2 off = hash2Cell(i, 0xffff, seed + 7u) * 0.6 + 0.2;
+  float own = mix(0.6, 2.2, pow(hashCell(i, 0xffff, seed + 29u), 2.0)) * LINE_PX / uPxW;
+  float size = max(0.6, own);
+  float inset = min(0.5, (size + 0.4) * uPxW / cell);
+  vec2 off = clamp(hash2Cell(i, 0xffff, seed + 7u) * 0.6 + 0.2, inset, 1.0 - inset);
   float d = length(g - i - off) * cell / uPxW;
-  float size = mix(0.6, 2.2, pow(hashCell(i, 0xffff, seed + 29u), 2.0));
-  float dot_ = 1.0 - smoothstep(size - 0.4, size + 0.4, d);
+  float dot_ = (1.0 - smoothstep(size - 0.4, size + 0.4, d)) * (own / size) * (own / size);
   float ph = hashCell(i, 0xffff, seed + 13u);
   float rate = 0.6 + 1.8 * hashCell(i, 0xffff, seed + 19u);
   float facet = sin(uTime * rate + ph * 6.2831853);
-  float flash = smoothstep(1.0 - 0.22 * amt, 1.0, facet);
+  float flash = smoothstep(1.0 - 0.22 * max(amt, 0.01), 1.0, facet);
   return dot_ * flash;
 }`;
 
@@ -207,9 +216,12 @@ vec2 warpAt(vec2 p, int k, float freq, uint seed) {
   return vec2(vnoise3(q + vec2(11.0, 5.0), uBoilDepth[k], seed), vnoise3(q + vec2(2.0, 19.0), uBoilDepth[k], seed + 1u)) - 0.5;
 }
 
-// A level line of the folded field, never thinner than 1.5 px.
+// A level line of the folded field, never thinner than 1.5 px; px is how much
+// the field changes over one.
 float vein(float n, float level, float halfWidth, float px) {
-  return 1.0 - smoothstep(0.0, max(halfWidth, 1.5 * px), abs(n - level));
+  float own = max(halfWidth, 1.5 * px * LINE_PX / uPxW);
+  float w = max(own, 1.5 * px);
+  return (1.0 - smoothstep(0.0, w, abs(n - level))) * own / w;
 }
 
 ${GLITTER_GLSL}
@@ -310,6 +322,7 @@ void main() {
   // A bead is too small for a rim and a glint: they would fill it.
   float fine = smoothstep(0.007, 0.016, r);
   float pxR = uPxW / r;
+  float lineR = LINE_PX / r;
 
   // A flat pool with a round shoulder: the slope grows with the square of the
   // radius, so the light turns near the edge and the middle stays calm.
@@ -335,7 +348,9 @@ void main() {
   float edgeOn = pow(min(rho, 1.0), 7.0) * fine;
   vec3 mirror = uRoomColors < 0.5 ? uPaintPale : palRamp(0.6);
   col += mirror * 0.11 * gloss * edgeOn;
-  float rim = exp(-pow((rho - 0.93) / max(0.016, 0.75 * pxR), 2.0)) * fine;
+  float rimOwn = max(0.016, 0.75 * lineR);
+  float rimW = max(rimOwn, 0.75 * pxR);
+  float rim = exp(-pow((rho - 0.93) / rimW, 2.0)) * fine * rimOwn / rimW;
   col += mix(base, vec3(1.0), 0.55) * rim * (min(1.0, 0.45 * gloss) * 0.5 * smoothstep(0.1, 1.0, side) + 0.8 * vStyle.z);
   // The glint: the light itself in the shoulder, sharp, with a soft one around it.
   float facing = max(0.0, dot(N, normalize(L3 + vec3(0.0, 0.0, 1.0))));
@@ -361,8 +376,9 @@ void main() {
   vec3 lensCol = vec3(0.0);
   if (vStyle.y > 0.5) {
     float lit = 0.5 + 0.5 * side;
-    float inner = exp(-pow((rho - ${f(LENS_IN)}) / (1.2 * pxR + 0.008), 2.0));
-    float outer = exp(-pow((rho - ${f(LENS_OUT)}) / (1.0 * pxR + 0.006), 2.0));
+    float lineW = max(pxR, lineR);
+    float inner = exp(-pow((rho - ${f(LENS_IN)}) / (1.2 * lineW + 0.008), 2.0)) * (1.2 * lineR + 0.008) / (1.2 * lineW + 0.008);
+    float outer = exp(-pow((rho - ${f(LENS_OUT)}) / (lineW + 0.006), 2.0)) * (lineR + 0.006) / (lineW + 0.006);
     float between = smoothstep(${f(LENS_IN)}, ${f(LENS_IN)} + 0.02, rho) * (1.0 - smoothstep(${f(LENS_OUT)} - 0.02, ${f(LENS_OUT)}, rho));
     lensA = 0.22 * inner * lit + 0.24 * outer + 0.04 * between;
     lensCol = vec3(1.0) * 0.22 * inner * lit + base * 0.04 * between;

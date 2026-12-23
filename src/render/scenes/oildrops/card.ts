@@ -54,7 +54,7 @@ const SETTINGS: SceneSetting[] = [
     label: "Drift",
     description: "How fast the paint and its drops slide and turn; louder music speeds them up.",
     group: "Motion",
-    min: 0.1,
+    min: 0,
     max: 0.8,
     step: 0.05,
     default: 0.3,

@@ -7,12 +7,12 @@
 // blended over it.
 //
 // Music, each on its drive: loudness speeds the sheet everything rides
-// (Drift), from the quiet clip's creep to the sweeping clip's pace, and
-// brightens the paint's veins; a kick (Shove) sends a ring out from one of the
+// (Drift), from the quiet clip's creep to the sweeping clip's pace; a kick (Shove) sends a ring out from one of the
 // big drops that pushes the others apart, bends the paint and lights the rims
 // it passes; a drop in the music (Pour) sets a cluster of new drops down that
 // grow and push their neighbours aside; treble sets more of the paint's flakes
-// flashing (Glitter). With no music the sheet still drifts and turns at
+// flashing (Glitter). The light over the paint and the drops follows the
+// song's loudness itself, whatever Drift is wired to. With no music the sheet still drifts and turns at
 // Drift's pace, the way the paint in the clips never quite stands still.
 import { createProgram, createFullscreenQuad, drawFullscreenQuad, type GLProgram } from "../../gl.ts";
 import { PALETTE_GLSL } from "../../palette.ts";
@@ -189,9 +189,8 @@ export const oilDropsScene: Scene = {
     params.count = dropCount(get("drops"));
     params.size = get("size");
     params.paint = Math.round(get("paint"));
-    const loud = drives.value("drift", levelOf(frame));
-    params.speed = driftSpeed(get("drift"), loud);
-    live += (Math.min(1, Math.max(0, loud)) - live) * (1 - Math.exp(-Math.min(dt, 0.1) / LIVE_TAU_SEC));
+    params.speed = driftSpeed(get("drift"), drives.value("drift", levelOf(frame)));
+    live += (Math.min(1, Math.max(0, levelOf(frame))) - live) * (1 - Math.exp(-Math.min(dt, 0.1) / LIVE_TAU_SEC));
     // fired() consumes the edge and feeds the detector, so both hit drivers
     // are read every frame whatever their settings.
     params.shove = drives.fired("shove", anim.song.kickOnset) ? drives.hitSize("shove") * get("shove") : 0;

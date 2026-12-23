@@ -29,10 +29,15 @@
 // added to the position, so drops jump apart and come back instead of slowly
 // emptying the middle of the frame. A pour (`pour()`) sets a cluster of drops
 // down inside the frame at size zero, grows them over GROW_SEC so the contact
-// push shoves the neighbours aside, and starts a ring of its own.
+// push shoves the neighbours aside, and starts a ring of its own. Poured drops
+// come on top of the Drops target, so they go again: after a while, when newer
+// pours need the room, or as the slider goes down.
 
-/** The instance buffer's capacity, and so the most drops ever on screen. */
-export const MAX_DROPS = 320;
+/** The instance buffer's capacity, and so the most drops ever on screen. It is
+ *  one budget: the Drops slider's top (COUNT_MIN + COUNT_SPAN) leaves room for
+ *  NEST_ROOM inner drops and for what pours put down, POUR_STAY plus the ones
+ *  still shrinking away. Contact compares every pair, so it stays tight. */
+export const MAX_DROPS = 400;
 /** Floats per instance in the buffer index.ts uploads: x, y, drawn radius,
  *  seed, family, lens flag, how freshly a ring hit it, one spare. */
 export const DROP_FLOATS = 8;
@@ -64,6 +69,13 @@ const POUR_SMALL = 9;
 const POUR_MID = 3;
 const POUR_SPREAD = 0.14;
 const POUR_RING = 1.6;
+/** The most drops one pour sets down (Pour's top at a hit of size 1), the most
+ *  that stay, and how long one stays: at least POUR_HOLD_SEC, and up to
+ *  POUR_HOLD_SPREAD longer by its seed, so a cluster doesn't go all at once. */
+const POUR_MOST = 24;
+export const POUR_STAY = 48;
+const POUR_HOLD_SEC = 12;
+const POUR_HOLD_SPREAD = 10;
 /** How long a new drop takes to grow in (GROW_BACK is the pull of the curve
  *  that takes it about 8 % past its size and back) and a surplus one to go. */
 const GROW_SEC = 0.5;
@@ -130,6 +142,10 @@ const JOLT_SPEED = 2.3;
 const JOLT_MAX_SPEED = 3;
 const JOLT_STIFF = 9;
 const JOLT_DAMP = 0.85;
+/** The strongest a ring gets in the paint. The shader shifts the paint by up to
+ *  0.02 of this inside a band 0.022 wide: above about 1.28 the paint folds over
+ *  itself and its veins show twice. */
+export const RING_PAINT_MAX = 1.25;
 /** How it depends on the drop's size (a drop of SHOVE_REF_R moves as given;
  *  bigger drops less, down to the floor). */
 const SHOVE_REF_R = 0.01;
@@ -159,6 +175,8 @@ const NEST_WANDER = 0.08;
  *  much of a jolt it lags behind. */
 const NEST_GAP = 0.08;
 const NEST_SLOSH = 0.6;
+/** The most inner drops there are (MAX_DROPS). */
+export const NEST_ROOM = 44;
 /** The lens ring: a clear ring around about a quarter of the drops at least
  *  LENS_MIN_R wide. */
 const LENS_MIN_R = 0.025;
@@ -220,12 +238,16 @@ interface Drop {
   r: number;
   base: number;
   rMax: number;
-  /** 0 to 1 while it grows in; a leaving drop runs it back to 0. */
+  /** 0 to 1 while it grows in; a leaving drop runs it from 1 back to 0. */
   grow: number;
   leaving: boolean;
+  /** The share of `r` it had when it started to leave: it may still have been
+   *  growing, and shrinks from there. */
+  leftAt: number;
   /** Set down by a pour: not counted against the Drops target, or the
    *  population would shrink back at once. */
   poured: boolean;
+  ageSec: number;
   seed: number;
   family: number;
   lens: number;
@@ -315,10 +337,16 @@ export interface DropSim {
   readonly wanderRng: () => number;
 }
 
-/** The drift speed this frame: Drift, lifted by the loudness reading, so with
- *  nothing plugged in (reading 0) the slider alone sets the pace. */
+/** `x` up to `knee`, then easing toward `top`, with no kink where it starts. */
+export function easeOver(x: number, knee: number, top: number): number {
+  return x <= knee ? x : knee + (top - knee) * (1 - Math.exp((knee - x) / (top - knee)));
+}
+
+/** The drift speed this frame: Drift, lifted by its wire's reading, so with
+ *  nothing plugged in (reading 0) the slider alone sets the pace. Past a full
+ *  reading it eases off below twice that lift. */
 export function driftSpeed(drift: number, reading: number): number {
-  return DRIFT_SPEED * Math.max(0, drift) * (1 + RUSH_GAIN * Math.max(0, reading));
+  return DRIFT_SPEED * Math.max(0, drift) * (1 + RUSH_GAIN * easeOver(Math.max(0, reading), 1, 2));
 }
 
 /** The Drops setting to a population. */
@@ -364,10 +392,22 @@ export function sizedRadius(base: number, size: number, rMax = R_MAX): number {
 }
 
 /** The radius a drop is drawn and touches with. */
-export function bodyRadius(d: Pick<Drop, "r" | "grow" | "leaving" | "swell">): number {
+export function bodyRadius(d: Pick<Drop, "r" | "grow" | "leaving" | "leftAt" | "swell">): number {
+  return d.r * grownShare(d) * (1 + SWELL * d.swell);
+}
+
+function grownShare(d: Pick<Drop, "grow" | "leaving" | "leftAt">): number {
+  if (d.leaving) return d.leftAt * d.grow * d.grow * (3 - 2 * d.grow);
   const u = d.grow - 1;
-  const g = d.leaving ? d.grow * d.grow * (3 - 2 * d.grow) : 1 + (GROW_BACK + 1) * u * u * u + GROW_BACK * u * u;
-  return d.r * g * (1 + SWELL * d.swell);
+  return 1 + (GROW_BACK + 1) * u * u * u + GROW_BACK * u * u;
+}
+
+/** Starts a drop shrinking away from the size it has now. */
+function leave(d: Drop): void {
+  if (d.leaving) return;
+  d.leftAt = grownShare(d);
+  d.leaving = true;
+  d.grow = 1;
 }
 
 /** A family for a drop under a Paint option, by the option's shares. */
@@ -491,7 +531,9 @@ function makeDrop(rng: () => number, x: number, y: number, r: number, paint: num
     rMax: R_MAX,
     grow,
     leaving: false,
+    leftAt: 1,
     poured: false,
+    ageSec: 0,
     seed: rng(),
     family: dealFamily(rng, paint),
     lens: rng() < LENS_PROB && r >= LENS_MIN_R ? 1 : 0,
@@ -509,6 +551,8 @@ function makeDrop(rng: () => number, x: number, y: number, r: number, paint: num
   };
 }
 
+const innerCount = (sim: DropSim): number => sim.drops.reduce((n, d) => n + (d.host >= 0 ? 1 : 0), 0);
+
 /** Adds a drop, and with luck an inner drop inside it; returns it, or null
  *  when the buffer is full. `base` is its radius before Size. */
 function addDrop(sim: DropSim, rng: () => number, x: number, y: number, base: number, p: StepParams, grow = 1, rMax = R_MAX): Drop | null {
@@ -518,7 +562,9 @@ function addDrop(sim: DropSim, rng: () => number, x: number, y: number, base: nu
   host.base = base;
   host.rMax = rMax;
   sim.drops.push(host);
-  if (r >= NEST_MIN_R && sim.drops.length < MAX_DROPS && rng() < NEST_PROB) {
+  // A ring that has gone by already doesn't jolt what appears behind it.
+  for (const ring of sim.rings) if (nearSide(ring, host) < ringRadius(ring)) ring.done.add(host);
+  if (r >= NEST_MIN_R && rng() < NEST_PROB && sim.drops.length < MAX_DROPS && innerCount(sim) < NEST_ROOM) {
     const ratio = NEST_RATIO_MIN + (NEST_RATIO_MAX - NEST_RATIO_MIN) * rng();
     const reach = r * (1 - ratio - NEST_GAP);
     const a = rng() * 2 * Math.PI;
@@ -622,13 +668,19 @@ function enterDrop(sim: DropSim, p: StepParams): boolean {
   return false;
 }
 
-/** Holds the population at the Drops target. */
+/** Holds the population at the Drops target, and lets poured drops go when
+ *  their time is up. */
 function holdCount(sim: DropSim, p: StepParams): void {
+  for (const d of sim.drops) if (d.poured && d.ageSec > POUR_HOLD_SEC + POUR_HOLD_SPREAD * d.seed) leave(d);
   const staying = sim.drops.filter((d) => d.host < 0 && !d.poured && !d.leaving);
   const missing = Math.min(MAX_DROPS, p.count) - staying.length;
   // By seed, so the same drops go whichever way the slider got there.
-  if (missing < 0) for (const d of staying.sort((a, b) => a.seed - b.seed).slice(0, -missing)) d.leaving = true;
-  if (missing <= 0) return;
+  if (missing < 0) {
+    for (const d of staying.sort((a, b) => a.seed - b.seed).slice(0, -missing)) leave(d);
+    // The slider went down: as many poured drops go with them.
+    retirePoured(sim, -missing);
+  }
+  if (missing <= 0 || sim.drops.length >= MAX_DROPS) return;
   if (missing > FEW_MISSING) {
     let added = 0;
     for (let i = 0; i < FILL_PER_FRAME; i++) {
@@ -642,9 +694,17 @@ function holdCount(sim: DropSim, p: StepParams): void {
   enterDrop(sim, p);
 }
 
-function startRing(sim: DropSim, x: number, y: number, r0: number, strength: number, source?: Drop): void {
+/** Lets the `n` poured drops go that have been there longest. */
+function retirePoured(sim: DropSim, n: number): void {
+  const poured = sim.drops.filter((d) => d.poured && !d.leaving).sort((a, b) => b.ageSec - a.ageSec);
+  for (const d of poured.slice(0, Math.max(0, n))) leave(d);
+}
+
+function startRing(sim: DropSim, x: number, y: number, r0: number, strength: number, source?: Drop): Ring {
   if (sim.rings.length >= RING_COUNT) sim.rings.shift();
-  sim.rings.push({ x, y, r0, ageSec: 0, strength, done: new Set(source ? [source] : []) });
+  const ring: Ring = { x, y, r0, ageSec: 0, strength, done: new Set(source ? [source] : []) };
+  sim.rings.push(ring);
+  return ring;
 }
 
 /** Starts a kick's ring at one of the big drops near the middle. */
@@ -669,6 +729,10 @@ function kick(sim: DropSim, strength: number, aspect: number): void {
 /** Where a ring's front is. */
 const ringRadius = (ring: Ring): number => ring.r0 + RING_RUN * (1 - Math.exp(-ring.ageSec / RING_TAU_SEC));
 
+/** How far a ring runs before it meets a drop: to its near side, so a big one
+ *  doesn't wait. */
+const nearSide = (ring: Ring, d: Drop): number => Math.max(0, Math.hypot(d.x - ring.x, d.y - ring.y) - d.r);
+
 /** Moves the rings on and jolts the drops their fronts passed. */
 function advanceRings(sim: DropSim, dt: number): void {
   for (const ring of sim.rings) {
@@ -678,9 +742,8 @@ function advanceRings(sim: DropSim, dt: number): void {
       if (d.host >= 0 || ring.done.has(d)) continue;
       const dx = d.x - ring.x;
       const dy = d.y - ring.y;
-      // The front meets a drop at its near side, so a big one doesn't wait.
       const dist = Math.hypot(dx, dy);
-      const meets = Math.max(0, dist - d.r);
+      const meets = nearSide(ring, d);
       if (dist < 1e-5 || meets >= front) continue;
       ring.done.add(d);
       const push = ring.strength * Math.exp(-meets / RING_REACH);
@@ -698,12 +761,13 @@ function advanceRings(sim: DropSim, dt: number): void {
   while (sim.rings.length && sim.rings[0].ageSec > RING_SEC) sim.rings.shift();
 }
 
-/** Each ring as the paint shader wants it: x, y, radius, strength left. */
+/** Each ring as the paint shader wants it: x, y, radius, strength left, which
+ *  is at most RING_PAINT_MAX. */
 export function packRings(sim: DropSim, out: Float32Array): void {
   out.fill(0);
   sim.rings.forEach((ring, i) => {
     const left = Math.max(0, 1 - ring.ageSec / RING_SEC);
-    out.set([ring.x, ring.y, ringRadius(ring), ring.strength * left], i * 4);
+    out.set([ring.x, ring.y, ringRadius(ring), easeOver(ring.strength, 1, RING_PAINT_MAX) * left], i * 4);
   });
 }
 
@@ -713,9 +777,12 @@ function pour(sim: DropSim, amount: number, p: StepParams): void {
   const rng = eventRng(sim);
   const cx = 0.2 + 0.6 * rng();
   const cy = (0.2 + 0.6 * rng()) * p.aspect;
-  const mid = Math.max(1, Math.round(POUR_MID * amount));
-  const small = Math.max(1, Math.round(POUR_SMALL * amount));
-  startRing(sim, cx, cy, 0, POUR_RING * Math.min(1, amount));
+  const most = Math.min(amount, POUR_MOST / (POUR_MID + POUR_SMALL));
+  const mid = Math.max(1, Math.round(POUR_MID * most));
+  const small = Math.max(1, Math.round(POUR_SMALL * most));
+  const staying = sim.drops.filter((d) => d.poured && !d.leaving).length;
+  retirePoured(sim, staying + mid + small - POUR_STAY);
+  const ring = startRing(sim, cx, cy, 0, POUR_RING * Math.min(1, amount));
   for (let i = 0; i < mid + small; i++) {
     const isMid = i < mid;
     const base = isMid ? POUR_MID_MIN + (POUR_MID_MAX - POUR_MID_MIN) * rng() : radiusAtShare(rng());
@@ -724,6 +791,7 @@ function pour(sim: DropSim, amount: number, p: StepParams): void {
     const d = addDrop(sim, rng, cx + Math.cos(a) * m, cy + Math.sin(a) * m, base, p, GROW_FROM, isMid ? R_MAX : POUR_R_MAX);
     if (!d) return;
     d.poured = true;
+    ring.done.add(d);
   }
 }
 
@@ -792,6 +860,7 @@ export function stepDrops(sim: DropSim, dtSec: number, p: StepParams): void {
   for (const d of drops) {
     d.swell *= swellFade;
     d.hit *= hitFade;
+    d.ageSec += dt;
     if (d.leaving) d.grow = Math.max(0, d.grow - dt / LEAVE_SEC);
     else if (d.grow < 1) d.grow = Math.min(1, d.grow + dt / GROW_SEC);
     if (d.host >= 0) continue;
@@ -851,6 +920,7 @@ export function stepDrops(sim: DropSim, dtSec: number, p: StepParams): void {
     const was = d.r;
     d.r = d.base * h.r;
     d.leaving = h.leaving;
+    d.leftAt = h.leftAt;
     d.grow = h.grow;
     d.swell = h.swell;
     d.hit = h.hit;

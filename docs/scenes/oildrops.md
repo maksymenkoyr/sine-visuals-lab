@@ -20,7 +20,8 @@ paint, and treble sets the glitter flashing. Released.
   a value-noise field), `stepDrops` (flow, the jolt's spring, contact by
   position projection, inner drops, culling), `holdCount` (entry from the
   inflow side, or in place when the Drops slider moved), `kick` and
-  `advanceRings` (the ring and its jolts), `pour`, `packDrops` (drawing
+  `advanceRings` (the ring and its jolts), `pour` and `retirePoured`,
+  `packDrops` (drawing
   order), `packRings`. `driftSpeed` and `dropCount` turn settings and drive
   readings into what the step takes. `birthRng` and `eventRng` give every
   drop, kick and pour its own random stream.
@@ -135,7 +136,7 @@ purpose.
 | | Frame used | Song against silence | After a kick | Lightness | Energy | Flashes/s | Verdict |
 |---|---|---|---|---|---|---|---|
 | before | 100% | 9.5x | +5% | 35% | 0.55 | 0 | a kick adds 5% movement, wants 20% |
-| after | 97% | 14.0x | +22% | 34% | 0.66 | 0 | pass |
+| after | 97% | 14.4x | +22% | 34% | 0.66 | 0 | pass |
 
 Two blind judges, shown both versions unlabelled, chose the new look (86 % and
 93 % sure); a third scored it 27 of 32 on the bar, against 18, with no point
@@ -176,8 +177,8 @@ busy machine, before / after): 15.5 / 15.9, 10.5 / 11.3, 9.7 / 10.2 ms.
     are always on, so neighbours part as the sheet moves). Merged: Rush into
     Drift, which carries the loudness wire; Paint and Colour into one Colour
     with Room as its third option. Pour is `advanced`. Drops, Size, Drift,
-    Glitter and Gloss lost the ends that showed an empty frame, a parked one,
-    noise or a flat disc; Size rests at 1.25 and Glitter at 0.5.
+    Glitter and Gloss lost the ends that showed an empty frame, noise or a
+    flat disc; Drift still goes down to 0, a parked sheet. Size rests at 1.25 and Glitter at 0.5.
   - Drops and Size act on what is on screen, within a second. They used to
     wait for new drops to drift in.
   - The kick was one random jolt for all drops alike, which reads as drift.
@@ -197,6 +198,13 @@ busy machine, before / after): 15.5 / 15.9, 10.5 / 11.3, 9.7 / 10.2 ms.
     bright circle as the ring's crest (it looked drawn on top); a rim, a
     crescent and a soft spot painted onto a flat tilted disc, and a steeper
     shoulder with a wide bright far side (both read as plastic buttons).
+  - Looks saved before this open differently: Rush, Swirl and the old Colour
+    (its Room palette) are not carried over.
+  - The review: poured drops go again (after 12–22 s, for newer pours, or as
+    Drops goes down) and have their own room beside a full Drops; the light
+    follows the loudness whatever Drift is wired to; a strong ring no longer
+    folds the paint or blows it out; and lines and flakes keep their share of
+    the frame, so a small view shows them fainter and not as snow.
 
 ## Tuning notes
 

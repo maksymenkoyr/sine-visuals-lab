@@ -17,11 +17,14 @@ import {
   eddyVelocity,
   MAX_DROPS,
   packDrops,
+  NEST_ROOM,
   packRings,
+  POUR_STAY,
   DROP_FLOATS,
   R_MAX,
   R_MIN,
   RING_COUNT,
+  RING_PAINT_MAX,
   RADIUS_QUANTILES,
   radiusAtShare,
   sizedRadius,
@@ -247,6 +250,79 @@ describe("oil drops: the population", () => {
     expect(sim.drops.length).toBeLessThanOrEqual(MAX_DROPS);
   });
 
+  it("lets poured drops go again, after a while and as the slider goes down", () => {
+    const poured = (sim: ReturnType<typeof createDropSim>) => sim.drops.filter((d) => d.poured && !d.leaving).length;
+    const sim = createDropSim(16);
+    const p = params({ count: 60, speed: 0 });
+    run(sim, p, 30);
+    stepDrops(sim, 1 / 60, { ...p, pour: 1 });
+    expect(poured(sim)).toBe(12);
+    run(sim, p, 60 * 23);
+    expect(sim.drops.some((d) => d.poured)).toBe(false);
+    stepDrops(sim, 1 / 60, { ...p, pour: 1 });
+    run(sim, { ...p, count: 40 }, 1);
+    expect(poured(sim)).toBe(0);
+  });
+
+  it("keeps room for inner and poured drops with Drops at its top, however strong the pours", () => {
+    const sim = createDropSim(17);
+    const p = params({ count: COUNT_MIN + COUNT_SPAN, size: 1.25, speed: 0 });
+    run(sim, p, 240);
+    expect(counted(sim)).toBe(COUNT_MIN + COUNT_SPAN);
+    for (let f = 0; f < 600; f++) {
+      const before = sim.drops.length;
+      const pour = f % 30 === 0;
+      stepDrops(sim, 1 / 60, { ...p, pour: pour ? 8 : 0 });
+      if (pour && f === 0) expect(sim.drops.length).toBeGreaterThanOrEqual(before + 20);
+      expect(sim.drops.length).toBeLessThanOrEqual(MAX_DROPS);
+      expect(sim.drops.filter((d) => d.poured && !d.leaving).length).toBeLessThanOrEqual(POUR_STAY);
+      expect(sim.drops.filter((d) => d.host >= 0).length).toBeLessThanOrEqual(NEST_ROOM);
+    }
+  });
+
+  it("shrinks a drop from the size it has when it is told to leave", () => {
+    const sim = createDropSim(18);
+    run(sim, params({ count: 40, speed: 0 }), 30);
+    run(sim, params({ count: 120, speed: 0 }), 20);
+    const before = new Map(sim.drops.map((d) => [d, bodyRadius(d) / d.r]));
+    run(sim, params({ count: 40, speed: 0 }), 2);
+    const leaving = sim.drops.filter((d) => d.leaving);
+    expect(leaving.length).toBeGreaterThan(40);
+    for (const d of leaving) expect(Math.abs(bodyRadius(d) / d.r - before.get(d)!)).toBeLessThan(0.2);
+  });
+
+  it("a ring doesn't jolt what appears behind its front", () => {
+    const sim = createDropSim(19);
+    const p = params({ count: 40, speed: 0 });
+    run(sim, p, 60);
+    stepDrops(sim, 1 / 60, { ...p, shove: 1 });
+    run(sim, p, 24);
+    const old = new Set(sim.drops);
+    run(sim, params({ count: 100, speed: 0 }), 10);
+    const late = sim.drops.filter((d) => !old.has(d) && d.host < 0);
+    expect(late.length).toBeGreaterThan(10);
+    for (const d of late) expect(d.hit).toBe(0);
+    const other = createDropSim(20);
+    run(other, p, 60);
+    stepDrops(other, 1 / 60, { ...p, pour: 1 });
+    run(other, p, 5);
+    for (const d of other.drops) if (d.poured) expect(d.hit).toBe(0);
+  });
+
+  it("holds a ring in the paint below the strength that folds it, a single kick unchanged", () => {
+    const strength = (shove: number) => {
+      const sim = createDropSim(21);
+      run(sim, params(), 5);
+      stepDrops(sim, 1e-6, params({ shove }));
+      const out = new Float32Array(RING_COUNT * 4);
+      packRings(sim, out);
+      return out[3];
+    };
+    expect(strength(1)).toBeCloseTo(1, 4);
+    expect(strength(2)).toBeGreaterThan(strength(1));
+    expect(strength(8)).toBeLessThanOrEqual(RING_PAINT_MAX);
+  });
+
   it("packs biggest first, host before inner drop, within the buffer", () => {
     const sim = createDropSim(10);
     const p = params({ count: 200 });
@@ -289,6 +365,9 @@ describe("oil drops: the flow", () => {
   it("gives the slider alone the pace with nothing plugged in", () => {
     expect(driftSpeed(0.3, 0)).toBeCloseTo(DRIFT_SPEED * 0.3, 12);
     expect(driftSpeed(0.3, 1)).toBeGreaterThan(driftSpeed(0.3, 0) * 10);
+    // Two sources at double weight read 4.
+    expect(driftSpeed(0.3, 4)).toBeGreaterThan(driftSpeed(0.3, 1));
+    expect(driftSpeed(0.3, 4)).toBeLessThan(driftSpeed(0.3, 1) * 2);
     expect(glitterAmount(1, 0)).toBe(GLITTER_REST);
     expect(glitterAmount(1, 1)).toBeGreaterThan(GLITTER_REST);
   });
