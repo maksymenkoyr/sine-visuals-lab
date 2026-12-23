@@ -179,6 +179,11 @@ bpm, 13 beats):
     median of the ratios to the old version: 1.0 with two samples (what a
     canvas this tall gets), 1.17 with four, 0.44 with none. The Finish is not in
     these figures.
+  - Review: shots are composed from the pieces as built, for the frame's own shape:
+    camera jumps don't wear a cluster down, portrait gets no single-colour sheet.
+    Spikes pointing at the eye stop creeping in time, Density on Auto waits for a
+    cut, wires count to 1, a typed Distance or Push can't put the eye in a plate.
+    A look saved before this entry opens as another picture.
 
 ## Tuning notes
 
@@ -191,7 +196,7 @@ bpm, 13 beats):
   falling back to a flat seconds-based hold otherwise, floored by
   `CUT_REFRACTORY_SEC`. `FORM_REBUILD_STEP` is the threshold past which a
   Form slider (Density/Spread/Blades) drag rebuilds the cluster immediately
-  rather than waiting for the next cut.
+  rather than waiting for the next cut. Density on Auto always waits.
   Density's `auto` weight is deliberately the only heavy one (see
   `SETTINGS`), which is exactly what forced the `FORM_REBUILD_STEP` fix.
 - Judge the look on twenty cuts in a row, not on one: each is a new picture and

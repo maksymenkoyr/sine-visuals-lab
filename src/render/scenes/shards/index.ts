@@ -27,12 +27,13 @@ import {
   uploadCommonUniforms,
 } from "../../sceneCommon.ts";
 import { PASSTHROUGH_DRIVES } from "../../drives.ts";
-import { resolveSceneSetting } from "../../autoTune.ts";
+import { isAutoEnabled, resolveSceneSetting } from "../../autoTune.ts";
 import { levelOf } from "../../signals.ts";
 import { NUM_BANDS } from "../../../audio/types.ts";
 import { createBeatListener, type BeatListener } from "../../beatListener.ts";
 import {
   CUT_LISTENER,
+  HARDEST_PUSH,
   MAX_SHARDS,
   PRISM_VERTS,
   advanceShards,
@@ -141,14 +142,19 @@ export const shardsScene: Scene = (() => {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
 
-  function options(detail: number): AdvanceOptions {
+  function options(detail: number, aspect: number): AdvanceOptions {
     return {
       density: resolveSceneSetting(ID, settingFor("density")),
       spread: resolveSceneSetting(ID, settingFor("spread")),
       blades: resolveSceneSetting(ID, settingFor("blades")),
       detail,
-      extend: resolveSceneSetting(ID, settingFor("extend")),
+      // A typed value may lie past the slider, and shots are only composed for
+      // pushes inside it.
+      extend: Math.max(0, Math.min(HARDEST_PUSH, resolveSceneSetting(ID, settingFor("extend")))),
       spin: resolveSceneSetting(ID, settingFor("spin")),
+      distance: resolveSceneSetting(ID, settingFor("distance")),
+      aspect,
+      autoDensity: isAutoEnabled(ID, "density"),
     };
   }
 
@@ -163,7 +169,8 @@ export const shardsScene: Scene = (() => {
       // No vertex attributes at all — corner from gl_VertexID, shard from
       // gl_InstanceID — so the prisms draw from an empty VAO (ambience.ts).
       emptyVao = gl.createVertexArray();
-      state = createShardState(SEED, options(ctx.quality.detail));
+      const aspect = gl.drawingBufferWidth / gl.drawingBufferHeight;
+      state = createShardState(SEED, options(ctx.quality.detail, aspect), aspect);
       listener = createBeatListener(CUT_LISTENER);
     },
 
@@ -171,20 +178,19 @@ export const shardsScene: Scene = (() => {
       if (!bgProg || !prismProg || !quadVao || !emptyVao || !state || !listener) return;
       const { gl } = ctx;
 
+      const aspect = roomAspect(gl.drawingBufferWidth, gl.drawingBufferHeight, viewport);
       // resolveSceneSetting (not getSceneSetting) everywhere — a raw read
       // would re-stomp an auto-tuned slider to manual (autoTune.ts).
-      const opts = options(ctx.quality.detail);
+      const opts = options(ctx.quality.detail, aspect);
       const mode = Math.round(resolveSceneSetting(ID, settingFor("cutMode")));
       const hit = listener.advance(anim, cutSource(mode));
       const kick = drives.value("extend", anim.song.kickPulse, UNPLUGGED);
       const level = drives.value("spin", levelOf(frame), UNPLUGGED);
       advanceShards(state, anim.dtSec, hit, kick, level, opts);
 
-      const distance = resolveSceneSetting(ID, settingFor("distance"));
-      const cam = viewCamera(state.camera, distance);
+      const cam = viewCamera(state.camera, opts.distance);
       const basis = cameraBasis(cam);
       const count = packShards(state.shards, state.push * opts.extend, shardA, shardB, shardC, shardD);
-      const aspect = roomAspect(gl.drawingBufferWidth, gl.drawingBufferHeight, viewport);
 
       const smooth = ctx.quality.bloomPasses > 0 && resolves !== false;
       if (smooth) ensureTargets(gl);

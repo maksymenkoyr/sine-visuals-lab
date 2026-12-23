@@ -4,8 +4,9 @@ import {
   CUT,
   CUT_MODE,
   DOLLY_MAX_FACTOR,
-  GROW_CAP,
   FORM_REBUILD_STEP,
+  GROW_CAP,
+  HARDEST_PUSH,
   KIND,
   MAX_SHARDS,
   PALETTE,
@@ -32,7 +33,7 @@ import {
 } from "../src/render/scenes/shards/layout.ts";
 
 const FORM: ClusterOptions = { density: 1, spread: 1, blades: 0.55, detail: 1 };
-const OPTS: AdvanceOptions = { ...FORM, extend: 1, spin: 1 };
+const OPTS: AdvanceOptions = { ...FORM, extend: 1, spin: 1, distance: 1, aspect: 16 / 9, autoDensity: false };
 const DT = 1 / 60;
 const FIRED = { fired: true, reason: "fired" } as const;
 const QUIET = { fired: false, reason: "quiet" } as const;
@@ -121,28 +122,52 @@ describe("shards framing", () => {
     expect(lopsided).toBeLessThanOrEqual(4);
   });
 
-  it("keeps the eye out of every plate at the nearest Distance, the hardest Push and either end of the turn", () => {
-    const buf = () => new Float32Array(MAX_SHARDS * 4);
-    const [a, b, c, d] = [buf(), buf(), buf(), buf()];
-    for (const seed of SEEDS) {
-      const state = createShardState(seed, FORM);
-      const n = packShards(state.shards, 2, a, b, c, d);
-      for (const sway of [-Math.PI / 2, 0, Math.PI / 2]) {
-        const eye = cameraBasis(viewCamera({ ...state.camera, sway }, 0.8));
-        for (let i = 0; i < n; i++) {
-          if (d[i * 4 + 3] === KIND.BACKDROP) continue;
-          const o = i * 4;
-          const across = [1, 2, 0].map((k, m) => c[o + k] * b[o + ((m + 2) % 3)] - c[o + ((m + 2) % 3)] * b[o + k]);
-          for (const [along, side] of [[-0.5, -0.5], [-0.5, 0.5], [0.5, 0.5 * d[o + 1]]]) {
-            const depth = [0, 1, 2].reduce(
-              (sum, k) => sum + (a[o + k] + b[o + k] * a[o + 3] * along + across[k] * b[o + 3] * side - eye.pos[k]) * eye.fwd[k],
-              0,
-            );
-            expect(depth).toBeGreaterThan(0.29);
-          }
+  /** How near the eye the drawn corners come, at both ends and the middle of the turn. */
+  const nearest = (state: ReturnType<typeof createShardState>, distance: number) => {
+    const [a, b, c, d] = [0, 1, 2, 3].map(() => new Float32Array(MAX_SHARDS * 4));
+    const n = packShards(state.shards, HARDEST_PUSH, a, b, c, d);
+    let least = Infinity;
+    for (const sway of [-Math.PI / 2, 0, Math.PI / 2]) {
+      const eye = cameraBasis(viewCamera({ ...state.camera, sway }, distance));
+      for (let i = 0; i < n; i++) {
+        if (d[i * 4 + 3] === KIND.BACKDROP) continue;
+        const o = i * 4;
+        const across = [1, 2, 0].map((k, m) => c[o + k] * b[o + ((m + 2) % 3)] - c[o + ((m + 2) % 3)] * b[o + k]);
+        for (const [along, side] of [[-0.5, -0.5], [-0.5, 0.5], [0.5, 0.5 * d[o + 1]]]) {
+          const depth = [0, 1, 2].reduce(
+            (sum, k) => sum + (a[o + k] + b[o + k] * a[o + 3] * along + across[k] * b[o + 3] * side - eye.pos[k]) * eye.fwd[k],
+            0,
+          );
+          least = Math.min(least, depth);
         }
       }
     }
+    return least;
+  };
+
+  // 0.6 is a number an old look may hold, below the slider.
+  it("keeps the eye out of every plate at the nearest Distance and the hardest Push, at the cut and after a long creep", () => {
+    for (const seed of SEEDS) {
+      const state = createShardState(seed, FORM);
+      expect(nearest(state, 0.6)).toBeGreaterThan(0.29);
+      for (let i = 0; i < 40; i++) advanceShards(state, 0.25, QUIET, 1, 0, { ...OPTS, extend: HARDEST_PUSH, distance: 0.6 });
+      expect(nearest(state, 0.6)).toBeGreaterThan(0.29);
+    }
+  });
+
+  it("composes a portrait frame for itself: no sheet over it, all three families", () => {
+    let missing = 0;
+    for (const seed of SEEDS) {
+      const state = createShardState(seed, FORM);
+      advanceShards(state, 0, QUIET, 0, 0, { ...OPTS, aspect: 9 / 19.5 });
+      const { share } = coverage(state);
+      state.shards.forEach((s, i) => {
+        if (s.kind !== KIND.BACKDROP) expect(share[i]).toBeLessThanOrEqual(PLATE_MAX);
+      });
+      const f = familyShares(state, share);
+      if (Math.min(...f) < 0.05 * (f[0] + f[1] + f[2])) missing++;
+    }
+    expect(missing).toBeLessThanOrEqual(6);
   });
 });
 
@@ -280,7 +305,44 @@ describe("shards cuts", () => {
     expect(state.camera.dist).toBe(cam0);
     for (let i = 0; i < 36000; i++) advanceShards(state, DT, QUIET, 1, 1, { ...OPTS, extend: 2 });
     expect(state.camera.dist).toBeCloseTo(cam0 * DOLLY_MAX_FACTOR, 6);
-    for (const sh of state.shards) expect(sh.grow).toBeCloseTo(GROW_CAP[sh.kind], 6);
+    for (const sh of state.shards) expect(sh.grow).toBeLessThanOrEqual(GROW_CAP[sh.kind]);
+    expect(state.shards.some((sh) => sh.grow === GROW_CAP[sh.kind] && sh.grow > 0)).toBe(true);
+  });
+
+  it("does not wear a cluster down over many camera jumps", () => {
+    const state = createShardState(3, FORM);
+    // No time passes, so the shot stays as it was composed.
+    for (let i = 0; i < 200; i++) advanceShards(state, 0, FIRED, 0, 0, OPTS);
+    expect(state.cuts[CUT.CAMERA]).toBeGreaterThan(20);
+    const pieces = () => state.shards.map((s) => [s.length, s.width, s.x, s.y, s.z, s.ax, s.nx]);
+    const before = pieces();
+    // Composing the same viewpoint again gives the same pieces.
+    advanceShards(state, 0, QUIET, 0, 0, { ...OPTS, aspect: 0.5 });
+    expect(pieces()).not.toEqual(before);
+    advanceShards(state, 0, QUIET, 0, 0, OPTS);
+    expect(pieces()).toEqual(before);
+  });
+
+  it("does not creep closer while Density is dragged down and back", () => {
+    const state = createShardState(4, FORM);
+    const { rolled } = state.camera;
+    for (let i = 0; i < 30; i++) advanceShards(state, DT, QUIET, 0, 1, { ...OPTS, density: i % 2 ? 0.5 : 1.7 });
+    expect(state.camera.rolled).toBe(rolled);
+    expect(state.camera.dist0).toBeLessThanOrEqual(rolled);
+    // The last cluster stands where it would if it had been the first one here.
+    const { dist0 } = state.camera;
+    advanceShards(state, 0, QUIET, 0, 0, { ...OPTS, density: 0.5, aspect: 0.5 });
+    advanceShards(state, 0, QUIET, 0, 0, { ...OPTS, density: 0.5 });
+    expect(state.camera.dist0).toBe(dist0);
+  });
+
+  it("turns no faster for a wire that reads past 1", () => {
+    const turned = (level: number) => {
+      const state = createShardState(2, FORM);
+      for (let i = 0; i < 60; i++) advanceShards(state, DT, QUIET, 0, level, OPTS);
+      return state.camera;
+    };
+    expect(turned(4)).toEqual(turned(1));
   });
 
   it("rebuilds in place when a Form slider is dragged, not when auto-tune creeps", () => {
@@ -289,6 +351,9 @@ describe("shards cuts", () => {
     const before = state.shards.map((s) => ({ ...s, grow: 0 }));
     // Auto-tune drift of a fraction of a step: the cluster stays put.
     advanceShards(state, DT, QUIET, 0, 0, { ...OPTS, density: 1 + FORM_REBUILD_STEP * 0.5 });
+    expect(state.shards.map((s) => ({ ...s, grow: 0 }))).toEqual(before);
+    // On Auto it stays put however far the song has moved it.
+    advanceShards(state, DT, QUIET, 0, 0, { ...OPTS, density: 1.3, autoDensity: true });
     expect(state.shards.map((s) => ({ ...s, grow: 0 }))).toEqual(before);
     // A real drag rebuilds at once, without counting as a cut.
     advanceShards(state, DT, QUIET, 0, 0, { ...OPTS, density: 1.7 });
