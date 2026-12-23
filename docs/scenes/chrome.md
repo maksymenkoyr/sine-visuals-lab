@@ -187,9 +187,11 @@ The silence row's change is the boil the scene has by design.
 
 - 2026-12-23, third round, on the light and on another layout alone. Blind markers had
   given both nothing in the two rounds before.
-  - Light: the lamps rest lower and loudness lifts them only part of the way. The
-    rest is the kick's (`advanceBeat`): up within its frame by its size times Hit
-    ripple, down by e in `BEAT_FALL_SEC`, strongest near the domes. No new control.
+  - Light: the lamps rest lower and, while kicks land, loudness lifts them only part
+    of the way. The rest is the kick's (`advanceBeat`): up within its frame by its
+    size times Hit ripple, down by e in `BEAT_FALL_SEC`, strongest near the domes.
+    Without kicks, with Hit ripple at 0 or its wire out, loudness has all of the
+    light. No new control.
   - Layouts: the scene walks through `ARRANGEMENTS` by itself: one big dome off
     centre over a foot of ribbons, two small domes apart with tight ribbons, a few
     broad ribbons on a diagonal and no dome, then the same with the dome on the
@@ -204,7 +206,7 @@ The silence row's change is the boil the scene has by design.
     | Frame used | Song against silence | After a kick | Light swings | Change in 10 s | Lightness | Energy | Flashes/s |
     |---|---|---|---|---|---|---|---|
     | 94% | 13.7x | +42% | 1.4x | 1.6 | 29% | 0.71 | 0 |
-    | 82% | 20.8x | +72% | 2.0x | 4.2 | 23% | 0.62 | 2 |
+    | 85% | 21.1x | +67% | 1.9x | 4.2 | 26% | 0.64 | 0 |
 
   - tune-real, a 121 bpm song then silence, 20 s from 4 s: change median 5.27 and
     p95 12.86 on the song, 0.29 and 0.32 in silence; 108 kicks a minute on the
@@ -226,10 +228,14 @@ The silence row's change is the boil the scene has by design.
   on the crest and the fast check counts flashes.
 - The mask `m` sets how much of the frame is pool; on a dome, how far the ribbons
   run up its flank. The swells are calmed there, or they tear its highlight.
-- The light's swing is the distance from `LAMP_LOUD` to the kick's flare
-  (`BEAT_LIGHT`): raise the first and the metal between kicks is no longer dark.
+- The light's swing is the distance from `LAMP_LOUD` to the kick's flare: raise
+  the first and the metal between kicks is no longer dark.
+- `BEAT_GAP_SEC` keeps flares apart: much of the frame flashing more than three
+  times a second can trigger seizures, and a 190 bpm song has more kicks than that.
 - `ARRANGEMENTS` is drawn at Split's reach, about three quarters of the way from
-  `HOME` by default, so its places lie further out than they look on screen.
+  `HOME` by default, so its places lie further out than they look on screen. The
+  kind of ribbons and the domes are not: half of the broad ribbons over half of the
+  eddies is neither.
 - `OPENS_AT` decides when the first passage comes after the scene is picked.
 - `__viz.capture()` sheets (tune-real's `--sheet`) look flatter than
   `page.screenshot()`; judge the look from a screenshot.
@@ -238,8 +244,10 @@ The silence row's change is the boil the scene has by design.
 
 - The reference's ribbons carry fine parallel grooves inside them; ours are
   smooth.
-- The light swings at the low end of what finished scenes do; a song without
-  kicks has only the loudness part, which hardly swings.
+- The light swings at the low end of what finished scenes do. In a song without
+  kicks it follows loudness, which hardly swings.
+- The pop-out and a TV walk through the layouts on their own, so they may show
+  another one than the laptop.
 - In a passage between layouts the eddies fold into the broad ribbons for a second
   or two and neither layout reads.
 - In silence the scene keeps the layout it is in, dim; it may look black on a
