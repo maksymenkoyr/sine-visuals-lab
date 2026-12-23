@@ -6,8 +6,8 @@
 //   node tools/site-watch.mjs --issues              # also opens, comments on and closes the issues
 //   node tools/site-watch.mjs --home /no-such-page  # a made-up failure, to test the alarm
 //
-// .github/workflows/uptime.yml runs it every half hour. siteWatchLib.mjs
-// decides what counts as down or old, and what the issues say.
+// .github/workflows/uptime.yml says when it runs. siteWatchLib.mjs decides what
+// counts as down or old, and what the issues say.
 //
 // Both the home page and version.json are asked for because they can fail
 // apart: on 22 December 2026 the page answered 429 all day, its server
