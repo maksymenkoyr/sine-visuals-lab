@@ -55,13 +55,15 @@ const RUSH_ROOM = 0.5;
 /** The LEDs' brightness in silence and what a full level adds to it. A pivot
  *  at the songs' own level was tried: the slider then did nothing on a steady
  *  song. With no wire the wall sits where a middling level would put it. */
-const LEVEL_QUIET = 0.2;
+const LEVEL_QUIET = 0.22;
 const LEVEL_SWING = 0.2;
 const LEVEL_UNPLUGGED = 0.6;
 /** What a full kick adds to it for a moment: in the nearest hearts, and the
  *  share of that the farthest get. */
 const KICK_LIGHT = 1.9;
 const KICK_LIGHT_FAR = 0.25;
+/** The share of a kick's light that Level brightness holds back on a quiet song. */
+const KICK_LIGHT_LOUD = 0.45;
 /** How far past LEVEL_LIGHT_MAX times a full level the light can still go. */
 const LEVEL_ROOM = 0.3;
 /** Spin rate a full hit adds, and how fast it dies away. */
@@ -184,6 +186,7 @@ export const ledheartsScene = createFullscreenScene(card.id, card.name, FRAG, {
     const loud = drives.value("levelLight", levelOf(frame), LEVEL_UNPLUGGED);
     const light = levelOff(getSetting("levelLight") * Math.max(0, loud), LEVEL_LIGHT_MAX, LEVEL_ROOM);
     const level = LEVEL_QUIET + LEVEL_SWING * light;
+    const flash = KICK_LIGHT * kickLight * (1 - KICK_LIGHT_LOUD + KICK_LIGHT_LOUD * light);
 
     advanceTravel(travel, dt, { bpm: anim.tempoBpm, lock: anim.tempoLock, level: levelOf(frame), section: anim.sectionIntensity });
     const near = nearOf(travel);
@@ -207,7 +210,7 @@ export const ledheartsScene = createFullscreenScene(card.id, card.name, FRAG, {
       layerY[k] = middleY[i];
       const depth = Math.min(1, Math.max(0, Math.log(layerScale[k] / MIN_SCALE) / (LAYERS * LAYER_STEP)));
       layerDense[k] = denseOf(getSetting("hearts"), near, depth);
-      layerLit[k] = level + KICK_LIGHT * kickLight * (KICK_LIGHT_FAR + (1 - KICK_LIGHT_FAR) * depth);
+      layerLit[k] = level + flash * (KICK_LIGHT_FAR + (1 - KICK_LIGHT_FAR) * depth);
     }
     return {
       uLayerScale: layerScale,
@@ -227,7 +230,7 @@ export const ledheartsScene = createFullscreenScene(card.id, card.name, FRAG, {
       uRingLight: rings.light,
       uBeat: beat,
       uKickLight: kickLight,
-      uLevel: level,
+      uLevel: 1 + light,
       uWaveAge: waveAge,
       uWaveLvl: waveLvl * (1 - waveAge / WAVE_LIFE_SEC),
     };

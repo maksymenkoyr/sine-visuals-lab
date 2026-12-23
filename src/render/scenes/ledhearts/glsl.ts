@@ -152,8 +152,8 @@ const vec3 VIOLET = vec3(0.42, 0.22, 1.0);
 const vec3 FAR = vec3(0.5, 0.17, 0.9);
 const vec3 DEEP = vec3(0.72, 0.2, 1.0);
 const vec3 NEAR = vec3(1.0, 0.13, 0.6);
-const vec3 WAVE_DOT = vec3(1.6, 0.16, 0.8);
-const vec3 RING_DOT = vec3(1.0, 0.1, 0.84);
+const vec3 WAVE_DOT = vec3(0.5, 0.05, 0.25);
+const vec3 RING_DOT = vec3(0.36, 0.036, 0.3);
 const vec3 HOT = vec3(1.0, 0.85, 0.97);
 const vec3 FADE_RED = vec3(1.0, 0.07, 0.3);
 const vec3 GROUND = vec3(0.005, 0.001, 0.0055);
@@ -204,7 +204,12 @@ float gBlur;
 // The point the zoom comes out of, in half-heights from the wall's middle.
 vec2 gPoint;
 
-// The light of a drop's wave, at distance r from the centre.
+// How far out of the middle p lies on a ring of light: its level lines are hearts.
+float heartR(vec2 p) {
+  return length(vec2(p.x, p.y - 0.55 * abs(p.x)));
+}
+
+// The light of a drop's wave, at heartR r.
 float dropWave(float r) {
   float x = (r - uWaveAge * ${WAVE_SPEED.toFixed(3)}) / ${WAVE_WIDTH.toFixed(3)};
   return uWaveLvl * uWave * exp(-x * x);
@@ -264,7 +269,7 @@ vec4 layerLight(vec2 p, int k, bool halo) {
     col = mix(col, FADE_RED, near);
     float bright = mix(0.75, 1.1, fract(h.y * 3.3)) * mix(0.3, 1.45, depth) * (0.38 + 0.8 * inner) * uLayerLit[k];
     col = mix(col, vec3(1.0, 0.8, 0.97), (0.1 + 0.45 * depth) * inner * (1.0 - near));
-    float wave = dropWave(length(ctr * scale + mid - gPoint));
+    float wave = dropWave(heartR(ctr * scale + mid - gPoint));
     col = mix(col, vec3(1.0, 0.75, 0.95), clamp(wave * 0.5, 0.0, 0.6) * (0.15 + 0.85 * inner));
     bright *= 1.0 + 1.5 * wave / (1.0 + 0.8 * depth * wave);
     // A fading heart empties from the middle; a rim any thinner reads as a line.
@@ -281,7 +286,7 @@ float bulbArea(float a, float b) {
   return 0.25 * (a + b) * (a + b) + 0.05 * (b - a) * (b - a);
 }
 
-// The rings of light the last kicks sent out, at distance r from the centre.
+// The rings of light the last kicks sent out, at heartR r.
 float kickRing(float r) {
   float sum = 0.0;
   for (int i = 0; i < ${RINGS}; i++) {
@@ -323,10 +328,10 @@ void main() {
   }
   // Divided by the light already there, so a far heart jumps and a near one
   // doesn't flatten to white.
-  float ring = kickRing(length(dotCentre - gPoint));
+  float ring = kickRing(heartR(dotCentre - gPoint));
   core += ring * (${RING_LIGHT.toFixed(2)} * core / (1.0 + 1.5 * max(core.r, max(core.g, core.b))) + RING_DOT * uLevel)
-    + dropWave(length(dotCentre - gPoint)) * WAVE_DOT * uLevel;
-  haze *= 1.0 + ${(0.3 * RING_LIGHT).toFixed(2)} * kickRing(length(p - gPoint));
+    + dropWave(heartR(dotCentre - gPoint)) * WAVE_DOT * uLevel;
+  haze *= 1.0 + ${(0.3 * RING_LIGHT).toFixed(2)} * kickRing(heartR(p - gPoint));
   // The brightest LEDs burn white in the middle of the dot.
   float hot = smoothstep(0.9, 1.5, max(core.r, max(core.g, core.b)));
   float bulbEdge = max(aa, ${BULB_EDGE.toFixed(3)});
