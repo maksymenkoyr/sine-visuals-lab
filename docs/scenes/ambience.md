@@ -180,6 +180,10 @@ frames were pulled directly with `yt-dlp` and `ffmpeg` rather than through a
     |---|---:|---:|---:|---:|---:|
     | before | 9.10 | 15.66 | 3.77 | 8.96 | 0 |
     | after | 9.79 | 17.06 | 3.23 | 4.82 | 0 |
+  - Two blind judges, shown both versions unlabelled, chose the new look (83 %
+    and 88 % sure); a third scored it 26 of 32 on the bar, against 21. What the
+    old one did better, both said: its hits were easier to see across a room,
+    and its silence was brighter; the new one fades to nearly black there.
   - After a review: the sheet is pressed down around the camera, so a loud wave
     can't swallow it; a drop is one flash and two weak echoes (it was four bright
     peaks in 0.65 s at Kick ring 1.7, now two); a shut silence gate counts as
