@@ -114,9 +114,9 @@ The silence row's change is the boil the scene has by design.
     | 100% | 2.4x | +9% | 57% | 4.5 |
     | 94% | 11.9x | +36% | 27% | 0 |
 
-  - tune-real, a 121 bpm song then silence, 15 s from 4 s:
-    change median 8.29 and p95 13.41 on the song, 1.80 and 2.14 in silence;
-    112 kicks a minute on the song, none in silence.
+  - tune-real, a 121 bpm song then silence, 20 s from 4 s:
+    change median 7.66 and p95 13.36 on the song, 0.66 and 0.75 in silence;
+    111 kicks a minute on the song, none in silence.
   - Cost at 1920x1080 (`tools/gpu-bench.mjs`, seven alternating runs on a busy
     machine, so only roughly): median 4.0 ms before, 2.4 ms after, both ranging
     from about 2 to 7 ms. The first build was dearer; skipping the

@@ -162,8 +162,8 @@ both.
     <0.1 0.19 and 0.30; 0.1–0.3 0.11 and 0.22; 0.3–0.5 0.09 and 0.20; 0.5–0.7
     0.13 and 0.12; 0.7–0.85 0.16 and 0.08; ≥0.85 0.32 and 0.07. Orange and
     hotter is 5% of the frame, pale yellow 1%.
-  - tune-real on a real song at 121 BPM, then silence: change median 2.38
-    and p95 6.11 on the song, 0.34 and 0.46 in silence (13.3x at p95), 400
+  - tune-real on a real song at 121 BPM, then silence: change median 2.31
+    and p95 6.58 on the song, 0.45 and 0.55 in silence (12.0x at p95), 420
     hits a minute on the song and none in silence. The last run of the old
     version (2026-10-30, not rerun) had 0.83 and 2.46, and 0.35 and 0.43.
   - Finish rests at 0.4. Two blind judges saw no difference with it, there or at

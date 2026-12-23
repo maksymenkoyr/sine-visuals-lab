@@ -181,12 +181,12 @@ bpm, dev pin cleared):
   - Two blind judges chose the new look (92 % and 88 % sure); a third scored it
     28 of 32 on the bar in `docs/scene-factory.md`, against 15. What the old one
     did better: it was fuller, and brighter in silence.
-  - Real song (tempo 121) then silence, `tools/tune-real.mjs`, 30 s from 4 s:
+  - Real song (tempo 121) then silence, `tools/tune-real.mjs`, 20 s from 4 s:
 
     | source | change med | change p95 | hits/min | kick/min | clap/min | hats/min | chord/min | drops/min | energy |
     |---|---|---|---|---|---|---|---|---|---|
-    | song | 4.63 | 7.19 | 404 | 114 | 52 | 280 | 120 | 2 | 0.61 |
-    | silence | 0.87 | 1.30 | 0 | 0 | 0 | 0 | 0 | 0 | 0.00 |
+    | song | 5.05 | 8.24 | 459 | 105 | 57 | 303 | 138 | 0 | 0.61 |
+    | silence | 1.09 | 1.29 | 0 | 0 | 0 | 0 | 0 | 0 | 0.00 |
 
   - Review, 2026-12-23: the bodies' pace is capped, and they stay two on a
     portrait screen. The kick's front starts in the cores at every loudness, is
