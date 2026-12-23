@@ -190,7 +190,7 @@ each piece of the reel. Released.
     flashes a second: 9% / 2.4x / +41% / 90% / 0 → 66% /
     83.1x / +21% / 57% / 0.5. The kick figure is
     relative, and everything else moves more now.
-  - tune-real on a 121 bpm song, then silence: change median 8.20, p95 15.14
+  - tune-real on a 121 bpm song, then silence: change median 8.47, p95 14.26
     on the song; 0.00 and 0.00 in silence; a quiet hiss also held the picture
     still.
   - Cost: gpu-bench at 1080p, defaults, on a busy machine: 1.6–6.2 ms against

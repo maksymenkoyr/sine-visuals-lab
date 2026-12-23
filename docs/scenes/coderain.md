@@ -147,7 +147,8 @@ hear run but ~106.7 on the ref-shoot run.
   - tune-real, a 121 BPM song then silence, 30 s, before then after, change
     median / p95: song 1.63 / 2.06, then 7.98 / 13.87; silence 0.65 / 0.81,
     then 1.07 / 1.38 (song p95 over silence 2.5x, then 10.1x); hits a minute
-    408, then 402 on the song, 0 in silence both times.
+    408, then 402 on the song, 0 in silence both times. After the review's fixes,
+    20 s: song 8.06 / 14.02, silence 1.10 / 1.39.
   - Cost, `tools/gpu-bench.mjs` at 3840x2160, median of seven interleaved runs
     on a busy machine: 5.6 ms, then 6.2 ms, without Finish. The three layers
     first cost far more; a quad per trail instead of per column, and the
