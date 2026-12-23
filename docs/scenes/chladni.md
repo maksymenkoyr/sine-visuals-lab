@@ -837,10 +837,6 @@ hexagon and decagon.
   `HOP_PER_WEIGHT`, `LIFT_PER_WEIGHT` and `pullScale` in `SIM_FRAG`. Judge
   powder at weight 0, mix 0 (heaps should sit still on the antinodes, not
   smear between them) and a sorted bed at weight 0.5, mix 1.
-  The Random button keeps to the heavier part of Grain weight (its `random`
-  in `chladni.card.ts`): lighter, some rolls made the whole plate flash more
-  than three times a second (`node tools/random-rolls.mjs chladni`,
-  2026-12-23).
 - The auto→manual sign-off pattern used at ship time: drag one setting,
   confirm every weighted setting reads `auto` and the dragged one flips to
   `manual` — see PR #38's verification notes.

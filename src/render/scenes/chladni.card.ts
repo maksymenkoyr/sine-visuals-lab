@@ -173,8 +173,6 @@ export const SETTINGS: SceneSetting[] = [
     label: "Grain weight",
     description: "Left fine powder, right heavy grit: heavy grains bounce to the still lines, light ones drift with the air into heaps where the plate moves most",
     // Manual like Grain size — what the plate is sprinkled with, a taste dial.
-    // Lighter than its `random` range, the whole plate can flash with every hit.
-    random: [0.55, 0.9],
     group: "Form",
     min: 0,
     max: 1,
