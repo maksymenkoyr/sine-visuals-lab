@@ -123,6 +123,11 @@ primary at a time; ground `#fafafa` vs. `#fafafa`.
     10.61 → 10.04, p95 14.56 → 13.36; hits a minute on the song
     354 → 377, in silence 0 → 0; drops a minute on the song
     0 → 2, in silence 0 → 0.
+- 2026-12-23: the noise reads its lattice from a table instead of hashing it
+  (`src/render/noiseCells.ts`; the reason is in caustics.md, same date). At
+  3024x1890 on an M1 Pro, old and new in turn, median of six runs: 10.9 → 4.8 ms.
+  Frames 30, 75 and 140 at 1920x1080 differ in under 0.04% of the pixels, by at
+  most 3 of 255.
 
 ## Tuning notes
 

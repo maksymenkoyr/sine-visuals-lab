@@ -1,6 +1,7 @@
 import { createFullscreenScene } from "../fullscreenScene.ts";
 import { card } from "./cloud.card.ts";
 import { NOISE_HASH_GLSL, NOISE_MASK, wrapFlow } from "../noiseHash.ts";
+import { createNoiseCells, NOISE_CELLS_GLSL } from "../noiseCells.ts";
 
 /**
  * Cosmic Cloud — saturated blue cloud on near-black, soft blobs a third of
@@ -120,16 +121,14 @@ const CLOUD_GAIN = 0.62;
 
 const FRAG = `
 ${NOISE_HASH_GLSL}
+${NOISE_CELLS_GLSL}
 
 float vnoise(vec2 p) {
   vec2 i = floor(p);
   vec2 f = fract(p);
   vec2 u = f * f * (3.0 - 2.0 * f);
-  float a = hashCell(i, ${NOISE_MASK}, 0u);
-  float b = hashCell(i + vec2(1.0, 0.0), ${NOISE_MASK}, 0u);
-  float c = hashCell(i + vec2(0.0, 1.0), ${NOISE_MASK}, 0u);
-  float d = hashCell(i + vec2(1.0, 1.0), ${NOISE_MASK}, 0u);
-  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+  vec4 c = cellCorners(i);
+  return mix(mix(c.x, c.y, u.x), mix(c.z, c.w, u.x), u.y);
 }
 
 // Rotated between octaves so no ridge lines up with the screen axes. The
@@ -238,8 +237,12 @@ void main() {
 }
 `;
 
+const cells = createNoiseCells();
+
 export const cloudScene = createFullscreenScene(card.id, card.name, FRAG, {
   settings: card.settings,
+  beforeDraw: ({ gl }, prog) => cells.bind(gl, prog, 0),
+  onDispose: ({ gl }) => cells.dispose(gl),
   extraUniformDecls: `uniform float uChurnOffset[${CHURN_LEN}];\nuniform float uBoilDepth[${FBM_OCTAVES}];\nuniform float uFlareEnv;`,
   extraUniforms: (() => {
     const offsets = new Float32Array(CHURN_LEN);

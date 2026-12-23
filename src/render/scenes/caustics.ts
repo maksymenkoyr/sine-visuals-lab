@@ -1,6 +1,7 @@
 import { createFullscreenScene } from "../fullscreenScene.ts";
 import { card } from "./caustics.card.ts";
-import { NOISE_HASH_GLSL, NOISE_MASK, wrapFlow } from "../noiseHash.ts";
+import { wrapFlow } from "../noiseHash.ts";
+import { createNoiseCells, NOISE_CELLS_GLSL } from "../noiseCells.ts";
 import {
   advanceRingRate,
   autoNarrowWidthW,
@@ -132,7 +133,7 @@ import { advanceSparkleHits, createSparkleHits, EFFECT_GRAIN, EFFECT_PRISM, EFFE
 // coordinate is reduced modulo NOISE_PERIOD on the JS side, in float64
 // (driftFlows below — one entry per distinct offset the shader used to
 // derive from the raw phase, since they carry different multipliers and can't
-// share one wrap), and hashCell in FRAG is an integer hash over the cell
+// share one wrap), and noise() in FRAG reads an integer hash over the cell
 // lattice masked to that same period, so the field is exactly periodic and
 // a wrap is invisible by construction. The phase itself still never wraps;
 // only what reaches the GPU does. The hash, the period and wrapFlow now live
@@ -422,7 +423,7 @@ const DRIFT_FLOW_LEN = FLOW_SPARKLE + 1;
 
 /** Fills `out` with every drift offset FRAG adds to a noise coordinate, each
  *  already wrapped by wrapFlow: the field is periodic in NOISE_PERIOD
- *  (hashCell in FRAG), so each entry is equivalent to its unwrapped value
+ *  (noise() in FRAG), so each entry is equivalent to its unwrapped value
  *  and the GPU never sees the raw, ever-growing phase. `phase` drives the
  *  warp and glint samples, whose frequency Caustic density leaves alone;
  *  `ridgePhase` drives the six ridge samples, whose frequency it scales, so
@@ -651,21 +652,18 @@ export function driftRatePerSec(s: DriftInputs): number {
 /** The assembled fragment shader, exported so tests/caustics.test.ts can pin the
  *  brightness line to brightnessGain's constants. */
 export const FRAG = `
-// The integer lattice hash (hashCell / hash2Cell) — see the file header's
-// precision paragraph and noiseHash.ts for why nothing here uses fract() of
-// a large product.
-${NOISE_HASH_GLSL}
+// The integer lattice hash, read from noiseCells.ts's table — see the file
+// header's precision paragraph and noiseHash.ts for why nothing here uses
+// fract() of a large product.
+${NOISE_CELLS_GLSL}
 #define TWO_PI 6.28318530718
 
 float noise(vec2 p) {
   vec2 i = floor(p);
   vec2 f = fract(p);
-  float a = hashCell(i, ${NOISE_MASK}, 0u);
-  float b = hashCell(i + vec2(1.0, 0.0), ${NOISE_MASK}, 0u);
-  float c = hashCell(i + vec2(0.0, 1.0), ${NOISE_MASK}, 0u);
-  float d = hashCell(i + vec2(1.0, 1.0), ${NOISE_MASK}, 0u);
+  vec4 c = cellCorners(i);
   vec2 u = f * f * (3.0 - 2.0 * f);
-  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+  return mix(mix(c.x, c.y, u.x), mix(c.z, c.w, u.x), u.y);
 }
 
 // The ridges: RIDGE_OCTAVES octaves (iterations of them) of warped noise
@@ -1039,6 +1037,7 @@ export const causticsScene = createFullscreenScene(
     // from FRAG. Built per GL context, like chaikin's seed texture.
     let spotTex: WebGLTexture | null = null;
     let spotGl: WebGL2RenderingContext | null = null;
+    const cells = createNoiseCells();
 
     function ensureSpotTex(gl: WebGL2RenderingContext): WebGLTexture | null {
       if (spotTex && spotGl === gl) return spotTex;
@@ -1058,6 +1057,7 @@ export const causticsScene = createFullscreenScene(
 
     function beforeDraw(ctx: SceneContext, prog: GLProgram): void {
       const { gl } = ctx;
+      cells.bind(gl, prog, 1);
       const tex = ensureSpotTex(gl);
       if (!tex) return;
       gl.activeTexture(gl.TEXTURE0);
@@ -1255,6 +1255,7 @@ float softCeil(float x, float knee, float ceil) {
       },
       beforeDraw,
       onDispose: (ctx) => {
+        cells.dispose(ctx.gl);
         if (spotTex) ctx.gl.deleteTexture(spotTex);
         spotTex = null;
         spotGl = null;
