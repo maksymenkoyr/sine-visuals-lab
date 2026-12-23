@@ -227,6 +227,15 @@ describe("hueRotateRGB", () => {
   });
 });
 
+describe("a look saved with a control that is gone", () => {
+  it("still loads, and the rest of it applies", () => {
+    const specs = physarum2Scene.settings!;
+    applyLook({ name: "old", sceneId: "physarum2", manual: { stride0: 0.9, scale: 1.2 } }, specs);
+    expect(getSceneSetting("physarum2", specs.find((s) => s.key === "scale")!)).toBe(1.2);
+    resetSceneSettings("physarum2", specs);
+  });
+});
+
 describe("per-strain settings", () => {
   const settings = physarum2Scene.settings ?? [];
 

@@ -23,6 +23,7 @@ import { ATTRACT_ROWS, packTouch, smellWeight } from "./physarum2Affinity.ts";
 import {
   advanceInkLight,
   advanceInkRings,
+  advanceLean,
   advancePath,
   brightnessLight,
   createInkRings,
@@ -222,8 +223,15 @@ export { ATTRACT_ROWS };
 // than his. The final clamp is a hard min(), not physarum.ts's softer
 // Reinhard roll-off — that's what keeps the strains reading as discrete,
 // saturated territories instead of bleeding toward white where they overlap.
-// Last, the ink is lit from the upper left as if it stood off the plate
-// (inkHeight), so roads read as wet tubes; the haze between them stays flat.
+// The ink is lit from the upper left as if it stood off the plate (inkHeight),
+// so roads read as wet tubes; the haze between them stays flat. Last comes how
+// much light falls on it: one lit region (litMask) with the rest of the net
+// thin and dim behind it, a light that rises on a hit and falls within half a
+// second, and a ring that runs out through the lines from the lit place.
+//
+// The net also travels by itself, between long roads and a maze and between
+// threads and ribbons, about once a minute (the `travel` setting):
+// physarum2Path.ts's header has that path, the region, the light and the rings.
 //
 // Fogleman's extras (2026-10-02) — more ideas from studying his repo, each
 // written independently and each its own control (the scene record's
@@ -1266,10 +1274,10 @@ const float RELIEF = 1.1;
 const float RELIEF_DARK = 0.2; // light left on the side turned away
 const float GLOSS = 0.4;
 const float GLOSS_POWER = 26.0;
-const float SHADE_INK = 0.4; // exposure left outside the lit region: its lines thin out
-const float SHADE = 0.3; // light left there
-const float LINE_REST = 0.4; // the lines' light between hits; the rest of it is the hit's
-const float BEAT_LIGHT = 2.1;
+const float SHADE_INK = 0.32; // exposure left outside the lit region: its lines thin out
+const float SHADE = 0.22; // light left there
+const float LINE_REST = 0.34; // the lines' light between hits; the rest of it is the hit's
+const float BEAT_LIGHT = 3.4;
 const float RING_LIGHT = 1.5;
 const float RING_BAND = 0.1; // half a ring's width, in room heights
 uniform float uLight; // Brightness and loudness (physarum2Path.ts)
@@ -1394,7 +1402,7 @@ void main() {
     float off = (length(p - uRings[i].xy) - uRings[i].z) / RING_BAND;
     ring += uRings[i].w * exp(-off * off);
   }
-  float light = uLight * mix(SHADE, 1.0, inside) * (LINE_REST + road * (BEAT_LIGHT * uBeat * mix(0.5, 1.0, inside) + RING_LIGHT * ring));
+  float light = uLight * mix(SHADE, 1.0, inside) * (LINE_REST + road * (BEAT_LIGHT * uBeat * mix(0.9, 1.0, inside) + RING_LIGHT * ring));
   outColor = vec4(min(col * min(light, 1.0 / full), vec3(1.0)) * uOpen, 1.0);
 }
 `;
@@ -1631,7 +1639,7 @@ function createPixelReadback(sides: readonly number[]): PixelReadback {
 }
 
 /** Where on the slow path a dish starts, in rounds. */
-const PATH_START = 0.12;
+const PATH_START = 0;
 
 function createPhysarum2Scene(): Scene {
   let diffuseProg: GLProgram | null = null;
@@ -1699,6 +1707,7 @@ function createPhysarum2Scene(): Scene {
   const crawlPump = createCrawlPumpState();
   // The slow path's place, the light and the rings (physarum2Path.ts).
   let pathAt = PATH_START;
+  let pathLean = 0;
   const inkLight: InkLight = { loud: 0, beat: 0 };
   let inkRings = createInkRings();
   const region = new Float32Array(8);
@@ -2184,6 +2193,7 @@ function createPhysarum2Scene(): Scene {
       lastFrameMs = -1;
       crawlPump.vel = 0;
       pathAt = PATH_START;
+      pathLean = 0;
       inkLight.loud = 0;
       inkLight.beat = 0;
       inkRings = createInkRings();
@@ -2292,9 +2302,10 @@ function createPhysarum2Scene(): Scene {
         bpm: anim.tempoBpm,
         lock: anim.tempoLock,
         loud: levelOf(frame),
-        lean: d.value("travel", anim.sectionIntensity, PATH_LEAN_REST),
       });
-      const net = pathNet(pathAt, travel, resolveSceneSetting(ID, settingFor("wander")), resolveSceneSetting(ID, settingFor("scale")));
+      pathLean = advanceLean(pathLean, dt, d.value("travel", anim.sectionIntensity, PATH_LEAN_REST));
+      const place = pathAt + pathLean;
+      const net = pathNet(place, travel, resolveSceneSetting(ID, settingFor("wander")), resolveSceneSetting(ID, settingFor("scale")));
 
       // The page's clock, not the music's: that one can stand still.
       const nowMs = performance.now();
@@ -2458,7 +2469,7 @@ function createPhysarum2Scene(): Scene {
       compositeProg.setF("uOpen", openLight(openSec));
       const hit = d.value("flash", anim.beatPulse);
       advanceInkLight(inkLight, dt, d.value("glow", levelOf(frame), 1), hit);
-      litRegion(pathAt, travel, roomAspectJs(lastResW, lastResH, viewport), region);
+      litRegion(place, travel, roomAspectJs(lastResW, lastResH, viewport), region);
       advanceInkRings(inkRings, dt, hit, region, ringData);
       const flash = resolveSceneSetting(ID, settingFor("flash"));
       for (let i = 0; i < RING_COUNT; i++) {
@@ -2467,7 +2478,7 @@ function createPhysarum2Scene(): Scene {
       for (let i = 0; i < 2; i++) compositeProg.setV4(`uRegion[${i}]`, region[i * 4]!, region[i * 4 + 1]!, region[i * 4 + 2]!, 0);
       compositeProg.setF("uLight", brightnessLight(resolveSceneSetting(ID, settingFor("glow"))) * loudLight(inkLight.loud));
       compositeProg.setF("uBeat", inkLight.beat * flash);
-      compositeProg.setF("uDrift", ((pathAt * 3) % 1) * TWO_PI);
+      compositeProg.setF("uDrift", ((place * 3) % 1) * TWO_PI);
       compositeProg.setV4("uLevelGain", levelNow[0]!, levelNow[1]!, levelNow[2]!, levelNow[3]!);
       // Spotlight: ease each strain toward dim or full by the real frame dt,
       // then hand the composite the four visibilities.

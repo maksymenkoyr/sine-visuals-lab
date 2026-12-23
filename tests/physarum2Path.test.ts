@@ -1,21 +1,25 @@
 import { describe, expect, it } from "vitest";
-import { advanceInkLight, advanceInkRings, advancePath, brightnessLight, createInkRings, type InkLight, litRegion, loudLight, PATH_LEAN_REST, pathNet, RING_COUNT } from "../src/render/scenes/physarum2Path.ts";
+import { advanceInkLight, advanceInkRings, advanceLean, advancePath, brightnessLight, createInkRings, type InkLight, litRegion, loudLight, PATH_LEAN_REST, pathNet, RING_COUNT } from "../src/render/scenes/physarum2Path.ts";
 import { physarum2Scene } from "../src/render/scenes/physarum2.ts";
 
-const song = { bpm: 120, lock: 1, loud: 0.7, lean: PATH_LEAN_REST };
+const song = { bpm: 120, lock: 1, loud: 0.7 };
 const spec = (key: string) => physarum2Scene.settings!.find((s) => s.key === key)!;
 
 describe("the slow path", () => {
   it("runs on the beat while a tempo is held, on time without one, and almost stops in silence", () => {
     const pace = (s: Partial<typeof song>) => advancePath(0, 1, { ...song, ...s });
-    expect(pace({ bpm: 160 })).toBeCloseTo(pace({ bpm: 80 }) * 2, 9);
-    expect(pace({ bpm: 160, lock: 0 })).toBe(pace({ bpm: 0, lock: 0 }));
+    expect(pace({ bpm: 150 })).toBeCloseTo(pace({ bpm: 100 }) * 1.5, 9);
+    expect(pace({ bpm: 60 })).toBeCloseTo(pace({ bpm: 120 }), 9);
+    expect(pace({ bpm: 150, lock: 0 })).toBe(pace({ bpm: 0, lock: 0 }));
     expect(pace({ loud: 0 })).toBeLessThan(pace({}) * 0.2);
     expect(pace({ loud: 0 })).toBeGreaterThan(0);
   });
 
-  it("only leans on its wire: from nothing to full the pace stays within a half", () => {
-    expect(advancePath(0, 1, { ...song, lean: 1 }) / advancePath(0, 1, { ...song, lean: 0 })).toBeLessThan(1.8);
+  it("only leans on its wire: not at all unplugged, under a quarter round at full, and never in a jump", () => {
+    expect(advanceLean(0, 1, PATH_LEAN_REST)).toBe(0);
+    expect(advanceLean(0, 100, 1)).toBeLessThan(0.25);
+    expect(advanceLean(0, 100, 0)).toBeCloseTo(-advanceLean(0, 100, 1), 9);
+    expect(advanceLean(0, 1 / 60, 1)).toBeLessThan(0.002);
   });
 
   it("at Slow change 0 gives the sliders back and one lit place", () => {
@@ -33,7 +37,7 @@ describe("the slow path", () => {
         const net = pathNet(at, 1, 0.7, scale);
         expect(net.scale).toBeGreaterThanOrEqual(min);
         expect(net.scale).toBeLessThanOrEqual(max);
-        expect(net.wander).toBeGreaterThan(0);
+        expect(net.wander).toBeGreaterThanOrEqual(0);
         expect(net.wander).toBeLessThanOrEqual(0.7);
       }
     }

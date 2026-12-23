@@ -106,6 +106,10 @@ const FEED_REST = 0.9;
 /** How much more ink a full hit adds at Excitability 1. A longer step alone
  *  moves agents without changing the line they draw; the ink swells it. */
 const EXCITE_FEED_GAIN = 4;
+/** Excitability counts for more past this value: the net only changes its kind
+ *  well above the largest default, and the slider's end has to get there. */
+const EXCITE_KNEE = 0.55;
+const EXCITE_TOP = 1.1;
 
 // ---------------------------------------------------------------------
 // Colour: an HSL hue rotation over a strain's fixed base colour, for the
@@ -224,8 +228,9 @@ export interface StrainEffective {
 
 export function resolveStrainEffective(k: number, raw: StrainRawValues, drive: StrainDriveValues): StrainEffective {
   const strain = STRAINS[k]!;
-  const feed = FEED_REST * (1 + raw.excite * drive.excite * EXCITE_FEED_GAIN);
-  const surge = 1 + raw.excite * drive.excite * SURGE_GAIN;
+  const excite = raw.excite + Math.max(0, raw.excite - EXCITE_KNEE) * EXCITE_TOP;
+  const feed = FEED_REST * (1 + excite * drive.excite * EXCITE_FEED_GAIN);
+  const surge = 1 + excite * drive.excite * SURGE_GAIN;
   const sensorEff = clamp01(pushToward1(raw.sensor, drive.sensor));
   const sensorDist = sensorSliderToDist(sensorEff);
   const turnEff = clamp01(pushToward1(raw.turn, drive.turn));

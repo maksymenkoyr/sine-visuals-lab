@@ -365,8 +365,8 @@ const GLOBAL_SETTINGS: SceneSetting[] = [
     min: 0,
     max: 1,
     step: 0.05,
-    default: 0.8,
-    // Leans on the pace only: Section sits near its top until a break.
+    default: 0.9,
+    // Only leans on the path: Section sits near its top until a break.
     drive: { default: "anim.sectionIntensity" },
   },
   // --- Look ---

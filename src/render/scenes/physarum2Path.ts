@@ -7,7 +7,8 @@
 // The path exists because no signal changes much within half a minute
 // (docs/scene-factory.md, "Where light and change come from"). It runs on the
 // beat while a tempo is held, on plain time while none is, and almost stops in
-// silence. Slow change says how far it reaches; its wire only leans on the pace.
+// silence. Slow change says how far it reaches; its wire only leans on it, a part
+// of a round ahead or behind.
 import { clamp01, lerp } from "./physarum2Strains.ts";
 
 const TURN = Math.PI * 2;
@@ -18,31 +19,50 @@ function smooth(a: number, b: number, x: number): number {
 }
 
 /** One round of the path, in beats and, without a tempo, in seconds. */
-const PATH_BEATS = 112;
+const PATH_BEATS = 104;
 const PATH_SEC = 56;
 /** The pace left in silence. */
 const PATH_QUIET = 0.12;
-/** What the wire reads when unplugged: the plain pace. */
+/** What the wire reads when unplugged: no lean. */
 export const PATH_LEAN_REST = 0.5;
+/** How far the wire at its ends puts the path ahead or behind, in rounds, and
+ *  the seconds that takes by e: a hit wired here must not jerk the view. */
+const PATH_LEAN = 0.16;
+const PATH_LEAN_SEC = 2.5;
 
 export interface PathInputs {
   bpm: number;
   /** How sure the beat clock is, 0..1. */
   lock: number;
   loud: number;
-  /** The wire's reading, 0..1. */
-  lean: number;
+}
+
+/** The tempo within one doubling: a tracker that hears a song at half speed
+ *  would halve the pace. */
+function foldBpm(bpm: number): number {
+  let b = bpm;
+  while (b < 80) b *= 2;
+  while (b >= 160) b /= 2;
+  return b;
 }
 
 /** The path's place, in rounds, `dtSec` later. */
 export function advancePath(at: number, dtSec: number, s: PathInputs): number {
-  const pace = s.lock > 0.5 && s.bpm > 0 ? s.bpm / 60 / PATH_BEATS : 1 / PATH_SEC;
+  const pace = s.lock > 0.5 && s.bpm > 0 ? foldBpm(s.bpm) / 60 / PATH_BEATS : 1 / PATH_SEC;
   const awake = lerp(PATH_QUIET, 1, smooth(0.03, 0.2, s.loud));
-  return at + Math.max(0, dtSec) * pace * awake * (0.75 + 0.5 * clamp01(s.lean));
+  return at + Math.max(0, dtSec) * pace * awake;
 }
 
-/** Wander at the combed end of the path, as a share of its slider. */
-const COMB_WANDER = 0.02;
+/** The lean, in rounds to add to the path's place, `dtSec` later: `reading` is
+ *  the wire's, 0..1. */
+export function advanceLean(lean: number, dtSec: number, reading: number): number {
+  const to = (clamp01(reading) - PATH_LEAN_REST) * 2 * PATH_LEAN;
+  return to + (lean - to) * Math.exp(-Math.max(0, dtSec) / PATH_LEAN_SEC);
+}
+
+/** What the combed end of the path takes off Wander: a difference and not a
+ *  share, or the slider would do nothing there. */
+const COMB_WANDER = 0.68;
 /** How far Line scale travels to either side of its slider, in octaves. */
 const SCALE_OCTAVES = 0.85;
 /** Line scale's own ends (the card): the travel stays inside them. */
@@ -55,7 +75,7 @@ export function pathNet(at: number, reach: number, wander: number, scale: number
   const size = Math.sin(TURN * (at * 0.77 + 0.3));
   const wide = scale * 2 ** (reach * SCALE_OCTAVES * size);
   return {
-    wander: wander * lerp(1, COMB_WANDER, reach * comb),
+    wander: Math.max(0, wander - reach * comb * COMB_WANDER),
     scale: reach === 0 ? scale : Math.min(Math.max(wide, Math.min(scale, SCALE_ENDS[0])), Math.max(scale, SCALE_ENDS[1])),
   };
 }
@@ -68,13 +88,14 @@ export function litRegion(at: number, reach: number, aspect: number, out: Float3
   const split = reach * smooth(0.25, 0.75, 0.5 - 0.5 * Math.cos(TURN * (at * 1.3 + 0.05)));
   const wideness = Math.min(1.78, Math.max(0.4, aspect));
   const fit = Math.min(1, wideness / 1.6);
-  const x = 0.31 * wideness * Math.sin(TURN * (at * 1.1 + 0.62));
-  const y = 0.23 * Math.cos(TURN * (at * 0.85 + 0.3));
+  const roam = lerp(0.3, 1.15, reach);
+  const x = roam * 0.31 * wideness * Math.sin(TURN * (at * 1.8 + 0.48));
+  const y = roam * 0.23 * Math.cos(TURN * (at * 0.85 + 0.3));
   const lean = 0.7 * Math.sin(TURN * at * 0.9);
   const apart = lerp(0.18, 0.58, split) * fit;
   const dx = Math.cos(lean) * apart;
   const dy = Math.sin(lean) * apart * 0.6;
-  const pull = lerp(0.8, 0.45, split); // two regions use the room themselves
+  const pull = lerp(0.8, 0.36, split); // two regions use the room themselves
   out[0] = x * pull - dx;
   out[1] = y * pull - dy;
   out[2] = lerp(0.6, 0.38, split) * Math.max(fit, 0.7);
@@ -84,9 +105,10 @@ export function litRegion(at: number, reach: number, aspect: number, out: Float3
   return out;
 }
 
-/** The light left in silence, and the loudness that gives all of it. */
-const LOUD_REST = 0.8;
-const LOUD_FULL = 0.75;
+/** The light left in silence. */
+const LOUD_REST = 0.75;
+/** Above 1 keeps a verse dim and saves the light for the loud part. */
+const LOUD_CURVE = 2.5;
 /** Seconds the loudness part takes to rise and to fall: any slower and it stands
  *  still, because loudness eased over seconds hardly moves. */
 const LOUD_RISE_SEC = 0.05;
@@ -117,7 +139,7 @@ export function advanceInkLight(st: InkLight, dtSec: number, loud: number, hit: 
 
 /** The loudness part of the light, LOUD_REST to 1. */
 export function loudLight(loud: number): number {
-  return lerp(LOUD_REST, 1, smooth(0.05, LOUD_FULL, loud));
+  return lerp(LOUD_REST, 1, clamp01(loud) ** LOUD_CURVE);
 }
 
 export const RING_COUNT = 3;
