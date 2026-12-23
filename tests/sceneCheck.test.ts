@@ -197,6 +197,7 @@ describe("a control's verdict", () => {
     expect(strongWireFault({ ...plain, lightLow: 0.14 }, plain)).toBe("goes dark on the hits");
     expect(strongWireFault({ ...plain, clip: 0.5 }, plain)).toBe("blows out 50% of the picture");
     expect(strongWireFault({ ...plain, lightLow: 0.25 }, plain)).toBe(null);
+    expect(strongWireFault({ ...plain, lightLow: 0.011 }, { ...plain, lightLow: 0.02 })).toBe(null);
     expect(strongWireFault(null, plain)).toBe("fails to draw");
   });
 

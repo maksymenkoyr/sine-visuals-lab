@@ -360,7 +360,7 @@ async function sweepControl(p, scene, spec, profile, own = null) {
   const top = drawn.filter(({ r }) => r.kind !== "past").at(-1)?.r;
   if (spec.drive && top) {
     const res = await p.run({ ...run, set: { [spec.key]: top.v }, strong: [spec.key], keep: "strong" });
-    strong = strongWireFault(res.metrics, top.metrics);
+    strong = res.error ? `fails: ${res.error}` : strongWireFault(res.metrics, top.metrics);
   }
   if (isPlugged(spec)) {
     const opts = { used: home.used, chaotic: floor !== null };

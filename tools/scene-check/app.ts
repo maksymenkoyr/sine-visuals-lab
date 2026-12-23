@@ -50,12 +50,12 @@ interface OpenOptions {
   dt: number;
 }
 
-/** The hardest a person can drive a setting with two wires: its own first signal
- *  and another beside it, both at full weight. */
+/** The hardest a person can drive a setting with two wires, both at full weight:
+ *  its own first signal, or a hit where it has none, and a hit beside it. */
 function strongWires(spec: SceneSetting): DriveSetting {
   const own = defaultDriveSetting(spec);
-  const first = own === "scene" || !own.sources[0] ? "feature.level" : own.sources[0].choice;
-  const second = first === "feature.onset" ? "feature.level" : "feature.onset";
+  const first = own === "scene" || !own.sources[0] ? "feature.onset" : own.sources[0].choice;
+  const second = first === "feature.onset" ? "anim.kickOnset" : "feature.onset";
   return { mix: "add", sources: [first, second].map((choice) => ({ choice, weight: DRIVE_WEIGHT_MAX })) };
 }
 
