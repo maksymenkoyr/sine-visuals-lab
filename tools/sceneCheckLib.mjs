@@ -17,10 +17,10 @@
 // simulation (Physarum, Oil Drops) lands somewhere else after the slightest
 // nudge, so there every control would look like a big change. `lookOf` turns a
 // run into a list of properties that don't care where things are (lightness,
-// hues, detail, scale, movement, reaction), each in units of "just noticeable",
-// and `lookDistance` compares those against how far apart two seeds of the
-// same settings already are. `controlEffect` picks by the scene's own nudge
-// test.
+// hues, detail, scale, movement, reaction, whether a colour runs in lines or
+// sits in dots), each in units of "just noticeable", and `lookDistance` compares
+// those against how far apart two seeds of the same settings already are.
+// `effectOf` picks by the scene's own nudge test.
 //
 // The verdicts name faults only. A scene that passes everything here can
 // still be ugly: that is the deep check's job (docs/scene-factory.md).
@@ -300,9 +300,63 @@ function miniStep(a, b) {
 }
 
 const HUES = 8;
+/** The mean share of a hue that counts as one step more of it. */
+const HUE_STEP = 0.006;
 
-/** The properties of LOOK_PARTS, in units where 1 is about the smallest
- *  difference a viewer names without being told. */
+/** Cells along a side of the squares addShapes() compares edges in: a line
+ *  crosses one straight, a dot turns round inside it. */
+const PATCH = 5;
+/** A colour step this small can come from rounding to bytes alone. */
+const COLOUR_ROUNDING = 2 / 255 / AB_SCALE;
+
+/** Adds one picture's shape per hue to `out`: `amount`, `fine` (how much edge a
+ *  given amount has, in doublings) and `lines` (how far its edges run one way:
+ *  1 for straight lines, near 0 for dots). `fields` holds the picture once per
+ *  hue. Only a colour of its own can tell these: four nets of lines hide one
+ *  that turned into dots from anything measured over the whole picture. */
+function addShapes(fields, out) {
+  const across = Math.floor(GRID.w / PATCH);
+  const down = Math.floor(GRID.h / PATCH);
+  const xx = new Float64Array(across * down);
+  const yy = new Float64Array(across * down);
+  const xy = new Float64Array(across * down);
+  for (let k = 0; k < HUES; k++) {
+    const f = fields.subarray(k * CELLS, (k + 1) * CELLS);
+    let amount = 0;
+    for (const v of f) amount += v / CELLS;
+    out.amount[k] += amount;
+    if (amount < HUE_STEP) continue;
+    let edge = 0;
+    xx.fill(0);
+    yy.fill(0);
+    xy.fill(0);
+    for (let y = 1; y < down * PATCH - 1; y++)
+      for (let x = 1; x < across * PATCH - 1; x++) {
+        const i = y * GRID.w + x;
+        const gx = f[i + 1] - f[i - 1];
+        const gy = f[i + GRID.w] - f[i - GRID.w];
+        const step = Math.abs(gx) + Math.abs(gy);
+        if (step <= COLOUR_ROUNDING) continue;
+        edge += step / CELLS;
+        const p = Math.floor(y / PATCH) * across + Math.floor(x / PATCH);
+        xx[p] += gx * gx;
+        yy[p] += gy * gy;
+        xy[p] += gx * gy;
+      }
+    let oneWay = 0;
+    let all = 0;
+    for (let p = 0; p < xx.length; p++) {
+      oneWay += Math.sqrt((xx[p] - yy[p]) ** 2 + 4 * xy[p] ** 2);
+      all += xx[p] + yy[p];
+    }
+    out.fine[k] += Math.log2(edge / amount + 0.05);
+    out.lines[k] += all ? oneWay / all : 0;
+  }
+}
+
+/** What a run looks like, as [name, value] pairs in units where 1 is about the
+ *  smallest difference a viewer names without being told. A shape has a third
+ *  entry, 0 to 1: how much of its hue there is to have one. */
 export function lookOf(samples, { hz, kicks = [] }) {
   const m = measureRun(samples, { hz, kicks });
   const lightBins = new Float64Array(6);
@@ -310,6 +364,8 @@ export function lookOf(samples, { hz, kicks = [] }) {
   const rows = new Float64Array(3);
   const cols = new Float64Array(3);
   const scale = new Float64Array(4);
+  const fields = new Float32Array(HUES * CELLS);
+  const shapes = { amount: new Float64Array(HUES), fine: new Float64Array(HUES), lines: new Float64Array(HUES) };
   let ringIn = 0;
   let ringOut = 0;
   let peak = 0;
@@ -320,19 +376,27 @@ export function lookOf(samples, { hz, kicks = [] }) {
   for (let s = 0; s < samples.length; s += every) {
     const px = samples[s];
     count++;
+    fields.fill(0);
     let inN = 0;
     let outN = 0;
     let inS = 0;
     let outS = 0;
     for (let y = 0; y < GRID.h; y++) {
       for (let x = 0; x < GRID.w; x++) {
-        const i = (y * GRID.w + x) * CELL_BYTES;
+        const cell = y * GRID.w + x;
+        const i = cell * CELL_BYTES;
         const l = px[i] / 255;
         const a = (px[i + 1] / 255 - 0.5) / AB_SCALE;
         const b = (px[i + 2] / 255 - 0.5) / AB_SCALE;
         const c = Math.sqrt(a * a + b * b);
         lightBins[Math.min(5, Math.floor(l * 6))] += 1 / CELLS;
-        hue[Math.floor(((Math.atan2(b, a) / (2 * Math.PI) + 1) % 1) * HUES)] += c / CELLS;
+        const angle = ((Math.atan2(b, a) / (2 * Math.PI) + 1) % 1) * HUES;
+        const h = Math.floor(angle);
+        hue[h] += c / CELLS;
+        // Shared between its two nearest hues, or a colour that lies between
+        // them would flicker from one field to the other.
+        fields[h * CELLS + cell] = c * (h + 1 - angle);
+        fields[((h + 1) % HUES) * CELLS + cell] = c * (angle - h);
         rows[Math.floor((y * 3) / GRID.h)] += l / CELLS;
         cols[Math.floor((x * 3) / GRID.w)] += l / CELLS;
         meanA += a / CELLS;
@@ -352,14 +416,17 @@ export function lookOf(samples, { hz, kicks = [] }) {
     ringIn += inS / inN;
     ringOut += outS / outN;
     addScales(px, scale);
+    addShapes(fields, shapes);
   }
   const per = (v) => v / count;
+  // In full from one and a half steps on: a colony on a twentieth of the frame.
+  const present = [...shapes.amount].map((v) => Math.min(1, Math.max(0, (per(v) / HUE_STEP - 1) * 2)));
   return [
     ["lightness", per(sumOf(lightBins, (v, i) => v * (i + 0.5) / 6)) / 0.02],
     ...[...lightBins].map((v, i) => [`light ${i}`, per(v) / 0.05]),
     ["warm to cool", per(meanA) / 0.012],
     ["yellow to blue", per(meanB) / 0.012],
-    ...[...hue].map((v, i) => [`hue ${i}`, per(v) / 0.006]),
+    ...[...hue].map((v, i) => [`hue ${i}`, per(v) / HUE_STEP]),
     ["colour", m.chroma / 0.012],
     ["detail", m.detail / 0.015],
     ["bright points", per(peak) / 0.03],
@@ -378,6 +445,11 @@ export function lookOf(samples, { hz, kicks = [] }) {
     ["kick", (m.kick ?? 1) / 0.18],
     ["kick light", (m.kickLift ?? 0) / 0.012],
     ["change over time", Math.log2(m.far + 0.1) / 0.45],
+    // Units from Physarum 2 on 23 December 2026: with these, every control that
+    // plainly redraws a colony passes the faint line (without shapes only one did),
+    // and two seeds of one setting never do.
+    ...[...shapes.fine].map((v, i) => [`fine ${i}`, per(v) / 0.15, present[i]]),
+    ...[...shapes.lines].map((v, i) => [`lines ${i}`, per(v) / 0.03, present[i]]),
   ];
 }
 
@@ -415,12 +487,18 @@ function addScales(px, out) {
   }
 }
 
+/** How far apart two looks are in one property. A shape says something only
+ *  where both have enough of its hue. */
+const partStep = ([, v, enough = 1], [, w, too = 1]) => Math.abs(v - w) * Math.min(enough, too);
+
 /** How far apart two looks are, in "just noticeable" steps, and the properties
- *  that moved most. `floor` is lookNoise()'s own spread per property. */
+ *  that moved most. `floor` is lookNoise()'s own spread per property. Without one
+ *  the scene repeats exactly, laying frames over each other says more than shapes
+ *  do, and they are left out. */
 export function lookDistance(a, b, floor) {
-  const parts = a.map(([name, v], i) => {
-    const d = Math.abs(v - b[i][1]) - (floor?.[i] ?? 0);
-    return { name, d: Math.max(0, d), sign: Math.sign(b[i][1] - v) };
+  const parts = a.map((p, i) => {
+    const d = p.length > 2 && !floor ? 0 : partStep(p, b[i]) - (floor?.[i] ?? 0);
+    return { name: p[0], d: Math.max(0, d), sign: Math.sign(b[i][1] - p[1]) };
   });
   const top = [...parts].sort((x, y) => y.d - x.d);
   // The three largest, not the mean of all: a control that only changes hue
@@ -433,12 +511,29 @@ export function lookDistance(a, b, floor) {
 export function lookNoise(looks) {
   return looks[0].map((_, i) => {
     let d = 0;
-    for (let a = 0; a < looks.length; a++) for (let b = a + 1; b < looks.length; b++) d = Math.max(d, Math.abs(looks[a][i][1] - looks[b][i][1]));
+    for (let a = 0; a < looks.length; a++) for (let b = a + 1; b < looks.length; b++) d = Math.max(d, partStep(looks[a][i], looks[b][i]));
     return d;
   });
 }
 
+/** How different a scene looks from one moment of a song to another: the mean
+ *  distance between looks at least `apart` places from each other in the list.
+ *  How fast it moves is left out, because that is the song's doing. */
+export function changeOver(looks, apart) {
+  const still = looks.map((l) => l.filter(([name]) => name !== "movement" && name !== "bursts"));
+  const steps = [];
+  for (let a = 0; a < still.length; a++) for (let b = a + apart; b < still.length; b++) steps.push(lookDistance(still[a], still[b], still[a].map(() => 0)).distance);
+  return mean(steps);
+}
+
 // ---- deciding -------------------------------------------------------------
+
+/** What eight finished scenes of commercial VJ software measure, from public
+ *  footage on 23 December 2026: the least of them and the middle one. `swing` is
+ *  the light at its highest over its lowest, `later` is changeOver() at ten
+ *  seconds. Blind marks for the same points of the bar follow both. Less than
+ *  the least is a note and no fault: a scene can be calm on purpose. */
+const FINISHED = { swing: { least: 1.8, middle: 2.5 }, later: { least: 2.4, middle: 4.8 } };
 
 /** The pass rule for a scene (#866). The values are the plan's of 22 December
  *  2026; docs/scene-factory.md says what each one is for. */
@@ -465,8 +560,9 @@ export function energyOf({ motion, light }) {
   return Math.round((0.7 * movement + 0.3 * unit(light / 0.6)) * 100) / 100;
 }
 
-/** `songs` and `quiet` are measureRun() results of the default settings. */
-export function sceneVerdict({ songs, quiet, shapes = [], calm = false, errors = [] }) {
+/** `songs` and `quiet` are measureRun() results of the default settings, `later`
+ *  is changeOver() of one long run. */
+export function sceneVerdict({ songs, quiet, shapes = [], calm = false, errors = [], later = null }) {
   const mid = (k) => median(songs.map((m) => m[k]).filter((v) => v !== null && v !== undefined));
   const n = {
     used: mid("used"),
@@ -483,6 +579,8 @@ export function sceneVerdict({ songs, quiet, shapes = [], calm = false, errors =
     detail: mid("detail"),
     far: mid("far"),
     flashesPerSec: Math.max(...songs.map((m) => m.flashesPerSec)),
+    swing: median(songs.map((m) => m.lightHigh / Math.max(0.03, m.lightLow))),
+    later,
   };
   n.energy = energyOf(n);
   const R = SCENE_RULES;
@@ -502,7 +600,10 @@ export function sceneVerdict({ songs, quiet, shapes = [], calm = false, errors =
   shapes.forEach((m) => {
     if (m.used < n.used * 0.6) faults.push(`uses only ${pct(m.used)} of a ${m.shape} frame`);
   });
-  const notes = n.flashesPerSec > R.flashesPerSec ? [`flashes up to ${n.flashesPerSec} times a second; past ${R.flashesPerSec} can trigger seizures`] : [];
+  const notes = [];
+  if (n.flashesPerSec > R.flashesPerSec) notes.push(`flashes up to ${n.flashesPerSec} times a second; past ${R.flashesPerSec} can trigger seizures`);
+  if (n.swing < FINISHED.swing.least) notes.push(`its light swings less than in any finished scene (they swing ${FINISHED.swing.middle}x)`);
+  if (later !== null && later < FINISHED.later.least) notes.push(`looks more alike ten seconds later than any finished scene (they reach ${FINISHED.later.middle})`);
   return { pass: faults.length === 0, faults, notes, numbers: n };
 }
 
@@ -548,6 +649,10 @@ export function settleOf(looks, step) {
 /** Past this share of the picture, a slider moved by half a percent changed
  *  too much for laying frames over each other to mean anything. */
 export const CHAOS_SHARE = 0.25;
+/** Such a scene draws at least this long before a control is measured. Its first
+ *  seconds are mostly chance: in Physarum 2 the shapes of two seeds differ four
+ *  times as much after 2 s as after 10. */
+export const CHAOS_SETTLE_SEC = 10;
 
 /** A slider moved too little to matter: what still changes is the scene's own
  *  chaos. */

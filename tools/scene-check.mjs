@@ -52,7 +52,9 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { bundleApp, cacheRoot, loadFeeds, openPage, serve, startBrowser } from "./scene-check/driver.mjs";
 import {
+  CHAOS_SETTLE_SEC,
   CHAOS_SHARE,
+  changeOver,
   controlsNow,
   controlVerdicts,
   doubles,
@@ -97,6 +99,10 @@ const GROW_SEC = 12;
 const GROW_STEP = 2;
 /** Where in the sweep's song the moments sheet and the stills start. */
 const SHEET_FROM = 14;
+/** One look at the scene while the sheet's song plays, as long as a row of the
+ *  sheet, and how far apart two of them are compared. */
+const LOOK_SEC = 1.25;
+const LATER_SEC = 10;
 const STILL_SIZE = [1920, 1080];
 const STILL_WIDTH = 1600;
 /** How long a scene draws before its stills when no report says how long it needs. */
@@ -263,12 +269,14 @@ async function checkScene(pool, scene, feeds, profile, dir, warm, calm, set) {
     ...SHAPES.map((size) => (p) => p.run(run({ feed: feeds.sweep.id, from: feeds.sweep.sweepFrom, sec: 2, size }))),
     async (p) => {
       // One run on purpose: rows show whether the scene goes anywhere over a song.
-      const long = { scene: scene.id, feed: feeds.sweep.id, settleSec: profile.settleSec, hz: 2, size: SONG_SIZE, shotWidth: 480, set };
+      const long = { scene: scene.id, feed: feeds.sweep.id, settleSec: profile.settleSec, hz: 4, size: SONG_SIZE, shotWidth: 480, set };
       const rows = [0, 10, 20, 30];
       const shots = rows.flatMap((s) => [0.1, 0.35, 0.7, 1.05].map((d) => s + d));
-      await p.run({ ...long, from: SHEET_FROM, sec: 31.2, shots, keep: "song" });
+      const song = await p.run({ ...long, from: SHEET_FROM, sec: 31.25, shots, lookEvery: LOOK_SEC, keep: "song" });
       await p.run({ ...long, feed: "quiet", from: SHEET_FROM, sec: 8.2, shots: [0.1, 2.7, 5.4, 8.1], keep: "quiet" });
       return {
+        error: song.error,
+        later: song.looks && changeOver(song.looks, LATER_SEC / LOOK_SEC),
         moments: await p.strip([
           ...rows.map((s, i) => ({ run: "song", shots: [i * 4, i * 4 + 4], label: `${s} s later`, note: "four moments,\na third of a\nsecond apart" })),
           { run: "quiet", label: "silence", note: "2.7 s apart" },
@@ -292,6 +300,7 @@ async function checkScene(pool, scene, feeds, profile, dir, warm, calm, set) {
     shapes: shapes.map((r, i) => ({ ...r.metrics, shape: SHAPES[i].join(" x ") })).filter((m) => m.light !== undefined),
     calm,
     errors,
+    later: sheets.later ?? null,
   });
   return { ...verdict, perSong: Object.fromEntries(feeds.songs.map((f, i) => [f.id, songs[i].metrics])), quiet: quiet.metrics };
 }
@@ -324,6 +333,28 @@ async function takeStills(pool, scene, feeds, settleSec, dir, warm, set) {
   return results.map((r) => r.error).filter(Boolean);
 }
 
+/** How far apart three seeds of the default settings are after `settleSec` of
+ *  drawing. Measured once a scene for each length asked for. */
+function noiseAfter(p, profile, settleSec) {
+  if (settleSec === profile.settleSec) return profile.noise;
+  const known = (profile.noises ??= new Map());
+  if (!known.has(settleSec)) {
+    const measure = async () => {
+      const looks = [];
+      for (const seed of [1, 2, 3]) looks.push((await p.run({ ...profile.sweepRun, settleSec, seed })).look);
+      return lookNoise(looks);
+    };
+    known.set(
+      settleSec,
+      measure().catch((e) => {
+        known.delete(settleSec);
+        throw e;
+      }),
+    );
+  }
+  return known.get(settleSec);
+}
+
 /** One control over its range, on one page: the runs, the strip and the raw rows.
  *  `own` replaces parts of the shared run (another stretch of music, more
  *  drawing first) and then needs its own baseline. */
@@ -331,6 +362,13 @@ async function sweepControl(p, scene, spec, profile, own = null) {
   const run = { ...profile.sweepRun, mini: true, ...own };
   const base = own ? "own" : "base";
   if (own) await p.run({ ...run, keep: base });
+  let chaos = 0;
+  let nudge = null;
+  if (!spec.type) {
+    nudge = await p.run({ ...run, set: { [spec.key]: nudged(spec) }, keep: "nudge" });
+    chaos = nudge.metrics ? (await p.compare(base, "nudge")).peak : 0;
+    if (chaos > CHAOS_SHARE && run.settleSec < CHAOS_SETTLE_SEC) return sweepControl(p, scene, spec, profile, { ...own, settleSec: CHAOS_SETTLE_SEC });
+  }
   const rows = sweepValues(spec, profile.sweep.values);
   const name = (r) => `${spec.key}:${r.v}`;
   const shots = [0.4, SWEEP_SEC / 2, SWEEP_SEC - 0.4];
@@ -340,13 +378,10 @@ async function sweepControl(p, scene, spec, profile, own = null) {
   }
   // Another stretch of music is judged against the default's own picture there.
   const home = (own && rows.find((r) => r.kind === "default")?.metrics) || profile.base;
-  let chaos = 0;
   let floor = null;
-  if (!spec.type) {
-    const n = await p.run({ ...run, set: { [spec.key]: nudged(spec) }, keep: "nudge" });
-    const c = n.metrics ? await p.compare(base, "nudge") : null;
-    chaos = c?.peak ?? 0;
-    if (chaos > CHAOS_SHARE) floor = profile.noise.map((v, i) => Math.max(v, Math.abs(n.look[i][1] - rows.find((r) => r.kind === "default").look[i][1])));
+  if (chaos > CHAOS_SHARE) {
+    const byNudge = lookNoise([nudge.look, rows.find((r) => r.kind === "default").look]);
+    floor = (await noiseAfter(p, profile, run.settleSec)).map((v, i) => Math.max(v, byNudge[i]));
   }
   const drawn = rows.map((r, i) => ({ r, i })).filter(({ r }) => r.metrics);
   const pairs = {};
@@ -392,19 +427,21 @@ async function effectLater(p, spec, profile, r) {
   for (const v of spec.options ? [0, spec.options.length - 1] : [spec.min, spec.max]) {
     if (v === spec.default) continue;
     await p.run({ ...run, set: { [spec.key]: v }, keep: "end" });
-    most = Math.max(most, effectOf(await p.compare("late", "end", r.chaotic ? profile.noise : undefined), opts));
+    most = Math.max(most, effectOf(await p.compare("late", "end", r.chaotic ? await noiseAfter(p, profile, LATE_SEC) : undefined), opts));
   }
   await p.drop(["late", "end"]);
   return most;
 }
 
 /** For a control that shows nothing: which other control has to be on first. */
-async function findWaker(p, scene, spec, profile) {
+async function findWaker(p, scene, spec, profile, chaotic) {
   const ends = spec.options ? [0, spec.options.length - 1] : [spec.min, spec.max];
+  const run = { ...profile.sweepRun, ...(chaotic && { settleSec: Math.max(CHAOS_SETTLE_SEC, profile.settleSec) }) };
+  const floor = chaotic ? await noiseAfter(p, profile, run.settleSec) : undefined;
   const effect = async (set) => {
-    await p.run({ ...profile.sweepRun, set: { ...set, [spec.key]: ends[0] }, keep: "lo" });
-    await p.run({ ...profile.sweepRun, set: { ...set, [spec.key]: ends[1] }, keep: "hi" });
-    return effectOf(await p.compare("lo", "hi"), { used: profile.base.used });
+    await p.run({ ...run, set: { ...set, [spec.key]: ends[0] }, keep: "lo" });
+    await p.run({ ...run, set: { ...set, [spec.key]: ends[1] }, keep: "hi" });
+    return effectOf(await p.compare("lo", "hi", floor), { used: profile.base.used, chaotic });
   };
   const others = scene.settings.filter((s) => s.key !== spec.key && !s.item && !s.dev);
   const picks = [];
@@ -472,7 +509,7 @@ async function checkControls(pool, scene, profile, dir, warm) {
     }
     save(strip, r.strip);
     const judged = judge(spec, r);
-    if (r.own?.settleSec) judged.verdicts.push({ fault: "slow", text: `takes some ${LATE_SEC} s to show` });
+    if (r.own?.settleSec === LATE_SEC) judged.verdicts.push({ fault: "slow", text: `takes some ${LATE_SEC} s to show` });
     if (where[spec.key] === "asleep") judged.verdicts.push({ fault: "asleep", text: "its signal hardly moves in any of the six songs" });
     const opts = { used: r.home.used, chaotic: r.chaotic };
     if (r.strong) judged.verdicts.push({ fault: "breaks", text: `with two strong wires, at its top, it ${r.strong}` });
@@ -498,7 +535,7 @@ async function checkControls(pool, scene, profile, dir, warm) {
     };
   });
   const quiet = controls.filter((c) => isUnseen(c.verdicts));
-  const wakers = await pool.all(quiet.map((c) => (p) => findWaker(p, scene, specs.find((s) => s.key === c.key), profile)), setup);
+  const wakers = await pool.all(quiet.map((c) => (p) => findWaker(p, scene, specs.find((s) => s.key === c.key), profile, c.chaotic)), setup);
   quiet.forEach((c, i) => {
     if (Array.isArray(wakers[i]) && wakers[i].length) {
       c.wakesWith = wakers[i].map((w) => ({ text: w.text, effect: round(w.effect) }));
@@ -524,9 +561,9 @@ async function checkControls(pool, scene, profile, dir, warm) {
 
 function sceneLine(id, s) {
   const n = s.numbers;
-  return `| ${id} | ${pct(n.used)} | ${n.songOverQuiet === null ? "" : `${n.songOverQuiet.toFixed(1)}x`} | ${n.kick === null ? "" : `${n.kick >= 1 ? "+" : ""}${Math.round((n.kick - 1) * 100)}%`} | ${pct(n.light)} | ${n.energy} | ${n.flashesPerSec} | ${[s.pass ? "pass" : s.faults.join("; "), ...s.notes].join("; ")} |`;
+  return `| ${id} | ${pct(n.used)} | ${n.songOverQuiet === null ? "" : `${n.songOverQuiet.toFixed(1)}x`} | ${n.kick === null ? "" : `${n.kick >= 1 ? "+" : ""}${Math.round((n.kick - 1) * 100)}%`} | ${n.swing ? `${n.swing.toFixed(1)}x` : ""} | ${n.later?.toFixed(1) ?? ""} | ${pct(n.light)} | ${n.energy} | ${n.flashesPerSec} | ${[s.pass ? "pass" : s.faults.join("; "), ...s.notes].join("; ")} |`;
 }
-const SCENE_HEAD = "| Scene | Frame used | Song against silence | After a kick | Lightness | Energy | Flashes/s | Verdict |\n|---|---|---|---|---|---|---|---|";
+const SCENE_HEAD = "| Scene | Frame used | Song against silence | After a kick | Light swings | Change in 10 s | Lightness | Energy | Flashes/s | Verdict |\n|---|---|---|---|---|---|---|---|---|---|";
 
 function controlsTable(controls) {
   const rows = controls.map((c) => {

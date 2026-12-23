@@ -6,6 +6,7 @@
 import { describe, expect, it } from "vitest";
 import {
   CELL_BYTES,
+  changeOver,
   compareRuns,
   controlsNow,
   controlVerdicts,
@@ -53,6 +54,22 @@ function frame(light: (x: number, y: number) => number): Uint8Array {
 }
 const run = (sec: number, light: (t: number, x: number, y: number) => number) =>
   Array.from({ length: Math.round(sec * HZ) }, (_, i) => frame((x, y) => light(i / HZ, x, y)));
+
+/** One still picture: blue lines two cells wide every eight rows, and between
+ *  them, lit just as much, red where `red(x, y)` says so. */
+function twoColours(red: (x: number, y: number) => boolean): Uint8Array[] {
+  const px = frame(() => 0.1);
+  for (let y = 0; y < GRID.h; y++)
+    for (let x = 0; x < GRID.w; x++) {
+      const blue = y % 8 < 2;
+      if (!blue && !red(x, y)) continue;
+      const i = (y * GRID.w + x) * CELL_BYTES;
+      px[i] = px[i + 4] = 150;
+      px[i + 1] = blue ? NEUTRAL : 190;
+      px[i + 2] = blue ? 70 : 160;
+    }
+  return [px, px];
+}
 
 const stripes = (t: number, x: number) => 0.4 + 0.3 * Math.sin(x * 30 + t * 2);
 const KICKS = [0.5, 1, 1.5];
@@ -113,11 +130,51 @@ describe("comparing two runs", () => {
     const brighter = lookOf(run(1, (t, x, y) => spots(0)(t, x, y) + 0.2), { hz: HZ });
     expect(lookDistance(looks[0], brighter, noise).distance).toBeGreaterThan(3);
   });
+
+  it("tells one colour's lines from as much of it in dots, among another colour's lines", () => {
+    const look = (red: (x: number, y: number) => boolean) => lookOf(twoColours(red), { hz: HZ });
+    const inLines = (from: number) => look((_, y) => (y + from) % 16 >= 11 && (y + from) % 16 < 13);
+    const lines = inLines(0);
+    const dots = look((x, y) => y % 16 >= 11 && y % 16 < 15 && x % 8 < 4);
+    const noise = lookNoise([lines, inLines(1)]);
+    const change = lookDistance(lines, dots, noise);
+    expect(change.moved.some((m: string) => m.startsWith("-lines"))).toBe(true);
+    expect(lookDistance(lines, inLines(1), noise).distance).toBe(0);
+  });
+
+  it("leaves shapes to the laid-over frames where a scene repeats exactly", () => {
+    const lines = lookOf(twoColours((_, y) => y % 16 === 12), { hz: HZ });
+    const dots = lookOf(twoColours((x, y) => y % 16 >= 11 && x % 8 < 4), { hz: HZ });
+    expect(lookDistance(lines, dots).moved.some((m: string) => /lines|fine/.test(m))).toBe(false);
+  });
+
+  it("asks a hue nobody can see for no shape", () => {
+    const speck = lookOf(twoColours((x, y) => y === 12 && x < 9), { hz: HZ });
+    const other = lookOf(twoColours((x, y) => x === 12 && y < 9), { hz: HZ });
+    expect(lookDistance(speck, other, speck.map(() => 0)).distance).toBeLessThan(1.6);
+  });
+});
+
+describe("change over a song", () => {
+  const lookAt = (light: (x: number, y: number) => number) => lookOf([frame(light), frame(light)], { hz: 2 });
+  // Fine stripes: coarse ones carry light from one side to the other as they move.
+  const same = [0, 1, 2, 3].map((t) => lookAt((x) => 0.4 + 0.3 * Math.sin(x * 200 + t * 2)));
+
+  it("tells a scene that ends up as another picture from one that only moves", () => {
+    const another = lookAt((x, y) => (Math.hypot(x - 0.5, y - 0.5) < 0.2 ? 0.9 : 0.05));
+    expect(changeOver(same, 2)).toBeLessThan(1);
+    expect(changeOver([...same.slice(0, 2), another, another], 2)).toBeGreaterThan(4);
+  });
+
+  it("compares only moments far enough apart", () => {
+    const flash = lookAt(() => 0.95);
+    expect(changeOver([same[0], flash, same[1]], 2)).toBeLessThan(1);
+  });
 });
 
 describe("a scene's verdict", () => {
   const good = {
-    used: 0.8, light: 0.4, dark: 0.1, clip: 0, chroma: 0.1, detail: 0.1, far: 5, motion: 6, kick: 1.4, kickLift: 0.1,
+    used: 0.8, light: 0.4, lightLow: 0.2, lightHigh: 0.5, dark: 0.1, clip: 0, chroma: 0.1, detail: 0.1, far: 5, motion: 6, kick: 1.4, kickLift: 0.1,
     follows: 0.5, blackSec: 0, whiteSec: 0, stillSec: 0, flashesPerSec: 1,
   };
   const quiet = { ...good, motion: 1 };
@@ -149,6 +206,14 @@ describe("a scene's verdict", () => {
     const v = sceneVerdict({ songs: [{ ...good, flashesPerSec: 5 }], quiet });
     expect(v.pass).toBe(true);
     expect(v.notes.join()).toContain("5 times a second");
+  });
+
+  it("notes a light and a look that hardly change, without failing the scene for them", () => {
+    expect(sceneVerdict({ songs: [good], quiet, later: 5 }).notes).toEqual([]);
+    const flat = sceneVerdict({ songs: [{ ...good, lightLow: 0.4, lightHigh: 0.42 }], quiet, later: 1 });
+    expect(flat.pass).toBe(true);
+    expect(flat.notes.join()).toMatch(/light swings less.*more alike ten seconds later/);
+    expect(sceneVerdict({ songs: [good], quiet }).notes).toEqual([]);
   });
 });
 

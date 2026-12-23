@@ -73,6 +73,7 @@ export function compareRuns(a: Sample[], b: Sample[]): { share: number; peak: nu
 export function lookOf(samples: Sample[], o: { hz: number; kicks?: number[] }): Look;
 export function lookDistance(a: Look, b: Look, floor?: number[]): { distance: number; moved: string[] };
 export function lookNoise(looks: Look[]): number[];
+export function changeOver(looks: Look[], apart: number): number;
 export function miniOf(samples: Sample[], hz: number): Uint8Array;
 export function energyOf(o: { motion: number; light: number }): number;
 export function sceneVerdict(o: {
@@ -81,6 +82,7 @@ export function sceneVerdict(o: {
   shapes?: object[];
   calm?: boolean;
   errors?: string[];
+  later?: number | null;
 }): { pass: boolean; faults: string[]; notes: string[]; numbers: Record<string, number | null> };
 export function songIds(bpms: number[]): string[];
 export function controlsNow<C extends { key: string }>(keys: string[], fresh: C[], last?: C[]): C[];
