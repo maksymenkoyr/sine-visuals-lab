@@ -56,7 +56,7 @@ const only = o.only ? new Set(o.only.split(",")) : null;
 const shots = JSON.parse(readFileSync(o.shots, "utf8")).filter((s) => !only || only.has(s.name));
 mkdirSync(o.out, { recursive: true });
 
-// The take flags of capture.mjs: Metal Chromium and fake media devices.
+// The launch flags of capture.mjs: Metal Chromium and fake media devices.
 const browser = await chromium.launch({
   channel: "chromium",
   headless: true,
@@ -67,7 +67,7 @@ try {
   for (const s of shots) {
     const [width, height] = s.size ?? [1280, 720];
     const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: Number(o.scale), permissions: ["microphone"] });
-    // open() waits for the synthetic feed's start stamp, which reading ?bpm= sets (capture.mjs's INIT).
+    // open() waits for the synthetic feed's start stamp, which reading ?bpm= sets.
     await context.addInitScript(() => {
       const get = URLSearchParams.prototype.get;
       URLSearchParams.prototype.get = function (k) {

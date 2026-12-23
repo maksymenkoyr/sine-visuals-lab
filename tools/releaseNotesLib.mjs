@@ -7,8 +7,7 @@
  * in its body above the `NOTES_END` line (`extractReleaseNotes`), which
  * `npm run release` (tools/release-pr.mjs) puts in. `/release`
  * (.claude/commands/release.md) writes them for people who use the app, not
- * its code — and the same text is where the release video's lines start
- * (`/video-release`). A body without that line falls back to its
+ * its code. A body without that line falls back to its
  * "## Highlights" section, the shape release pull requests had before.
  *
  * **The generated list** is modelled on the GitHub CLI's own release pages:

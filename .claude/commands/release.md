@@ -1,10 +1,9 @@
 ---
-description: Write the Stable release — a plain-words description with pictures, opened as the release pull request; the same text becomes the GitHub Release and the release video's starting lines
+description: Write the Stable release — a plain-words description with pictures, opened as the release pull request; the same text becomes the GitHub Release
 ---
 
-**The idea:** one text per release, written once and read three ways: by whoever merges the release
-pull request, by anyone who opens the GitHub Release, and by `/video-release`, which takes its
-demos and list rows from it. It's for people who play music with the app open (DJs, artists, party
+**The idea:** one text per release, written once and read twice: by whoever merges the release
+pull request, and by anyone who opens the GitHub Release. It's for people who play music with the app open (DJs, artists, party
 hosts), not for people who read its code.
 
 Read the header of `tools/releaseNotesLib.mjs` first (what becomes the Release, and how the generated
@@ -51,7 +50,7 @@ them on main with `/finish-changes` before step 5, so the Stable build ships the
 open one's title and body; re-run it after every change to the notes. Add `--print` to read the
 title and body first without opening anything. Give the user the link: the PR is where they read
 the notes as they'll be published, pictures and all, and ask for changes. Merging is the user's call. After the merge, `.github/workflows/release.yml` opens the GitHub Release with the
-same notes, and `/video-release` can start from them.
+same notes.
 
 ## Shape
 
@@ -98,7 +97,5 @@ No file names, PR numbers or code words: the folded list under the notes carries
   groups as the folded list under the notes. New scenes that are still in the gallery's In
   development section go last instead, under "New scenes, in development", and say so; a scene
   still under Draft stays out.
-- **The line** (bold) must read as a complete line on its own. It's what a skimmer reads, and it's one
-  row of the release video's list, so it has to fit one (`tools/promo/cards/release.mjs` warns). A
-  pictured change is also a demo for that video, and its line the caption.
+- **The line** (bold) must read as a complete line on its own. It's what a skimmer reads.
 - **Keys**: only when the release adds or moves keys, after the areas.

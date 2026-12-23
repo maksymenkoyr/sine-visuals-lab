@@ -1295,8 +1295,8 @@ applies there too. Tuned so far only against the synthetic feed at
 
 - The user's own look that opened the v0.2.0 promo (2026-10-04), a Looks-card
   share link: `physarum2/looks/promo-0.2.0.txt`. Its drives are the ones that
-  make the dish answer music (Measurements, 2026-10-04); `tools/promo` uses it
-  as the Physarum footage's starting point.
+  make the dish answer music (Measurements, 2026-10-04); the v0.2.0
+  promos used it as the Physarum footage's starting point.
 - Artifact "Physarum Lab" (controls prototype, private):
   https://claude.ai/artifact/UhgRTMw36hB6mFBccP7ada — source in
   `physarum2/artifacts/`: `lab.src.html`, `strainPreview.js` (the shared
