@@ -12,7 +12,23 @@ export const BLUR_MAX = 0.4;
  *  light levels off (index.ts), or the wall burns to a flat pink. */
 export const LEVEL_LIGHT_MAX = 1.5;
 
+/** Layout's options, in order: the first lets the song change it. */
+export const LAYOUT_SONG = 0;
+
 const SETTINGS: SceneSetting[] = [
+  {
+    key: "layout",
+    label: "Layout",
+    group: "Form",
+    type: "enum",
+    options: ["Song", "Scatter", "Rings"],
+    onScreen: true,
+    min: 0,
+    max: 2,
+    step: 1,
+    default: 1,
+    description: "How the hearts are arranged. Song changes it every eight bars and on a drop.",
+  },
   {
     key: "hearts",
     label: "Hearts",
@@ -21,7 +37,7 @@ const SETTINGS: SceneSetting[] = [
     max: 0.55,
     step: 0.05,
     default: 0.2,
-    description: "How many hearts fill the wall.",
+    description: "How many hearts fill the wall. A song moves the field between a few close by and many far off, around this.",
   },
   {
     key: "zoom",

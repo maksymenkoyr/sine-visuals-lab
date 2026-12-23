@@ -1,7 +1,8 @@
 /**
  * LED Hearts' motion, kept apart from the shader so it can be tested: the
- * endless zoom's layers, the spin clock, a kick's rings of light, and the
- * envelopes a kick, a hit and a drop start.
+ * endless zoom's layers, the spin clock, a kick's rings of light, the
+ * envelopes a kick, a hit and a drop start, the scene's slow travel over a song
+ * and its two arrangements.
  *
  * The zoom is a flat zoom out from the centre (every heart's radial speed is
  * the same multiple of its distance, as measured on the reference; see
@@ -120,7 +121,7 @@ export function wrapSpin(phase: number): number {
 
 /** Beats a round of each slow path takes. Out of step, so a song never comes
  *  back to the same picture on the same side. */
-const NEAR_BEATS = 88;
+const NEAR_BEATS = 96;
 const POINT_BEATS = 60;
 /** Beats a second the paths move by while no tempo is held. */
 const FREE_BEATS = 1.8;
@@ -128,7 +129,7 @@ const FREE_BEATS = 1.8;
 const LOCK_HELD = 0.35;
 /** Loudness past which the music counts as playing, and how fast the paths
  *  start and stop. */
-const PLAYING_LEVEL = 0.12;
+export const PLAYING_LEVEL = 0.12;
 const PACE_TAU_SEC = 0.8;
 /** How far a break draws the field to its deep end, and how gradually. */
 const BREAK_LEAN = 0.6;
@@ -174,7 +175,7 @@ export function pointOf(st: Travel): [number, number] {
 
 /** How much bigger, in log-scale, the hearts are at the near end, and smaller at the
  *  deep end: any smaller and the farthest are single LEDs. */
-const NEAR_GROW = 0.6;
+const NEAR_GROW = 0.7;
 const DEEP_SHRINK = 0.22;
 
 export function growOf(near: number): number {
@@ -188,8 +189,81 @@ const DENSE_MAX = 0.75;
  *  field and the layer's own nearness `grow` (0 to 1). The near end empties the
  *  far layers for giants, the deep end the other way round. */
 export function denseOf(share: number, near: number, grow: number): number {
-  return Math.min(DENSE_MAX, share * Math.exp(near * (-1.1 + 2.1 * grow)));
+  return Math.min(DENSE_MAX, share * Math.exp(near * (-1.2 + 2.3 * grow)));
 }
 
 /** A kick's light falls by e in this long. */
-export const LIGHT_TAU_SEC = 0.25;
+export const LIGHT_TAU_SEC = 0.23;
+
+/** The two arrangements. Rings run to the point the zoom comes out of. */
+export const SCATTER = 0;
+export const RINGED = 1;
+/** Bars an arrangement lasts on Song, seconds without a tempo, and the most
+ *  seconds when the bars are slow. */
+const LAYOUT_BARS = 8;
+const LAYOUT_FREE_SEC = 16;
+const LAYOUT_MOST_SEC = 24;
+/** A drop changes it at once, but never this soon after a change. */
+const LAYOUT_HOLD_SEC = 6;
+/** Layers change one after another, farthest first, each dark for a moment only,
+ *  so the wall is never empty. */
+const LAYER_WAIT_SEC = 0.2;
+const LAYER_OUT_SEC = 0.3;
+const LAYER_IN_SEC = 0.4;
+
+export interface Layout {
+  /** What each layer shows, by layerAt()'s index, and how much of its light it has. */
+  form: Float32Array;
+  gain: Float32Array;
+  wait: Float32Array;
+  target: number;
+  sec: number;
+  bars: number;
+  lastBar: number;
+}
+
+export function createLayout(target: number): Layout {
+  return {
+    form: new Float32Array(LAYERS).fill(target),
+    gain: new Float32Array(LAYERS).fill(1),
+    wait: new Float32Array(LAYERS),
+    target,
+    sec: 0,
+    bars: 0,
+    lastBar: 0,
+  };
+}
+
+/** `far` is farthestLayer() now. */
+export function changeLayout(st: Layout, target: number, far: number): void {
+  if (target === st.target) return;
+  st.target = target;
+  st.sec = 0;
+  st.bars = 0;
+  for (let k = 0; k < LAYERS; k++) st.wait[(far + k) % LAYERS] = k * LAYER_WAIT_SEC;
+}
+
+/** Whether Song changes the arrangement now. Nothing counts in silence. */
+export function layoutIsOver(st: Layout, dtSec: number, music: { playing: boolean; barPhase: number; lock: number; drop: boolean }): boolean {
+  const newBar = music.barPhase < st.lastBar - 0.5;
+  st.lastBar = music.barPhase;
+  if (!music.playing) return false;
+  st.sec += dtSec;
+  const held = music.lock > LOCK_HELD;
+  if (held && newBar) st.bars++;
+  if (music.drop && st.sec >= LAYOUT_HOLD_SEC) return true;
+  return held ? st.bars >= LAYOUT_BARS || st.sec >= LAYOUT_MOST_SEC : st.sec >= LAYOUT_FREE_SEC;
+}
+
+export function advanceLayout(st: Layout, dtSec: number): void {
+  for (let i = 0; i < LAYERS; i++) {
+    if (st.form[i] === st.target) {
+      st.gain[i] = Math.min(1, st.gain[i] + dtSec / LAYER_IN_SEC);
+      continue;
+    }
+    st.wait[i] -= dtSec;
+    if (st.wait[i] > 0) continue;
+    st.gain[i] = Math.max(0, st.gain[i] - dtSec / LAYER_OUT_SEC);
+    if (st.gain[i] === 0) st.form[i] = st.target;
+  }
+}

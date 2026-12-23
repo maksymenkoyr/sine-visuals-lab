@@ -1,22 +1,35 @@
 // LED Hearts' endless zoom (src/render/scenes/ledhearts/motion.ts's header):
 // the layers grow together, wrap back to the smallest size unseen and with a
 // new seed, the spin clock's wrap never shows on a heart, a hit never puts out
-// a brighter ring of light, a strong wire levels off, and a heart's light ends
-// inside the cells its lattice lookup reads (glsl.ts).
+// a brighter ring of light, a strong wire levels off, a heart's light ends
+// inside what its lookup reads (glsl.ts), the field travels with the music and
+// without a jump, and one arrangement gives way to the other layer by layer.
 
 import { describe, it, expect } from "vitest";
-import { A_MAX, BEAT_SWELL, HEART_REACH, LOOKUP_REACH } from "../src/render/scenes/ledhearts/glsl.ts";
+import { A_MAX, BEAT_SWELL, HEART_REACH, LOOKUP_REACH, RING_FILL, RING_HEART, RING_LEAST, RING_MORE } from "../src/render/scenes/ledhearts/glsl.ts";
 import {
   LAYER_STEP,
   LAYERS,
   MIN_SCALE,
+  RINGED,
   RINGS,
+  SCATTER,
   SPIN_RATE_UNIT,
+  advanceLayout,
   advanceRings,
+  advanceTravel,
+  changeLayout,
+  createLayout,
   createRings,
+  createTravel,
+  denseOf,
   farthestLayer,
+  growOf,
   layerAt,
+  layoutIsOver,
   levelOff,
+  nearOf,
+  pointOf,
   startRing,
   wrapSpin,
 } from "../src/render/scenes/ledhearts/motion.ts";
@@ -128,5 +141,96 @@ describe("LED Hearts strong wires", () => {
 describe("LED Hearts lattice lookup", () => {
   it("fits the biggest heart, swollen by a kick, inside the reach the 2×2 lookup sees, with room for its glow to fade", () => {
     expect(HEART_REACH * A_MAX * (1 + BEAT_SWELL)).toBeLessThan(LOOKUP_REACH - 0.15);
+  });
+
+  it("keeps a ring heart, swollen by a kick, inside its two places", () => {
+    for (let n = RING_LEAST; n <= RING_LEAST + RING_MORE; n++) {
+      const step = (2 * Math.PI) / n;
+      const reach = HEART_REACH * Math.min(RING_HEART, RING_FILL * step) * (1 + BEAT_SWELL);
+      expect(reach).toBeLessThan(0.8 * Math.sin(step));
+    }
+  });
+});
+
+describe("LED Hearts travel over a song", () => {
+  const song = { bpm: 174, lock: 1, level: 1, section: 1 };
+  const DT = 1 / 60;
+
+  it("reaches both ends, never faster than an eye can follow", () => {
+    const st = createTravel();
+    for (let i = 0; i < 60; i++) advanceTravel(st, DT, song);
+    let [least, most] = [1, -1];
+    let near = nearOf(st);
+    let point = pointOf(st);
+    for (let i = 0; i < 60 * 60; i++) {
+      advanceTravel(st, DT, song);
+      const now = nearOf(st);
+      const at = pointOf(st);
+      expect(Math.abs(growOf(now) - growOf(near))).toBeLessThan(0.004);
+      expect(Math.hypot(at[0] - point[0], at[1] - point[1])).toBeLessThan(0.004);
+      [least, most, near, point] = [Math.min(least, now), Math.max(most, now), now, at];
+    }
+    expect(most).toBeGreaterThan(0.9);
+    expect(least).toBeLessThan(-0.9);
+  });
+
+  it("goes on without a tempo and stands still in silence", () => {
+    const st = createTravel();
+    for (let i = 0; i < 600; i++) advanceTravel(st, DT, { ...song, lock: 0 });
+    const played = st.beats;
+    expect(played).toBeGreaterThan(10);
+    for (let i = 0; i < 600; i++) advanceTravel(st, DT, { ...song, level: 0 });
+    const stopped = st.beats;
+    for (let i = 0; i < 600; i++) advanceTravel(st, DT, { ...song, level: 0 });
+    expect(st.beats).toBeCloseTo(stopped, 3);
+  });
+
+  it("holds the Hearts slider's share in the middle, and more far ones at the deep end", () => {
+    expect(denseOf(0.2, 0, 0.1)).toBe(0.2);
+    expect(denseOf(0.2, 0, 0.9)).toBe(0.2);
+    expect(denseOf(0.2, -1, 0.1)).toBeGreaterThan(0.4);
+    expect(denseOf(0.2, 1, 0.9)).toBeGreaterThan(0.4);
+  });
+});
+
+describe("LED Hearts layouts", () => {
+  const DT = 1 / 60;
+
+  it("changes layer by layer, never all dark, and survives a second change halfway", () => {
+    for (const backAt of [Infinity, 40]) {
+      const st = createLayout(SCATTER);
+      changeLayout(st, RINGED, 2);
+      for (let i = 0; i < 180; i++) {
+        if (i === backAt) changeLayout(st, SCATTER, 2);
+        const [gain, form] = [[...st.gain], [...st.form]];
+        advanceLayout(st, DT);
+        st.gain.forEach((g, k) => {
+          expect(Math.abs(g - gain[k])).toBeLessThan(0.06);
+          if (st.form[k] !== form[k]) expect(g).toBe(0);
+        });
+        expect(Math.max(...st.gain)).toBeGreaterThan(0.3);
+      }
+      expect([...st.form]).toEqual(Array(LAYERS).fill(st.target));
+      expect([...st.gain]).toEqual(Array(LAYERS).fill(1));
+    }
+  });
+
+  /** Seconds until Song changes the arrangement, with a bar every two. */
+  const endsAfter = (o: { playing?: boolean; lock?: number; dropAt?: number }): number => {
+    const st = createLayout(SCATTER);
+    for (let i = 1; i < 60 * 60; i++) {
+      const t = i * DT;
+      const drop = o.dropAt !== undefined && Math.abs(t - o.dropAt) < DT / 2;
+      if (layoutIsOver(st, DT, { playing: o.playing ?? true, barPhase: (t / 2) % 1, lock: o.lock ?? 1, drop })) return t;
+    }
+    return Infinity;
+  };
+
+  it("takes turns by bars, by time without a tempo, on a drop, and not in silence", () => {
+    expect(endsAfter({})).toBeCloseTo(16, 1);
+    expect(endsAfter({ lock: 0 })).toBeCloseTo(16, 1);
+    expect(endsAfter({ dropAt: 8 })).toBeCloseTo(8, 1);
+    expect(endsAfter({ dropAt: 3 })).toBeCloseTo(16, 1);
+    expect(endsAfter({ playing: false })).toBe(Infinity);
   });
 });
