@@ -1,18 +1,20 @@
 # Coil (`coil`)
 
-A coil of red/white/blue paste bands on a lavender ground: one silhouette
+A coil of red/white/blue paste bands, lit as rounded ridges, on a deep violet ground: one silhouette
 stacked into itself by the shell-coiling rule (each copy smaller and turned a
 little), streaming outward from the centre, over a background that is the
 previous frame shrunk by half, turned a quarter and tiled — so every earlier
 frame recurses into it. The music sets how fast the paste flows, when the coil
-falls back, and when it resets to a new small shape. In development, on main.
+falls back, when it resets to a new shape and how large it grows; a kick swells
+it and sends a ring of light to its rim. Released.
 
 ## Where the code is
 
 - `src/render/scenes/coil/coilMotion.ts` — the pure state, pinned by
-  `tests/coil.test.ts`: `stepCoil`/`createCoilState` (flow phase `F`, outer
-  log-size `L` chasing `Ltarget`, the reset morph, global spin),
-  `rollShape`/`ShapeParams` (the rolled silhouette), `L_BIG`/`L_SMALL`/
+  `tests/coil.test.ts`: `stepCoil`/`createCoilState` (the streamed
+  `bands` and `wound`, outer log-size `L` chasing `Ltarget`, the kick, the reset
+  morph, global spin), `rollShape`/`ShapeParams` (the rolled silhouette) and
+  `shapeReach` (its true size), `sizeCeiling`, `L_BIG`/`L_REST`/`L_SMALL`/
   `GROW_BASE_PER_SEC`/`RESET_DURATION_SEC`, and `COIL_RAMP` (the one stripe-ramp
   table) with `coilPaletteRGB` evaluating it, `coilTargetSize` and
   `newShapeDivisor`.
@@ -20,8 +22,8 @@ falls back, and when it resets to a new small shape. In development, on main.
   silhouette as a union of lobes, `copySdf` = one copy of the stack,
   `findVisibleCopy` = the per-pixel march + bisection for the smallest copy
   containing the pixel, `paletteRamp`), `buildSceneFrag` (coil on top of the
-  tiled previous frame, faded by `FEEDBACK_FADE` toward `GROUND_RGB`),
-  `BLIT_FRAG`, `BASE_PERIOD`.
+  tiled previous frame, which `FEEDBACK_FADE` and `TILE_FADE` fade to nothing),
+  `BLIT_FRAG` (the ground, and the softening of petal edges), `BASE_PERIOD`.
 - `src/render/scenes/coil/card.ts` — the scene's card, loaded with the page: id,
   name, `SETTINGS` (exported for the body), the `gallery` record and `loadBody`.
   The body spreads the card, so the registered settings are the body's own objects.
@@ -29,10 +31,10 @@ falls back, and when it resets to a new small shape. In development, on main.
   `Scene` (id, name and settings spread from the card), the ping-pong target pair (`makeTarget`/`ensureTargets`, sized by
   `TARGET_SCALE` per quality), and `render()`: resolve settings + drives into
   `stepCoil`'s inputs, draw the scene pass into the write target, mipmap it,
-  blit it to the screen, swap. New shape divides its grid edge by
-  `NEW_SHAPE_GRID_DIVISOR` because the beat grid's coarsest stop is two bars.
+  blit it to the screen, swap. New shape counts grid edges
+  (`newShapeDivisor`) because the beat grid's coarsest stop is two bars.
 - Plugs into: drives (`drives.value`/`drives.fired` for Flow, Push, Breathe,
-  New shape, Spin), the app palette (`uPalA..D`, for Colours), quality
+  New shape, Spin), the app palette (`uPalA..D`, for App palette), quality
   (`uMaxSteps` for the march).
 
 ## References
@@ -141,36 +143,84 @@ falls back, and when it resets to a new small shape. In development, on main.
   a new shape either starts or it doesn't.
 - 2026-10-24 — Id, name, settings and gallery record moved to `src/render/scenes/coil/card.ts`, so the scene's code loads after the page's first paint. Nothing visible changed. (#536)
 
+- 2026-12-22 — Finished against the bar in `docs/scene-factory.md`. The
+  owner asked for that of every scene that day; nothing was on record about this
+  one alone.
+  - **Size.** `coilSdf` divided by the silhouette's reach where it had to
+    multiply, so a roll drew at a quarter to over twice its size (the dot after
+    some resets). `shapeReach` measures the real reach and divides it out; the
+    figure is now never smaller than `L_SMALL`.
+  - **Rest.** The music's level sets the size ceiling, and Flow's and Spin's
+    silent rates came down, so silence is a mid-size figure turning slowly.
+  - **Ground.** The pale lilac became a deep violet of the same hue, graded to
+    the corners and kept out of the feedback texture. Copies fade out in a
+    circle inside their tile (a square fade still read as a grid) and lie in the
+    figure's shadow.
+  - **Bands.** Lit as ridges from a fixed upper left, violet on the far side.
+    Bands under a few pixels turn into one tone, and the centre opens into light
+    instead of static.
+  - **March.** It now starts at the smallest copy that can reach the pixel, with
+    steps that grow, which removed the scalloped petal edges. Bench at 1920x1080,
+    old and new taking turns: 6.6–8.3 ms before, 1.5–3.2 ms after on a quiet
+    machine, 29–40 against 5–7 on a busy one. Part of that went into a finer
+    target (`TARGET_SCALE`, `MAX_TARGET_DIM`), so a seam between two petals gets
+    more than one sample a pixel.
+  - **Seams (2026-12-23).** The search for the visible petal stopped about a
+    pixel short, each pixel its own way, which drew teeth and dark dots along
+    every band. `BISECT_STEPS` went from 5 to 9.
+  - **Copies (2026-12-23).** They stood on a regular grid, all alike, and read as
+    wrapping paper. Every other row is now shifted, and each copy has its own
+    size, turn, light and focus: near ones large and sharp, far ones small, dim
+    and soft. The previous frame inside each of them stays, as in the reference.
+  - **Stream.** One flow phase scaled by the current period and twist made the
+    figure whirl whenever Stripes or Twist moved, more the longer the scene had
+    run. `bands` and `wound` are now summed on their own.
+  - **Controls.** All eight stay, none is `advanced`. Push was a one-frame jump
+    that landed on nearly the same picture (2%); it now rides the kick with a
+    swell, a surge and a ring of light. New shape has four steps (0 never, then
+    every 4th, 2nd or each two-bar tick) and resets twice as often by default.
+    Stripes 0.25–1.25, default 0.6: past that is static. Breathe ends at the
+    reset size, and the coil regrows slower so the breath is seen. Colours is
+    now App palette. A rolled twist is never near zero, so Twist always works.
+  - Check before: frame used 92%, song against silence 0.8x, after a kick +14%,
+    lightness 70%, flashes 0. After: 62%, 4.7x, +25%, 29%, 0. Its one remaining
+    note, New shape alike at 0 and 1, comes from its 5 s window: over 18 s the
+    control is "fine".
+  - `tune-real` (change per 100 ms, median / p95): 121 BPM song 8.4 / 19.3,
+    silence 1.05 / 1.35; 94 BPM song 7.1 / 20.0, silence 1.05 / 1.25.
+  - Tried and taken out: Finish at 0.5 (greys the ground and pinks the reds;
+    0.25 kept, 0 has no halo); a dark rim by distance to the outer copy (its
+    outline runs across the petals on top); grey shading (dirtied the whites);
+    New shape's every-8th-tick step (16 bars, nobody would wait for it).
+  - Two blind judges chose the new look (93% sure each); a third scored it 26 of
+    32 on the bar, against 17. What the old one did better: its size swung
+    further.
+
 ## Tuning notes
 
-- Judge on a square window beside `frames/look_4.jpg` (small-shape moment)
-  and a big-shape frame from the ref, not by the numbers alone.
-  `coil/scripts/palette_share.py` compares colour weights of any frames
-  against the ref's clusters; ground share is the quickest "did the
-  background come back" check.
-- Round-6 shots (2026-09-28, synthetic 120 bpm): ground 0.55 on small-shape
+- Judge at full size and in the check's sheet: the sheet shows shape and depth,
+  only full size shows the edges and the centre. Against the reference, use a
+  square window beside `frames/look_4.jpg`; its ground is pale on purpose there
+  and ours no longer is, so `palette_share.py`'s ground share doesn't apply.
+- The kick has to be over within about 0.2 s (`PUSH_DECAY_PER_SEC`,
+  `KICK_RING_SPEED`). Slower, and it runs into the lull and stops reading as a hit.
+- Before the 2026-12-22 ground: round-6 shots (2026-09-28, synthetic 120 bpm): ground 0.55 on small-shape
   frames (ref 0.73 at `look_4`), 0.12–0.14 on big ones (ref 0.03–0.07);
   red 0.12–0.13, blue 0.18 (ref 0.13–0.18, 0.15–0.19); white 0.03–0.08 (ref
   0.11–0.33).
-- At synthetic 120 bpm, resets land about 13 s apart and breaths every 4 s
-  (ref ≈ 19 s and 4–7 s). The first reset comes early: the New-shape pulse
-  counter starts mid-cycle.
 
 ## Known issues and next steps
 
-- The ref's big frames have more structure: overlapping lobes, tubes
-  coiling inward as separate arms (its 11 s frame), a fine grainy texture in
-  the whites, and a little relief shading. Ours are smooth single
-  silhouettes. Next: bias `rollShape` toward the offset-lobe (`verm`) coils
-  and try a subtle shade from the stack's gradient.
-- White is under-weighted against the ref (see Tuning notes).
+- The ref's big frames have more structure: overlapping lobes, tubes coiling
+  inward as separate arms (its 11 s frame), and a fine grain in the whites.
+  Ours are smooth single silhouettes. Next: bias `rollShape` toward the
+  offset-lobe (`verm`) coils.
+- Where bands pinch along a flank (the narrow two-arm shapes) a thin line still
+  looks a little rough at low quality.
+- `src/ui/stills/coil.webp` still shows the pale ground until
+  `npm run gallery-stills` runs.
 - New shape's first reset fires early (pulse counter not phase-aligned to
   the grid's own 8-bar cycle).
-- Not yet heard on real music: the sync mapping (Flow on the bass level,
-  Breathe/New shape on the grid, Spin on the treble) is a hypothesis from a
-  silent reference. `ref-shoot` needs the bundle's audio, which this
-  reference doesn't have — the comparison so far is headless GPU shots on
-  synthetic audio.
 - No `minQuality`; the march count and target size scale with quality, but
   it hasn't been benchmarked on a low-end device.
 
@@ -191,6 +241,7 @@ falls back, and when it resets to a new small shape. In development, on main.
 
 ## Resume here
 
+- `npm run scene-check -- coil` first: it plays real songs and draws the sheet.
 - `npm run dev`, then `/?audio=synthetic&bpm=120#/v/coil` for headless
   checks (the dev server prints the plain link when coil's files are in
   flight).
