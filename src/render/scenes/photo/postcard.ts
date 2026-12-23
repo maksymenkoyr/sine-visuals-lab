@@ -120,9 +120,10 @@ export function drawPostcard(): { seen: HTMLCanvasElement; near: HTMLCanvasEleme
 
   // Pines on the near shore, left and right, tallest at the edges.
   const pine = (x: number, foot: number, tall: number): void => {
-    const tree = new Path2D();
-    tree.rect(x - tall * 0.012, foot - tall * 0.3, tall * 0.024, tall * 0.3);
+    seen.fillStyle = grey(0.015);
+    seen.fillRect(x - tall * 0.012, foot - tall * 0.3, tall * 0.024, tall * 0.3);
     for (const side of [-1, 1]) {
+      const tree = new Path2D();
       tree.moveTo(x, foot - tall);
       for (let i = 0; i <= 15; i++) {
         const k = i / 15;
@@ -132,9 +133,8 @@ export function drawPostcard(): { seen: HTMLCanvasElement; near: HTMLCanvasEleme
         tree.lineTo(x + out * 0.42, y + tall * 0.012);
       }
       tree.lineTo(x, foot);
+      seen.fill(tree);
     }
-    seen.fillStyle = grey(0.015);
-    seen.fill(tree);
   };
   const bank = new Path2D(`M0 ${0.86 * H} Q ${0.2 * W} ${0.87 * H} ${0.42 * W} ${H} L 0 ${H} Z M${W} ${0.88 * H} Q ${0.88 * W} ${0.89 * H} ${0.76 * W} ${H} L ${W} ${H} Z`);
   seen.fillStyle = grey(0.02);

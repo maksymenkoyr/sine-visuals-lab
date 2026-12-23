@@ -114,7 +114,7 @@ const SETTINGS: SceneSetting[] = [
 export const card: SceneCard = {
   id: "photo",
   name: "Your Photo",
-  energy: 0.35,
+  energy: 0.45,
   settings: SETTINGS,
   panel: [{ widget: "photos", title: "Photos" }],
 };

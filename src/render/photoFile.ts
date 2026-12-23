@@ -11,9 +11,6 @@
 const KEEP_SIDE = 2560;
 const QUALITY = 0.9;
 
-export const isPhotoFile = (file: { type: string; name?: string }): boolean =>
-  file.type.startsWith("image/") || /\.(jpe?g|png|webp|avif|heic|heif|gif|bmp|svg)$/i.test(file.name ?? "");
-
 /** Null for a file this browser can't open as a picture. */
 export async function readPhotoFile(file: Blob): Promise<{ file: Blob; w: number; h: number } | null> {
   const image = await decode(file);

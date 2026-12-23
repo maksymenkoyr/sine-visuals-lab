@@ -25,7 +25,7 @@ const TABLE = "photos";
 /** More would fill a phone, and nobody finds a photo in a longer row. */
 export const MAX_PHOTOS = 40;
 
-export interface UserPhoto {
+interface UserPhoto {
   id: string;
   /** Its size as kept (photoFile.ts), in pixels. */
   w: number;

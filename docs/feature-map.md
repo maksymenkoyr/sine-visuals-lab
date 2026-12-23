@@ -109,6 +109,10 @@ Darker means more important.
   - ●●○ **Song file** — plays songs from this device, picked or dropped
     anywhere on the page, with a bar to pause, jump and skip; no permission to
     give and no room noise · `src/audio/fileSource.ts`, `src/ui/songBar.ts`
+  - ●●○ **Your own photos** — drop, paste or pick a picture and it is the
+    scene: it gets depth, sways with the bar and jumps on a kick, and the next
+    photo comes on a drop. It stays on the device · `src/ui/photoDesk.ts`,
+    `src/render/userPhotos.ts`, `src/render/scenes/photo/`
 - ●●● **The picture** — the scene itself, drawn on live audio ·
   `src/render/sceneHost.ts`
   - ●●○ **Crossfades** — a scene change blends old into new, or cuts, starting

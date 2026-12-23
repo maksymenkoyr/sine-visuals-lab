@@ -23,12 +23,12 @@ describe("what is near in a photo", () => {
   });
 
   it("sees through a gradient: a sky that slowly brightens stays far", () => {
-    const near = photoRelief(paint((x, y) => (y > 50 ? [30, 40, 20] : [80 + 2 * y, 100 + 2 * y, 200])), W, H);
+    const near = photoRelief(paint((_, y) => (y > 50 ? [30, 40, 20] : [80 + 2 * y, 100 + 2 * y, 200])), W, H);
     expect(at(near, 48, 4)).toBeLessThan(at(near, 48, 60) - 80);
   });
 
   it("lets the ground come forward in a picture without a subject", () => {
-    const near = photoRelief(paint((x, y) => (y < 32 ? [150, 190, 240] : [90, 120, 60])), W, H);
+    const near = photoRelief(paint((_, y) => (y < 32 ? [150, 190, 240] : [90, 120, 60])), W, H);
     expect(at(near, 48, 62)).toBeGreaterThan(at(near, 48, 34));
   });
 });

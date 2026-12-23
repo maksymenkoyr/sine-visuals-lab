@@ -26,7 +26,7 @@ const WHOLE_SHARE = 0.86;
 /** How far the eye is from the photo, in screen heights, before anything moves it. */
 const REACH = 2.4;
 /** The furthest it turns to a side (Sway, then Drift), in radians, and how high the nearest parts stand (Depth). */
-const TURN = 0.2;
+const TURN = 0.15;
 const DRIFT_TURN = 0.07;
 const HEIGHT = 0.4;
 /** The long side a photo is drawn from, by quality. A gallery tile needs no more than TILE_SIDE. */
@@ -104,8 +104,8 @@ const drawn = createFullscreenScene(card.id, card.name, PHOTO_FRAG, {
     furthestTurn = TURN * get("sway") + DRIFT_TURN * drift;
     eye[0] = TURN * sway + DRIFT_TURN * drift * Math.sin(clock * 0.13);
     eye[1] = 0.04 * drift * Math.sin(clock * 0.17 + 1);
-    eye[2] = REACH / (1 + 0.07 * drift * (1 - Math.cos(clock * 0.12)) + 0.12 * push + 0.12 * change);
-    eye[3] = HEIGHT * get("depth") * (1 + 0.8 * push);
+    eye[2] = REACH / (1 + 0.07 * drift * (1 - Math.cos(clock * 0.12)) + 0.1 * push + 0.12 * change);
+    eye[3] = HEIGHT * get("depth") * (1 + 0.5 * push);
     return { uEye: { vec4: eye }, uReach: REACH };
   },
   beforeDraw(ctx: SceneContext, prog: GLProgram, viewport: Viewport) {
