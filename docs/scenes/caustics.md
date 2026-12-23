@@ -1017,7 +1017,9 @@ reference-measurement workflow used by later scenes.
   - Ranges: Caustic density ends at 0.6 (`DENSITY_TOP`) and Density reach
     pushes toward that, not toward 1, which was a blank sheet. Fog ends at
     0.75; Bass swell and Fog pulse go to 1.5. A slider number still draws the
-    same density or fog as before; a saved value past a new end draws as the end.
+    same density or fog as before, and so does a saved value past a new end.
+    Auto's weights were rescaled with the ranges, so it moves each as far as it
+    did.
   - Twelve rows in plain view, thirteen in the groups' disclosures.
   - Defaults: Fog 0.57 to 0.3, Caustic density 0.35 to 0.24, Density reach 0.15
     to 0.25, Fog pulse 0.86 to 0.5, Beat flash 0.75 to 0.55, Contour 0.8 to 0.5,

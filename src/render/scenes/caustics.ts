@@ -221,13 +221,15 @@ export const DENSITY_TOP = 0.6;
 
 /** Caustic density's target (advanceDensityFlow glides toward it): the
  *  slider lifted toward DENSITY_TOP by `reach` (Density reach) times its
- *  drive's reading — the slider exactly at reach 0 or drive 0, never outside
- *  0..DENSITY_TOP (a patched source's weight can exceed 1, and a look saved
- *  before the slider was shortened can hold more). */
+ *  drive's reading — the slider exactly at reach 0 or drive 0, never past
+ *  DENSITY_TOP (a patched source's weight can exceed 1). A look saved before
+ *  the slider was shortened can hold more: it keeps its density, and the reach
+ *  adds nothing to it. */
 export function densityTargetFor(slider: number, reach: number, drive: number): number {
-  const s = Math.min(DENSITY_TOP, Math.max(0, slider));
+  const s = Math.min(1, Math.max(0, slider));
+  const top = Math.max(DENSITY_TOP, s);
   const d = Number.isFinite(drive) ? drive : 0;
-  return Math.min(DENSITY_TOP, Math.max(0, s + (DENSITY_TOP - s) * reach * d));
+  return Math.min(top, Math.max(0, s + (top - s) * reach * d));
 }
 
 /** uFog (0..1) -> the sharpness the ridges sit at with no beat driving them.
@@ -877,7 +879,7 @@ void main() {
   // against (the old FOCUS_SHARP_MAX) and never a non-positive exponent.
   float sharpRest = mix(${FOG_SHARP_CRISP.toFixed(1)}, ${FOG_SHARP_HAZY.toFixed(1)}, uFog);
   float sharp = (sharpRest / (1.0 + uFocus * focusDrive(uBeatPulse) * ${FOCUS_SNAP_RATIO.toFixed(2)}))
-    * (1.0 - bassBulge * 0.25);
+    * max(1.0 - bassBulge * 0.25, 0.2); // two strong wires on Bass swell push it below zero, and the square root under it goes black
   sharp *= exp(${TIGHTEN_GAIN.toFixed(2)} * uTighten * tightenDrive(uHatPulse));
   float ridgeGain = sqrt(sharp / 4.0); // a wider ridge is proportionally dimmed, so Fog pulse eases intensity too, not just width
   // Warp compresses screen space into q-space, and near its own fold points

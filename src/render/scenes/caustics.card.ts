@@ -291,7 +291,7 @@ const SETTINGS: SceneSetting[] = [
     default: 1.2,
     advanced: true,
     // A dark mix wants the low-end swell emphasized; a bright one doesn't need it.
-    auto: { brightness: -0.4 },
+    auto: { brightness: -0.27 },
     // uKickPulse directly — a plain Kick default.
     drive: { default: "anim.kickOnset" },
   },
@@ -341,7 +341,7 @@ const SETTINGS: SceneSetting[] = [
     default: 0.3,
     // A busy mix wants the filaments legible (less fog); a dark mix reads as
     // moodier with more haze around them.
-    auto: { density: -0.3, brightness: -0.2 },
+    auto: { density: -0.4, brightness: -0.27 },
   },
   {
     key: "flash",

@@ -412,7 +412,8 @@ describe("caustics caustic density", () => {
       expect(densityTargetFor(slider, 0.5, 1)).toBeGreaterThanOrEqual(densityTargetFor(slider, 0.15, 1));
     }
     expect(densityTargetFor(0.35, 0.15, NaN)).toBeCloseTo(0.35, 10);
-    expect(densityTargetFor(1, 0, 0)).toBe(DENSITY_TOP);
+    // A look saved while the slider still ran to 1 draws as it did.
+    for (const drive of [0, 1, 4]) expect(densityTargetFor(0.9, 1, drive)).toBeCloseTo(0.9, 10);
   });
 
   it("the Caustic density slider ends where the reach does", () => {
