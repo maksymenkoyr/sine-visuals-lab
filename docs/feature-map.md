@@ -109,6 +109,12 @@ Darker means more important.
   - ●●○ **Song file** — plays songs from this device, picked or dropped
     anywhere on the page, with a bar to pause, jump and skip; no permission to
     give and no room noise · `src/audio/fileSource.ts`, `src/ui/songBar.ts`
+  - ●●○ **A phone's first minute** — a start screen with the flash warning, the
+    microphone, a song file or the demo; then a bar that shows it hears the
+    music, or names what is in the way (too quiet, too loud, a hum, no sound);
+    the picture fills the screen · `src/ui/firstMinute.ts`
+  - ●●○ **A refused microphone** — one line on how to allow it again in the
+    browser at hand, on a phone and on a laptop · `src/audio/micHelp.ts`
 - ●●● **The picture** — the scene itself, drawn on live audio ·
   `src/render/sceneHost.ts`
   - ●●○ **Crossfades** — a scene change blends old into new, or cuts, starting

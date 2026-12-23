@@ -20,6 +20,7 @@ import {
   type InputDevicePref,
   type InputDeviceOption,
 } from "./audio/inputDevice.ts";
+import { micProblem } from "./audio/micHelp.ts";
 import { inputPreviewSupported, createInputPreview, type InputPreview } from "./audio/inputPreview.ts";
 import { createBandAnalyser, type BandAnalyser } from "./audio/analyser.ts";
 import { createStemSplitter, type StemRanges } from "./audio/stemSplit.ts";
@@ -37,6 +38,7 @@ import {
   setAudioSourceChoice,
   resolveSourceState,
   displayCaptureSupported,
+  micPermissionNow,
   watchMicPermission,
   DISPLAY_SHARE_GUIDE,
   type AudioSourceChoice,
@@ -304,6 +306,7 @@ import { navigate, onRouteChange, seedHistory, currentRoute, type Route } from "
 import { createImmersiveMode, type ImmersiveMode } from "./ui/fullscreen.ts";
 import { createScenePicker, type ScenePickEntry, type ScenePicker } from "./ui/scenePicker.ts";
 import { requestWakeLock } from "./ui/wakeLock.ts";
+import { createFirstMinute, type FirstMinute, type HeardNow } from "./ui/firstMinute.ts";
 import { noteKeyUse } from "./ui/keyHints.ts";
 import { handleSceneArrows } from "./ui/sceneArrows.ts";
 import { shouldTickInBackground, startBackgroundTick } from "./net/backgroundTick.ts";
@@ -363,6 +366,7 @@ const audioPromptMicLabel = document.getElementById("audioPromptMicLabel") as HT
 const audioPromptDisplayBtn = document.getElementById("audioPromptDisplayBtn") as HTMLButtonElement;
 const audioPromptSongBtn = document.getElementById("audioPromptSongBtn") as HTMLButtonElement;
 const audioPromptGuide = document.getElementById("audioPromptGuide") as HTMLParagraphElement;
+const audioPromptProblem = document.getElementById("audioPromptProblem") as HTMLParagraphElement;
 
 /** No new frame in this long -> the host is gone even if our own socket to the relay is still open. */
 const STALE_TIMEOUT_MS = 3000;
@@ -378,6 +382,7 @@ let soloFallbackTriggered = false;
  *  three. Says how the page joined, not whether it listens: that is
  *  `ownInput()`. Gate controller-only behavior on this flag alone. */
 let isController = false;
+const handheld = ["phone", "tablet"].includes(thisDevice().kind);
 /** A controller on a phone or tablet that is one more screen of the room, not a
  *  remote: full quality, controls hidden until a tap (ui/fullscreen.ts
  *  `enterHidden`). The Room view's screen `off` makes it a remote
@@ -418,6 +423,13 @@ let extractor = new FeatureExtractor();
 /** Cached so re-entering a viz never re-prompts; cleared on failure or when the capture's track ends. */
 let audioPromise: Promise<void> | null = null;
 let captureFailed = false;
+/** Why the last try opened no source, in words for its visitor; the pickers show it until one runs. */
+let captureProblem: string | null = null;
+/** On a phone or tablet that joined no room by QR (ui/firstMinute.ts); null everywhere else. */
+let firstMinute: FirstMinute | null = null;
+/** The start screen has had its answer: a source ran, or the visitor chose to watch the demo. */
+let startAnswered = false;
+let filledScreen = false;
 /** Kept current by watchMicPermission(); autoStartSource() checks it before any implicit start. */
 let micPermission: MicPermission = "unknown";
 let swapPromise: Promise<void> | null = null;
@@ -481,11 +493,6 @@ let deskPadsRowMax = 0;
  *  it off; before the roster lists it, it counts as a screen. */
 function fillsScreen(): boolean {
   return handheldScreen && controllerConn?.self?.screen !== "off";
-}
-/** A screen with hidden controls (index.html's `chrome-idle`) shows the picture
- *  alone: no HUD line for the scene it opens on or a followed Main. */
-function quietScreen(): boolean {
-  return handheldScreen && document.body.classList.contains("chrome-idle");
 }
 /** effectivePreset() stays the DEVICE's preset for scene availability, so the
  *  preview's lower quality never hides a scene from the gallery. A dev pin wins,
@@ -912,6 +919,11 @@ function activeConn(): AnyConn | null {
 }
 
 function showHud(text: string, persist = false): void {
+  // The scene's buttons fill the corner that line stands in.
+  if (handheld && deviceMenu) {
+    deviceMenu.say(text, persist ? 10_000 : undefined);
+    return;
+  }
   hud.textContent = text;
   hud.style.opacity = "1";
   window.clearTimeout(hudHideTimer);
@@ -920,6 +932,11 @@ function showHud(text: string, persist = false): void {
       hud.style.opacity = "0";
     }, 3000);
   }
+}
+
+/** Names what was just chosen. On a phone the button or swatch under the finger has said it already. */
+function echoHud(text: string): void {
+  if (!handheld) showHud(text);
 }
 
 /** `timeStamp` is on performance.now()'s clock. In a room the picture is drawn a
@@ -1185,7 +1202,7 @@ function applyScene(next: Scene, arrival: SceneTransition | null = getSceneTrans
   if (previewActive) applyRenderQuality();
   if (!mountOrBail(next, prev, inViz ? arrival : null, unattended)) return false;
   updateSceneVersionLabel(next);
-  if (!quietScreen() && !unattended) showHud(`scene: ${scene.name}`);
+  if (!unattended) echoHud(`scene: ${scene.name}`);
   activeConn()?.sendHello(scene.id, palette.id);
   if (inViz) navigate({ kind: "viz", sceneId: scene.id }, "replace");
   return true;
@@ -1213,7 +1230,7 @@ const sceneGuard = createSceneGuard({
 function applyPalette(next: Palette): void {
   palette = next;
   controllerLook?.notePalette(next.id);
-  showHud(`palette: ${palette.name}`);
+  echoHud(`palette: ${palette.name}`);
   activeConn()?.sendHello(scene.id, palette.id);
 }
 
@@ -1261,7 +1278,7 @@ function firePad(id: string, byAutopilot = false): void {
   if (next.id !== scene.id) applyScene(next);
   setPreviewPadId = pad.id;
   if (!byAutopilot) restartAutopilot(setAutopilotState, pad.id);
-  showHud(`pad ${at + 1}: ${scene.name}`);
+  echoHud(`pad ${at + 1}: ${scene.name}`);
   if (byAutopilot) outputControls?.go();
   deviceMenu?.sceneChanged();
 }
@@ -1677,6 +1694,11 @@ function attachCapture(handle: CaptureHandle): void {
   // external stop does, so this and a deliberate swap never race.
   const track = handle.stream.getAudioTracks()[0];
   track?.addEventListener("ended", () => onCaptureEnded(handle), { once: true });
+  startAnswered = true;
+  captureProblem = null;
+  gallery?.setError(null);
+  if (handle.kind === "mic") firstMinute?.opened();
+  fillScreen();
   // Every attach path (ensureAudio, swapAudioSource, fallBackToSolo) funnels
   // here, so repaint the source pickers and stop button here.
   updateMicPrompt();
@@ -1686,6 +1708,14 @@ function attachCapture(handle: CaptureHandle): void {
   // device the preview excludes.
   void refreshInputDevices();
   syncInputPreview();
+}
+
+/** A phone that has begun to listen gives the picture its whole screen, once a page load: whoever
+ *  leaves it has the button to come back. Called from both ends because either can come last. */
+function fillScreen(): void {
+  if (!firstMinute || filledScreen || !inViz || !capture) return;
+  filledScreen = true;
+  immersive?.fill();
 }
 
 /** Called from both ends because either can come last; the synthetic feed never counts. */
@@ -1724,14 +1754,11 @@ function onCaptureEnded(handle: CaptureHandle, reopen = true): void {
 }
 
 /** Copy the user can act on. A mic denial and a cancelled share picker raise the
- *  same DOMException, hence branching on `choice`; other errors surface verbatim
- *  with a retry hint. */
-function captureErrorMessage(choice: AudioSourceChoice, err: unknown): string {
-  if (err instanceof DOMException && err.name === "NotAllowedError") {
-    return choice === "display"
-      ? "Screen share cancelled — tap Screen to try again."
-      : "Microphone permission denied — tap Mic to try again.";
-  }
+ *  same DOMException, hence branching on `choice`; a share's other errors surface
+ *  verbatim with a retry hint. */
+async function captureErrorMessage(choice: AudioSourceChoice, err: unknown): Promise<string> {
+  if (choice === "mic") return micProblem(err, await micPermissionNow(), navigator);
+  if (err instanceof DOMException && err.name === "NotAllowedError") return "Screen share cancelled — tap Screen to try again.";
   const message = err instanceof Error ? err.message : String(err);
   return `${message} — tap to try again.`;
 }
@@ -1751,6 +1778,7 @@ function ensureAudio(explicit?: AudioSourceChoice): Promise<void> {
     return Promise.resolve();
   }
   stoppedByUser = false;
+  captureFailed = false;
   const attempt = (async () => {
     const handle = await startCapture(choice);
     // The page switched to a feed's frames while the prompt or picker was open:
@@ -1768,12 +1796,14 @@ function ensureAudio(explicit?: AudioSourceChoice): Promise<void> {
     attachCapture(handle);
     captureFailed = false;
   })();
-  audioPromise = attempt.catch((err) => {
+  audioPromise = attempt.catch(async (err) => {
     console.error(err);
+    const problem = await captureErrorMessage(choice, err);
     if (capture) return;
     captureFailed = true;
     audioPromise = null;
-    gallery?.setError(captureErrorMessage(choice, err));
+    captureProblem = problem;
+    gallery?.setError(problem);
   });
   audioPromise.then(updateMicPrompt);
   return audioPromise;
@@ -1915,9 +1945,9 @@ function swapAudioSource(next: AudioSourceChoice, restart = false): Promise<void
     captureFailed = false;
   })();
   swapPromise = attempt
-    .catch((err) => {
+    .catch(async (err) => {
       console.error(err);
-      gallery?.setError(captureErrorMessage(next, err));
+      gallery?.setError(await captureErrorMessage(next, err));
     })
     .finally(() => {
       swapPromise = null;
@@ -2020,9 +2050,13 @@ function updateStopBtn(): void {
 
 function updateMicPrompt(): void {
   updateStopBtn();
+  const asking = audioPromise !== null && !captureFailed;
+  const startScreen = idlePreviewActive() && firstMinute !== null && !startAnswered;
+  firstMinute?.ask(startScreen ? { scene: scene.name, input: inputChoiceLabel(), problem: captureProblem, asking } : null);
   // Hidden while an attempt is in flight, so we don't double-prompt.
-  const needsAudio = inViz && ownInput() && !syntheticFeed && !bandAnalyser && (captureFailed || !audioPromise);
-  audioPrompt.style.display = needsAudio ? "flex" : "none";
+  audioPrompt.style.display = idlePreviewActive() && !startScreen && !asking ? "flex" : "none";
+  audioPromptProblem.hidden = captureProblem === null;
+  audioPromptProblem.textContent = captureProblem;
 }
 
 /** Renderer lost (or never reached) its room: fall back to this device's own mic. */
@@ -2671,7 +2705,7 @@ function startController(
   ownRoomKey = target.key;
   document.body.classList.add("controller"); // index.html: the badge's place and cursor
   const device = thisDevice();
-  handheldScreen = device.kind === "phone" || device.kind === "tablet";
+  handheldScreen = handheld;
   const conn = new ControllerConnection(target.room, { auth: { roomKey: target.key }, reconnect: true, device });
   controllerConn = conn;
 
@@ -2784,7 +2818,7 @@ async function enterViz(next: Scene): Promise<void> {
   if (!mountOrBail(next, prev, fromScene ? getSceneTransition() : null)) return;
   updateSceneVersionLabel(next);
 
-  if (!quietScreen()) {
+  if (!handheld) {
     const walk = import.meta.env.DEV && next.freeLook && !isController ? "\nclick the picture to walk" : "";
     showHud(`${isController ? "remote" : mode}${roomCode ? ` (${roomCode})` : ""}  quality: ${quality.preset}  scene: ${scene.name}  palette: ${palette.name}${walk}`);
   }
@@ -2807,6 +2841,7 @@ async function enterViz(next: Scene): Promise<void> {
   reportUsage();
   void requestWakeLock();
   immersive?.resume();
+  fillScreen();
 }
 
 function exitToGallery(): void {
@@ -2826,7 +2861,7 @@ function exitToGallery(): void {
   effectControls?.setVisible(false);
   recordControls?.setVisible(false); // ends a take, saving it
   hideTooltip(); // a version hint left open by a tap mustn't follow us out
-  audioPrompt.style.display = "none";
+  updateMicPrompt();
   compositor?.cancel();
   mainHost?.unmountAll();
   canvas.style.display = "none";
@@ -3104,6 +3139,26 @@ async function boot(): Promise<void> {
   fsBtn.addEventListener("click", () => immersive!.toggle());
   // A phone or iPad screen shows nothing but the picture until it is tapped.
   if (handheldScreen) immersive.enterHidden();
+  if (handheld && !isController && !syntheticFeed) {
+    firstMinute = createFirstMinute({
+      device: thisDevice().kind,
+      onGallery: bypassGallery ? null : () => navigate({ kind: "gallery" }, "push"),
+      onMic: () => {
+        // Safari keeps the screen on only when asked inside a tap.
+        void requestWakeLock();
+        void ensureAudio("mic");
+        updateMicPrompt();
+      },
+      onSong: () => {
+        void requestWakeLock();
+        songBar.pick();
+      },
+      onDemo: () => {
+        startAnswered = true;
+        updateMicPrompt();
+      },
+    });
+  }
 
   // The walk is a dev build's alone, the owner's call (docs/scenes/coderain.md):
   // a literal DEV check, so the deployed builds drop it. Ahead of
@@ -3850,6 +3905,7 @@ function tick(): void {
   syncGlass(sceneDraws, (!!lastVis && !!anim) || idlePreviewActive());
   // Fed even when null (mic pending) so the strip shows its "waiting for audio" idle state.
   deviceMenu?.update(lastVis, lastRawBands, anim, rateScale, lastBeatDiag, lastGate, liveDrives, panelDraws);
+  firstMinute?.hear(dtSec, heardNow);
 
   if (!lastVis || !anim) {
     if (idlePreviewActive()) renderIdlePreview(nowRafMs, dtSec, smoothing);
@@ -3860,6 +3916,17 @@ function tick(): void {
   }
 
   drawScene(nowRafMs, lastVis!, sensitivity, expansion, anim, renderLatch, driveEngine);
+}
+
+function heardNow(): HeardNow | null {
+  if (capture?.kind !== "mic" || !lastVis || !lastAnim || !lastGate) return null;
+  return {
+    health: lastInputHealth?.kind ?? "ok",
+    gate: lastGate.dimmer,
+    onBeat: lastAnim.metronomeOn,
+    level: lastVis.level,
+    pulse: lastAnim.metronomePulse,
+  };
 }
 
 /** The scene's render tail, shared by live audio and the idle preview (each passes its own latch and drive engine). */

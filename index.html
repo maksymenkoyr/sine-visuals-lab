@@ -884,12 +884,17 @@
       }
       /* Filled from DISPLAY_SHARE_GUIDE (src/audio/sourcePref.ts), which owns
        * this copy; shown only where the Screen button is offered. */
-      #audioPromptGuide {
+      #audioPromptGuide,
+      #audioPromptProblem {
         margin: 0;
         max-width: min(420px, 88vw);
         text-align: center;
         font: 400 12px/1.45 system-ui, sans-serif;
         color: rgba(255, 255, 255, 0.72);
+      }
+      #audioPromptProblem {
+        font-size: 13px;
+        color: #f9b96c; /* BANDS_AMBER, controlsTheme.ts */
       }
 
       /* A page that follows another device (app.ts's syncEars toggles
@@ -1006,6 +1011,7 @@
         <button id="audioPromptDisplayBtn" hidden><span class="apDot"></span><span>Screen</span></button>
         <button id="audioPromptSongBtn" title="Play a song from this device, or drop it anywhere on the page"><span class="apDot"></span><span>Song file</span></button>
       </div>
+      <p id="audioPromptProblem" role="alert" hidden></p>
       <p id="audioPromptGuide" hidden></p>
     </div>
     <script type="module" src="/src/app.ts"></script>

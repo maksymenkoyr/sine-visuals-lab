@@ -656,7 +656,7 @@ export interface DeviceMenu {
   /** The stem split runs only while this is true (src/render/stemReaders.ts). */
   isStemsRowOnScreen(): boolean;
   /** One line over whatever is on the screen, the gallery too, for a few seconds. */
-  say(text: string): void;
+  say(text: string, durationMs?: number): void;
 }
 
 // ---- styles --------------------------------------------------------------
@@ -4841,9 +4841,12 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
   let toastTimer: ReturnType<typeof setTimeout> | null = null;
   function showToast(text: string, durationMs = 2200): void {
     toastEl.textContent = text;
-    // Above the card that asks for a sound source while it's up (index.html), so its text stays readable.
-    const sourceCard = document.getElementById("audioPrompt")?.getBoundingClientRect();
-    toastEl.style.bottom = sourceCard?.height ? `${innerHeight - sourceCard.top + 10}px` : "";
+    // Above what stands in its place, so that stays readable: the card that asks for a sound source
+    // (index.html), or a phone's start screen and hearing bar (ui/firstMinute.ts).
+    const below = [...document.querySelectorAll("#audioPrompt, #hearBar.up, #startScreen.up .smBody")]
+      .map((el) => el.getBoundingClientRect())
+      .find((box) => box.height > 0);
+    toastEl.style.bottom = below ? `${innerHeight - below.top + 10}px` : "";
     toastEl.classList.add("vc-toast-show");
     if (toastTimer) clearTimeout(toastTimer);
     toastTimer = setTimeout(() => toastEl.classList.remove("vc-toast-show"), durationMs);
@@ -6489,7 +6492,7 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
   // keyHints.ts's hover badge, hold-to-reveal keycaps and the mouse half of
   // light-suggestion tracking: one install for the panel's lifetime. A tip
   // stays longer than showToast's default.
-  const say = (text: string): void => showToast(text, 4000);
+  const say = (text: string, durationMs = 4000): void => showToast(text, durationMs);
   installKeyHints(say);
 
   // What each button last painted: these also run on the slow tick and

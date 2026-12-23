@@ -132,13 +132,22 @@ export type MicPermission = "granted" | "prompt" | "denied" | "unknown";
  *  rejects (Safari and older Firefox reject the "microphone" name) — same
  *  typeof-navigator guard style as displayCaptureSupported() below. */
 export async function watchMicPermission(onChange: (p: MicPermission) => void): Promise<MicPermission> {
-  if (typeof navigator === "undefined" || !navigator.permissions) return "unknown";
+  const status = await micPermissionStatus();
+  status?.addEventListener("change", () => onChange(status.state));
+  return status?.state ?? "unknown";
+}
+
+/** The permission right now: the watched one can lag behind the refusal that changed it. */
+export async function micPermissionNow(): Promise<MicPermission> {
+  return (await micPermissionStatus())?.state ?? "unknown";
+}
+
+async function micPermissionStatus(): Promise<PermissionStatus | null> {
+  if (typeof navigator === "undefined" || !navigator.permissions) return null;
   try {
-    const status = await navigator.permissions.query({ name: "microphone" as PermissionName });
-    status.addEventListener("change", () => onChange(status.state));
-    return status.state;
+    return await navigator.permissions.query({ name: "microphone" as PermissionName });
   } catch {
-    return "unknown";
+    return null;
   }
 }
 

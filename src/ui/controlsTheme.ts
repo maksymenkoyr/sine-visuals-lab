@@ -1006,6 +1006,7 @@ body.vc-keys-reveal [data-keycap]::after {
   position: fixed; left: 50%; bottom: calc(var(--bottom-rows) + 26px); transform: translate(-50%, 6px);
   background: rgba(8, 11, 10, 0.92); border: 1px solid rgba(255, 255, 255, 0.18); border-radius: 6px;
   padding: 8px 14px; font: 400 12px/1.3 ${FONT_LABEL}; color: #fff; z-index: 32;
+  box-sizing: border-box; width: max-content; max-width: calc(100vw - 32px); text-align: center;
   opacity: 0; pointer-events: none; transition: opacity 0.18s ease, transform 0.18s ease;
 }
 .vc-toast-show { opacity: 1; transform: translate(-50%, 0); }

@@ -6,10 +6,11 @@
 //   npm run overlaps -- [--only 390x664,1024x768] [--shots <folder>]
 //
 // It looks as several visitors, because each has something of its own to fit: one who hasn't picked a
-// sound source (the card that asks for it), one who plays song files (their bar), a phone paired as a
-// remote (PLAY and the room badge), the room's owner, the owner with a pop-out (CUE beside PLAY) and
-// songs, and a screen that only shows the room. The names and the badge are at their longest, and the
-// panel is looked at with its Power card folded and unfolded where that stands in a column of its own.
+// sound source (the card that asks for it), one who plays song files (their bar), a phone's first
+// minute (src/ui/firstMinute.ts), a phone paired as a remote (PLAY and the room badge), the room's
+// owner, the owner with a pop-out (CUE beside PLAY) and songs, and a screen that only shows the room.
+// The names, the badge and the phone's messages are at their longest, and the panel is looked at with
+// its Power card folded and unfolded where that stands in a column of its own.
 //
 // It starts the app and, unless one runs already, the pairing Worker, on this machine only, and stops
 // both. The Worker gets an empty site and forgets its rooms.
@@ -47,7 +48,7 @@ function findOverlaps() {
     ? ".vc-root.vc-open"
     : ".vc-root.vc-open .vc-power-col, .vc-root.vc-open .vc-spectrum-col, .vc-root.vc-open .vc-controls-col";
   const CHROME =
-    "#sceneNav > *, #sceneTag, #roomCode, .outKey, #outState, #takeBtn, #deskBtn, .fxKey, #songBar, #recRow > *, #fsBtn, #menuBtn, #audioPrompt, .vc-power-square";
+    "#sceneNav > *, #sceneTag, #roomCode, .outKey, #outState, #takeBtn, #deskBtn, .fxKey, #songBar, #recRow > *, #fsBtn, #menuBtn, #audioPrompt, #hearBar, #startScreen button, #startScreen h2, #startScreen p, .vc-power-square";
   const seen = (selector, panel) =>
     [...document.querySelectorAll(selector)]
       .filter((el) => el.checkVisibility({ checkVisibilityCSS: true }))
@@ -176,20 +177,58 @@ async function rename(laptop, device, name) {
   await laptop.getByLabel("Device name").press("Enter");
 }
 
+const { defaultBrowserType: _, ...iPhone13 } = devices["iPhone 13"];
+const PHONE = { ...iPhone13, deviceScaleFactor: 1 };
+
+async function open(browser, options) {
+  const page = await (await browser.newContext({ ignoreHTTPSErrors: true, reducedMotion: "reduce", ...options })).newPage();
+  // A phone goes full screen on its first tap, and a full-screen window can't be resized.
+  await page.addInitScript(() => {
+    Element.prototype.requestFullscreen = () => Promise.reject(new Error("not while it is measured"));
+  });
+  return page;
+}
+
+/** The microphone is refused, then allowed. */
+async function aPhoneAlone(browser, origin) {
+  const page = await open(browser, PHONE);
+  await page.addInitScript(() => {
+    const allow = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = () => {
+      navigator.mediaDevices.getUserMedia = allow;
+      return Promise.reject(new DOMException("Permission denied", "NotAllowedError"));
+    };
+  });
+  const small = sizes.filter(isSmall);
+  await page.goto(`${origin}/#/v/${SCENE}`);
+  await page.locator("#startScreen.up").waitFor();
+  await page.locator(".smGo.main").click();
+  await page.locator(".smProblem").waitFor();
+  for (const [width, height] of small) {
+    await page.setViewportSize({ width, height });
+    await measure(page, `${width}x${height}, a phone that may not listen`);
+  }
+  await page.locator(".smGo.main").click();
+  await page.locator("#hearBar.up").waitFor();
+  // Written in by hand, as nothing here brings it about, on a copy that the page doesn't write to.
+  await page.evaluate(() => {
+    const bar = document.getElementById("hearBar");
+    const copy = bar.cloneNode(true);
+    copy.classList.add("trouble");
+    copy.querySelector("[role=status]").textContent = "The microphone gives no sound at all. Another app or a call may have it.";
+    bar.replaceWith(copy);
+  });
+  for (const [width, height] of small) {
+    await page.setViewportSize({ width, height });
+    await measure(page, `${width}x${height}, a phone that hears nothing`);
+  }
+}
+
 async function inARoom(browser, origin) {
-  const open = async (options) => {
-    const page = await (await browser.newContext({ ignoreHTTPSErrors: true, reducedMotion: "reduce", ...options })).newPage();
-    // A phone goes full screen on its first tap, and a full-screen window can't be resized.
-    await page.addInitScript(() => {
-      Element.prototype.requestFullscreen = () => Promise.reject(new Error("not while it is measured"));
-    });
-    return page;
-  };
-  const { defaultBrowserType: _, ...iPhone } = devices["iPhone 13"];
   const [laptop, phone, screen] = [
-    await open({ permissions: ["microphone"] }),
-    await open({ ...iPhone, deviceScaleFactor: 1 }),
-    await open({ ...iPhone, deviceScaleFactor: 1 }),
+    await open(browser, { permissions: ["microphone"] }),
+    await open(browser, PHONE),
+    await open(browser, PHONE),
   ];
   await laptop.goto(`${origin}/#/v/${SCENE}`);
   const stored = await laptop.waitForFunction(() => JSON.parse(localStorage.getItem("svl.hostRoom") ?? "null"));
@@ -274,7 +313,7 @@ try {
   const worker = async () => {
     for (let size = waiting.shift(); size; size = waiting.shift()) await alone(browser, origin, size);
   };
-  await Promise.all([inARoom(browser, origin), ...Array.from({ length: PAGES_AT_ONCE }, worker)]);
+  await Promise.all([inARoom(browser, origin), aPhoneAlone(browser, origin), ...Array.from({ length: PAGES_AT_ONCE }, worker)]);
 } finally {
   await browser.close();
   await server.close();
