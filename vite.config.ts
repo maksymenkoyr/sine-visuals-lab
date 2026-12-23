@@ -9,6 +9,7 @@ import { sceneVersionsPlugin } from "./vite-scene-versions-plugin.ts";
 import { scenePagesPlugin } from "./vite-scene-pages-plugin.ts";
 import { appManifestPlugin } from "./vite-app-manifest-plugin.ts";
 import { glslStripPlugin } from "./vite-glsl-strip-plugin.ts";
+import { helpTextsPlugin } from "./tools/helpTextsPlugin.mjs";
 
 const root = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 
@@ -28,13 +29,13 @@ export default defineConfig(({ command }) => ({
   // "very visible... in the dev flow" means dev gets it too, not just a
   // deploy — and only adds a file watcher (its own dev-only cache
   // invalidation) under the `serve` branch.
-  // appManifestPlugin and glslStripPlugin are the build-only plugins: a
-  // dev server has nothing to install, and its shaders stay as written
-  // (see each one's header).
+  // appManifestPlugin, glslStripPlugin and helpTextsPlugin are the build-only
+  // plugins: a dev server has nothing to install, and its shaders and scene
+  // cards stay as written (see each one's header).
   plugins:
     command === "serve"
       ? [basicSsl(), tuningPlugin(), sceneLinksPlugin(), legalNoticesPlugin(), buildInfoPlugin(), sceneVersionsPlugin(), scenePagesPlugin()]
-      : [legalNoticesPlugin(), buildInfoPlugin(), sceneVersionsPlugin(), scenePagesPlugin(), appManifestPlugin(), glslStripPlugin()],
+      : [legalNoticesPlugin(), buildInfoPlugin(), sceneVersionsPlugin(), scenePagesPlugin(), appManifestPlugin(), glslStripPlugin(), helpTextsPlugin()],
   build: {
     // Global, not per-entry: webOS 5.x/6.x and Tizen 2018-2020 predate
     // optional chaining / nullish coalescing (Chrome 80). There's no

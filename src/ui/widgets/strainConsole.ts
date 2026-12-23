@@ -2,6 +2,7 @@ import type { SceneSetting } from "../../render/sceneSettings.ts";
 import type { DriveSetting } from "../../render/drives.ts";
 import { HARMONIES, paletteStains, shuffledStains, shuffleOrder } from "../../render/scenes/physarum2Synergy.ts";
 import type { WidgetCtx } from "./registry.ts";
+import { withHelpText } from "../helpTexts.ts";
 import {
   applyEdit,
   arrowStep,
@@ -295,7 +296,9 @@ export function buildStrainConsole(args: StrainConsoleArgs): StrainConsole {
   for (const p of params) {
     const ss = specs.get(p)!;
     const row = el("div", "vc-sc-row");
-    row.title = ss[0]!.description ?? "";
+    withHelpText(ss[0]!.description ?? "", (text) => {
+      row.title = text;
+    });
     const head = el("div", "vc-sc-row-head");
     const titleWrap = el("span", "vc-sc-row-name");
     if (ss[0]!.drive) {

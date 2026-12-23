@@ -1,5 +1,6 @@
 import { listScenes, registerScene, type Scene, type SceneStage } from "../scene.ts";
 import { loadScene } from "../lazyScene.ts";
+import { loadLateModules } from "../../lateModule.ts";
 import { afterLoadAtIdle } from "../../pinnedAssets.ts";
 import { collectPrivateScenes } from "./privateScenes.ts";
 import { collectScenes } from "./sceneModules.ts";
@@ -55,9 +56,10 @@ for (const error of privateScenes.errors) console.warn(`[private scenes] ${error
 export type { SceneStage };
 
 /** After load, at idle, loads every scene's code: the released scenes first,
- *  then the rest. A page does this because src/pinnedAssets.ts forbids a
- *  first-time fetch of a build file late in a session, and the scene bodies
- *  are build files. A failed load is warned about and never rejects. */
+ *  then the rest, then the page's late modules (src/lateModule.ts). A page does
+ *  this because src/pinnedAssets.ts forbids a first-time fetch of a build file
+ *  late in a session, and these are build files. A failed load is warned about
+ *  and never rejects. */
 export function preloadScenes(): Promise<void> {
   return new Promise<void>((resolve) => {
     afterLoadAtIdle(() => {
@@ -72,6 +74,7 @@ export function preloadScenes(): Promise<void> {
       const rest = all.filter((s) => sceneStage(s.id) !== "released");
       void loadAll(released)
         .then(() => loadAll(rest))
+        .then(loadLateModules)
         .then(() => resolve());
     });
   });
