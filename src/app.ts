@@ -306,6 +306,7 @@ import { navigate, onRouteChange, seedHistory, currentRoute, type Route } from "
 import { createImmersiveMode, type ImmersiveMode } from "./ui/fullscreen.ts";
 import { createScenePicker, type ScenePickEntry, type ScenePicker } from "./ui/scenePicker.ts";
 import { requestWakeLock } from "./ui/wakeLock.ts";
+import { offerHomeScreen } from "./ui/homeScreen.ts";
 import type { FirstMinute, HeardNow } from "./ui/firstMinute.ts";
 import { noteKeyUse } from "./ui/keyHints.ts";
 import { handleSceneArrows } from "./ui/sceneArrows.ts";
@@ -385,6 +386,7 @@ let isController = false;
 const handheld = ["phone", "tablet"].includes(thisDevice().kind);
 /** Nobody else needs it. Where it doesn't load, the card every laptop gets asks instead. */
 const firstMinuteLoad = handheld ? import("./ui/firstMinute.ts").catch(() => null) : null;
+const FIRST_MINUTE_WAIT_MS = 1500;
 /** Read before boot() puts a new room over it: it says when this phone was here last (ui/homeScreen.ts). */
 const lastRoomMadeAt = handheld ? readSession("host", realStorage)?.ts : undefined;
 let galleryIsUp: (place: (card: HTMLElement) => void) => void = () => {};
@@ -392,7 +394,7 @@ if (lastRoomMadeAt !== undefined) {
   const galleryUp = new Promise<(card: HTMLElement) => void>((resolve) => {
     galleryIsUp = resolve;
   });
-  void import("./ui/homeScreen.ts").then((m) => m.offerHomeScreen(lastRoomMadeAt, galleryUp)).catch(() => {});
+  offerHomeScreen(lastRoomMadeAt, galleryUp);
 }
 /** A controller on a phone or tablet that is one more screen of the room, not a
  *  remote: full quality, controls hidden until a tap (ui/fullscreen.ts
@@ -434,6 +436,9 @@ let extractor = new FeatureExtractor();
 /** Cached so re-entering a viz never re-prompts; cleared on failure or when the capture's track ends. */
 let audioPromise: Promise<void> | null = null;
 let captureFailed = false;
+/** The latest try came from a tap that chose a source, so the browser's question may be up. An
+ *  implicit one (autoStartSource) asks nobody. */
+let captureTapped = false;
 /** Why the last try opened no source, in words for its visitor; the pickers show it until one runs. */
 let captureProblem: string | null = null;
 /** On a phone or tablet that joined no room by QR (ui/firstMinute.ts); null everywhere else. */
@@ -933,24 +938,32 @@ function activeConn(): AnyConn | null {
  *  scene's buttons do. */
 const hudHasRoom = (): boolean => inViz && innerWidth >= 1100;
 
+let hudStays = false;
+
+function clearHud(): void {
+  window.clearTimeout(hudHideTimer);
+  hud.style.opacity = "0";
+  hudStays = false;
+  deviceMenu?.hush();
+}
+
+/** One message at a time, in the corner or, where that is taken, as the panel's toast. */
 function showHud(text: string, persist = false): void {
+  clearHud();
   if (!hudHasRoom() && deviceMenu) {
-    deviceMenu.say(text, persist ? 10_000 : undefined);
+    deviceMenu.say(text, persist ? Infinity : undefined);
     return;
   }
   hud.textContent = text;
   hud.style.opacity = "1";
-  window.clearTimeout(hudHideTimer);
-  if (!persist) {
-    hudHideTimer = window.setTimeout(() => {
-      hud.style.opacity = "0";
-    }, 3000);
-  }
+  hudStays = persist;
+  if (!persist) hudHideTimer = window.setTimeout(clearHud, 3000);
 }
 
 /** Names what was just chosen. On a phone the button or swatch under the finger has said it already. */
 function echoHud(text: string): void {
-  if (!handheld) showHud(text);
+  if (handheld) clearHud();
+  else showHud(text);
 }
 
 /** `timeStamp` is on performance.now()'s clock. In a room the picture is drawn a
@@ -1793,6 +1806,7 @@ function ensureAudio(explicit?: AudioSourceChoice): Promise<void> {
   }
   stoppedByUser = false;
   captureFailed = false;
+  captureTapped = explicit !== undefined;
   const attempt = (async () => {
     const handle = await startCapture(choice);
     // The page switched to a feed's frames while the prompt or picker was open:
@@ -2065,7 +2079,7 @@ function updateStopBtn(): void {
 function updateMicPrompt(): void {
   updateStopBtn();
   const asking = audioPromise !== null && !captureFailed;
-  const startScreen = idlePreviewActive() && firstMinute !== null && !startAnswered;
+  const startScreen = idlePreviewActive() && firstMinute !== null && !startAnswered && (!asking || captureTapped);
   firstMinute?.ask(startScreen ? { scene: scene.name, input: inputChoiceLabel(), problem: captureProblem, asking } : null);
   // Hidden while an attempt is in flight, so we don't double-prompt.
   audioPrompt.style.display = idlePreviewActive() && !startScreen && !asking ? "flex" : "none";
@@ -2835,7 +2849,7 @@ async function enterViz(next: Scene): Promise<void> {
   if (!handheld && hudHasRoom()) {
     const walk = import.meta.env.DEV && next.freeLook && !isController ? "\nclick the picture to walk" : "";
     showHud(`${isController ? "remote" : mode}${roomCode ? ` (${roomCode})` : ""}  quality: ${quality.preset}  scene: ${scene.name}  palette: ${palette.name}${walk}`);
-  }
+  } else clearHud();
   activeConn()?.sendHello(scene.id, palette.id, viewport);
 
   menuBtn.style.display = "block";
@@ -3122,6 +3136,8 @@ async function boot(): Promise<void> {
   if (joined && joined.keyed && !isController) startMainPlay(joined, joined === hostConn);
 
   wireDeviceMenu();
+  // Said before there was a toast to say it in.
+  if (hudStays && !hudHasRoom()) showHud(hud.textContent ?? "", true);
   const conn = activeConn();
   if (conn) wireEars(conn);
   if (conn) announceServerOff(conn);
@@ -3376,26 +3392,31 @@ async function boot(): Promise<void> {
   audioPromptDisplayBtn.addEventListener("click", () => void ensureAudio("display"));
   audioPromptSongBtn.addEventListener("click", () => songBar.pick());
 
-  const firstMinuteModule = isController || syntheticFeed ? null : await firstMinuteLoad;
-  if (firstMinuteModule) {
-    firstMinute = firstMinuteModule.createFirstMinute({
-      device: thisDevice().kind,
-      onGallery: bypassGallery ? null : () => navigate({ kind: "gallery" }, "push"),
-      onMic: () => {
-        // Safari keeps the screen on only when asked inside a tap.
-        void requestWakeLock();
-        void ensureAudio("mic");
-        updateMicPrompt();
-      },
-      onSong: () => {
-        void requestWakeLock();
-        songBar.pick();
-      },
-      onDemo: () => {
-        startAnswered = true;
-        updateMicPrompt();
-      },
+  if (firstMinuteLoad !== null && !isController && !syntheticFeed) {
+    const here = firstMinuteLoad.then((module) => {
+      if (!module) return;
+      firstMinute = module.createFirstMinute({
+        device: thisDevice().kind,
+        onGallery: bypassGallery ? null : () => navigate({ kind: "gallery" }, "push"),
+        onMic: () => {
+          // Safari keeps the screen on only when asked inside a tap.
+          void requestWakeLock();
+          void ensureAudio("mic");
+          updateMicPrompt();
+        },
+        onSong: () => {
+          void requestWakeLock();
+          songBar.pick();
+        },
+        onDemo: () => {
+          startAnswered = true;
+          updateMicPrompt();
+        },
+      });
+      updateMicPrompt();
     });
+    // So the demo doesn't flash before its warning is up; a poor connection doesn't hold the page.
+    await Promise.race([here, new Promise((resolve) => setTimeout(resolve, FIRST_MINUTE_WAIT_MS))]);
   }
 
   micPermission = await micPermissionReady;

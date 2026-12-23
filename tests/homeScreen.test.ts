@@ -1,5 +1,12 @@
-import { describe, expect, it } from "vitest";
-import { homeScreenWay, isNextVisit } from "../src/ui/homeScreen.ts";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { isNextVisit, offerHomeScreen } from "../src/ui/homeScreen.ts";
+import { homeScreenWay } from "../src/ui/homeScreenCard.ts";
+
+// The card itself needs a page.
+vi.mock("../src/ui/homeScreenCard.ts", async (original) => ({
+  ...(await original<typeof import("../src/ui/homeScreenCard.ts")>()),
+  homeScreenCard: () => null,
+}));
 
 const IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 26_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko)";
 const at = (userAgent: string, maxTouchPoints = 5) => ({ userAgent, maxTouchPoints });
@@ -13,21 +20,40 @@ const ANDROID = at("Mozilla/5.0 (Linux; Android 16; Pixel 10) AppleWebKit/537.36
 
 describe("the way onto the home screen", () => {
   it("is the browser's own question wherever it hands one over", () => {
-    expect(homeScreenWay(ANDROID, false, true)).toBe("button");
-    expect(homeScreenWay(ANDROID, false, false)).toBeNull();
+    expect(homeScreenWay(ANDROID, true)).toBe("button");
+    expect(homeScreenWay(ANDROID, false)).toBeNull();
   });
 
   it("is the share menu in Safari, and in Chrome on an iPhone", () => {
-    for (const who of [SAFARI, IPAD, CHROME_IOS]) expect(homeScreenWay(who, false, false)).toBe("share");
+    for (const who of [SAFARI, IPAD, CHROME_IOS]) expect(homeScreenWay(who, false)).toBe("share");
   });
 
   it("isn't named where nobody looked it up, or where there is none", () => {
-    for (const who of [FIREFOX_IOS, EDGE_IOS, INSTAGRAM]) expect(homeScreenWay(who, false, false)).toBeNull();
+    for (const who of [FIREFOX_IOS, EDGE_IOS, INSTAGRAM]) expect(homeScreenWay(who, false)).toBeNull();
   });
+});
 
-  it("isn't offered inside the installed app", () => {
-    expect(homeScreenWay(SAFARI, true, false)).toBeNull();
-    expect(homeScreenWay(ANDROID, true, true)).toBeNull();
+describe("who is offered it", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  /** Whether Chrome's own question, asked right after the page began, is kept for the card. */
+  function keepsTheQuestion({ lastHereMs = 26 * 3_600_000, inApp = false, offered = false }): boolean {
+    const win = new EventTarget();
+    vi.stubGlobal("window", win);
+    vi.stubGlobal("navigator", ANDROID);
+    vi.stubGlobal("matchMedia", () => ({ matches: inApp }));
+    vi.stubGlobal("localStorage", { getItem: () => (offered ? "1" : null) });
+    offerHomeScreen(Date.now() - lastHereMs, new Promise(() => {}));
+    const question = new Event("beforeinstallprompt", { cancelable: true });
+    win.dispatchEvent(question);
+    return question.defaultPrevented;
+  }
+
+  it("is somebody who was here before, once, and in a browser", () => {
+    expect(keepsTheQuestion({})).toBe(true);
+    expect(keepsTheQuestion({ lastHereMs: 60_000 })).toBe(false);
+    expect(keepsTheQuestion({ offered: true })).toBe(false);
+    expect(keepsTheQuestion({ inApp: true })).toBe(false);
   });
 });
 

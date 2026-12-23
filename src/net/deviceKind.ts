@@ -55,6 +55,11 @@ export function isIOS(env: BrowserEnv): boolean {
   return isIpad(env) || /iPhone|iPod/.test(env.userAgent);
 }
 
+/** Safari itself. The other browsers on iOS run on its engine and put their own name into its agent string. */
+export function isSafari({ userAgent }: BrowserEnv): boolean {
+  return /Version\/[\d.]+ (Mobile\/\w+ )?Safari\/[\d.]+$/.test(userAgent);
+}
+
 export function detectDeviceKind(env: DeviceEnv): DeviceKind {
   const ua = env.userAgent;
   if (isTvUserAgent(ua)) return "tv";

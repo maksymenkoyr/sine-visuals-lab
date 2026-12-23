@@ -1,4 +1,4 @@
-import { isIOS, type BrowserEnv } from "../net/deviceKind.ts";
+import { isIOS, isSafari, type BrowserEnv } from "../net/deviceKind.ts";
 import type { MicPermission } from "./sourcePref.ts";
 
 /**
@@ -9,7 +9,8 @@ import type { MicPermission } from "./sourcePref.ts";
  *
  * Only one way is named per browser, with the words on its own buttons, looked
  * up on 23 December 2026 in the makers' help pages. Those say little about
- * Firefox and Samsung Internet on Android, which get Chrome's.
+ * Firefox and Samsung Internet on Android, which get Chrome's, and nothing about
+ * the smaller browsers on iOS, which get the switch iOS itself has for each app.
  *
  * A second tap is worth trying first wherever the browser didn't store the no:
  * Safari asks again inside every tap, even right after "Don't Allow" (WebKit's
@@ -30,17 +31,15 @@ export function appBrowser({ userAgent }: BrowserEnv): string | undefined {
   return APP_BROWSERS.find(([words]) => words.test(userAgent))?.[1];
 }
 
-function onMacSafari({ userAgent }: BrowserEnv): boolean {
-  return /Macintosh.*Safari/.test(userAgent) && !/Chrom|Edg/.test(userAgent);
-}
+const onMacSafari = (who: BrowserEnv): boolean => isSafari(who) && !isIOS(who);
 
 /** The way to the site's own microphone switch, as the end of a sentence. */
 function micSwitch(who: BrowserEnv): string {
   const ua = who.userAgent;
   if (isIOS(who)) {
-    return /CriOS/.test(ua)
-      ? "tap the microphone in the address bar, or allow it in the iPhone's Settings → Apps → Chrome"
-      : "tap the button beside the address → Website Settings → Microphone → Allow";
+    if (isSafari(who)) return "tap the button beside the address → Website Settings → Microphone → Allow";
+    if (/CriOS/.test(ua)) return "tap the microphone in the address bar, or allow it in the Settings app → Apps → Chrome";
+    return "allow it in the Settings app → Apps → this browser, or open this page in Safari";
   }
   if (/Android/.test(ua)) return "tap the icon left of the address → Permissions → Microphone → Allow";
   if (/Firefox/.test(ua)) return "click the crossed-out microphone beside the address, remove the block and reload the page";

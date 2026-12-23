@@ -48,10 +48,31 @@ export function isFullscreen(): boolean {
 async function requestFullscreen(el: HTMLElement): Promise<void> {
   try {
     const e = el as PrefixedFullscreenEl;
-    await (e.requestFullscreen ? e.requestFullscreen() : e.webkitRequestFullscreen?.());
+    if (e.requestFullscreen) await e.requestFullscreen();
+    else if (e.webkitRequestFullscreen) {
+      void e.webkitRequestFullscreen();
+      await prefixedAnswer();
+    }
   } catch {
     // ignored — see comment above
   }
+}
+
+const PREFIXED_ANSWER_MS = 1000;
+
+/** The prefixed request (iPads before iPadOS 16.4) returns nothing to wait for: its answer is an event. */
+function prefixedAnswer(): Promise<void> {
+  return new Promise((resolve) => {
+    const done = (): void => {
+      window.clearTimeout(timer);
+      document.removeEventListener("webkitfullscreenchange", done);
+      document.removeEventListener("webkitfullscreenerror", done);
+      resolve();
+    };
+    const timer = window.setTimeout(done, PREFIXED_ANSWER_MS);
+    document.addEventListener("webkitfullscreenchange", done);
+    document.addEventListener("webkitfullscreenerror", done);
+  });
 }
 
 async function exitFullscreen(): Promise<void> {

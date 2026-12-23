@@ -54,6 +54,20 @@ function fakePage(supported: boolean) {
       gesture("pointerdown", "pointerup", "click");
     },
     request: root.requestFullscreen,
+    /** From here on the page has only the prefixed names, as on an iPad before iPadOS 16.4: the
+     *  request returns nothing, and the answer comes as an event some time later. */
+    prefixedOnly(granted: boolean) {
+      Object.assign(root, {
+        requestFullscreen: undefined,
+        webkitRequestFullscreen: () => {
+          if (!inGesture) return;
+          setTimeout(() => {
+            if (granted) Object.assign(doc, { webkitFullscreenElement: root });
+            doc.dispatchEvent(new Event(granted ? "webkitfullscreenchange" : "webkitfullscreenerror"));
+          }, 200);
+        },
+      });
+    },
     chromeHidden: () => classes.has("chrome-idle"),
     tap: () => gesture("pointerdown", "pointerup", "click"),
     key: () => gesture("keydown"),
@@ -187,5 +201,18 @@ describe("fill", () => {
     page.duringTap(() => page.mode.toggle());
     await vi.advanceTimersByTimeAsync(0);
     expect(page.mode.active()).toBe(false);
+  });
+
+  it.each([true, false])("lets its button wait for an old iPad's answer (granted: %s)", async (granted) => {
+    const page = fakePage(true);
+    page.prefixedOnly(granted);
+    page.mode.fill();
+    await vi.advanceTimersByTimeAsync(2000);
+    page.duringTap(() => page.mode.toggle());
+    await vi.advanceTimersByTimeAsync(100);
+    expect(page.mode.active()).toBe(true);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(page.mode.active()).toBe(granted);
+    expect(page.buttonSays()).toBe(granted ? "Exit fullscreen" : "Enter fullscreen");
   });
 });

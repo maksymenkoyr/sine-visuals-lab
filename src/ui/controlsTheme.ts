@@ -1010,6 +1010,8 @@ body.vc-keys-reveal [data-keycap]::after {
   opacity: 0; pointer-events: none; transition: opacity 0.18s ease, transform 0.18s ease;
 }
 .vc-toast-show { opacity: 1; transform: translate(-50%, 0); }
+.vc-toast-stays.vc-toast-show { pointer-events: auto; cursor: pointer; }
+.vc-toast-stays::after { content: "×"; margin-left: 10px; font-size: 15px; }
 
 /* The instant tooltip (tooltip.ts) for a jack, a row's input port or sparkline (the
  * pinned patch panel uses .vc-drive-bottom-hint instead). Its --c is set by

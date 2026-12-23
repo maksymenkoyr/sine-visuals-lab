@@ -655,8 +655,11 @@ export interface DeviceMenu {
   settingChanged(sceneId: string, key: string): void;
   /** The stem split runs only while this is true (src/render/stemReaders.ts). */
   isStemsRowOnScreen(): boolean;
-  /** One line over whatever is on the screen, the gallery too, for a few seconds. */
+  /** One line over whatever is on the screen, the gallery too, for a few seconds. With `Infinity` it
+   *  stays until the next one, a tap on it, or `hush`. */
   say(text: string, durationMs?: number): void;
+  /** Takes down a line that stays. */
+  hush(): void;
 }
 
 // ---- styles --------------------------------------------------------------
@@ -4839,6 +4842,9 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
   toastEl.setAttribute("role", "status");
   document.body.appendChild(toastEl);
   let toastTimer: ReturnType<typeof setTimeout> | null = null;
+  let toastStays = false;
+  const hideToast = (): void => toastEl.classList.remove("vc-toast-show");
+  toastEl.addEventListener("click", hideToast);
   function showToast(text: string, durationMs = 2200): void {
     toastEl.textContent = text;
     // Above what stands in its place, so that stays readable: the card that asks for a sound source
@@ -4847,9 +4853,11 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
       .map((el) => el.getBoundingClientRect())
       .find((box) => box.height > 0);
     toastEl.style.bottom = below ? `${innerHeight - below.top + 10}px` : "";
+    toastStays = durationMs === Infinity;
+    toastEl.classList.toggle("vc-toast-stays", toastStays);
     toastEl.classList.add("vc-toast-show");
     if (toastTimer) clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => toastEl.classList.remove("vc-toast-show"), durationMs);
+    toastTimer = toastStays ? null : setTimeout(hideToast, durationMs);
   }
 
   /** Recomputes every selection-driven visual together: on a pin, a preview
@@ -6742,7 +6750,7 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
     stopWheelHalves?.();
     stopWheelHalves = undefined;
     refreshCableVisibility();
-    toastEl.classList.remove("vc-toast-show");
+    if (!toastStays) hideToast();
     positionSoloEye();
     deps.setInputPreviewActive(false);
     sourceRow.endEdit();
@@ -6784,6 +6792,9 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
     applyMidiCc: (target, cc) => midiCard?.applyCc(target, cc),
     isStemsRowOnScreen: () => isOpen && audioMeters.stemRowsOnScreen(),
     say,
+    hush: () => {
+      if (toastStays) hideToast();
+    },
     update(
       frame: FeatureFrame | null,
       rawBands: Float32Array | null,

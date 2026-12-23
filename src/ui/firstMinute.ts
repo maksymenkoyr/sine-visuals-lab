@@ -182,7 +182,7 @@ interface StartAsk {
   input: string;
   /** Why the last try gave no microphone. */
   problem: string | null;
-  /** A try is under way: the browser's own question may be up. */
+  /** The visitor's own try is under way: the browser's question may be up. */
   asking: boolean;
 }
 
@@ -197,8 +197,7 @@ export interface FirstMinuteDeps {
 }
 
 export interface FirstMinute {
-  /** Puts the start screen up, or takes it down (null). A try that began without
-   *  it (the microphone is already allowed) doesn't bring it up. */
+  /** Puts the start screen up, or takes it down (null). */
   ask(what: StartAsk | null): void;
   /** A microphone has opened: the hearing bar starts over. */
   opened(): void;
@@ -287,9 +286,8 @@ export function createFirstMinute(deps: FirstMinuteDeps): FirstMinute {
   return {
     ask(what) {
       const wasUp = start.classList.contains("up");
-      const up = what !== null && (wasUp || !what.asking);
-      start.classList.toggle("up", up);
-      if (!what || !up) return; // keeps its words while it fades
+      start.classList.toggle("up", what !== null);
+      if (!what) return; // keeps its words while it fades
       setLiveText(sceneName, what.scene);
       const said = what.asking ? null : what.problem;
       problem.hidden = said === null;

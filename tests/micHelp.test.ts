@@ -11,6 +11,8 @@ const MAC = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/";
 const VISITORS = {
   iPhone: at(`${IPHONE} Version/26.2 Mobile/15E148 Safari/604.1`),
   "Chrome on an iPhone": at(`${IPHONE} CriOS/143.0.0.0 Mobile/15E148 Safari/604.1`),
+  "Firefox on an iPhone": at(`${IPHONE} FxiOS/146.0 Mobile/15E148 Safari/605.1.15`),
+  "Edge on an iPhone": at(`${IPHONE} Version/26.0 EdgiOS/143.0.0.0 Mobile/15E148 Safari/605.1.15`),
   iPad: at(`${MAC}605.1.15 (KHTML, like Gecko) Version/26.2 Safari/605.1.15`),
   "Android phone": at(`${ANDROID} Chrome/143.0.0.0 Mobile Safari/537.36`),
   "Safari on a Mac": at(`${MAC}605.1.15 (KHTML, like Gecko) Version/26.2 Safari/605.1.15`, 0),
@@ -22,6 +24,8 @@ describe("a refused microphone", () => {
   it.each([
     ["iPhone", "Website Settings"],
     ["Chrome on an iPhone", "address bar"],
+    ["Firefox on an iPhone", "Settings app"],
+    ["Edge on an iPhone", "Settings app"],
     ["iPad", "Website Settings"],
     ["Android phone", "Permissions"],
     ["Safari on a Mac", "Settings for This Website"],
