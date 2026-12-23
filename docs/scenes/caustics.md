@@ -1080,6 +1080,8 @@ reference-measurement workflow used by later scenes.
     would lose a third of its kicks.
   - Fast check: 85% of the frame used, 12.6x against silence, +24% after a kick,
     light swings 1.7x, change in 10 s 5.8.
+  - tune-real, 20 s of a 121 BPM song then silence: change median 10.99 and p95
+    22.30 against 0.78 and 0.92; hits a minute 426 against 0.
 
 ## Tuning notes
 
