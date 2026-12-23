@@ -520,7 +520,7 @@ the same beat. The scene was calm on purpose until 2026-12-23.
     loudness is smoothed like Cloud light's, so the wind no longer surges on a
     kick. The evening pull starts from nothing at noon, the left edge lost its lit
     stripe before noon, and a resize runs the opening again.
-- 2026-12-23 — Second scene factory round. Blind agents had marked the first at
+- 2026-12-23 (#925) — Second scene factory round. Blind agents had marked the first at
   18.5 of 32: the same scattered clouds in new places, a steady light, and no hit
   on any cloud. This round had two numbers to reach, Light swings 1.6x and Change
   in 10 s 3.5.
