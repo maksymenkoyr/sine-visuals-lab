@@ -34,8 +34,8 @@ vec4 lot(vec2 id) { return bytes(cellBits(id, 255, 2u)); }
 // How a piece lies: how far from its place, and how turned.
 void lie(vec2 id, vec2 c, vec4 lot, out vec2 away, out vec2 turn) {
   vec2 h = lot.xy - 0.5, k = bytes(cellBits(id, 255, 20u + uint(uCount))).xy - 0.5, off = c - uStruck * rows();
-  // Thrown any further, a piece would sweep across its neighbour's place and back.
-  float burst = min(ring(c / rows(), 2.4), 1.05), angle = h.y * 0.075 + k.y * 0.34 * burst;
+  // Thrown any further, a piece would sweep across its neighbour's place and back, and a big one flashes.
+  float burst = min(ring(c / rows(), 2.4), 0.9) * min(1.0, 1.0 / uSize), angle = h.y * 0.075 + k.y * 0.34 * burst;
   away = h * 0.075 + (k * 0.18 + off / max(length(off), 0.6) * 0.30 * (0.9 + k.x)) * burst;
   turn = vec2(cos(angle), sin(angle)) * (1.0 + 0.10 * burst * k.x);
 }

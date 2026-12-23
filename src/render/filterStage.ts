@@ -56,33 +56,48 @@ const MOVES_FROM = 0.3;
 const HIT_GAP_SEC = 0.38;
 /** A rise smaller than this isn't a new hit. */
 const HIT_RISE = 0.1;
+/** How long a hit may still grow: a smoothed wire takes a few frames to climb. */
+const LANDING_SEC = 0.12;
+/** A hit fades at least this fast, a second, or a wire that stays up would leave its ring standing in the picture. */
+const SLOWEST_FADE = 1;
 
-/** What a filter gets to see of its wire. */
+/** The hit a filter answers, and what stepFilterHit needs to know the next one by. */
 export interface FilterHit {
-  /** 0..1: falls after a hit, which is how a filter knows how long ago the hit was. */
-  level: number;
+  /** 1 as it comes, then to 0 as fast as the wire falls: how far its ring has run. */
+  left: number;
+  /** How hard it was, 0..1. */
+  force: number;
   /** Hits answered so far, for a filter that moves another way each time. */
   count: number;
-  /** When the last one came, in seconds. */
+  /** When it came, in seconds. */
   at: number;
-  /** A hit that came too soon is on its way down. */
-  skipping: boolean;
+  /** It has only just come and the wire hasn't fallen since, so what the wire still climbs is part of it. */
+  landing: boolean;
+  /** The wire's last reading and its time, and the reading that a new rise counts from. */
+  wire: number;
+  seen: number;
+  from: number;
 }
 
-export const NO_HIT: FilterHit = { level: 0, count: 0, at: -HIT_GAP_SEC, skipping: false };
+export const NO_HIT: FilterHit = { left: 0, force: 0, count: 0, at: -HIT_GAP_SEC, landing: false, wire: 0, seen: 0, from: 0 };
 
 /** `was` a moment later, at `now` seconds, with the wire at `reading`. */
 export function stepFilterHit(was: FilterHit, reading: number, now: number): FilterHit {
-  if (reading <= was.level) return { ...was, level: reading, skipping: false };
-  if (was.skipping) return was;
-  if (reading - was.level < HIT_RISE) return { ...was, level: reading };
-  if (now - was.at < HIT_GAP_SEC) return { ...was, skipping: true };
-  return { level: reading, count: was.count + 1, at: now, skipping: false };
+  const fell = reading < was.wire;
+  const landing = was.landing && !fell && now - was.at < LANDING_SEC;
+  const next = { ...was, landing, wire: reading, seen: now, from: fell || landing ? reading : was.from };
+  if (landing) return { ...next, left: 1, force: Math.max(was.force, reading) };
+  if (reading - next.from >= HIT_RISE && now - was.at >= HIT_GAP_SEC) {
+    return { ...next, left: 1, force: reading, count: was.count + 1, at: now, landing: true, from: reading };
+  }
+  const fade = Math.exp(-Math.max(0, now - was.seen) * SLOWEST_FADE);
+  return { ...next, left: was.left * (fell ? Math.min(fade, reading / was.wire) : fade) };
 }
 
 /** How far from the middle a hit may strike, as a share of the picture. The further apart two strikes, the
- *  later or earlier their rings reach a spot, and HIT_GAP_SEC has to leave room for that. */
-const STRIKE_SPREAD = 0.15;
+ *  later or earlier their rings reach a spot, and HIT_GAP_SEC has to leave room for that: at 0.15 the
+ *  kick's slow fall let two rings through the LED wall's edges almost at once. */
+const STRIKE_SPREAD = 0.06;
 
 /** Where hit number `count` strikes, as shares of the picture from its middle. Steps of these two
  *  sizes (the R2 sequence) spread the points evenly, so two hits in a row are never close. */
@@ -130,7 +145,7 @@ uniform highp sampler2D uFirst;
 // The picture's size and uFirst's, in pixels.
 uniform vec2 uRes, uFirstSize;
 uniform float uTime, uSize, uAmount;
-// How far the last hit has faded (1 to 0), the same times the Punch slider, and which hit it was.
+// How far the last hit has faded (1 to 0), the same times its strength and the Punch slider, and which hit it was.
 uniform float uHit, uPunch, uCount;
 // Where it struck, in picture heights from the middle.
 uniform vec2 uStruck;
@@ -302,8 +317,8 @@ export function createFilterStage(gl: WebGL2RenderingContext): FilterStage {
         p.setF("uTime", clock);
         p.setF("uSize", filterSize(look.size, w / h));
         p.setF("uAmount", look.amount);
-        p.setF("uHit", hit.level);
-        p.setF("uPunch", hit.level * look.punch);
+        p.setF("uHit", hit.left);
+        p.setF("uPunch", hit.left * hit.force * look.punch);
         p.setF("uCount", hit.count % 256);
         p.setV2("uStruck", (x * w) / h, y);
         drawFullscreenQuad(gl, vao);

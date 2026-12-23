@@ -31,7 +31,8 @@ vec3 filtered(vec2 uv) {
   float n = 46.0 / uSize;
   float high = 0.150 * sqrt(uSize) * MOST;
   float wave = ring((uv - 0.5) * vec2(ASPECT, 1.0), 3.2);
-  float wide = max(0.0026 * (1.0 + 0.45 * wave) * sqrt(uSize), 1.0 / uRes.y);
+  // Any thinner, a line's light depends on where it falls between two pixels, and a hit makes it flicker.
+  float wide = max(0.0026 * (1.0 + 0.45 * wave) * sqrt(uSize), 1.6 / uRes.y);
   // The nearest line that could reach this height, then backwards from there.
   float y = uv.y * (1.0 + 0.30 * high) - 0.02 - 0.32 / n * wave;
   float line0 = max(floor((y - high) * n), -LEAD);

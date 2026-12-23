@@ -34,7 +34,7 @@ import type { SceneSetting } from "./sceneSettings.ts";
  * never below 0 for a slider that starts at 0 or above (a negative glow or
  * size is a shader's NaN, not a look). Only continuous settings: a toggle,
  * an option, or a step of 1 or more (a count) takes none, whose max is usually a hard limit in the
- * scene's code. The bound matters because the value persists — a typo that
+ * scene's code, and neither does a setting that says so (`hardEnds`). The bound matters because the value persists — a typo that
  * stalls the GPU would stall it again on every load. Dev builds lift it for
  * tuning (`unbounded`), as the old dev-only pins did.
  */
@@ -185,13 +185,13 @@ export function sliderSpan(range: { min: number; max: number }, ...extra: (numbe
   return { lo, hi };
 }
 
-type Range = Pick<SceneSetting, "min" | "max" | "step" | "type">;
+type Range = Pick<SceneSetting, "min" | "max" | "step" | "type" | "hardEnds">;
 
 /** The span a custom value may take for this setting, or null when it takes
- *  none (a toggle, an option, or — outside a dev build — a count). See the
- *  header. */
+ *  none (a toggle, an option, hard ends, or — outside a dev build — a count).
+ *  See the header. */
 export function customReach(range: Range, unbounded = false): { lo: number; hi: number } | null {
-  if (range.type !== undefined) return null;
+  if (range.type !== undefined || range.hardEnds) return null;
   if (unbounded) return { lo: -Infinity, hi: Infinity };
   if (range.step !== undefined && range.step >= 1) return null;
   const span = range.max - range.min;

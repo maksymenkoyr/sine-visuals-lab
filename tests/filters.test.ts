@@ -1,5 +1,7 @@
 import { readdirSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
+import { GROUP_TUNING } from "../src/render/bandEnergy.ts";
+import { customReach, fitCustom } from "../src/render/customValues.ts";
 import type { SceneDrives } from "../src/render/drives.ts";
 import { filterLook, loadFilters } from "../src/render/filterLook.ts";
 import { filterPace, filterShaders, filterSize, NO_HIT, stepFilterHit, strikePoint, type FilterHit } from "../src/render/filterStage.ts";
@@ -37,44 +39,65 @@ describe("every filter", () => {
 });
 
 describe("what a filter answers", () => {
-  /** Kicks at these seconds, each a jump to 1 that falls within a quarter of a second, seen at 60 frames a second. */
-  const play = (kicks: number[], sec: number): FilterHit[] => {
+  /** The kick wire's own fall, and one much faster. */
+  const FALLS = [GROUP_TUNING.low.pulseDecayRate, 12];
+  /** What a filter sees of a wire over `sec` seconds, at 60 frames each. */
+  const watch = (wire: (t: number) => number, sec: number): FilterHit[] => {
     const seen: FilterHit[] = [];
     let hit = NO_HIT;
-    for (let i = 0; i <= sec * 60; i++) {
-      const t = i / 60;
-      const last = Math.max(...kicks.filter((k) => k <= t), -9);
-      hit = stepFilterHit(hit, Math.exp(-(t - last) * 12), t);
-      seen.push(hit);
-    }
+    for (let i = 0; i <= sec * 60; i++) seen.push((hit = stepFilterHit(hit, wire(i / 60), i / 60)));
     return seen;
   };
-  const answered = (kicks: number[]) => play(kicks, kicks.at(-1)! + 0.5).at(-1)!.count;
+  /** Twenty kicks from half a second on, `gap` seconds apart, each a jump to 1. */
+  const kicks = (gap: number, fall: number) => {
+    const wire = (t: number) => {
+      const last = Math.min(19, Math.floor((t - 0.5) / gap + 1e-6));
+      return last < 0 ? 0 : Math.exp(-(t - 0.5 - last * gap) * fall);
+    };
+    return watch(wire, 0.5 + 20 * gap);
+  };
 
-  it("is every kick of a fast house track, but no more than three a second", () => {
-    const every = (gap: number) => Array.from({ length: 20 }, (_, i) => 0.5 + i * gap);
-    expect(answered(every(60 / 150))).toBe(20);
-    const roll = play(every(0.12), 3);
-    for (let from = 0; from + 60 < roll.length; from++) expect(roll[from + 60].count - roll[from].count).toBeLessThanOrEqual(3);
+  it.each(FALLS)("is every kick up to a fast house track's 150 a minute (falling at %s)", (fall) => {
+    for (const bpm of [100, 128, 150]) expect(kicks(60 / bpm, fall).at(-1)!.count, `${bpm}`).toBe(20);
   });
 
-  it("never rises on a hit it leaves out", () => {
-    const seen = play([0.5, 0.65], 1.2);
-    const at = (t: number) => seen[Math.round(t * 60)];
-    expect(at(0.65).skipping).toBe(true);
-    for (let t = 0.52; t < 1.2; t += 1 / 60) expect(at(t).level).toBeLessThanOrEqual(at(t - 1 / 60).level + 1e-9);
+  it.each(FALLS)("goes on at any tempo, and never more than three times a second (falling at %s)", (fall) => {
+    for (const bpm of [160, 174, 200, 300, 500]) {
+      const seen = kicks(60 / bpm, fall);
+      const sec = 20 * (60 / bpm);
+      expect(seen.at(-1)!.count / sec, `${bpm}`).toBeGreaterThan(1.25);
+      for (let i = 60; i < seen.length; i++) expect(seen[i].count - seen[i - 60].count, `${bpm}`).toBeLessThanOrEqual(3);
+      // A ring that stood still would hang in the picture, one that ran back would light it twice.
+      for (let i = 1; i < seen.length; i++) {
+        if (seen[i - 1].left > 0 && seen[i].left < 1) expect(seen[i].left, `${bpm}`).toBeLessThan(seen[i - 1].left);
+      }
+    }
+  });
+
+  it("is one hit when the wire takes a few frames to climb, and as hard as where it gets to", () => {
+    const climb = [0, 0.15, 0.15, 0.35, 0.35, 0.7, 0.7, 1, 1, 0.94, 0.94, 0.88];
+    const seen = watch((t) => climb[Math.min(climb.length - 1, Math.round(t * 60))], 1);
+    expect(seen[8]).toMatchObject({ count: 1, left: 1, force: 1 });
+    expect(seen.at(-1)!.count).toBe(1);
+    expect(seen.at(-1)!.left).toBeLessThan(0.5);
+  });
+
+  it("runs out under a wire that stays up", () => {
+    const seen = watch((t) => (t < 0.5 ? 0 : 0.8), 4);
+    expect(seen.at(-1)!.count).toBe(1);
+    expect(seen.at(-1)!.left).toBeLessThan(0.05);
   });
 
   it("isn't a wobble on the way down", () => {
-    const down = stepFilterHit({ level: 0.5, count: 4, at: 0, skipping: false }, 0.55, 2);
-    expect(down).toMatchObject({ level: 0.55, count: 4 });
+    const wobble = [0.6, 0.55, 0.5, 0.55, 0.5, 0.45, 0.5, 0.44];
+    expect(watch((t) => wobble[Math.min(7, Math.floor(t * 4))], 3).at(-1)!.count).toBe(1);
   });
 
   it("strikes near the middle, and never twice in one spot", () => {
     for (let i = 0; i < 200; i++) {
       const [a, b] = [strikePoint(i), strikePoint(i + 1)];
-      for (const v of a) expect(Math.abs(v)).toBeLessThanOrEqual(0.15);
-      expect(Math.hypot(a[0] - b[0], a[1] - b[1])).toBeGreaterThan(0.05);
+      for (const v of a) expect(Math.abs(v)).toBeLessThanOrEqual(0.06);
+      expect(Math.hypot(a[0] - b[0], a[1] - b[1])).toBeGreaterThan(0.02);
     }
   });
 });
@@ -111,6 +134,17 @@ describe("which filter a scene has", () => {
         throw new Error("read");
       }),
     ).not.toThrow();
+  });
+
+  it("stops a typed number at its sliders' ends, on the dev server too", () => {
+    for (const key of [FILTER_SIZE_KEY, FILTER_AMOUNT_KEY, FILTER_PUNCH_KEY]) {
+      expect(customReach(spec(key), true), key).toBeNull();
+      expect(fitCustom(spec(key), -1, true), key).toBeNull();
+      set(key, -1);
+      expect(getSceneSetting(scene.id, spec(key)), key).toBe(spec(key).min);
+      set(key, 9);
+      expect(getSceneSetting(scene.id, spec(key)), key).toBe(spec(key).max);
+    }
   });
 
   it("leaves its sliders out of the panel while none is picked", () => {

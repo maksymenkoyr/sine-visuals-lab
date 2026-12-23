@@ -81,6 +81,8 @@ export interface SceneSetting {
   max: number;
   step: number;
   default: number;
+  /** A number typed past the slider's ends stops at them (customValues.ts). */
+  hardEnds?: true;
   /** "boolean" renders as a checkbox (still stored/uploaded as 0/1) instead
    *  of a range slider; "enum" renders as a row of named chips whose index
    *  is the stored/uploaded value (set `options`, and min/max/step to

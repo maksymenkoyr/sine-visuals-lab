@@ -19,8 +19,9 @@ vec3 colour(vec2 id, float n) { return area((id + 0.5) / n / vec2(ASPECT, 1.0) +
 
 export const blocks: FilterShader = {
   first: `${shared}
+// Big columns rise no further than those of size 1: their sides would come and go with every hit.
 float tall(vec2 id, float n) {
-  return ((0.10 + 0.90 * pow(bright(colour(id, n)), 0.85) + 0.05 * hashCell(id, 255, 1u)) * TALL + 0.75 / n * ring((id + 0.5) / n, 4.0)) / MOST;
+  return ((0.10 + 0.90 * pow(bright(colour(id, n)), 0.85) + 0.05 * hashCell(id, 255, 1u)) * TALL + 0.75 / max(n, 38.0) * ring((id + 0.5) / n, 4.0)) / MOST;
 }
 vec4 first(vec2 at) {
   float n = 38.0 / uSize;

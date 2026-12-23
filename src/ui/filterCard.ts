@@ -8,13 +8,15 @@ import { FONT_MONO, SCENE_VIOLET } from "./controlsTheme.ts";
  * filter's sliders are ordinary setting rows, which deviceMenu.ts puts under
  * the tiles.
  *
- * A press shows a filter at once. Let go within HOLD_MS and it is picked. Held
- * longer it is like a held effect (render/heldEffects.ts): letting go brings
- * back what was there before. Both go through the setting, so a held filter too
- * reaches the pop-out and a TV, and waits for Play in Cue.
+ * A press shows a filter at once. Let go on the tile within HOLD_MS and it is
+ * picked. Held longer it is like a held effect (render/heldEffects.ts): letting
+ * go brings back what was there before. Both go through the setting, so a held
+ * filter too reaches the pop-out and a TV, and waits for Play in Cue.
  *
  * A finger has to rest on a tile for REST_MS first, or scrolling the panel
- * would flash the filters it passes over. From then on it doesn't scroll.
+ * would flash the filters it passes over. From then on it doesn't scroll. A
+ * finger that has moved gets no click from the browser, so a press is settled
+ * where it is let go, and a click only counts without one (a screen reader's).
  *
  * The stills (tools/gallery-stills.mjs --filters) aren't pinned
  * (src/pinnedAssets.ts): a tile whose still is gone keeps its name.
@@ -57,10 +59,11 @@ export interface FilterTiles {
 }
 
 export function createFilterTiles(deps: FilterTilesDeps): FilterTiles {
-  let lastPicked = 1;
-  const pick = (index: number): void => {
-    if (index > 0) lastPicked = index;
-    deps.set(deps.currentSceneId(), index);
+  /** By scene, the filter it had before None: what T brings back. */
+  const before = new Map<string, number>();
+  const pick = (index: number, sceneId = deps.currentSceneId(), was = deps.get(sceneId)): void => {
+    if (index === 0 && was > 0) before.set(sceneId, was);
+    deps.set(sceneId, index);
     settle();
   };
   const spec: PickerRowSpec = {
@@ -75,12 +78,12 @@ export function createFilterTiles(deps: FilterTilesDeps): FilterTiles {
     tiles: true,
     defaultValue: 0,
     get: () => deps.get(deps.currentSceneId()),
-    set: pick,
+    set: (index) => pick(index),
     wire: (row, strip, a) =>
       deps.wire(row, strip, {
         reset: a.reset,
         toggleOff: () => {
-          pick(spec.get() > 0 ? 0 : lastPicked);
+          pick(spec.get() > 0 ? 0 : (before.get(deps.currentSceneId()) ?? 1));
           picker.sync();
         },
       }),
@@ -100,8 +103,8 @@ export function createFilterTiles(deps: FilterTilesDeps): FilterTiles {
   }
 
   let press: { pointer: number; tile: Element; index: number; sceneId: string; was: number; since: number; shown: boolean; rest?: ReturnType<typeof setTimeout> } | null = null;
-  /** A click that comes before this moment only ends a hold. */
-  let holdClickUntil = 0;
+  /** A click that comes before this moment belongs to the press just let go. */
+  let settledUntil = 0;
   let byFinger = false;
 
   function show(): void {
@@ -111,33 +114,37 @@ export function createFilterTiles(deps: FilterTilesDeps): FilterTiles {
     picker.sync();
   }
 
-  /** `onTile`: let go on the tile, so a click follows, which picks it. */
   function letGo(onTile: boolean): void {
     if (!press) return;
-    const { sceneId, was, since, shown, rest } = press;
+    const { sceneId, index, was, since, shown, rest } = press;
     press = null;
     clearTimeout(rest);
     const now = performance.now();
-    if (onTile && now - since < HOLD_MS) return;
-    if (!shown) return;
-    holdClickUntil = now + HOLD_MS;
-    deps.set(sceneId, was);
+    settledUntil = now + HOLD_MS;
+    if (onTile && now - since < HOLD_MS) {
+      pick(index, sceneId, was);
+      if (!byFinger) strip.focus();
+    } else if (shown) {
+      // A pad, Autopilot or the room may have changed the filter meanwhile, and that stays.
+      if (deps.get(sceneId) === index) deps.set(sceneId, was);
+      settle();
+    }
     picker.sync();
-    settle();
   }
 
   strip.addEventListener("pointerdown", (e) => {
     const tile = (e.target as Element).closest("[role=radio]");
     if (!tile || e.button > 0 || press) return;
-    holdClickUntil = 0;
+    settledUntil = 0;
     byFinger = e.pointerType === "touch";
     const sceneId = deps.currentSceneId();
     press = { pointer: e.pointerId, tile, index: [...strip.children].indexOf(tile), sceneId, was: deps.get(sceneId), since: performance.now(), shown: false };
     if (byFinger) press.rest = setTimeout(show, REST_MS);
     else show();
   });
+  // A finger's events all go to the tile it came down on, wherever it is now.
   window.addEventListener("pointerup", (e) => {
-    if (e.pointerId === press?.pointer) letGo(press.tile.contains(e.target as Node | null));
+    if (e.pointerId === press?.pointer) letGo(press.tile.contains(document.elementFromPoint(e.clientX, e.clientY)));
   });
   window.addEventListener("pointercancel", (e) => {
     if (e.pointerId === press?.pointer) letGo(false);
@@ -155,14 +162,13 @@ export function createFilterTiles(deps: FilterTilesDeps): FilterTiles {
   strip.addEventListener(
     "click",
     (e) => {
-      if (performance.now() < holdClickUntil) e.stopPropagation();
+      if (performance.now() >= settledUntil) return;
+      e.stopPropagation();
+      // Focus shows the strip's hint, on a phone over the slider a finger goes for next.
+      if (byFinger) (document.activeElement as HTMLElement | null)?.blur();
     },
     true,
   );
-  // Focus shows the strip's hint, on a phone over the slider a finger goes for next.
-  strip.addEventListener("click", () => {
-    if (byFinger) strip.blur();
-  });
   strip.addEventListener("error", (e) => (e.target as Element).remove(), true);
 
   return {
