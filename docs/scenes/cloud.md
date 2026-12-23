@@ -24,7 +24,8 @@ motion, both computed in JS so the shader never sees a growing coordinate
   don't lose contrast together. `BOIL_RATE` and `BOIL_OCTAVE_GROWTH` set the
   pace.
 
-Light: `heartAt` moves the heart on a slow closed path, and brightness falls off
+Light: `heartAt` moves the heart on a slow path, on a phase of its own that
+follows the churn only up to `HEART_RATE_MAX`, and brightness falls off
 with the distance from it, bent by the outer warp so no disc shows. The body has
 a soft shoulder that ends short of white, which is left to the threads.
 `advanceWaves` keeps the light waves (a few slots, each with an age and a size)
@@ -37,8 +38,8 @@ blue, electric blue, ice. `CLOUD_GAIN` is the cloud fbm's octave gain. The pure
 helpers are tested in `tests/cloud.test.ts`.
 
 Settings: Form `scale`, `warp` (Curl), `filaments`; Motion `churn`, `surge`;
-Look `light` (Brightness), `glow` (Light wave), `colours`. Drives (drives.ts):
-`surge` ← All level (`frame.energy`), `glow` ← Kick, a hit driver
+Look `light` (Brightness), `wave` (Light wave), `colours`. Drives (drives.ts):
+`surge` ← All level (`frame.energy`), `wave` ← Kick, a hit driver
 (`drives.fired` + `hitSize`). `colours` blends toward the room palette's ramp,
 thin cloud falling to the palette's ground so the darks stay.
 
@@ -134,10 +135,11 @@ and new in turn (`tools/gpu-bench.mjs`): 4.6 against 4.9 ms and 4.2 against
   - Glow became Light wave: a hit used to lift the whole frame, which read as
     "brighter". Flare is deleted and folded into it (its widening of the
     threads lives on); at some 340 hits a minute it was nearly always on. A
-    saved Flare value is dropped.
+    saved Flare value is dropped, and so is a saved Glow with its wire: an old
+    look can open as a different picture.
   - Surge also swells the heart, since its speed-up alone looked like Churn.
   - Ranges: Cloud size 0.6–3 at 1.4 (was 0.4–2.5 at 1), Curl 0–3 (was 0–2),
-    Churn 0.2–2.5 at 0.8 (was 0–3 at 1), Surge 0–2.5 (was 0–3), Brightness
+    Churn 0–2.5 at 0.8 (was 0–3 at 1), Surge 0–2.5 (was 0–3), Brightness
     0.5–1.4 (was 0.3–1.6). Filaments keeps 0–2 and rests at 0.8, not 1. Auto
     weights are rescaled to move the picture as far as before.
   - Colours: thin cloud now falls to the palette's ground. Before, the upper
@@ -154,6 +156,11 @@ and new in turn (`tools/gpu-bench.mjs`): 4.6 against 4.9 ms and 4.2 against
 | before | 97% | 2.4x | +24% | 31% | 0.63 | 0 | pass |
 | after | 98% | 3.9x | +23% | 36% | 0.74 | 1 | pass |
 
+  - After a review: Light wave has its own key (`wave`). Churn goes down to 0, so
+    the cloud can stand still. A strong Surge wire no longer races the heart and
+    drags the waves with it, and the churn has a ceiling (`CHURN_RATE_MAX`). Fast
+    hits no longer cut a visible wave off. The default picture stayed the same;
+    the scene check read 3.8x song against silence and +22% after a kick.
   - Two blind judges, shown both versions unlabelled, chose the new look (93 %
     and 97 % sure); a third scored it 25 of 32 on the bar, against 10, with no
     point missing. What the old one did better: an even, calm blue that would sit

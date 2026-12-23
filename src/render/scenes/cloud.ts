@@ -29,7 +29,7 @@ import { NOISE_HASH_GLSL, NOISE_MASK, wrapFlow } from "../noiseHash.ts";
  * sits behind the holes near the heart.
  *
  * Reactions, each on a drive (drives.ts): `surge` speeds the churn up and
- * swells the heart (energy), `glow` starts a light wave at the heart on a kick
+ * swells the heart (energy), `wave` starts a light wave at the heart on a kick
  * (`advanceWaves`), which lights the threads most and the cloud less.
  *
  * Colour: `cloudRamp`, black through violet and blue to ice. `colours` blends
@@ -99,13 +99,21 @@ export function boilDepths(ph: number, out: Float32Array = new Float32Array(FBM_
   return out;
 }
 
-/** One frame of the churn phase: `rate` is churn × (1 + surge reading). */
-export function advanceChurn(ph: number, dtSec: number, rate: number): number {
+/** The churn rate with Churn and Surge at their tops and a full reading on the
+ *  wire. A stronger wire churns no faster: beyond this the cloud flickers. */
+export const CHURN_RATE_MAX = 8.75;
+/** The heart keeps the churn's pace up to here, just above what the default
+ *  settings reach on loud music. The waves are drawn around the heart, so a
+ *  faster one would drag them sideways while they are still bright. */
+export const HEART_RATE_MAX = 3;
+
+/** One frame of a phase that runs at `rate`, at most `maxRate`. */
+export function advanceChurn(ph: number, dtSec: number, rate: number, maxRate = CHURN_RATE_MAX): number {
   if (!(dtSec > 0) || !Number.isFinite(rate)) return ph;
-  return ph + Math.min(dtSec, MAX_STEP_SEC) * Math.max(0, rate);
+  return ph + Math.min(dtSec, MAX_STEP_SEC) * Math.min(maxRate, Math.max(0, rate));
 }
 
-/** Where the heart sits at churn phase `ph`, as a share of the half-width
+/** Where the heart sits at its phase `ph`, as a share of the half-width
  *  and half-height: a slow wander that starts off-centre. Reduced in float64
  *  like the churn paths. */
 export function heartAt(ph: number, out: Float32Array = new Float32Array(2)): Float32Array {
@@ -114,16 +122,18 @@ export function heartAt(ph: number, out: Float32Array = new Float32Array(2)): Fl
   return out;
 }
 
-/** Light waves alive at once. The oldest gives way to a new hit, by which
- *  time it has faded even at a fast kick. */
-export const WAVE_SLOTS = 3;
+/** Light waves alive at once. A new wave takes the oldest slot, so WAVE_SLOTS
+ *  times WAVE_GAP_SEC has to outlast a wave (WAVE_FADE_SEC). */
+export const WAVE_SLOTS = 8;
+/** A hit this soon after a wave started joins that wave. */
+export const WAVE_GAP_SEC = 0.14;
+/** The shader skips a wave weaker than this; its light no longer shows. */
+const WAVE_UNSEEN = 0.01;
 /** How far a wave runs from the heart, in half-heights: past the far corner
  *  of a wide screen it would only be wasted light. */
 const WAVE_REACH = 2.6;
 const WAVE_SPREAD_SEC = 0.35;
 const WAVE_FADE_SEC = 0.45;
-/** Two sources at double weight on one wire; a harder hit draws the same. */
-const WAVE_MAX_SIZE = 4;
 
 interface LightWaves {
   age: Float32Array;
@@ -146,13 +156,20 @@ export function createWaves(): LightWaves {
 export function advanceWaves(w: LightWaves, dtSec: number, hit: number): void {
   const dt = Math.min(Math.max(0, dtSec), MAX_STEP_SEC);
   let oldest = 0;
+  let newest = 0;
   for (let i = 0; i < WAVE_SLOTS; i++) {
     w.age[i] += dt;
     if (w.age[i] > w.age[oldest]) oldest = i;
+    if (w.age[i] < w.age[newest]) newest = i;
   }
   if (hit > 0) {
-    w.age[oldest] = 0;
-    w.size[oldest] = Math.min(hit, WAVE_MAX_SIZE);
+    const size = Math.min(hit, 1);
+    if (w.age[newest] < WAVE_GAP_SEC) {
+      w.size[newest] = Math.max(w.size[newest], size);
+    } else {
+      w.age[oldest] = 0;
+      w.size[oldest] = size;
+    }
   }
   for (let i = 0; i < WAVE_SLOTS; i++) {
     w.radius[i] = WAVE_REACH * (1 - Math.exp(-w.age[i] / WAVE_SPREAD_SEC));
@@ -294,10 +311,11 @@ void main() {
 
   float wave = 0.0;
   for (int i = 0; i < ${WAVE_SLOTS}; i++) {
+    if (uWaveStrength[i] < ${WAVE_UNSEEN}) continue;
     float k = (d - uWaveRadius[i]) / 0.42;
     wave += uWaveStrength[i] * exp(-k * k);
   }
-  wave = clamp(wave * uGlow, 0.0, 2.0);
+  wave = clamp(wave * uWave, 0.0, 2.0);
 
   // The warped fbm is near-normal around 0.5 with a spread of CLOUD_SPREAD;
   // z puts it in standard units so the tone curve below can be fitted to
@@ -355,13 +373,16 @@ uniform float uWaveStrength[${WAVE_SLOTS}];`,
     const heart = new Float32Array(2);
     const waves = createWaves();
     let ph = 0;
+    let heartPh = 0;
     let heartLevel = 0;
     return (frame, anim, getSetting, drives) => {
       const surge = getSetting("surge") * drives.value("surge", frame.energy);
-      ph = advanceChurn(ph, anim.dtSec, getSetting("churn") * (1 + surge));
+      const rate = getSetting("churn") * (1 + surge);
+      ph = advanceChurn(ph, anim.dtSec, rate);
+      heartPh = advanceChurn(heartPh, anim.dtSec, rate, HEART_RATE_MAX);
       heartLevel = advanceHeart(heartLevel, anim.dtSec, surge);
-      advanceWaves(waves, anim.dtSec, drives.fired("glow", anim.song.kickOnset) ? drives.hitSize("glow") : 0);
-      heartAt(ph, heart);
+      advanceWaves(waves, anim.dtSec, drives.fired("wave", anim.song.kickOnset) ? drives.hitSize("wave") : 0);
+      heartAt(heartPh, heart);
       return {
         uChurnOffset: churnOffsets(ph, offsets),
         uBoilDepth: boilDepths(ph, depths),

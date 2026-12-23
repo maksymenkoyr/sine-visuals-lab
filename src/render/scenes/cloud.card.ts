@@ -44,11 +44,11 @@ const SETTINGS: SceneSetting[] = [
     label: "Churn",
     description: "How fast the cloud reshapes itself, even with no music.",
     group: "Motion",
-    min: 0.2,
+    min: 0,
     max: 2.5,
     step: 0.05,
     default: 0.8,
-    auto: { tempo: 0.3, pulse: 0.15 },
+    auto: { tempo: 0.276, pulse: 0.138 },
   },
   {
     key: "surge",
@@ -73,7 +73,7 @@ const SETTINGS: SceneSetting[] = [
     default: 1,
   },
   {
-    key: "glow",
+    key: "wave",
     label: "Light wave",
     description: "How strongly each hit sends light out from the bright heart through the threads.",
     group: "Look",
