@@ -20,7 +20,10 @@ The order of everything is in #854, area by area.
   - #886 (faster noise) stands alone.
 - **First minute** (#632), drafts: #914 Autopilot, #919 song files with #921
   their count, #922 the phone, #915 PLAY on the open panel.
-- **Photos and filters** (#856): #928, draft, on top of #887.
+- **Photos and filters** (#856): #928, draft, on top of #887; #930, draft, on
+  top of that, tries every filter before a deploy.
+- **Panel**, drafts: #931 a shorter Song card with #932 on top, #933 names on the
+  Master card's gauge.
 - **Online and upkeep:** #920 the site alarm after each build, ready; #918 the
   video commands go, draft.
 
@@ -40,4 +43,5 @@ The order of everything is in #854, area by area.
 - Once the scenes and Autopilot are both in: #916 (energies measured again),
   then #917 (a travelling scene shows the same layout on every screen) and #923
   (one flash limit).
+- #929: the doc check can't judge a branch as large as #884.
 - The next new scenes, through `/scene-factory new`: #834, #835, #837, #838.

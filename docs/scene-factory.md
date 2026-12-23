@@ -141,12 +141,17 @@ Six songs, 14 to 45 seconds in, on 2026-12-23:
   first 40 seconds and on five of the six then sinks under 0.4 for good, though
   they play on as loud. A scene that carries its light or its reach on it fades
   while the song goes on. Run `--played 120` on every scene that reads it.
+- A break is the kicks stopping: none for 2.5 seconds in a song that had them. Of 29
+  breaks in 13 whole songs, as an analysis of the finished files marks them, that
+  noticed 21. A fall of Section noticed 1.
 - Light the kick carries goes back to loudness when no kick comes. With the
   control at 0, its wire out or a song without kicks, a scene that keeps the light
   for the kick sits in the dark.
 - A flash belongs to the kick, not to any hit. A frame may flash three times a
   second at most, so something has to give in a busy song, and on Any hit it is
   the kicks: in one song the off-beats took every one of their flashes. Limit the
-  light itself, not the hits, or a soft hit costs the next strong one its flash.
+  light itself, not the hits, or a soft hit costs the next strong one its flash:
+  `limitFlashes` in `src/render/flashLimit.ts`, new with Caustics (#895). Count on a
+  phone's frame too, where a patch of light is a far larger share of it.
 - An arrangement is whole at every setting. Half of one over half of another is
   neither, so a slider moves things and doesn't blend two kinds of picture.
