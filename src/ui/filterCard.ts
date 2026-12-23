@@ -91,6 +91,7 @@ export function createFilterTiles(deps: FilterTilesDeps): FilterTiles {
   note.textContent = "Tap one to keep it. Hold it to see it only while you press.";
   note.style.cssText = `font: 400 11px/1.4 ${FONT_MONO}; color: rgba(255,255,255,0.45); padding: 6px 0 2px;`;
   const el = document.createElement("div");
+  el.style.paddingBottom = "8px";
   el.append(picker.el, note);
 
   function settle(): void {
