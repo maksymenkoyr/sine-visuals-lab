@@ -126,9 +126,9 @@ const WAVE_WIDTH = 0.35;
  *  there are too few hearts on the wall for them alone to draw a circle. Only
  *  the dots, never the gaps, or the ring reads as fog. */
 const RING_START = 0.2;
-const RING_SPEED = 5;
+const RING_SPEED = 4;
 const RING_AHEAD = 0.12;
-const RING_BEHIND = 0.25;
+const RING_BEHIND = 0.2;
 const RING_LIGHT = 3;
 /** How much a kick swells a near heart. A_MAX's heart, swollen, has to stay
  *  inside LOOKUP_REACH, and there is almost no room left. */
@@ -164,7 +164,7 @@ const vec3 FAR = vec3(0.5, 0.17, 0.9);
 const vec3 DEEP = vec3(0.72, 0.2, 1.0);
 const vec3 NEAR = vec3(1.0, 0.13, 0.6);
 const vec3 WAVE_DOT = vec3(0.5, 0.05, 0.25);
-const vec3 RING_DOT = vec3(0.55, 0.055, 0.46);
+const vec3 RING_DOT = vec3(0.8, 0.08, 0.68);
 const vec3 HOT = vec3(1.0, 0.85, 0.97);
 const vec3 FADE_RED = vec3(1.0, 0.07, 0.3);
 const vec3 GROUND = vec3(0.005, 0.001, 0.0055);

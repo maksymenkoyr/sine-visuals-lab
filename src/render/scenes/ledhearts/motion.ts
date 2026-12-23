@@ -196,7 +196,7 @@ const FLOCK_WIDTH = 0.3;
  *  because a frame of nothing but either looked unfinished. */
 export function denseOf(share: number, near: number, depth: number): number {
   const off = (depth - FLOCK_AT) / FLOCK_WIDTH;
-  const deep = 1.2 * Math.exp(-off * off) - 0.45 * depth;
+  const deep = 1.05 * Math.exp(-off * off) - 0.4 * depth;
   return Math.min(DENSE_MAX, share * Math.exp(near > 0 ? near * (-0.15 + 0.6 * depth) : -near * deep));
 }
 

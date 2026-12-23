@@ -295,7 +295,7 @@ has by design.
     less, the point stays nearer the middle, both ends keep hearts of every size, and
     the resting light went up again. Then: a kick blew the near hearts into one mass,
     and the deep end was specks. So a kick throws less haze, and the deep end is the
-    flock.
+    flock. The kick's ring also got brighter, slower and thinner: they had missed it.
   - Near hearts are lit from the upper left, with a glint that slides as they turn.
   - The kick's ring and the drop's wave are hearts (`heartR`).
   - Layout: Scatter, Rings, or Song, which takes turns by bars and on a drop. Scatter
@@ -313,7 +313,7 @@ has by design.
     | | Frame used | Song against silence | After a kick | Light swings | Change in 10 s | Lightness | Energy | Flashes/s | Verdict |
     |---|---|---|---|---|---|---|---|---|---|
     | before | 80% | 4.9x | +22% | 1.3x | 2.0 | 20% | 0.69 | 0.5 | pass |
-    | after | 77% | 4.9x | +54% | 1.9x | 3.6 | 21% | 0.71 | 1.5 | pass |
+    | after | 78% | 5.3x | +51% | 1.9x | 3.4 | 21% | 0.72 | 1.5 | pass |
     | after, Layout on Song | 77% | 4.9x | +54% | 1.9x | 4.1 | 21% | 0.71 | 1.5 | pass |
     | after, Layout on Rings | 96% | 4.9x | +36% | 2.0x | 2.6 | 29% | 0.84 | 2.5 | pass |
 
