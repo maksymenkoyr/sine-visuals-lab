@@ -30,6 +30,67 @@ function finishSetting(rest: number): SceneSetting {
   };
 }
 
+/** The picture filters (filterStage.ts). A look and a share code hold a
+ *  filter as its place in this list: add at the end, never reorder. */
+export const FILTER_NAMES = ["Blocks", "Ridges", "Shatter", "Paper cut", "Print dots", "Neon edges", "LED wall", "Old TV"] as const;
+export type FilterName = (typeof FILTER_NAMES)[number];
+
+/** 0 is no filter, 1 the first of FILTER_NAMES. */
+export const FILTER_KEY = "filter";
+export const FILTER_SIZE_KEY = "filterSize";
+export const FILTER_AMOUNT_KEY = "filterAmount";
+export const FILTER_PUNCH_KEY = "filterPunch";
+
+const FILTER_SETTINGS: readonly SceneSetting[] = [
+  {
+    key: FILTER_KEY,
+    label: "Filter",
+    description: "Draws the whole scene again in another material. The scene keeps running underneath.",
+    min: 0,
+    max: FILTER_NAMES.length,
+    step: 1,
+    default: 0,
+    type: "enum",
+    options: ["None", ...FILTER_NAMES],
+    masterScale: false,
+    shared: true,
+  },
+  {
+    key: FILTER_SIZE_KEY,
+    label: "Size",
+    description: "How big the filter's cells, sheets or lines are.",
+    min: 0.4,
+    max: 2.5,
+    step: 0.05,
+    default: 1,
+    masterScale: false,
+    shared: true,
+  },
+  {
+    key: FILTER_AMOUNT_KEY,
+    label: "Amount",
+    description: "How much of the plain scene the filter covers. At 0 only the scene shows.",
+    min: 0,
+    max: 1,
+    step: 0.05,
+    default: 1,
+    masterScale: false,
+    shared: true,
+  },
+  {
+    key: FILTER_PUNCH_KEY,
+    label: "Punch",
+    description: "How far a hit moves the filter. At 0 it only follows the scene.",
+    min: 0,
+    max: 2,
+    step: 0.05,
+    default: 1,
+    masterScale: false,
+    shared: true,
+    drive: { default: "anim.kickOnset" },
+  },
+];
+
 export function sharedSettings(card: { finish?: number }): SceneSetting[] {
-  return [finishSetting(card.finish ?? 0)];
+  return [finishSetting(card.finish ?? 0), ...FILTER_SETTINGS];
 }
