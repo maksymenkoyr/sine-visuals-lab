@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import {
   CELL_BYTES,
   compareRuns,
+  controlsNow,
   controlVerdicts,
   doubles,
   effectOf,
@@ -21,6 +22,7 @@ import {
   pickWindow,
   sceneVerdict,
   settleOf,
+  songIds,
   sweepValues,
   usedShare,
   wireWindow,
@@ -251,6 +253,17 @@ describe("planning the runs", () => {
     expect(settleOf([0, 9, 14, 15, 15.4, 15.8].map(look), 2)).toBe(4);
     expect(settleOf([0, 3, 6, 9, 12, 15].map(look), 2)).toBe(1);
   });
+});
+
+it("keeps results in step with the controls a scene has now", () => {
+  const last = [{ key: "old", n: 1 }, { key: "same", n: 1 }, { key: "redone", n: 1 }];
+  const fresh = [{ key: "redone", n: 2 }, { key: "new", n: 2 }];
+  expect(controlsNow(["new", "same", "redone"], fresh, last)).toEqual([{ key: "new", n: 2 }, { key: "same", n: 1 }, { key: "redone", n: 2 }]);
+  expect(controlsNow(["new", "unmeasured"], fresh)).toEqual([{ key: "new", n: 2 }]);
+});
+
+it("names two songs of one tempo apart", () => {
+  expect(songIds([120.2, 174, 119.8, 120])).toEqual(["song-120", "song-174", "song-120-2", "song-120-3"]);
 });
 
 it("pairs controls that do the same thing", () => {

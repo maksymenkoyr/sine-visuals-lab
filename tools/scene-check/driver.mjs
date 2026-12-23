@@ -1,6 +1,7 @@
 // Starts what tools/scene-check.mjs needs and hands back pages to run scenes
 // in: the feeds (feeds.ts, made once), a bundle of the app's half (app.ts), a
-// small file server, and Chromium on the real GPU.
+// small file server that also has the scenes' media, and Chromium on the real
+// GPU.
 //
 // The bundle is one plain script, dynamic imports included, because shell.mjs
 // evaluates it again for every run. It is built from any checkout's src/, so a
@@ -11,7 +12,7 @@
 import { spawnSync } from "node:child_process";
 import { createReadStream, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { basename, dirname, extname, join, resolve } from "node:path";
+import { basename, dirname, extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { build } from "vite";
@@ -73,16 +74,17 @@ export async function bundleApp(outDir, checkout = ROOT) {
   }
 }
 
-/** Serves the page, a bundle's folder and the feeds on a free port. */
-export async function serve(bundleDir, feedDir) {
+/** Serves the page, a bundle's folder, the feeds and `checkout`'s scene media on a free port. */
+export async function serve(bundleDir, feedDir, checkout = ROOT) {
   const find = (path) => {
     if (path === "/") return join(HERE, "index.html");
     if (path === "/favicon.ico") return join(ROOT, "public", "favicon.ico");
     if (path === "/shell.mjs" || path === "/feedFormat.mjs") return join(HERE, basename(path));
     if (path === "/sceneCheckLib.mjs") return join(HERE, "..", "sceneCheckLib.mjs");
     if (path.startsWith("/feeds/")) return join(feedDir, basename(path));
-    const file = resolve(bundleDir, `.${path}`);
-    return file.startsWith(bundleDir) ? file : null;
+    const dir = path.startsWith("/media/") ? join(checkout, "public") : bundleDir;
+    const file = resolve(dir, `.${path}`);
+    return file.startsWith(dir + sep) ? file : null;
   };
   const server = createServer((req, res) => {
     const file = find(decodeURIComponent(new URL(req.url, "http://x").pathname));

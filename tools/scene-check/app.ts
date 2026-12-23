@@ -30,6 +30,7 @@ import { qualitySettings, type QualityPreset } from "../../src/render/quality.ts
 import { createRenderLatch } from "../../src/render/renderLatch.ts";
 import { FULL_VIEWPORT, listScenes } from "../../src/render/scene.ts";
 import { createSceneHost } from "../../src/render/sceneHost.ts";
+import { settingDefault } from "../../src/render/sceneSettings.ts";
 import { sceneStage } from "../../src/render/scenes/index.ts";
 import { SILENCE_GATE_OFF } from "../../src/audio/silenceGate.ts";
 import { setOverride } from "../../src/tuning/overrides.ts";
@@ -104,7 +105,7 @@ function describe() {
       min: x.min,
       max: x.max,
       step: x.step,
-      default: x.default,
+      default: settingDefault(s.id, x),
       type: x.type,
       options: x.options,
       advanced: x.advanced,

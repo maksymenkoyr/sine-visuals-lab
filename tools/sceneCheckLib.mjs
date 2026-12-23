@@ -506,6 +506,17 @@ export function sceneVerdict({ songs, quiet, shapes = [], calm = false, errors =
   return { pass: faults.length === 0, faults, notes, numbers: n };
 }
 
+/** Feed ids from the songs' tempos. A tempo that comes twice gets a number, or
+ *  the second song would overwrite the first. */
+export function songIds(bpms) {
+  const seen = new Map();
+  return bpms.map((bpm) => {
+    const id = `song-${Math.round(bpm)}`;
+    seen.set(id, (seen.get(id) ?? 0) + 1);
+    return seen.get(id) > 1 ? `${id}-${seen.get(id)}` : id;
+  });
+}
+
 /** The `sec` seconds of a feed with the most going on: the loudness moves and
  *  there are kicks. `from` 12 s in, when the tempo and the levels have settled. */
 export function pickWindow(entry, sec, fps, from = 12) {
@@ -640,6 +651,12 @@ export function wireWindow(heard, shared, sec) {
  *  before it: in a simulation (Sky's clouds) a slider changes what grows from
  *  then on, not what is there. */
 export const LATE_SEC = 25;
+
+/** Results for the controls the scene has now (`keys`): the new one, or the last
+ *  one for a control this run left out. */
+export function controlsNow(keys, fresh, last = []) {
+  return keys.map((k) => fresh.find((c) => c.key === k) ?? last.find((c) => c.key === k)).filter(Boolean);
+}
 
 /** Whether a verdict list says the control doesn't show. */
 export const isUnseen = (verdicts) => verdicts.some((v) => v.fault === "dead" || v.fault === "faint");

@@ -36,6 +36,34 @@ function freshApp() {
   return globalThis.__sceneCheckApp;
 }
 
+/** A scene asks for its media (src/pinnedAssets.ts) when it is mounted and draws
+ *  something else until it has it, so a run waits. Every run asks again: the
+ *  bytes are kept here. */
+const media = new Map();
+const asked = [];
+const realFetch = window.fetch.bind(window);
+window.fetch = (url, init) => {
+  if (!String(url).startsWith("/media/")) return realFetch(url, init);
+  if (!media.has(url)) {
+    media.set(
+      url,
+      realFetch(url).then((res) => {
+        if (!res.ok) throw new Error(`the scene's media is missing: ${url} answered ${res.status}`);
+        return res.arrayBuffer();
+      }),
+    );
+  }
+  const answer = media.get(url).then((bytes) => Object.assign(new Response(bytes), { arrayBuffer: async () => bytes.slice(0) }));
+  asked.push(answer);
+  return answer;
+};
+async function mediaArrived() {
+  while (asked.length) {
+    await Promise.all(asked.splice(0));
+    await breathe();
+  }
+}
+
 const canvas = document.createElement("canvas");
 canvas.width = 960;
 canvas.height = 540;
@@ -249,7 +277,9 @@ function strip(rows, quality = 0.84) {
 }
 
 const kept = new Map();
-const breathe = () => new Promise((r) => setTimeout(r, 0));
+function breathe() {
+  return new Promise((r) => setTimeout(r, 0));
+}
 
 /** One run. `req`: scene, feed, from and sec (the measured window on the
  *  feed's clock), and optionally settleSec, fps (drawn frames; the music always
@@ -291,10 +321,12 @@ async function run(req) {
   clock.ms = 1000;
   clock.calls = 0;
   clock.state = (req.seed ?? 1) * 7919;
+  asked.length = 0;
   try {
     gl.viewport(0, 0, w, h);
     player = await freshApp().open(gl, { scene: req.scene, set: req.set ?? {}, mute: req.mute ?? [], palette: req.palette ?? "neon", quality: req.quality ?? "high", dt });
     player.mount();
+    await mediaArrived();
     let slice = clock.realNow();
     let mark = spend("open", t0);
     for (let i = warmFrom; i < end; i++) {

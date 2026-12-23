@@ -1,6 +1,6 @@
 // Turns the owner's local songs into the feature frames the app would have
 // made from them, so tools/scene-check.mjs can play the same music into every
-// scene on a virtual clock (tools/scene-check/page.ts), faster than real time
+// scene on a virtual clock (tools/scene-check/shell.mjs), faster than real time
 // and the same on every run.
 //
 //   node tools/scene-check/feeds.ts [--out DIR] [--force]
@@ -27,7 +27,8 @@
 // behaviour is in it.
 
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { FeatureExtractor } from "../../src/audio/features.ts";
@@ -42,6 +43,7 @@ import { NUM_BANDS, type FeatureFrame } from "../../src/audio/types.ts";
 import { readBandsDb, readBinsDb } from "../../tests/tempoEval/bands.ts";
 import { cacheDir, loadRecordings } from "../../tests/tempoEval/recordings.ts";
 import { SR } from "../../tests/tempoEval/synth.ts";
+import { songIds } from "../sceneCheckLib.mjs";
 import { ENGINE_FIELDS, FEED_FPS, FEED_VERSION, FIELDS, FRAME_FIELDS, SONG_FIELDS } from "./feedFormat.mjs";
 
 const args = process.argv.slice(2);
@@ -157,17 +159,33 @@ function save(dir: string, id: string, rows: Row[]): void {
 const outDir = opt("--out") ?? join(cacheDir("tempo-tracks"), "..", "scene-check", "feeds");
 const indexPath = join(outDir, "index.json");
 
+/** Changes when a recording is added, removed or replaced; hashed, because the
+ *  folders are named after the songs. */
+function recordingsKey(): string {
+  const dir = cacheDir("tempo-tracks");
+  const hash = createHash("sha256");
+  for (const slug of dir && existsSync(dir) ? readdirSync(dir).sort() : []) {
+    for (const file of ["meta.json", "audio.wav"].map((f) => join(dir, slug, f)).filter((f) => existsSync(f))) {
+      const { size, mtimeMs } = statSync(file);
+      hash.update(`${file} ${size} ${mtimeMs}\n`);
+    }
+  }
+  return hash.digest("hex").slice(0, 16);
+}
+
 function upToDate(): boolean {
   if (args.includes("--force") || !existsSync(indexPath)) return false;
-  return (JSON.parse(readFileSync(indexPath, "utf8")) as { version?: number }).version === FEED_VERSION;
+  const made = JSON.parse(readFileSync(indexPath, "utf8")) as { version?: number; recordings?: string };
+  return made.version === FEED_VERSION && made.recordings === recordingsKey();
 }
 
 /** The child's half: hears song `n`, saves its rows and prints its entry. */
 function hearSong(n: number): void {
-  const track = loadRecordings("tempo-tracks")[n]!;
-  const bpm = track.tempo[0]!.bpm;
-  const id = `song-${Math.round(bpm)}`;
-  const rows = hear(track.mono);
+  const tracks = loadRecordings("tempo-tracks");
+  const bpms = tracks.map((t) => t.tempo[0]!.bpm);
+  const bpm = bpms[n]!;
+  const id = songIds(bpms)[n]!;
+  const rows = hear(tracks[n]!.mono);
   save(outDir, id, rows);
   console.log(JSON.stringify(entry(id, "song", rows, bpm)));
 }
@@ -203,7 +221,8 @@ async function build(): Promise<void> {
     save(outDir, "synthetic-120", rows);
     entries.push(entry("synthetic-120", "synthetic", rows, 120));
   }
-  writeFileSync(indexPath, JSON.stringify({ version: FEED_VERSION, fps: FEED_FPS, fields: FIELDS, feeds: entries }));
+  writeFileSync(indexPath, JSON.stringify({ version: FEED_VERSION, recordings: recordingsKey(), fps: FEED_FPS, fields: FIELDS, feeds: entries }));
+  for (const file of readdirSync(outDir)) if (file.endsWith(".f32") && !entries.some((e) => file === `${e.id}.f32`)) rmSync(join(outDir, file));
   console.log(`${count === 0 ? "no local songs, one synthetic feed; " : ""}wrote ${entries.length} feeds to ${outDir}`);
 }
 

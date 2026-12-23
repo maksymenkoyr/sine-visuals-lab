@@ -1,5 +1,5 @@
 // The layout of a recorded feed, shared by the node side that writes it
-// (feeds.ts) and the page that plays it back (page.ts): one row of floats per
+// (feeds.ts) and the page that plays it back (shell.mjs): one row of floats per
 // frame, in FIELDS' order. Bump FEED_VERSION when the fields or the chain that
 // fills them change, and the feeds are made again on the next run.
 

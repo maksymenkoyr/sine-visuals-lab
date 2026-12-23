@@ -80,6 +80,8 @@ export function sceneVerdict(o: {
   calm?: boolean;
   errors?: string[];
 }): { pass: boolean; faults: string[]; notes: string[]; numbers: Record<string, number | null> };
+export function songIds(bpms: number[]): string[];
+export function controlsNow<C extends { key: string }>(keys: string[], fresh: C[], last?: C[]): C[];
 export function pickWindow(entry: { frames: number; loud: number[]; kicks: number[] }, sec: number, fps: number, from?: number): number;
 export function settleOf(looks: Look[], step: number): number;
 export function sweepValues(spec: SweptSetting, count?: number): SweepRow[];
