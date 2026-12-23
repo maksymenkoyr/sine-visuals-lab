@@ -10,6 +10,9 @@
 // pull request, the record. A record names the commit it is about, so one more
 // push makes it void, and it counts only when the repo owner's account left it:
 // the repo is public, and anyone may comment.
+//
+// Which scenes a change reaches, and whether it reaches the hearing, comes from
+// the imports in the code (importGraph), never from what a file is called.
 
 import { posix } from "node:path";
 import { formatTokens, readLabels } from "./difficultyLib.mjs";
@@ -29,37 +32,103 @@ const OWNERS_FILES = [
   [/^(LICENSE|CLA\.md|PRIVACY\.md)$/, "what people agree to"],
   [/^\.github\//, "a workflow, which runs with the repository's keys"],
   [/^src\/render\/scenes\/private\//, "a paid scene"],
+  [/^wrangler\.toml$/, "how the live sites are set up"],
+  [/^package-lock\.json$/, "what gets installed"],
+  [/^(tools\/(check|checkLib|runner-gate|runnerGateLib)\.|\.githooks\/|rules\/|sgconfig\.yml$|biome\.json$|tsconfig\.json$|vitest\.config\.ts$)/, "what a change has to pass"],
+  [/^(CLAUDE\.md|AGENTS\.md|\.claude\/)/, "what the agents are told"],
 ];
+/** Scripts npm starts by itself, on an install or around another script. */
+const STARTED_BY_NPM = /^(pre|post)|^(install|dependencies)$/;
 
-/** Drawing code more than one scene uses: a record names the scenes it was tried on. */
-const SHARED_DRAWING = /^src\/render\/(?!scenes\/)/;
-const SCENE_FILE = /^src\/render\/scenes\/([^/]+)/;
+/** Required checks that skip the owner's own pull requests, and count as passed then. */
+const MAY_SKIP = ["license/cla"];
+
+/** Where scenes and the code they share live. */
+export const SCENES_DIR = "src/render/scenes/";
+const DRAWING = /^src\/render\//;
 const HEARING = /^src\/audio\//;
-const NO_CODE = /\.(md|txt|png|jpe?g|webp|svg)$/;
+const NO_CODE = /\.(md|txt|png|jpe?g|webp)$/;
 
-/** The scene ids among a tree's files: every `<id>.card.ts` and `<id>/`. */
-export function sceneIds(names) {
-  return names.flatMap((n) => (n.endsWith(".card.ts") ? [n.slice(0, -".card.ts".length)] : n.endsWith("/") ? [n.slice(0, -1)] : []));
+const IMPORT = /\b(?:from|import)\b\s*\(?\s*"(\.{1,2}\/[^"?]+)/g;
+
+/** Which files a file imports, from `<path>:<line of code>` as git grep prints them. Importing a type can't change what runs. */
+export function importGraph(found) {
+  const graph = new Map();
+  for (const line of found) {
+    const at = line.indexOf(":");
+    const [file, code] = [line.slice(0, at), line.slice(at + 1)];
+    if (/^\s*import type\b/.test(code)) continue;
+    for (const [, path] of code.matchAll(IMPORT)) graph.set(file, [...(graph.get(file) ?? []), posix.join(posix.dirname(file), path)]);
+  }
+  return graph;
+}
+
+/** A file and everything it imports, directly or through another file, inside `dir`. */
+export function reached(graph, start, dir = "") {
+  const files = new Set([start]);
+  for (const f of files) for (const to of graph.get(f) ?? []) if (to.startsWith(dir)) files.add(to);
+  return files;
 }
 
 /**
- * The scenes whose own files are in `files`. A helper beside the scene files belongs to the longest
- * id it starts with (`physarum2Sort.ts` to `physarum2`); one that fits none is shared.
+ * For every file in the scenes' folder, the scenes that use it, and for a scene's own folder that scene:
+ * what lies there and nothing imports (data it loads, the page that makes it) is still its own. `cards`
+ * holds each scene's id and its card, which imports the rest.
  */
-export function scenesTouched(files, ids) {
+export function sceneUsers(graph, cards) {
+  const users = new Map();
+  for (const { file, id } of cards) {
+    for (const f of reached(graph, file, SCENES_DIR)) users.set(f, [...(users.get(f) ?? []), id]);
+    if (`${posix.dirname(file)}/` !== SCENES_DIR) users.set(posix.dirname(file), [id]);
+  }
+  return users;
+}
+
+const OWN_FOLDER = new RegExp(`^${SCENES_DIR}[^/]+(?=/)`);
+
+/** The scenes that use a changed file, and whether drawing code changed that belongs to no scene in particular. */
+export function scenesTouched(files, users) {
   const scenes = new Set();
   let shared = false;
   for (const f of files) {
-    if (NO_CODE.test(f)) continue;
-    const name = SCENE_FILE.exec(f)?.[1];
-    if (name) {
-      const stem = posix.parse(name).name.replace(/\.card$/, "");
-      const id = ids.filter((i) => stem === i || (stem.startsWith(i) && /[A-Z]/.test(stem[i.length]))).sort((a, b) => b.length - a.length)[0];
-      if (id) scenes.add(id);
-      else shared = true;
-    } else if (SHARED_DRAWING.test(f)) shared = true;
+    const ids = users.get(f) ?? (NO_CODE.test(f) ? [] : users.get(OWN_FOLDER.exec(f)?.[0]));
+    for (const id of ids ?? []) scenes.add(id);
+    shared ||= !ids && DRAWING.test(f);
   }
   return { scenes: [...scenes].sort(), shared };
+}
+
+/** Whether package.json changed in more than new scripts that only run when called. */
+export function changesInstall(before, after) {
+  const { scripts: old = {}, ...rest } = before;
+  const { scripts = {}, ...now } = after;
+  const added = Object.keys(scripts).filter((name) => !(name in old));
+  return JSON.stringify(rest) !== JSON.stringify(now) || Object.keys(old).some((name) => old[name] !== scripts[name]) || added.some((name) => STARTED_BY_NPM.test(name));
+}
+
+/** Whether check-baseline.json, the findings the checks let through, lists one it didn't. */
+export const excusesMore = (before, after) => after.findings.some((f) => !before.findings.includes(f));
+
+/**
+ * Whether nothing but main came after `from`: every commit since merges one of main's, and holds
+ * exactly what git makes of the two by itself, so nothing was slipped in with the merge. `git` answers
+ * `parents(commit)`, `tree(commit)`, `onMain(commit)` and `merged(a, b)`, the tree or null on a conflict.
+ */
+export function onlyMainSince(from, head, git) {
+  for (let at = head; at !== from; ) {
+    const [before, other, ...more] = git.parents(at);
+    if (!other || more.length || !git.onMain(other) || git.merged(before, other) !== git.tree(at)) return false;
+    at = before;
+  }
+  return true;
+}
+
+/**
+ * Whether a branch leaves main exactly as it was before the last merge. Not when that merge was
+ * itself such a step back: undoing it would bring back, unchecked, what had to go.
+ */
+export function restoresMain({ head, main, before, beforeThat }) {
+  return head === before && main !== beforeThat;
 }
 
 /** `3/2/1/0`: findings found, fixed, rejected, deferred, as `finish.sh done` takes them. Or `skipped`. */
@@ -114,16 +183,11 @@ export function newestRecord(comments) {
 
 const isBad = (result) => !["success", "skipped", "neutral"].includes(result);
 
-/** Whether a record still speaks for the branch: nothing came after its commit but main, merged in by GitHub's own button. */
-function holds(record, commits) {
-  const at = commits.findIndex((c) => c.sha === record?.head);
-  return at >= 0 && commits.slice(at + 1).every((c) => c.fromMain);
-}
-
 /** What is wrong with GitHub's checks: a required one that never passed, any other that failed or still runs. */
 function checksProblem(checks, required) {
   const bad = checks.filter((c) => isBad(c.result)).map((c) => `${c.name}: ${c.result}`);
-  const missing = required.filter((name) => !checks.some((c) => c.name === name && (c.result === "success" || isBad(c.result)))).map((name) => `${name} never ran`);
+  const ran = (name) => checks.some((c) => c.name === name && (c.result !== "skipped" || MAY_SKIP.includes(name)));
+  const missing = required.filter((name) => !ran(name)).map((name) => `${name} never ran`);
   return [...bad, ...missing].join(", ");
 }
 
@@ -138,39 +202,49 @@ function reviewProblem(record, pr) {
   return open ? `${count(open, "finding")} of the review still open` : "";
 }
 
+/** Every scene it changes has to pass, and so has every other one that was tried. */
 function scenesProblem(record, { scenes, shared }) {
-  const unchecked = scenes.filter((id) => record.scenes[id]?.check !== "pass");
-  if (unchecked.length) return `no pass from the scene check: ${unchecked.join(", ")}`;
-  return shared && !Object.keys(record.scenes).length ? "it changes drawing code that scenes share, and none of them was checked" : "";
+  const tried = Object.keys(record.scenes);
+  const bad = [...new Set([...scenes, ...tried])].filter((id) => record.scenes[id]?.check !== "pass");
+  if (bad.length) return `no pass from the scene check: ${bad.join(", ")}`;
+  return shared && !tried.length ? "it changes drawing code that scenes share, and none of them was checked" : "";
 }
 
 /**
  * Every rule's answer about a pull request, in the order they are printed: `{ rule, ok, say }`. It
  * may be merged when all are ok. `pr` is what tools/runner-gate.mjs gathers:
- *   state, draft, base, fork, behind, mergeState (GitHub's mergeStateStatus), files, sceneIds, record,
- *   commits [{ sha, fromMain }], checks [{ name, result }], required [name], issues [{ number, labels }],
- *   restores: it leaves main exactly as it was before the last merge
+ *   state, draft, base, fork, behind, mergeState (GitHub's mergeStateStatus), files,
+ *   users (sceneUsers), heard (the files the tempo run reads), record,
+ *   recordHolds: only main came after the record's commit (onlyMainSince),
+ *   checks [{ name, result }], required [name], issues [{ number, labels }],
+ *   installs (changesInstall), excuses (excusesMore), restores (restoresMain)
  */
 export function judge(pr) {
-  const touched = scenesTouched(pr.files, pr.sceneIds);
-  const record = holds(pr.record, pr.commits) ? pr.record : null;
+  const touched = scenesTouched(pr.files, pr.users);
+  const record = pr.recordHolds ? pr.record : null;
   // A merge that broke main is taken back at once: what comes back was on main already, so nothing in it is new to check.
   const recorded = (problem) => (pr.restores ? "" : record ? problem(record) : pr.record ? "its record is about an earlier commit" : "no record of it from /finish-changes");
-  const person = pr.issues.filter((i) => readLabels(i.labels).human).map((i) => `#${i.number}`);
-  const owners = pr.files.flatMap((f) => OWNERS_FILES.filter(([path]) => path.test(f)).map(([, what]) => `${f} (${what})`));
+  const owners = [
+    ...pr.issues.filter((i) => readLabels(i.labels).human).map((i) => `#${i.number} needs a person`),
+    ...pr.files.flatMap((f) => OWNERS_FILES.filter(([path]) => path.test(f)).map(([, what]) => `${f} (${what})`)),
+    ...(pr.installs ? ["package.json (what gets installed, or a script that was there)"] : []),
+    ...(pr.excuses ? ["check-baseline.json (a finding the checks would let through)"] : []),
+  ];
   const blocked = { DIRTY: "it conflicts with main", BLOCKED: "GitHub's own rules hold it back", UNKNOWN: "GitHub hasn't worked out yet whether it merges: ask again" };
+  const heard = pr.files.some((f) => (HEARING.test(f) && !NO_CODE.test(f)) || pr.heard.has(f));
+  const disliked = Object.entries(record?.scenes ?? {}).filter(([, s]) => s.look === "not-better").map(([id]) => id);
   const rules = [
     ["open", pr.state !== "OPEN" ? `it is ${pr.state.toLowerCase()}` : pr.draft ? "it is still a draft" : ""],
     ["to main", pr.base === "main" ? "" : `it goes to ${pr.base}: a release is the owner's to merge`],
     ["ours", pr.fork ? "it comes from someone else's copy of the repo" : ""],
-    ["the owner's call", [...(person.length ? [`${person.join(", ")} needs a person`] : []), ...owners].join(", ")],
+    ["the owner's call", owners.join(", ")],
     ["checks", checksProblem(pr.checks, pr.required)],
     ["up to date", pr.behind ? `main has ${count(pr.behind, "commit")} it was not checked with` : ""],
     ["GitHub", blocked[pr.mergeState] ?? ""],
     ["review", recorded((r) => reviewProblem(r, pr))],
-    ["scenes", touched.scenes.length || touched.shared ? recorded((r) => scenesProblem(r, touched)) : ""],
-    ["looks", record ? Object.entries(record.scenes).filter(([, s]) => s.look === "not-better").map(([id]) => `both judges didn't prefer the new ${id}`).join(", ") : ""],
-    ["hearing", pr.files.some((f) => HEARING.test(f)) ? recorded((r) => (r.tempo === "pass" ? "" : "no passing npm run eval:tempo")) : ""],
+    ["scenes", touched.scenes.length || touched.shared || Object.keys(record?.scenes ?? {}).length ? recorded((r) => scenesProblem(r, touched)) : ""],
+    ["looks", disliked.length ? `both judges didn't prefer the new ${disliked.join(", ")}` : ""],
+    ["hearing", heard ? recorded((r) => (r.tempo === "pass" ? "" : "no passing npm run eval:tempo")) : ""],
   ];
   return rules.map(([rule, problem]) => ({ rule, ok: !problem, say: problem }));
 }
@@ -185,6 +259,12 @@ export function weekStart(now) {
 
 const thisWeek = (log, now) => log.filter((e) => Date.parse(e.at) >= weekStart(now));
 const tokensOf = (log) => log.reduce((sum, e) => sum + (e.tokens ?? 0), 0);
+
+/** The log's line about what a part took. A session that built several counts each once: `total` is all it has used so far. */
+export function spentEntry(log, issue, total, session) {
+  const before = session ? (log.findLast((e) => e.session === session)?.total ?? 0) : 0;
+  return { issue, tokens: Math.max(0, total - before), ...(session ? { session, total } : {}) };
+}
 
 /** Why a part may not be started, or "". */
 export function startProblem(labels, log, now, limit = WEEK_TOKENS) {
