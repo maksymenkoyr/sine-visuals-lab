@@ -192,11 +192,11 @@ const FLOCK_WIDTH = 0.3;
 
 /** The share of a layer's places that hold a heart, for `share` at the reference's
  *  field and the layer's own nearness `depth` (0 to 1). The near end thins the far
- *  layers for giants, the deep end thins the giants for a flock: only so far,
- *  because a frame of nothing but either looked unfinished. */
+ *  layers for giants, the deep end adds a flock and leaves the giants, or the eye
+ *  has nowhere to land. */
 export function denseOf(share: number, near: number, depth: number): number {
   const off = (depth - FLOCK_AT) / FLOCK_WIDTH;
-  const deep = 1.05 * Math.exp(-off * off) - 0.4 * depth;
+  const deep = 0.85 * Math.exp(-off * off) + 0.1 * depth;
   return Math.min(DENSE_MAX, share * Math.exp(near > 0 ? near * (-0.15 + 0.6 * depth) : -near * deep));
 }
 

@@ -194,7 +194,7 @@ describe("LED Hearts travel over a song", () => {
     expect(denseOf(0.2, 1, 0.9)).toBeGreaterThan(0.25);
     expect(denseOf(0.2, 1, 0.1)).toBeLessThan(0.2);
     expect(denseOf(0.2, -1, 0.45)).toBeGreaterThan(0.4);
-    expect(denseOf(0.2, -1, 0.95)).toBeLessThan(0.2);
+    expect(denseOf(0.2, -1, 0.95)).toBeLessThan(0.3);
   });
 });
 
