@@ -296,6 +296,8 @@ has by design.
     the resting light went up again. Then: a kick blew the near hearts into one mass,
     and the deep end was specks. So a kick throws less haze, and the deep end is the
     flock. The kick's ring also got brighter, slower and thinner: they had missed it.
+    Since then both chose the new picture in each of three rounds, 60 to 72 sure; what
+    they still hold against it is the crowd of small hearts at the deep end.
   - Near hearts are lit from the upper left, with a glint that slides as they turn.
   - The kick's ring and the drop's wave are hearts (`heartR`).
   - Layout: Scatter, Rings, or Song, which takes turns by bars and on a drop. Scatter
@@ -313,9 +315,9 @@ has by design.
     | | Frame used | Song against silence | After a kick | Light swings | Change in 10 s | Lightness | Energy | Flashes/s | Verdict |
     |---|---|---|---|---|---|---|---|---|---|
     | before | 80% | 4.9x | +22% | 1.3x | 2.0 | 20% | 0.69 | 0.5 | pass |
-    | after | 78% | 5.3x | +51% | 1.9x | 3.4 | 21% | 0.72 | 1.5 | pass |
-    | after, Layout on Song | 77% | 4.9x | +54% | 1.9x | 4.1 | 21% | 0.71 | 1.5 | pass |
-    | after, Layout on Rings | 96% | 4.9x | +36% | 2.0x | 2.6 | 29% | 0.84 | 2.5 | pass |
+    | after | 78% | 5.3x | +51% | 1.9x | 3.5 | 21% | 0.72 | 1.5 | pass |
+    | after, Layout on Song | 78% | 5.3x | +51% | 1.9x | 4.0 | 21% | 0.72 | 1.5 | pass |
+    | after, Layout on Rings | 96% | 5.0x | +35% | 2.0x | 2.6 | 29% | 0.84 | 2.5 | pass |
 
     It calls Song and Scatter the same: its five seconds end before Song's first change.
   - A frame at 1920x1080 takes 6.5 ms, 7.5 before (`tools/gpu-bench.mjs`, the middle
@@ -323,13 +325,13 @@ has by design.
     was well over a fifth dearer; it was earned back by drawing near to far, leaving
     out hearts that can't show at a point and dots in the gaps, and keeping Rings out
     of the scatter's path (`field`). Rings on screen were not measured.
-  - `tools/tune-real.mjs` on a real song at 121 BPM, then silence, 40 s from 4 s,
+  - `tools/tune-real.mjs` on a real song at 121 BPM, then silence, 20 s from 4 s,
     change in % of full scale per 100 ms:
 
-    | source | change med | change p95 | hits/min | drops/min |
+    | source | change med | change p95 | hits/min | kicks/min |
     |---|---:|---:|---:|---:|
-    | song | 16.21 | 26.72 | 408 | 2 |
-    | silence | 1.51 | 2.03 | 0 | 0 |
+    | song | 19.57 | 30.35 | 435 | 117 |
+    | silence | 2.57 | 3.24 | 0 | 0 |
 
 ## Tuning notes
 
