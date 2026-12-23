@@ -3,6 +3,9 @@ import {
   AGE,
   ageStep,
   askTwice,
+  BLIND_HUSH_DAYS,
+  BLIND_MIN_DAYS,
+  blindStep,
   COMMENT_EVERY_H,
   HUSH_DAYS,
   judge,
@@ -124,6 +127,38 @@ describe("an outage", () => {
     expect(outageStep(HOST, down, closed("User", NOW - HOUR), NOW).do).toBe("nothing");
     expect(outageStep(HOST, down, closed("User", NOW - HUSH_DAYS * DAY), NOW).do).toBe("open");
     expect(outageStep(HOST, down, closed("Bot", NOW - HOUR), NOW).do).toBe("open");
+  });
+});
+
+describe("a bot check that stops the watcher", () => {
+  const refused = [HOME, VERSION].map((address) => judge(address, { status: 403, refused: true }, NOW));
+  const seen = [judge(HOME, { status: 200 }, NOW), judge(VERSION, versionFile("2026-12-20T00:00:00Z"), NOW)];
+
+  it("says nothing about the site: no outage opens, and an open one stays open", () => {
+    expect(outageStep(HOST, refused, undefined, NOW).do).toBe("nothing");
+    expect(outageStep(HOST, refused, issue(NOW - HOUR), NOW).do).toBe("nothing");
+    expect(outageStep(HOST, [refused[0]!, judge(VERSION, { status: 503 }, NOW)], undefined, NOW).do).toBe("open");
+  });
+
+  it("opens one issue of its own", () => {
+    const step = blindStep(refused, undefined, NOW);
+    if (step.do !== "open") throw new Error(step.do);
+    expect(step.body).toContain(`https://${HOST}/`);
+    expect(blindStep(refused, issue(NOW - HOUR), NOW).do).toBe("nothing");
+    expect(blindStep(seen, undefined, NOW).do).toBe("nothing");
+  });
+
+  it("closes it only when every address answered, and not after a single lucky run", () => {
+    const old = issue(NOW - BLIND_MIN_DAYS * DAY);
+    expect(blindStep(seen, old, NOW)).toMatchObject({ do: "close", number: 7 });
+    expect(blindStep(seen, issue(NOW - HOUR), NOW).do).toBe("nothing");
+    expect(blindStep([judge(HOME, { error: "didn't connect" }, NOW), seen[1]!], old, NOW).do).toBe("nothing");
+  });
+
+  it("says so again as soon as it is locked out again, unless a person closed the last one", () => {
+    expect(blindStep(refused, closed("Bot", NOW - HOUR), NOW).do).toBe("open");
+    expect(blindStep(refused, closed("User", NOW - HOUR), NOW).do).toBe("nothing");
+    expect(blindStep(refused, closed("User", NOW - BLIND_HUSH_DAYS * DAY), NOW).do).toBe("open");
   });
 });
 

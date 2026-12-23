@@ -7,6 +7,7 @@ export interface Answer {
   status?: number | null;
   body?: string;
   error?: string | null;
+  refused?: boolean;
 }
 export interface Line {
   site: string;
@@ -15,6 +16,7 @@ export interface Line {
   version: string | null;
   ageDays: number | null;
   problem: string | null;
+  refused: boolean;
 }
 export interface Issue {
   number: number;
@@ -34,11 +36,15 @@ export const VERSION_PATH: string;
 export const OLD_DAYS: number;
 export const COMMENT_EVERY_H: number;
 export const HUSH_DAYS: number;
+export const BLIND_HUSH_DAYS: number;
+export const BLIND_MIN_DAYS: number;
 export const AGE: string;
+export const BLIND: string;
 export function judge(address: Address, answer: Answer, now: number): Line;
 export function askTwice(addresses: Address[], ask: (address: Address) => Promise<Line>, wait: () => Promise<unknown>): Promise<Line[]>;
 export function span(ms: number): string;
 export function mark(about: string): string;
 export function newest(issues: Issue[], about: string): Issue | undefined;
 export function outageStep(host: string, lines: Line[], last: Issue | undefined, now: number): Step;
+export function blindStep(lines: Line[], last: Issue | undefined, now: number): Step;
 export function ageStep(line: Pick<Line, "version" | "ageDays">, last: Issue | undefined, now: number): Step;
