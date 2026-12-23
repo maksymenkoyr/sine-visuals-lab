@@ -645,6 +645,8 @@ body.vc-keys-reveal [data-keycap]::after {
 
 /* Enum chip strip (createPickerRow): the strip is the ring stop, so it rings as a whole. */
 .vc-picker { outline: none; border-radius: 4px; margin-top: 6px; }
+/* What the hovered or chosen chip of an icon-only picker does (controlsKit.ts's compact). */
+.vc-picker-caption { margin: 5px 0 2px; font: 400 11px/1.35 ${FONT_LABEL}; color: rgba(255,255,255,0.75); }
 .vc-picker:focus-visible {
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--vc-accent) 70%, transparent);
 }

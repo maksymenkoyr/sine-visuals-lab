@@ -166,11 +166,13 @@ import { isBandPicked, toggleBandPick } from "./bandPicks.ts";
  * traces and heat squeeze into its width, from HISTORY_SPANS, remembered
  * per card.
  *
- * setRaw (called by deviceMenu.ts's one merged RAW chip, in the column head
- * above the Sound card — see that file's own comment for why one chip drives this
- * and the spectrum strip's own raw mode together) flips every row that has
- * a pre-smoothing counterpart to it, for diagnosing "is this a bad
- * measurement or just a slow ease": Section reads sectionIntensity's
+ * The Sound card's header carries the Raw | Processed pair (createRawSwitch),
+ * at the top edge of the spectrum it switches between the mic as it is and
+ * what the visuals see (spectrumStrip.ts's setShowRaw). Raw leaves Sensitivity
+ * and Expansion alone: they apply later, on the render path only (app.ts's
+ * applySensitivity). It also flips every row that has a pre-smoothing
+ * counterpart to it, for diagnosing "is this a bad measurement or just a slow
+ * ease": Section reads sectionIntensity's
  * un-slewed target (anim.raw.sectionIntensity), the Song dials read
  * musicProfile's pre-ease targets (anim.raw.profile), Centroid reads its raw
  * reading (anim.centroidRaw), BPM shows the
@@ -180,8 +182,7 @@ import { isBandPicked, toggleBandPick } from "./bandPicks.ts";
  * through AnimFrame, so its RAW readout is the mean of `rawBands` instead (the
  * pre-AGC band mean, not the song loudness the trace follows) — the
  * same pre-AGC/pre-envelope feed app.ts's captureRawBands hands the spectrum
- * strip's own listening-post chip (the Sound card's thin spectrum follows it
- * too). The Sound traces keep recording the signals themselves, so a trace
+ * strip. The Sound traces keep recording the signals themselves, so a trace
  * and a wire read the same number; RAW only changes Level's readout. That
  * feed is local-only, so Level reads
  * idle under RAW on a mic-less renderer. A folded card still skips its own
@@ -247,9 +248,6 @@ export interface AudioMeters {
     gate: SilenceGateReading | null,
     onScreen: boolean,
   ): void;
-  /** Raw mode for the meters (see file header). deviceMenu.ts's merged RAW chip
-   *  calls it alongside spectrumStrip.setShowRaw. */
-  setRaw(on: boolean): void;
   /** Turns the heat lens on or off (deviceMenu.ts's HEAT chip and L key):
    *  while on, update() writes every signal jack's glow (heat.ts). */
   setHeatLens(on: boolean): void;
@@ -368,6 +366,14 @@ const TEMPO_HINT =
 // the beat, as with Ctrl in app.ts.
 const tapStatusStyle = `font: 400 9.5px/1.2 ${FONT_MONO}; letter-spacing: 0.04em; color: rgba(255,255,255,0.7); white-space: nowrap;`;
 const tapRightStyle = `display: flex; align-items: center; gap: 8px;`;
+const rawSwitchStyle = `display: inline-flex; border: 1px solid rgba(255,255,255,0.18); border-radius: 4px; overflow: hidden;`;
+const rawSideStyle = `
+  font: 400 9.5px/1.2 ${FONT_MONO}; letter-spacing: 0.04em; color: rgba(255,255,255,0.55);
+  background: none; border: none; padding: 2.5px 7px; cursor: pointer;
+`;
+const rawSideLitStyle = `${rawSideStyle} color: #fff; background: rgba(255,255,255,0.16);`;
+const RAW_SWITCH_HINT =
+  "Raw: the sound as this device hears it, before any levelling. Processed: what moves the picture. It switches the spectrum and the readings in the cards below.";
 const SECTION_TRACE_HEIGHT_CSS_PX = 34;
 const DIAL_BAR_HEIGHT_CSS_PX = 44;
 const DIAL_BAR_WIDTH_CSS_PX = 10;
@@ -1734,6 +1740,37 @@ const dialLabelStyle = `font: 400 9px/1 ${FONT_MONO}; text-transform: uppercase;
 
 const capitalise = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 
+/** Raw | Processed: both states named, the one on screen lit. Starts on Processed. */
+function createRawSwitch(onChange: (raw: boolean) => void): HTMLElement {
+  const el = document.createElement("div");
+  el.style.cssText = rawSwitchStyle;
+  el.setAttribute("role", "group");
+  el.setAttribute("aria-label", "What the spectrum shows");
+  el.title = RAW_SWITCH_HINT;
+  const sides = ["Raw", "Processed"].map((label) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.textContent = label;
+    el.appendChild(btn);
+    return btn;
+  });
+  const show = (raw: boolean) => {
+    sides.forEach((btn, i) => {
+      const lit = raw === (i === 0);
+      btn.style.cssText = lit ? rawSideLitStyle : rawSideStyle;
+      btn.setAttribute("aria-pressed", String(lit));
+    });
+  };
+  sides.forEach((btn, i) => {
+    btn.addEventListener("click", () => {
+      show(i === 0);
+      onChange(i === 0);
+    });
+  });
+  show(false);
+  return el;
+}
+
 export function createAudioMeters(deps: AudioMetersDeps): AudioMeters {
   const root = document.createElement("div");
   root.className = "vc-meters vc-scroll";
@@ -1821,7 +1858,7 @@ export function createAudioMeters(deps: AudioMetersDeps): AudioMeters {
     return jack;
   }
 
-  // Set only by the returned setRaw (deviceMenu.ts's merged RAW chip).
+  // Set only by the Raw | Processed pair. Off on every load.
   let showRaw = false;
 
   // Each card's span chip (historySpan.ts), keyed by foldId. Traces read it at
@@ -1906,11 +1943,18 @@ export function createAudioMeters(deps: AudioMetersDeps): AudioMeters {
     { row: soundMid, id: "anim.mid" },
     { row: soundTreble, id: "anim.high" },
   ];
+  const rawSwitch = createRawSwitch((on) => {
+    showRaw = on;
+    soundSpectrum.setShowRaw(on);
+  });
+  const soundRight = document.createElement("div");
+  soundRight.style.cssText = tapRightStyle;
+  soundRight.append(rawSwitch, createSpanChip("sound", () => {}));
   const soundCard = createCard({
     title: "Sound",
     accent: INPUT_GREEN,
     foldId: "sound",
-    right: createSpanChip("sound", () => {}),
+    right: soundRight,
   });
   soundCard.body.append(soundSpectrum.el, soundBass.el, soundMid.el, soundTreble.el, bandsLabel, bandsBlock, soundLevel.el, hitsRoll.el);
 
@@ -2451,10 +2495,6 @@ export function createAudioMeters(deps: AudioMetersDeps): AudioMeters {
         }
         for (const { dial, cell } of dialCells) cell.setValue(anim ? (raw ? anim.raw.profile[dial] : anim.profile[dial]) : null);
       }
-    },
-    setRaw(on): void {
-      showRaw = on;
-      soundSpectrum.setShowRaw(on);
     },
     revealRow(card, row): void {
       const cardEl = cardElements[card];
