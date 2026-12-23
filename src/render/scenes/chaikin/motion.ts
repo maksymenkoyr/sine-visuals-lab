@@ -20,18 +20,20 @@
 // wave by sin(phase) and its cell shrinks by cos(phase), so cells pack
 // together on a crest and spread out in a trough. Every wave makes a whole
 // number of turns round the circle (Arms) and a whole number of cycles per bar
-// (Travel), so it closes on itself and the field comes back to the same shape
+// (`travel`), so it closes on itself and the field comes back to the same shape
 // on every downbeat. The bar clock is the beat clock's (anim.barPhase,
-// anim.beatPhase), each beat eased by Punch (`swellBar`) so the waves surge on
-// the beat and settle. Order mixes in a per-seed random phase, from moving as
-// one wave to every cell on its own. Stateless.
+// anim.beatPhase), each beat eased by `punch` (`swellBar`) so the waves surge on
+// the beat and settle. The first wave's crest also lights its cells. `order`
+// mixes in a per-seed random phase, from moving as
+// one wave to every cell on its own. index.ts fixes all of these but Arms.
+// Stateless.
 //
 // Fireflies. The Kuramoto model of coupled oscillators: each seed has a phase
-// φ that runs near the tempo at its own rate (Spread), is pulled toward its
-// lattice neighbours' phases (Pull, times its drive squared, so the music's
-// level decides how ordered the field is) and toward the beat (Beat lock),
-// and a drop pulls every phase toward the beat at once (Drop sync). A seed
-// pops when φ comes round: its cell swells and it steps outward (`firePop`).
+// φ that runs near the tempo at its own rate (`spread`), is pulled toward its
+// lattice neighbours' phases (`pull`) and toward the beat (`lock`), both from
+// the In step setting, and a drop pulls every phase toward the beat at once
+// (`snap`). A seed pops when φ comes round: its cell swells, it steps outward
+// (`firePop`), and one cell in a few lights up and fades.
 // With little pull the pops land at random, with more they run across the
 // field in waves and spirals, and in full step every weight rises at once, so
 // the field only breathes outward. This layer has memory: phases live in a
@@ -57,10 +59,13 @@ const SWELL_WAVES = [
 ] as const;
 /** Offset and weight change per unit of height, in cells and cell areas. */
 const SWELL_SHIFT = 0.5;
-const SWELL_WEIGHT = 0.35;
+const SWELL_WEIGHT = 0.6;
+/** A crest's light at height 1, and how narrow the lit band is. */
+const CREST_LIGHT = 1;
+const CREST_SHARPNESS = 3;
 /** The height follows the Swell drive as FLOOR + GAIN · drive. */
-export const SWELL_FLOOR = 0.3;
-export const SWELL_GAIN = 0.9;
+export const SWELL_FLOOR = 0.05;
+export const SWELL_GAIN = 1.25;
 /** The drive reading with nothing plugged in: the one that leaves the
  *  slider's own height. */
 export const SWELL_REST = (1 - SWELL_FLOOR) / SWELL_GAIN;
@@ -117,7 +122,7 @@ export function swellFrame(inp: SwellInput): Swell {
   const travel = Math.round(inp.travel);
   const waves = SWELL_WAVES.map((w) => {
     const ku = ku0 * w.k;
-    const m = w.sign * arms + w.m;
+    const m = arms === 0 ? 0 : w.sign * arms + w.m;
     const len = Math.hypot(ku, m) || 1;
     return { ku, m, phase: TAU * w.n * travel * inp.bar, a: w.a, eu: ku / len, et: m / len };
   });
@@ -132,24 +137,28 @@ export function addSwell(s: Swell, u: number, th: number, g: number, c: number, 
   let du = 0;
   let dth = 0;
   let dw = 0;
+  let crest = 0;
   for (const w of s.waves) {
     const ph = w.ku * u + w.m * th - w.phase + rnd;
     const sn = Math.sin(ph) * w.a;
     du -= sn * w.eu;
     dth -= sn * w.et;
-    dw -= Math.cos(ph) * w.a;
+    const cs = Math.cos(ph);
+    dw -= cs * w.a;
+    if (w === s.waves[0]) crest = Math.max(0, cs) ** CREST_SHARPNESS;
   }
   out.du += SWELL_SHIFT * s.height * du;
   out.dth += SWELL_SHIFT * s.height * dth;
   out.dw += SWELL_WEIGHT * s.height * dw;
+  out.crest = Math.max(out.crest, CREST_LIGHT * Math.min(1, s.height) * crest);
 }
 
 // ---- Fireflies ----
 
-/** Pull and Beat lock at 1, in radians per second. */
+/** `pull` and `lock` at 1, in radians per second. */
 const PULL_GAIN = 20;
 const LOCK_GAIN = 6;
-/** Spread at 1: each seed's own tempo lies within this share either side of
+/** `spread` at 1: each seed's own tempo lies within this share either side of
  *  the beat's. */
 const SPREAD_RANGE = 0.4;
 /** The longest integration step, seconds; a longer frame is split. */
@@ -168,6 +177,12 @@ const POP_PUSH = 0.45;
 const FLY_RING = 128;
 const PHASE_SALT = 411;
 const RATE_SALT = 413;
+const LIT_SALT = 417;
+/** The share of cells whose pops light up. Lighting them all would strobe the
+ *  whole field once they are in step. */
+const LIT_SHARE = 0.35;
+/** How far round its clock (radians) a cell's light has died away. */
+const LIT_FADE = 4;
 
 export interface Fireflies {
   /** Phase per (ring row, column). */
@@ -298,12 +313,17 @@ export function firePop(f: Fireflies, t: number, c: number): number {
   return Math.max(0, Math.cos(f.grid[t * f.cols + c])) ** POP_SHARPNESS;
 }
 
-/** Adds a firefly's pop to the seed's move, at Fireflies `amount`. */
-export function addPop(f: Fireflies, amount: number, t: number, c: number, out: SeedMove): void {
+/** Adds a firefly's pop to the move of the seed in local row `t`, column `c`
+ *  of global row `g`, at Fireflies `amount`. */
+export function addPop(f: Fireflies, amount: number, g: number, t: number, c: number, out: SeedMove): void {
   if (amount <= 0) return;
   const pop = firePop(f, t, c);
   out.dw += amount * POP_WEIGHT * (pop - POP_MEAN);
   out.du += amount * POP_PUSH * pop;
+  if (t < f.rows && c < f.cols && unit24(cellBits(c, g, LIT_SALT)) < LIT_SHARE) {
+    const left = Math.max(0, 1 - f.grid[t * f.cols + c] / LIT_FADE);
+    out.lit = Math.max(out.lit, amount * left * left);
+  }
 }
 
 /** How much in step the frame's phases are: |mean of e^{iφ}|, 0 (scattered)

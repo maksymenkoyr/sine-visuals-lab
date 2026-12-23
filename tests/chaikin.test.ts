@@ -7,6 +7,10 @@ import {
   splitZoom,
   stepLaunch,
   zoomIntro,
+  createRings,
+  eyeAt,
+  kickRing,
+  ringsNow,
   CORE_R,
   FRONT_FLOOR,
   FRONT_RATE,
@@ -19,7 +23,9 @@ import {
   SPEED_FLOOR,
   SPEED_GAIN,
   ZOOM_RAMP_END,
-  ZOOM_RAMP_START,
+  ZOOM_OPEN,
+  RING_WIDTH,
+  SPEED_REST,
   type LaunchInput,
   type LaunchState,
 } from "../src/render/scenes/chaikin/launch.ts";
@@ -37,12 +43,14 @@ import {
   MAX_SHIFT,
   MAX_WEIGHT,
   fillSeeds,
+  packLight,
   rowsFor,
   type Kicks,
   type SeedFrame,
   type SeedMove,
 } from "../src/render/scenes/chaikin/seeds.ts";
 import {
+  addPop,
   addSwell,
   createFireflies,
   fireOrder,
@@ -59,7 +67,7 @@ const DELTA = (2 * Math.PI) / 44;
 const FLOOR = FRONT_FLOOR;
 
 function input(over: Partial<LaunchInput> = {}): LaunchInput {
-  return { timeSec: 0, dtSec: DT, speed: 1, speedDrive: 0.5, relaunch: null, kick: null, ...over };
+  return { timeSec: 0, dtSec: DT, speed: 1, speedDrive: SPEED_REST, relaunch: null, kick: null, ...over };
 }
 
 function run(s: LaunchState, seconds: number, over: Partial<LaunchInput> = {}, t0 = 0) {
@@ -70,22 +78,24 @@ function run(s: LaunchState, seconds: number, over: Partial<LaunchInput> = {}, t
 }
 
 describe("chaikin launch clock", () => {
-  it("opens on one big cell: the front starts at FRONT_START and the zoom is still", () => {
+  it("opens on one central cell under a third of the frame high, with the zoom already moving", () => {
     const s = createLaunchState();
     const out = stepLaunch(s, input());
     expect(out.front).toBeCloseTo(FRONT_START - FRONT_RATE * DT, 6);
-    expect(out.k).toBe(0);
+    expect(Math.exp(FRONT_START) / 2).toBeLessThanOrEqual(1 / 3);
+    expect(out.k).toBeGreaterThan(0);
   });
 
   it("closes the front on the centre at FRONT_RATE until the floor, then holds", () => {
     const s = createLaunchState();
-    const out = run(s, 4);
-    expect(out.front).toBeCloseTo(FRONT_START - FRONT_RATE * 4, 2);
+    const out = run(s, 3);
+    expect(out.front).toBeCloseTo(FRONT_START - FRONT_RATE * 3, 2);
     const floored = run(s, 60);
     expect(floored.front).toBe(FLOOR);
     expect(frontAt(1e6)).toBe(FLOOR);
-    // By the floor, less than half a lattice row is left inside the front.
-    expect(floored.frontU).toBeLessThan(DELTA / 2);
+    // The eye stays open, and small.
+    expect(floored.frontU).toBeCloseTo(latticeU(Math.exp(FLOOR)), 9);
+    expect(Math.exp(FLOOR)).toBeLessThan(0.2);
   });
 
   it("lattice U follows ln r far out and r near the centre", () => {
@@ -95,8 +105,8 @@ describe("chaikin launch clock", () => {
     expect(latticeU(2 * Math.E) - latticeU(2)).toBeCloseTo(1, 2);
   });
 
-  it("ramps the zoom between ZOOM_RAMP_START and ZOOM_RAMP_END, then cruises", () => {
-    expect(zoomIntro(ZOOM_RAMP_START)).toBe(0);
+  it("ramps the zoom from ZOOM_OPEN to full by ZOOM_RAMP_END, then cruises", () => {
+    expect(zoomIntro(0)).toBe(ZOOM_OPEN);
     expect(zoomIntro(ZOOM_RAMP_END)).toBe(1);
     const s = createLaunchState();
     const out = run(s, ZOOM_RAMP_END + 1, { speedDrive: 1 });
@@ -114,16 +124,17 @@ describe("chaikin launch clock", () => {
     // Back out at the start (less what it has closed since the ease ended).
     expect(out.front).toBeGreaterThan(FRONT_START - 0.05);
     expect(s.tau).toBeLessThan(0.5);
-    // The zoom stalls with it.
-    expect(out.k).toBe(0);
+    // The zoom slows with it.
+    expect(out.k).toBeLessThan(K_CRUISE * 0.5);
   });
 
-  it("a partial relaunch goes that share of the way and leaves tau matching the front", () => {
+  it("a partial relaunch goes that share of the radius and leaves tau matching the front", () => {
     const s = createLaunchState();
     run(s, 60);
     stepLaunch(s, input({ timeSec: 60, relaunch: 0.5 }));
     run(s, RELAUNCH_SEC, {}, 60 + DT);
-    const target = FLOOR + (FRONT_START - FLOOR) * 0.5;
+    const r = Math.exp(FLOOR);
+    const target = Math.log(r + (Math.exp(FRONT_START) - r) * 0.5);
     const front = frontAt(s.tau);
     expect(front).toBeGreaterThan(target - 0.05);
     expect(front).toBeLessThan(target + 0.001);
@@ -160,6 +171,56 @@ describe("chaikin launch clock", () => {
     const dz = kickDeltaZ(s, new Float32Array(KICK_SLOTS));
     expect(dz[0]).toBeCloseTo(s.z - z0, 5);
     expect(dz[1]).toBe(0);
+  });
+
+  it("closes the hole faster with music than in silence", () => {
+    const loud = run(createLaunchState(), 2, { speedDrive: 1 });
+    const quiet = run(createLaunchState(), 2, { speedDrive: 0 });
+    expect(quiet.front).toBeLessThan(FRONT_START);
+    expect(loud.front).toBeLessThan(quiet.front);
+  });
+
+  it("a kick throws the zoom forward and stretches the trails, and at Speed 0 does neither", () => {
+    const flown = (over: Partial<LaunchInput>, kick: number | null) => {
+      const s = createLaunchState();
+      run(s, 10, over);
+      const z = s.z;
+      stepLaunch(s, input({ ...over, timeSec: 20, kick }));
+      let trail = 0;
+      for (let i = 1; i < 12; i++) {
+        stepLaunch(s, input({ ...over, timeSec: 20 + i * DT }));
+        trail = Math.max(trail, s.trail);
+      }
+      return { dz: s.z - z, trail };
+    };
+    expect(flown({}, 1).dz).toBeGreaterThan(flown({}, null).dz * 2);
+    expect(flown({}, 1).trail).toBeGreaterThan(flown({}, null).trail);
+    expect(flown({ speed: 0 }, 1)).toEqual({ dz: 0, trail: 0 });
+  });
+
+  it("sends each kick's ring outward and lets it die", () => {
+    const s = createLaunchState();
+    stepLaunch(s, input({ timeSec: 25, kick: 1 }));
+    const rings = createRings();
+    let r = -1;
+    for (let i = 0; i < 20; i++) {
+      stepLaunch(s, input({ timeSec: 25 + i * DT }));
+      ringsNow(s, rings);
+      expect(rings.r[0]).toBeGreaterThan(r);
+      r = rings.r[0];
+      expect(kickRing(rings, r)).toBeCloseTo(rings.amp[0], 6);
+      expect(kickRing(rings, r + 4 * RING_WIDTH)).toBeLessThan(0.001);
+    }
+    run(s, 1, {}, 26);
+    expect(kickRing(ringsNow(s, rings), r)).toBe(0);
+  });
+
+  it("keeps the eye inside the frame while it wanders", () => {
+    expect(eyeAt(0)).toEqual([0, 0]);
+    for (let z = 0; z < 50; z += 0.1) {
+      const [x, y] = eyeAt(z);
+      expect(Math.max(Math.abs(x), Math.abs(y))).toBeLessThan(0.5);
+    }
   });
 
   it("splits the zoom into wrapped whole rows and a fraction without losing precision", () => {
@@ -253,6 +314,16 @@ describe("chaikin seeds", () => {
     expect(born).toBeGreaterThan(20);
   });
 
+  it("packs a seed's lights beside alive without touching it", () => {
+    for (const alive of [0.001, 0.37, 1]) {
+      const w = Math.fround(packLight(alive, 1, 0.5));
+      const light = Math.floor(w / 2);
+      expect(w - 2 * light).toBeCloseTo(alive, 1);
+      expect(light % 256).toBe(255);
+      expect(Math.floor(light / 256)).toBe(127);
+    }
+  });
+
   it("fills enough rows to reach the farthest corner of the screen", () => {
     const rMax = Math.hypot(16 / 9, 1);
     const rows = rowsFor(rMax, 44);
@@ -263,7 +334,7 @@ describe("chaikin seeds", () => {
 
 describe("chaikin motion", () => {
   const moveAt = (s: ReturnType<typeof swellFrame>, u: number, th: number, g: number, c: number): SeedMove => {
-    const out = { du: 0, dth: 0, dw: 0 };
+    const out = { du: 0, dth: 0, dw: 0, lit: 0, crest: 0 };
     addSwell(s, u, th, g, c, out);
     return out;
   };
@@ -296,7 +367,7 @@ describe("chaikin motion", () => {
     expect(moveAt(one, 1.2, 1, 3, 4).du).toBeCloseTo(moveAt(one, 1.2, 1, 90, 17).du, 12);
     const own = swell({ order: 0 });
     expect(moveAt(own, 1.2, 1, 3, 4).du).not.toBeCloseTo(moveAt(own, 1.2, 1, 90, 17).du, 3);
-    expect(moveAt(swell({ height: 0 }), 1.2, 1, 3, 4)).toEqual({ du: 0, dth: 0, dw: 0 });
+    expect(moveAt(swell({ height: 0 }), 1.2, 1, 3, 4)).toEqual({ du: 0, dth: 0, dw: 0, lit: 0, crest: 0 });
   });
 
   it("caps a seed's move: within MAX_SHIFT cells, MAX_WEIGHT cell areas, never past INWARD_FLOOR", () => {
@@ -371,6 +442,25 @@ describe("chaikin motion", () => {
     stepFireflies(f, flyInput({ dtSec: 0, beatPhase: 0, snap: 1 }));
     expect(fireOrder(f)).toBeCloseTo(1, 6);
     expect(firePop(f, 3, 7)).toBeCloseTo(1, 6);
+  });
+
+  it("lights some cells on their pop, and fades them", () => {
+    const f = createFireflies();
+    stepFireflies(f, flyInput());
+    const lights = (phase: number): number[] => {
+      f.grid.fill(phase);
+      return Array.from({ length: 44 }, (_, c) => {
+        const out = { du: 0, dth: 0, dw: 0, lit: 0, crest: 0 };
+        addPop(f, 1, 7, 3, c, out);
+        return out.lit;
+      });
+    };
+    const on = lights(0).filter((l) => l > 0);
+    expect(on.length).toBeGreaterThan(5);
+    expect(on.length).toBeLessThan(30);
+    expect(Math.min(...on)).toBe(1);
+    expect(Math.max(...lights(2))).toBeLessThan(0.5);
+    expect(Math.max(...lights(5))).toBe(0);
   });
 
   it("a firefly keeps its phase as the zoom carries its row outward", () => {
