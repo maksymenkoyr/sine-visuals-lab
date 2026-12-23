@@ -270,7 +270,7 @@ body.desk .vc-cable-layer { clip-path: inset(var(--desk-top) 0 0 0); }
 .desk-fx { min-width: 0; }
 body.desk #fxBar {
   position: static; transform: none; display: grid !important;
-  grid-template-columns: 1fr 1fr; gap: 8px; max-width: none;
+  grid-template-columns: 1fr 1fr; gap: 8px; width: auto; max-width: none;
   opacity: 1; pointer-events: auto;
 }
 body.desk .fxKey { height: 64px; -webkit-backdrop-filter: none; backdrop-filter: none; background: #0f1412; }
