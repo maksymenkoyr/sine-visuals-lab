@@ -287,9 +287,9 @@ has by design.
   - A break is the kicks stopping: none for `KICKS_GONE_SEC` in a song that had them.
     Two earlier rules read Section and failed. A low Section came after a minute of
     most songs and stayed, though they were as loud. A fall of it below where it had
-    just stood missed the breaks: on 13 whole songs with 29 real ones it noticed 1,
-    and the kicks stopping noticed 21, leaning hardly at all in the steady parts
-    (0.05 of 1 on average).
+    just stood missed the breaks: of 29 in 13 whole songs, as an analysis of the
+    finished files marks them, it noticed 1. The kicks stopping noticed 21, and leans
+    hardly at all in the steady parts (0.05 of 1 on average).
   - Light: a kick lights the hearts and their glow at once and falls within
     `LIGHT_TAU_SEC`, near hearts most, and the rest went down to make room; the
     farthest keep more of it (`REST_FAR`). It is on the Kick wire; Level brightness
