@@ -325,14 +325,17 @@ const stylesheet = `
 
 /* Header margin and pad padding live here, not inline (controlsKit.ts createCard):
  * an inline style would beat .vc-folded and leave a gap. Folded, the pad is padded
- * evenly so the title bar centres, and the right-hand slot goes with the body. */
+ * evenly so the title bar centres, and the right-hand slot goes with the body,
+ * except a part of it marked .vc-stays: a switch that also reaches other cards. */
 .vc-card-head { margin-bottom: 9px; }
 .vc-card-pad { padding: 10px 12px 12px; }
 .vc-card.vc-folded .vc-card-head { margin-bottom: 0; }
 .vc-card.vc-folded .vc-card-pad { padding: 9px 12px; }
 .vc-card.vc-folded .vc-card-body { display: none; }
 /* !important: the slot has an inline display (rowRightStyle's flex) that would win. */
-.vc-card.vc-folded .vc-card-right { display: none !important; }
+.vc-card.vc-folded .vc-card-right:not(:has(.vc-stays)),
+.vc-card.vc-folded .vc-card-right > :not(.vc-stays) { display: none !important; }
+.vc-card.vc-folded .vc-stays { margin: -3px 0; }
 
 /* Fold chevron, drawn rather than a glyph to match the chip borders; the button
  * box is larger than the stroke for a comfortable target. */
@@ -645,6 +648,8 @@ body.vc-keys-reveal [data-keycap]::after {
 
 /* Enum chip strip (createPickerRow): the strip is the ring stop, so it rings as a whole. */
 .vc-picker { outline: none; border-radius: 4px; margin-top: 6px; }
+/* What the hovered or chosen chip of an icon-only picker does (controlsKit.ts's compact). */
+.vc-picker-caption { margin: 5px 0 2px; font: 400 11px/1.35 ${FONT_LABEL}; color: rgba(255,255,255,0.75); }
 .vc-picker:focus-visible {
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--vc-accent) 70%, transparent);
 }

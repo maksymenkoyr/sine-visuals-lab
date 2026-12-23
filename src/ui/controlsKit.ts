@@ -505,13 +505,13 @@ export function createPickerRow(spec: PickerRowSpec): PickerRow {
   strip.style.cssText = paletteListStyle;
   el.style.setProperty("--vc-accent", spec.accent);
   const isLocked = (i: number): boolean => spec.locked?.(i) ?? false;
-  if (spec.compact && spec.description) strip.title = spec.description;
   const chips = spec.options.map((name, i) => {
     const btn = document.createElement("button");
     const icon = spec.icons?.[i];
     if (icon) {
       btn.innerHTML = icon;
-      btn.title = name;
+      // In a compact row the caption says it; a browser tooltip would cover what's under the chips.
+      if (!spec.compact) btn.title = name;
       btn.setAttribute("aria-label", name);
     } else {
       btn.textContent = name;
@@ -537,18 +537,18 @@ export function createPickerRow(spec: PickerRowSpec): PickerRow {
   });
 
   const hint = document.createElement("div");
-  hint.className = "vc-hint";
+  hint.className = spec.compact ? "vc-picker-caption" : "vc-hint";
   setHintText(hint, spec.description ?? "");
-  if (!spec.description) hint.style.display = "none";
+  if (!spec.description && !spec.compact) hint.style.display = "none";
 
-  // Compact: the hint says what the hovered chip does, falling back to the
-  // chosen one — the icons alone don't say it.
+  // Compact: a caption in the row says what the hovered chip does, falling
+  // back to the chosen one, since the icons alone don't. Not a hint beside the
+  // row: that one can cover what's under the chips.
   let hovered = -1;
   const showHint = (): void => {
     if (spec.compact) setHintText(hint, spec.options[hovered >= 0 ? hovered : current] ?? "");
   };
   if (spec.compact) {
-    hint.style.display = "";
     chips.forEach((chip, i) => {
       chip.addEventListener("pointerenter", () => { hovered = i; showHint(); });
       chip.addEventListener("pointerleave", () => { if (hovered === i) hovered = -1; showHint(); });

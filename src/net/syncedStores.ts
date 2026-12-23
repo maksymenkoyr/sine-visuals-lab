@@ -43,6 +43,7 @@ export const PRIVATE_KEYS: ReadonlySet<string> = new Set([
   "vibe.panelFolds",
   "vibe.historySpans",
   "vibe.bandPicks",
+  "vibe.graphExpansion",
   "vibe.hiddenInputs",
   "vibe.bakeToast",
   "vibe.audioSource",

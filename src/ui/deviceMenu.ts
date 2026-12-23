@@ -105,6 +105,7 @@ import { DISPLAY_SHARE_GUIDE, type AudioSourceChoice, type SourceState } from ".
 import { inputKind, isInputHidden, INPUT_KIND_TEXT, type InputDeviceOption, type InputDevicePref, type InputKind } from "../audio/inputDevice.ts";
 import type { InputHealthReading } from "../audio/inputHealth.ts";
 import type { AnimFrame } from "../render/animClock.ts";
+import { getGraphExpansion, setGraphExpansion } from "./graphExpansion.ts";
 import { createLeashGauge } from "./leashGauge.ts";
 import { watchOnScreen } from "./onScreen.ts";
 import { allowedChar, fitTyped, parseTyped } from "./typedValue.ts";
@@ -325,8 +326,7 @@ import { buildGateFormulaPicker } from "./gateFormulaPicker.ts";
  * description lives, next to its colour/label).
  *
  * Scene name and audio source live in one
- * column head above the meters — a live dot, a status text, and the column's
- * single RAW chip (see that chip's own comment for what it drives) — in
+ * column head above the meters — a live dot, a status text and the HEAT chip — in
  * `vc-bands-block`, a wrapper that carries the stacked layout's
  * `.vc-spectrum-card` class (controlsTheme.ts). Under it, the read-only
  * meters (audioMeters.ts, the Sound card first) scroll in their own strip. Below the breakpoint in
@@ -702,9 +702,6 @@ const liveDotStyle = (on: boolean) =>
   `width: 4px; height: 4px; border-radius: 50%; background: ${on ? LIVE_DOT : "rgba(255,255,255,0.3)"};`;
 const statusTextStyle = `font: 400 10.5px/1 ${FONT_MONO}; letter-spacing: 0.1em; text-transform: uppercase; color: rgba(255,255,255,0.5);`;
 
-// See the build site near spectrumCol for why one chip drives two raw modes.
-const RAW_CHIP_TITLE =
-  "Raw: the spectrum before the adaptive envelope, and every meter reading below its pre-smoothing value.";
 const HEAT_CHIP_TITLE =
   "Heat lens: every wired animation node and input node glows in its heat colour, brighter as it moves. Colder = barely moves, hotter = big moves on loud music. Also L.";
 
@@ -2042,28 +2039,10 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
   const statusLabel = document.createElement("div");
   statusLabel.style.cssText = statusTextStyle;
   spectrumStatus.append(liveDot, statusLabel);
-  // One chip, two raw modes. Lit, the spectrum shows the raw mic signal: no
-  // adaptive envelope (features.ts). Sensitivity/Expansion are
-  // not undone: they apply later, on the render path only (applySensitivity in
-  // app.ts), after this strip is fed. The same click sets every meter row's raw
-  // mode (audioMeters.ts's setRaw; its header says which rows change). The
-  // halves differ: the spectrum's differs while Auto-gain pulls the bands (the
-  // two sides normalize against different windows, features.ts's autoGain doc);
-  // the meters' half shows each reading before its easing.
-  let rawOn = false;
-  const rawChip = createChipButton("RAW", RAW_CHIP_TITLE, () => {
-    rawOn = !rawOn;
-    const on = rawOn;
-    audioMeters.setRaw(on);
-    rawChip.style.cssText = on ? chipBtnLitStyle : chipBtnStyle;
-  });
   // The heat lens (heat.ts). Off on every load.
   const heatChip = createChipButton("HEAT", HEAT_CHIP_TITLE, () => setHeatLens(!heatLensOn));
   heatChip.dataset.key = "heat";
-  const headChips = document.createElement("div");
-  headChips.style.cssText = "display: flex; gap: 6px; align-items: center;";
-  headChips.append(heatChip, rawChip);
-  columnHead.append(spectrumStatus, headChips);
+  columnHead.append(spectrumStatus, heatChip);
 
   // ---- The patch bay (this file's header doc comment has the contract) ----
 
@@ -3424,19 +3403,37 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
     patch: DrivePatch,
   ): { el: HTMLElement; canvas: HTMLCanvasElement; tick: (drives: SceneDrives, slots: number) => void } {
     const wrap = document.createElement("div");
-    setHint(
-      wrap,
-      "The last 4 seconds, on a scale that never changes: the top line is one wire at full weight (higher clips), the bottom line 0, the dotted line across the middle one wire at weight 1. White: what this setting receives. Thin coloured lines: each wire (dashed: a condition). Violet: what the Master card's Expansion moved — solid where it pushed this setting up, hatched where it pulled it down; none at 1× with Even. Dark: the gate was closed. Other dotted lines and cyan dots, when shown: see the key under the graph.",
-    );
     const head = document.createElement("div");
     head.style.cssText = driveOutHeadStyle;
     const eyebrow = document.createElement("span");
     eyebrow.style.cssText = driveEyebrowStyle;
-    eyebrow.textContent = "What it receives · last 4 s";
+    eyebrow.textContent = "What it receives · 4 s";
     const val = document.createElement("span");
     val.style.cssText = driveOutValStyle;
     val.textContent = "0.00";
-    head.append(eyebrow, val);
+    // Expansion's shading answers a question few people ask, so it waits behind this button (graphExpansion.ts).
+    const shadeBtn = document.createElement("button");
+    shadeBtn.type = "button";
+    shadeBtn.textContent = "Expansion";
+    setHint(shadeBtn, "Shade what the Master card's Expansion moved, on every setting's graph.");
+    const showShading = (): void => {
+      const on = getGraphExpansion();
+      shadeBtn.style.cssText = `${on ? chipBtnLitStyle : chipBtnStyle} margin-left: auto; margin-right: 10px;${on ? ` color: ${SCENE_VIOLET};` : ""}`;
+      shadeBtn.setAttribute("aria-pressed", String(on));
+      setHint(
+        wrap,
+        "The last 4 seconds, on a scale that never changes: the top line is one wire at full weight (higher clips), the bottom line 0, the dotted line across the middle one wire at weight 1. White: what this setting receives. Thin coloured lines: each wire (dashed: a condition)." +
+          (on ? " Violet: what the Master card's Expansion moved — solid where it pushed this setting up, hatched where it pulled it down; none at 1× with Even." : "") +
+          " Dark: the gate was closed. Other dotted lines and cyan dots, when shown: see the key under the graph.",
+      );
+    };
+    shadeBtn.addEventListener("click", () => {
+      setGraphExpansion(!getGraphExpansion());
+      showShading();
+      draw();
+    });
+    showShading();
+    head.append(eyebrow, shadeBtn, val);
     const canvas = document.createElement("canvas");
     canvas.style.cssText = driveOutCanvasStyle;
     // Key for a scene's own marks (settingMarks.ts), shown only once the scene
@@ -3574,8 +3571,9 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
       ctx.fillStyle = "rgba(255,255,255,0.6)";
       ctx.fillText(top.toFixed(top < 1 ? 2 : 1), 4, 3);
 
+      const shading = getGraphExpansion();
       const colW = w / (RING - 1);
-      for (let k = RING - n; k < RING; k++) {
+      for (let k = RING - n; shading && k < RING; k++) {
         const idx = at(k);
         const b = expBefore[idx]!;
         const a = expAfter[idx]!;
@@ -3595,7 +3593,7 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
           }
         }
       }
-      if (expansionTag) {
+      if (shading && expansionTag) {
         const tw = ctx.measureText(expansionTag).width;
         ctx.fillStyle = withAlpha(SCENE_VIOLET, 0.16);
         ctx.fillRect(w - tw - 12, 3, tw + 8, 14);
@@ -5033,7 +5031,7 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
     mapping: "log",
     unit: "×",
     format: formatGain,
-    description: "How far the music pulls the picture from its normal, and how long it stays away — 1 is as dialed",
+    description: "How far the music may pull the picture from where Scale puts it, and how long it stays away — 1 is as dialed",
   });
   masterExpansionRow.onChange((value) => deps.onSceneExpansionChange(value));
   // Expansion's shape (drives.ts header, "Master Expansion"): icon chips in
@@ -5047,11 +5045,11 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
     label: "Expansion shape",
     accent: SCENE_VIOLET,
     options: [
-      `${EXPANSION_SHAPE_NAMES[0]} — follows every change`,
-      `${EXPANSION_SHAPE_NAMES[1]} — rounds off big jumps`,
-      `${EXPANSION_SHAPE_NAMES[2]} — ignores the beat, follows the song's sections`,
-      `${EXPANSION_SHAPE_NAMES[3]} — loud parts lift the picture, quiet parts leave it at normal`,
-      `${EXPANSION_SHAPE_NAMES[4]} — quiet parts lower the picture, loud parts leave it at normal`,
+      `${EXPANSION_SHAPE_NAMES[0]}: follows every change`,
+      `${EXPANSION_SHAPE_NAMES[1]}: rounds off big jumps`,
+      `${EXPANSION_SHAPE_NAMES[2]}: the song's sections, not each beat`,
+      `${EXPANSION_SHAPE_NAMES[3]}: loud parts lift the picture`,
+      `${EXPANSION_SHAPE_NAMES[4]}: quiet parts lower the picture`,
     ],
     icons: [
       curveIcon("M3 16L27 2"),

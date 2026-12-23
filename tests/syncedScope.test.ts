@@ -63,6 +63,7 @@ const CLASSIFIED: Record<string, boolean> = {
   "vibe.panelFolds": false,
   "vibe.historySpans": false,
   "vibe.bandPicks": false,
+  "vibe.graphExpansion": false,
   "vibe.hiddenInputs": false,
   "vibe.bakeToast": false,
   "vibe.audioSource": false,
