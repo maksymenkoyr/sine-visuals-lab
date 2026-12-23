@@ -30,15 +30,42 @@ export const TINT_PAIRS: readonly TintPair[] = [
 /** The far threads with Colour at 0: dim, no hue. */
 const FAR_WHITE = 0.35;
 
-/** The near or far tint `t` of the way from pair `a` to pair `b`, with
- *  `colour` 0 = white light, 1 = the full tint. */
-export function mixTint(half: keyof TintPair, a: number, b: number, t: number, colour: number): Rgb {
-  const n = TINT_PAIRS.length;
-  const from = TINT_PAIRS[a % n][half];
-  const to = TINT_PAIRS[b % n][half];
-  const white = half === "near" ? 1 : FAR_WHITE;
-  const at = (i: 0 | 1 | 2): number => white + (from[i] + (to[i] - from[i]) * t - white) * colour;
-  return [at(0), at(1), at(2)];
+/** The pair `t` of the way from `a` to `b`. */
+function mixPair(a: TintPair, b: TintPair, t: number): TintPair {
+  const mix = (x: Rgb, y: Rgb): Rgb => [x[0] + (y[0] - x[0]) * t, x[1] + (y[1] - x[1]) * t, x[2] + (y[2] - x[2]) * t];
+  return { near: mix(a.near, b.near), far: mix(a.far, b.far) };
+}
+
+/** A drop's new colours fade in over this long. */
+const PAIR_SEC = 2;
+
+/** The fade between pairs: from the colours a drop found on screen to
+ *  TINT_PAIRS[to], `since` seconds in. */
+export interface TintFade {
+  from: TintPair;
+  to: number;
+  since: number;
+}
+
+export function createTintFade(): TintFade {
+  return { from: TINT_PAIRS[0], to: 0, since: Infinity };
+}
+
+export function tintNow(f: TintFade): TintPair {
+  return mixPair(f.from, TINT_PAIRS[f.to], Math.min(1, f.since / PAIR_SEC));
+}
+
+/** Starts for the next pair from the colours shown now: a drop can come while
+ *  the last fade still runs. */
+export function nextTint(f: TintFade): void {
+  f.from = tintNow(f);
+  f.to = (f.to + 1) % TINT_PAIRS.length;
+  f.since = 0;
+}
+
+/** A pair as `colour` lets it through: 0 = white light, 1 = the full tint. */
+export function fadeToWhite(pair: TintPair, colour: number): TintPair {
+  return mixPair({ near: [1, 1, 1], far: [FAR_WHITE, FAR_WHITE, FAR_WHITE] }, pair, colour);
 }
 
 /** The history slot whose frame time lies closest to `now - delaySec`, among
@@ -95,10 +122,23 @@ export function glideStep(g: Glide): number {
 }
 
 /** How far the ball is wrung by kicks: a spring that a kick strikes and that
- *  swings a little past its rest. */
+ *  swings a little past its rest. A twist of `t` radians round axis `n` is
+ *  kept as the symmetric matrix t·n·nᵀ, not as an angle and an axis: twists
+ *  round different axes then add, so a kick that lands in the middle of a swing
+ *  starts its own from zero and leaves the old one to die away. Both are
+ *  column-major, ready for uniformMatrix3fv. */
 export interface Pluck {
-  at: number;
-  speed: number;
+  at: Float32Array;
+  speed: Float32Array;
+}
+
+export function createPluck(): Pluck {
+  return { at: new Float32Array(9), speed: new Float32Array(9) };
+}
+
+/** The twists' angles added up, whatever their axes. */
+export function pluckAngle(p: Pluck): number {
+  return p.at[0] + p.at[4] + p.at[8];
 }
 
 /** The spring's swings a second, and how fast they die (1 = no swing back). */
@@ -112,15 +152,19 @@ export function pluckStep(p: Pluck, dt: number): void {
   const n = Math.max(1, Math.ceil(dt * 120));
   const h = dt / n;
   for (let i = 0; i < n; i++) {
-    p.speed += (-w * w * p.at - 2 * PLUCK_DAMPING * w * p.speed) * h;
-    p.at += p.speed * h;
+    for (let k = 0; k < 9; k++) {
+      p.speed[k] += (-w * w * p.at[k] - 2 * PLUCK_DAMPING * w * p.speed[k]) * h;
+      p.at[k] += p.speed[k] * h;
+    }
   }
 }
 
-/** Strikes the spring so that from rest it swings out to about `reach`. */
-export function pluckHit(p: Pluck, reach: number): void {
+/** Strikes the spring so that from rest it swings out to about `reach` radians
+ *  round the unit vector `axis`. */
+export function pluckHit(p: Pluck, reach: number, axis: Rgb): void {
   // Peak of an impulse on a spring damped this much: speed / w × 0.5.
-  p.speed = Math.max(p.speed, (reach * 2 * Math.PI * PLUCK_HZ) / 0.5);
+  const speed = (reach * 2 * Math.PI * PLUCK_HZ) / 0.5;
+  for (let c = 0; c < 3; c++) for (let r = 0; r < 3; r++) p.speed[c * 3 + r] += speed * axis[r] * axis[c];
 }
 
 /** World-to-view rotation for a camera circling the centre at `yaw` about

@@ -52,7 +52,7 @@ import type { Scene, SceneContext } from "../../scene.ts";
 import { PASSTHROUGH_DRIVES } from "../../drives.ts";
 import { wrapFlow } from "../../noiseHash.ts";
 import { SIM_FRAG, SEG_VERT, SEG_FRAG, KNOT_VERT, KNOT_FRAG, GLOW_SRC_FRAG, BLUR_FRAG, COMPOSITE_FRAG } from "./glsl.ts";
-import { SIDE_BY_PRESET, OUTER_SIDE_BY_PRESET, TINT_PAIRS, mixTint, pickSlot, pluckHit, pluckStep, type Pluck, type Rgb, cameraRotation, createGlide, startGlide, glideStep } from "./core.ts";
+import { SIDE_BY_PRESET, OUTER_SIDE_BY_PRESET, createTintFade, nextTint, tintNow, fadeToWhite, pickSlot, createPluck, pluckAngle, pluckHit, pluckStep, type Rgb, cameraRotation, createGlide, startGlide, glideStep } from "./core.ts";
 import { card, SETTINGS } from "./card.ts";
 
 const ID = card.id;
@@ -80,8 +80,10 @@ const INFLATE_STEPS = 6;
  *  per unit of pull, up to PLUCK_MAX. */
 const PLUCK_PER_PULL = 3.5;
 const PLUCK_MAX = 0.9;
-/** The threads brighten by this much per radian while they are wrung. */
+/** The threads brighten by this much per radian while they are wrung, up to
+ *  PLUCK_MAX: twists from hits in quick succession add up. */
 const PLUCK_LIGHT = 0.8;
+const NOT_WRUNG = new Float32Array(9);
 /** Pull home per second while no kick comes. Without it the threads finish
  *  folding in silence and leave a solid with straight edges; much higher and
  *  the knots stop flaring. Each kick suspends it for about SLACK_TAU, so it
@@ -140,9 +142,6 @@ const GLOW_GAIN = 0.9;
 /** Ground #060607, measured. */
 const GROUND = [6 / 255, 6 / 255, 7 / 255] as const;
 
-/** A drop's new colours fade in over this long. */
-const PAIR_SEC = 2;
-
 /** The outer tangle: noise cells round it, its offset per step (it steps at
  *  half the rate), how fast its noise drifts beside the ball's, and a pull
  *  home per second that keeps its threads curved. */
@@ -158,8 +157,9 @@ const OUTER_SCALE_MAX = 4;
  *  segment's brightness at side 128 and Outer tangle 1. */
 const OUTER_YAW = -0.4;
 const OUTER_STROKE = 2.5;
-/** A segment longer than this (reference-height pixels) spreads its light over
- *  its length, or the open mesh between the threads shows as a grid. */
+/** A segment longer than this (reference-height pixels, at side 128: with fewer
+ *  texels every segment is longer) loses light with its length, or the open mesh
+ *  between the threads shows as a grid. */
 const OUTER_FULL_LEN_PX = 10;
 const OUTER_GAIN = 0.6;
 /** A drop throws it off the ball over this long, this much brighter at first. */
@@ -242,8 +242,7 @@ function createTangleScene(): Scene {
   let crinkle = 1;
   /** 1 on a kick, fading over SLACK_TAU. */
   let kickRecent = 0;
-  const pluck: Pluck = { at: 0, speed: 0 };
-  let pluckAxis: Rgb = [0, 1, 0];
+  const pluck = createPluck();
   let kicks = 0;
   /** The outer tangle's next step starts it over from its sphere. */
   let outerHome = true;
@@ -251,13 +250,10 @@ function createTangleScene(): Scene {
   let outerTurn = false;
   /** Seconds since a drop threw the outer tangle off the ball. */
   let sinceBurst = Infinity;
-  /** Indices into TINT_PAIRS, and the seconds since a drop changed them. */
-  let pairFrom = 0;
-  let pairTo = 0;
-  let sinceDrop = Infinity;
+  let tint = createTintFade();
 
-  /** Locations for the uniform calls GLProgram has no setter for (uRot's
-   *  matrix, vec3s from tuples). Samplers go through setI. */
+  /** Locations for the uniform calls GLProgram has no setter for (matrices,
+   *  vec3s from tuples). Samplers go through setI. */
   function loc(gl: WebGL2RenderingContext, prog: GLProgram, name: string): WebGLUniformLocation | null {
     let byName = locs.get(prog);
     if (!byName) {
@@ -408,12 +404,12 @@ function createTangleScene(): Scene {
       phase = 0;
       yaw = 0;
       kickRecent = 0;
-      pluck.at = pluck.speed = 0;
+      pluck.at.fill(0);
+      pluck.speed.fill(0);
       outerHome = true;
       outerTurn = false;
       sinceBurst = Infinity;
-      pairFrom = pairTo = 0;
-      sinceDrop = Infinity;
+      tint = createTintFade();
     },
 
     render(ctx, _frame, viewport, _palette, anim, drives = PASSTHROUGH_DRIVES) {
@@ -445,13 +441,13 @@ function createTangleScene(): Scene {
         const pullHome = clamp01(inflate * drives.value("inflate", anim.song.kickPulse) * drives.hitSize("inflate"));
         startGlide(glide, pullHome, INFLATE_STEPS);
         crinkle = Math.max(crinkle, clamp01(pullHome * CRINKLE_PER_PULL));
-        pluckHit(pluck, clamp01(pullHome * PLUCK_PER_PULL) * PLUCK_MAX);
         // A new axis each kick: golden-ratio steps never line two up.
         kicks++;
         const y = 1 - 2 * ((kicks * 0.618034) % 1);
         const turn = kicks * 2.4;
         const flat = Math.sqrt(1 - y * y);
-        pluckAxis = [flat * Math.cos(turn), y, flat * Math.sin(turn)];
+        const axis: Rgb = [flat * Math.cos(turn), y, flat * Math.sin(turn)];
+        pluckHit(pluck, clamp01(pullHome * PLUCK_PER_PULL) * PLUCK_MAX, axis);
       }
       pluckStep(pluck, dt);
       const resetFired = drives.fired("reset", anim.dropOnset);
@@ -461,12 +457,10 @@ function createTangleScene(): Scene {
         crinkle = Math.max(crinkle, clamp01(resetAmount));
         outerHome = true;
         sinceBurst = 0;
-        pairFrom = pairTo;
-        pairTo = (pairTo + 1) % TINT_PAIRS.length;
-        sinceDrop = 0;
+        nextTint(tint);
       } else {
         sinceBurst += dt;
-        sinceDrop += dt;
+        tint.since += dt;
       }
 
       const mids = clamp01(drives.value("drift", anim.mid, DRIFT_REST));
@@ -542,14 +536,13 @@ function createTangleScene(): Scene {
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.ONE, gl.ONE);
       segProg.use();
-      const camera = (prog: GLProgram, p: Positions, turn: number, zoom: number, wrung: number): void => {
+      const camera = (prog: GLProgram, p: Positions, turn: number, zoom: number, wrung: Float32Array): void => {
         sampler(gl, prog, "uPosA", 0, p.a[p.read]);
         sampler(gl, prog, "uPosB", 1, p.b[p.read]);
         prog.setF("uSide", p.side);
         gl.uniformMatrix3fv(loc(gl, prog, "uRot"), false, cameraRotation(turn, PITCH, rot));
         prog.setF("uCamDist", CAM_DIST);
-        prog.setF("uPluck", wrung);
-        gl.uniform3f(loc(gl, prog, "uPluckAxis"), pluckAxis[0], pluckAxis[1], pluckAxis[2]);
+        gl.uniformMatrix3fv(loc(gl, prog, "uPluck"), false, wrung);
         prog.setF("uFocal", SPHERE_HALF_HEIGHTS * zoom * Math.sqrt(CAM_DIST * CAM_DIST - 1));
         prog.setV2("uRoomPx", roomW, roomH);
         prog.setV4("uViewport", viewport.x, viewport.y, viewport.w, viewport.h);
@@ -560,11 +553,11 @@ function createTangleScene(): Scene {
         // Thrown off the ball by a drop: from its size out to the resting one.
         const out = 1 - clamp01(1 - sinceBurst / BURST_SEC) ** 3;
         const rest = Math.min(OUTER_SCALE_MAX, OUTER_SCALE * Math.max(1, roomW / roomH / (16 / 9)));
-        camera(segProg, outer, yaw * OUTER_YAW, 1, 0);
+        camera(segProg, outer, yaw * OUTER_YAW, 1, NOT_WRUNG);
         segProg.setF("uOuter", 1);
         segProg.setF("uScale", 1 + (rest - 1) * out);
         segProg.setF("uHalfW", halfW * OUTER_STROKE);
-        segProg.setF("uFullLen", OUTER_FULL_LEN_PX * pxScale);
+        segProg.setF("uFullLen", OUTER_FULL_LEN_PX * pxScale * (128 / outer.side));
         segProg.setF("uGain", OUTER_GAIN * (128 / outer.side) * outerLevel * (1 + (BURST_LIGHT - 1) * (1 - out)));
         gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, outer.side * outer.side * 2);
       }
@@ -572,16 +565,14 @@ function createTangleScene(): Scene {
       segProg.setF("uOuter", 0);
       segProg.setF("uScale", 1);
       segProg.setF("uHalfW", halfW);
-      segProg.setF("uGain", SEG_GAIN * (256 / ball.side) * lines * (1 + PLUCK_LIGHT * Math.max(0, pluck.at)));
+      segProg.setF("uGain", SEG_GAIN * (256 / ball.side) * lines * (1 + PLUCK_LIGHT * PLUCK_MAX * clamp01(pluckAngle(pluck) / PLUCK_MAX)));
       gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, ball.side * ball.side * 2);
       gl.disable(gl.BLEND);
 
       // --- the fringe: which history slot each channel reads ---
       const slotG = pickSlot(ringTimes, head, now, FRINGE_SEC);
       const slotB = pickSlot(ringTimes, head, now, 2 * FRINGE_SEC);
-      const pairMix = clamp01(sinceDrop / PAIR_SEC);
-      const nearCol = mixTint("near", pairFrom, pairTo, pairMix, colour);
-      const farCol = mixTint("far", pairFrom, pairTo, pairMix, colour);
+      const { near: nearCol, far: farCol } = fadeToWhite(tintNow(tint), colour);
       const bindFringe = (prog: GLProgram): void => {
         sampler(gl, prog, "uSegR", 0, ring[head]);
         sampler(gl, prog, "uSegG", 1, ring[slotG]);

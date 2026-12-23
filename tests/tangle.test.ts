@@ -6,8 +6,13 @@ import {
   createGlide,
   startGlide,
   glideStep,
-  mixTint,
+  createTintFade,
+  nextTint,
+  tintNow,
+  fadeToWhite,
   OUTER_SIDE_BY_PRESET,
+  createPluck,
+  pluckAngle,
   pluckHit,
   pluckStep,
   TINT_PAIRS,
@@ -107,12 +112,12 @@ describe("tangle sides", () => {
 
 describe("tangle pluck", () => {
   function swing(dt: number): number[] {
-    const p = { at: 0, speed: 0 };
-    pluckHit(p, 0.5);
+    const p = createPluck();
+    pluckHit(p, 0.5, [0.6, 0, 0.8]);
     const path: number[] = [];
     for (let t = 0; t < 2; t += dt) {
       pluckStep(p, dt);
-      path.push(p.at);
+      path.push(pluckAngle(p));
     }
     return path;
   }
@@ -127,19 +132,54 @@ describe("tangle pluck", () => {
   it("stays bounded across a stalled frame", () => {
     for (const x of swing(0.25)) expect(Math.abs(x)).toBeLessThan(0.6);
   });
+
+  it("does not move the ball at the instant a second hit lands", () => {
+    const p = createPluck();
+    pluckHit(p, 0.9, [0, 1, 0]);
+    pluckStep(p, 0.1);
+    const wrung = [...p.at];
+    expect(wrung[4]).toBeGreaterThan(0.5);
+    pluckHit(p, 0.9, [1, 0, 0]);
+    expect([...p.at]).toEqual(wrung);
+    pluckStep(p, 0.08);
+    expect(p.at[0]).toBeGreaterThan(0.5);
+  });
+
+  it("stays bounded under ten full hits a second", () => {
+    const p = createPluck();
+    for (let k = 1; k < 200; k++) {
+      const y = 1 - 2 * ((k * 0.618034) % 1);
+      const flat = Math.sqrt(1 - y * y);
+      pluckHit(p, 0.9, [flat * Math.cos(k * 2.4), y, flat * Math.sin(k * 2.4)]);
+      pluckStep(p, 0.1);
+      expect(Math.max(...p.at.map(Math.abs))).toBeLessThan(1.5);
+    }
+  });
 });
 
-describe("tangle mixTint", () => {
-  it("is colourless at 0, with the far threads darker", () => {
-    const near = mixTint("near", 0, 1, 0.5, 0);
-    const far = mixTint("far", 0, 1, 0.5, 0);
+describe("tangle colours", () => {
+  it("are colourless at Colour 0, with the far threads darker", () => {
+    const { near, far } = fadeToWhite(TINT_PAIRS[0], 0);
     expect(new Set(near).size).toBe(1);
     expect(new Set(far).size).toBe(1);
     expect(far[0]).toBeLessThan(near[0]);
   });
 
-  it("runs from one pair to the next", () => {
-    mixTint("near", 2, 0, 0, 1).forEach((v, i) => expect(v).toBeCloseTo(TINT_PAIRS[2].near[i], 10));
-    mixTint("near", 2, 0, 1, 1).forEach((v, i) => expect(v).toBeCloseTo(TINT_PAIRS[0].near[i], 10));
+  it("run from one pair to the next", () => {
+    const f = createTintFade();
+    expect(tintNow(f)).toEqual(TINT_PAIRS[0]);
+    nextTint(f);
+    expect(tintNow(f)).toEqual(TINT_PAIRS[0]);
+    f.since = 10;
+    tintNow(f).near.forEach((v, i) => expect(v).toBeCloseTo(TINT_PAIRS[1].near[i], 10));
+  });
+
+  it("stay where they are when a drop lands inside a fade", () => {
+    const f = createTintFade();
+    nextTint(f);
+    f.since = 0.5;
+    const shown = tintNow(f);
+    nextTint(f);
+    expect(tintNow(f)).toEqual(shown);
   });
 });

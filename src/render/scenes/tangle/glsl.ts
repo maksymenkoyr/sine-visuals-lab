@@ -169,17 +169,19 @@ uniform float uFocal;
 uniform vec2 uRoomPx;    // the whole room's size in pixels
 uniform vec4 uViewport;  // this device's slice of the room: x, y, w, h
 
-// The kick's pluck: the ball is wrung round an axis, its two ends turning
-// opposite ways, and swells a little across it. Zero draws it at rest.
-uniform float uPluck;
-uniform vec3 uPluckAxis;
+// The kicks' pluck (core.ts's Pluck): the ball is wrung round an axis, its two
+// ends turning opposite ways, and swells a little across it. uPluck * p is that
+// point's own rotation vector. Zero draws the ball at rest.
+uniform mat3 uPluck;
 
 vec3 plucked(vec3 p) {
-  float h = dot(p, uPluckAxis);
-  float a = uPluck * h;
-  vec3 side = p - uPluckAxis * h;
-  vec3 turned = side * cos(a) + cross(uPluckAxis, side) * sin(a);
-  return uPluckAxis * h + turned * (1.0 + 0.12 * uPluck);
+  vec3 w = uPluck * p;
+  float angle = uPluck[0][0] + uPluck[1][1] + uPluck[2][2];
+  vec3 q = p + 0.12 * (angle * p - w);
+  float a = length(w);
+  if (a < 1e-5) return q;
+  vec3 axis = w / a;
+  return q * cos(a) + cross(axis, q) * sin(a) + axis * dot(axis, q) * (1.0 - cos(a));
 }
 
 // Room pixels of a world point, and its depth in front of the camera.

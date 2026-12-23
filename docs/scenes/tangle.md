@@ -30,7 +30,7 @@ mids speed up how the shape drifts; in silence the threads hang in curves. Relea
 - `src/render/scenes/tangle/core.ts` is pure: `SIDE_BY_PRESET`, `pickSlot`
   (which history frame a delayed colour channel reads), the `Glide` that
   spreads a pull home over several steps, the `Pluck` spring a kick strikes,
-  the colours (`TINT_PAIRS`, `mixTint`), `cameraRotation`.
+  the colours (`TINT_PAIRS`, `TintFade`), `cameraRotation`.
   `tests/tangle.test.ts` covers it.
 - Plugs into: drives (`src/render/drives.ts`), the integer noise hash and
   `wrapFlow` (`src/render/noiseHash.ts`) for the drifting noise, the
@@ -188,6 +188,11 @@ the reference's sparse still state while the music plays, by design.
     and 88 % sure); a third scored it 26 of 32 on the bar, against 19. What the
     old one did better: its crisp white knots flared harder on a hit. Still
     missing: the light stays nearly level over a few seconds.
+  - After the review: a kick that lands while the ball is still wrung, and a
+    drop inside the last one's colour fade, no longer jump. The outer tangle's light
+    at mid and low is within 6% of high (low had 22% less). Lines keeps its low
+    end above 0, so the Master's Scale never empties the picture. Looks saved
+    before this pass are not converted: they open as a different picture.
 
 ## Tuning notes
 
@@ -204,7 +209,7 @@ the reference's sparse still state while the music plays, by design.
   (`tangle/scripts/compare.py`); judge the music with a real wav, since the
   synthetic feed's bass hits are far more regular than a track's.
 - Quality presets change only the texture side (`SIDE_BY_PRESET`); low and
-  floor look the same, a little coarser.
+  floor look the same, a little coarser, the outer tangle's mesh most of all.
 
 ## Known issues and next steps
 
