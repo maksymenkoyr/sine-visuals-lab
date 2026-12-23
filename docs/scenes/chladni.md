@@ -837,6 +837,10 @@ hexagon and decagon.
   `HOP_PER_WEIGHT`, `LIFT_PER_WEIGHT` and `pullScale` in `SIM_FRAG`. Judge
   powder at weight 0, mix 0 (heaps should sit still on the antinodes, not
   smear between them) and a sorted bed at weight 0.5, mix 1.
+  The Random button keeps to the heavier part of Grain weight (its `random`
+  in `chladni.card.ts`): lighter, some rolls made the whole plate flash more
+  than three times a second (`node tools/random-rolls.mjs chladni`,
+  2026-12-23).
 - The auto→manual sign-off pattern used at ship time: drag one setting,
   confirm every weighted setting reads `auto` and the dragged one flips to
   `manual` — see PR #38's verification notes.
@@ -866,9 +870,6 @@ hexagon and decagon.
   section, then across a wrap at full speed; Figure hold and Resonance high
   make it read as one figure shrinking. `ZOOM_BELL_POWER` trades a clean
   single figure against a longer morph at each handover.
-- The Random button keeps to the heavier part of Grain weight (its `random` in
-  `chladni.card.ts`): lighter, some rolls made the whole plate flash more than
-  three times a second (`node tools/random-rolls.mjs chladni`, 2026-12-23).
 
 ## Known issues and next steps
 
@@ -1044,4 +1045,3 @@ hexagon and decagon.
   an endless pull-back on the square plate. Then sand colour: Thrown colour
   and Thrown to, Two sides, Embers, Spectrum rings, Beat waves and Glitter.
 - 2026-10-24 (#682) — Bass and Treble hits also fire on the engine's band-level jumps; no code in this scene changed (see Decisions)
-- For #846 (draft, 2026-12-23): Random leaves the light grains out.
