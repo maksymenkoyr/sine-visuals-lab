@@ -20,7 +20,8 @@ import {
 } from "../../src/render/autoTune.ts";
 import { applySensitivity } from "../../src/audio/sensitivity.ts";
 import { toggleDriveMute } from "../../src/render/driveMute.ts";
-import { createDriveEngine, PASSTHROUGH_DRIVES } from "../../src/render/drives.ts";
+import { createDriveEngine, defaultDriveSetting, DRIVE_WEIGHT_MAX, type DriveSetting, PASSTHROUGH_DRIVES } from "../../src/render/drives.ts";
+import { setDriveSetting } from "../../src/render/driveStore.ts";
 import { createGL } from "../../src/render/gl.ts";
 import { getHitShape } from "../../src/audio/hitStrength.ts";
 import { loadScene } from "../../src/render/lazyScene.ts";
@@ -28,7 +29,7 @@ import { getPalette } from "../../src/render/palette.ts";
 import { createCompositor } from "../../src/render/compositor.ts";
 import { qualitySettings, type QualityPreset } from "../../src/render/quality.ts";
 import { createRenderLatch } from "../../src/render/renderLatch.ts";
-import { FULL_VIEWPORT, listScenes } from "../../src/render/scene.ts";
+import { FULL_VIEWPORT, listScenes, type SceneSetting } from "../../src/render/scene.ts";
 import { createSceneHost } from "../../src/render/sceneHost.ts";
 import { settingDefault } from "../../src/render/sceneSettings.ts";
 import { sceneStage } from "../../src/render/scenes/index.ts";
@@ -42,9 +43,20 @@ interface OpenOptions {
   set: Record<string, number>;
   /** Drive settings whose wires are unplugged. */
   mute: string[];
+  /** Drive settings that get strongWires. */
+  strong: string[];
   palette: string;
   quality: QualityPreset;
   dt: number;
+}
+
+/** The hardest a person can drive a setting with two wires: its own first signal
+ *  and another beside it, both at full weight. */
+function strongWires(spec: SceneSetting): DriveSetting {
+  const own = defaultDriveSetting(spec);
+  const first = own === "scene" || !own.sources[0] ? "feature.level" : own.sources[0].choice;
+  const second = first === "feature.onset" ? "feature.level" : "feature.onset";
+  return { mix: "add", sources: [first, second].map((choice) => ({ choice, weight: DRIVE_WEIGHT_MAX })) };
 }
 
 async function open(gl: WebGL2RenderingContext, o: OpenOptions) {
@@ -53,6 +65,7 @@ async function open(gl: WebGL2RenderingContext, o: OpenOptions) {
   await loadScene(scene);
   for (const [k, v] of Object.entries(o.set)) setOverride(scene.id, k, v);
   for (const k of o.mute) toggleDriveMute(scene.id, k);
+  for (const spec of scene.settings ?? []) if (o.strong.includes(spec.key)) setDriveSetting(scene.id, spec, strongWires(spec));
   for (const spec of [getSensitivitySpec(), getExpansionSpec(), getSmoothingSpec()]) seedAuto(scene.id, spec.key, spec.default);
   const host = createSceneHost(gl, qualitySettings(o.quality));
   const palette = getPalette(o.palette);

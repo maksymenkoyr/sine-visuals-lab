@@ -12,6 +12,8 @@ export type Look = [name: string, value: number][];
 export interface RunMetrics {
   used: number;
   light: number;
+  /** The light of the darkest moments. */
+  lightLow: number;
   dark: number;
   clip: number;
   chroma: number;
@@ -85,6 +87,7 @@ export function controlsNow<C extends { key: string }>(keys: string[], fresh: C[
 export function pickWindow(entry: { frames: number; loud: number[]; kicks: number[] }, sec: number, fps: number, from?: number): number;
 export function settleOf(looks: Look[], step: number): number;
 export function sweepValues(spec: SweptSetting, count?: number): SweepRow[];
+export function strongWireFault(m: Partial<RunMetrics> | null, plain: Partial<RunMetrics>): string | null;
 export function isPlugged(spec: { drive?: { default: unknown } }): boolean;
 export function effectOf(cmp: Compared, o?: { used?: number; chaotic?: boolean }): number;
 export function wireWindow(

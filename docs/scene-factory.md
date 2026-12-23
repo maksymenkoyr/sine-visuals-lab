@@ -29,11 +29,12 @@ there it goes round steps 2 to 6 like any other until it holds the bar.
 The fast check is right about size and blind to beauty. It plays real songs and
 silence to the real scene on a virtual clock, so the same code gives the same
 numbers twice, on any machine under any load. It finds an empty frame, a scene
-that ignores the kick, a control that changes nothing, a range that runs out, two
-controls that do one thing, an end that breaks the picture. The header of
-`tools/sceneCheckLib.mjs` defines every fault and holds every threshold. It also
-gives each scene an energy from 0 (calm) to 1 (intense), so something that picks
-scenes for the music can sort them without anyone's opinion.
+that ignores the kick, a control that changes nothing, a range that runs out,
+two controls that do one thing, an end or a second wire that breaks the picture.
+The header of `tools/sceneCheckLib.mjs` defines every fault and holds every
+threshold. It also gives each scene an energy from 0 (calm) to 1 (intense), so
+something that picks scenes for the music can sort them without anyone's
+opinion.
 
 The deep check has eyes and the scene's history. It exists because each source
 alone is wrong in its own way: the numbers call a control strong that nobody

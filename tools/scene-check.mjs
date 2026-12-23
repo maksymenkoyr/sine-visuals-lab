@@ -66,6 +66,7 @@ import {
   pickWindow,
   sceneVerdict,
   settleOf,
+  strongWireFault,
   sweepValues,
   wireWindow,
 } from "./sceneCheckLib.mjs";
@@ -355,9 +356,14 @@ async function sweepControl(p, scene, spec, profile, own = null) {
     for (const o of drawn) if (o.i > i && o.r.kind !== "past") pairs[`${i}-${o.i}`] = await p.compare(name(r), name(o.r), floor ?? undefined);
   }
   let wire = null;
+  let strong = null;
+  const top = drawn.filter(({ r }) => r.kind !== "past").at(-1)?.r;
+  if (spec.drive && top) {
+    const res = await p.run({ ...run, set: { [spec.key]: top.v }, strong: [spec.key], keep: "strong" });
+    strong = strongWireFault(res.metrics, top.metrics);
+  }
   if (isPlugged(spec)) {
     const opts = { used: home.used, chaotic: floor !== null };
-    const top = drawn.filter(({ r }) => r.kind !== "past").at(-1).r;
     await p.run({ ...run, mute: [spec.key], keep: "muted" });
     const atDefault = effectOf(await p.compare(base, "muted", floor ?? undefined), opts);
     await p.run({ ...run, set: { [spec.key]: top.v }, mute: [spec.key], keep: "muted" });
@@ -373,8 +379,8 @@ async function sweepControl(p, scene, spec, profile, own = null) {
         mark: r.kind === "default",
       })),
   );
-  await p.drop([...rows.map(name), "nudge", "muted", "own"]);
-  return { spec, rows, pairs, chaos, chaotic: floor !== null, wire, strip, own, home };
+  await p.drop([...rows.map(name), "nudge", "muted", "strong", "own"]);
+  return { spec, rows, pairs, chaos, chaotic: floor !== null, wire, strong, strip, own, home };
 }
 
 /** The most a control's two ends do once the scene has drawn for LATE_SEC. */
@@ -469,6 +475,7 @@ async function checkControls(pool, scene, profile, dir, warm) {
     if (r.own?.settleSec) judged.verdicts.push({ fault: "slow", text: `takes some ${LATE_SEC} s to show` });
     if (where[spec.key] === "asleep") judged.verdicts.push({ fault: "asleep", text: "its signal hardly moves in any of the six songs" });
     const opts = { used: r.home.used, chaotic: r.chaotic };
+    if (r.strong) judged.verdicts.push({ fault: "breaks", text: `with two strong wires, at its top, it ${r.strong}` });
     if (r.wire && Math.max(r.wire.atDefault, r.wire.atMost) < 0.006) judged.verdicts.push({ fault: "dead wire", text: "its wire moves nothing you can see, even with the slider all the way up" });
     return {
       key: spec.key,

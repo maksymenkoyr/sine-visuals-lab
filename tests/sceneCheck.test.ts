@@ -23,6 +23,7 @@ import {
   sceneVerdict,
   settleOf,
   songIds,
+  strongWireFault,
   sweepValues,
   usedShare,
   wireWindow,
@@ -189,6 +190,14 @@ describe("a control's verdict", () => {
   it("finds an end that breaks the picture", () => {
     const white = judge(spec, (v) => v, {}, (v) => (v > 0.9 && v <= 1 ? { ...base, whiteSec: 5, windowSec: 5 } : base));
     expect(white.verdicts.find((v: { fault: string }) => v.fault === "breaks")?.text).toBe("at 1 it goes white");
+  });
+
+  it("finds a picture that two strong wires break", () => {
+    const plain = { ...base, lightLow: 0.28 };
+    expect(strongWireFault({ ...plain, lightLow: 0.14 }, plain)).toBe("goes dark on the hits");
+    expect(strongWireFault({ ...plain, clip: 0.5 }, plain)).toBe("blows out 50% of the picture");
+    expect(strongWireFault({ ...plain, lightLow: 0.25 }, plain)).toBe(null);
+    expect(strongWireFault(null, plain)).toBe("fails to draw");
   });
 
   it("finds options that look the same", () => {

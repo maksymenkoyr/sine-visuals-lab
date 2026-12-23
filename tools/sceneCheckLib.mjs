@@ -609,6 +609,14 @@ function healthFault(m, base) {
   return null;
 }
 
+/** What two full-weight wires break in a control at its top, or null; `plain` is
+ *  the same with its usual wires. They can hand it four times one hit, which its
+ *  shader was hardly ever tried with. Maths that fails there does so only at the
+ *  top of a hit, so beside the usual faults the darkest moments count too. */
+export function strongWireFault(m, plain) {
+  return healthFault(m, plain) ?? (m.lightLow < plain.lightLow * 0.6 ? "goes dark on the hits" : null);
+}
+
 /** Below this share, a range that runs out while the change is still growing is
  *  worth stretching; a control that already repaints the frame has reach enough. */
 const REACH = 0.4;

@@ -284,8 +284,8 @@ function breathe() {
 /** One run. `req`: scene, feed, from and sec (the measured window on the
  *  feed's clock), and optionally settleSec, fps (drawn frames; the music always
  *  ticks at the feed's own rate, and `hz` must divide it), hz, seed,
- *  set {key: value}, mute [keys], palette, quality (a preset of the app's), size [w, h], shots [seconds into the window], shotWidth,
- *  keep (a name), mini (send a small copy out), lookEvery (seconds: also a look
+ *  set {key: value}, mute [keys], strong [keys: two full-weight wires on each], palette, quality (a preset of the app's), size [w, h],
+ *  shots [seconds into the window], shotWidth, keep (a name), mini (send a small copy out), lookEvery (seconds: also a look
  *  for each such stretch). */
 async function run(req) {
   const data = await feed(req.feed);
@@ -324,7 +324,8 @@ async function run(req) {
   asked.length = 0;
   try {
     gl.viewport(0, 0, w, h);
-    player = await freshApp().open(gl, { scene: req.scene, set: req.set ?? {}, mute: req.mute ?? [], palette: req.palette ?? "neon", quality: req.quality ?? "high", dt });
+    localStorage.clear(); // a strong wire is saved like a person's own, and would be there for the next run
+    player = await freshApp().open(gl, { scene: req.scene, set: req.set ?? {}, mute: req.mute ?? [], strong: req.strong ?? [], palette: req.palette ?? "neon", quality: req.quality ?? "high", dt });
     player.mount();
     await mediaArrived();
     let slice = clock.realNow();
@@ -406,7 +407,7 @@ async function listen({ scene, feeds: ids }) {
     clock.ms = 1000;
     clock.state = 7919;
     try {
-      const player = await freshApp().open(gl, { scene, set: {}, mute: [], palette: "neon", dt });
+      const player = await freshApp().open(gl, { scene, set: {}, mute: [], strong: [], palette: "neon", dt });
       const bins = player.wired.map(() => []);
       for (let i = 0; i < data.length / FIELDS.length; i++) {
         clock.ms = 1000 + i * dt * 1000;
