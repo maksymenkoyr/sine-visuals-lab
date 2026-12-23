@@ -1,10 +1,13 @@
+import type { FilterShader } from "../filterStage.ts";
+
 /**
  * LED wall: the picture on a video wall seen from close up. Each lamp shows the
  * light that falls on its cell, a brighter one is also a little larger, and a
  * lamp that is off stays faintly visible, so a dark scene still reads as a
  * wall. A hit runs out from the middle as a ring of swollen lamps.
  */
-export const led = `
+export const led: FilterShader = {
+  body: `
 vec3 filtered(vec2 uv) {
   float rows = floor(58.0 / uSize + 0.5);
   vec2 grid = vec2(rows * ASPECT, rows);
@@ -27,4 +30,5 @@ vec3 filtered(vec2 uv) {
   // The wall is built from cabinets of 12 by 12.
   vec2 seam = abs(fract(g / 12.0 + 0.5) - 0.5) * 12.0;
   return k * (1.0 - 0.55 * smoothstep(0.10, 0.04, min(seam.x, seam.y)));
-}`;
+}`,
+};

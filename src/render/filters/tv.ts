@@ -1,10 +1,13 @@
+import type { FilterShader } from "../filterStage.ts";
+
 /**
  * Old TV: the picture on a tube television. Bent glass with a dark rim, scan
  * lines, a red, green and blue mask, colour that is blurrier than the
  * brightness (as in a broadcast signal), and a slow band rolling down. A hit
  * knocks the reception: bands of lines slide sideways and the colours part.
  */
-export const tv = `
+export const tv: FilterShader = {
+  body: `
 vec3 filtered(vec2 uv) {
   vec2 p = uv * 2.0 - 1.0;
   p *= 1.0 + vec2(0.030, 0.045) * p.yx * p.yx + 0.012;
@@ -41,4 +44,5 @@ vec3 filtered(vec2 uv) {
   // Light from the room on the glass.
   c += 0.030 * smoothstep(0.9, 0.0, length((uv - vec2(0.24, 0.86)) * vec2(1.0, 1.7)));
   return c * rim.x * rim.y;
-}`;
+}`,
+};

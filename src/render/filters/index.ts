@@ -1,3 +1,4 @@
+import type { FilterShader } from "../filterStage.ts";
 import type { FilterName } from "../sharedSettings.ts";
 import { blocks } from "./blocks.ts";
 import { led } from "./led.ts";
@@ -9,13 +10,13 @@ import { shatter } from "./shatter.ts";
 import { tv } from "./tv.ts";
 
 /**
- * The picture filters' shaders, one per name in FILTER_NAMES. Each file has
- * one GLSL function, `vec3 filtered(vec2 uv)`: the filtered picture's colour
- * at `uv`. filterStage.ts puts its shared head in front (the picture, its
- * small copy, and the helpers `pic`, `area`, `ring`, `noise`) and mixes the
- * answer with the plain picture. Loaded on demand, as one file.
+ * The picture filters' shaders, one per name in FILTER_NAMES, each in a file
+ * of its own. FilterShader (filterStage.ts) says what a file has to give, and
+ * the stage puts its shared head in front: the picture, its small copy, and
+ * helpers such as `pic`, `area`, `ring` and `noise`. Loaded on demand, as one
+ * file.
  */
-export const FILTER_SHADERS: Record<FilterName, string> = {
+export const FILTER_SHADERS: Record<FilterName, FilterShader> = {
   Blocks: blocks,
   Ridges: ridges,
   Shatter: shatter,

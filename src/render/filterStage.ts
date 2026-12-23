@@ -1,4 +1,4 @@
-import { createFullscreenQuad, createProgram, createTargetList, drawFullscreenQuad, type ColorTarget, type GLProgram } from "./gl.ts";
+import { createFullscreenQuad, createProgram, createTargetList, drawFullscreenQuad, type ColorTarget, type ColorTargetOptions, type GLProgram } from "./gl.ts";
 import { NOISE_HASH_GLSL, NOISE_MASK } from "./noiseHash.ts";
 import { FILTER_AMOUNT_KEY, FILTER_KEY, FILTER_NAMES, FILTER_PUNCH_KEY, FILTER_SIZE_KEY, type FilterName } from "./sharedSettings.ts";
 import { resolveSceneSetting } from "./autoTune.ts";
@@ -18,11 +18,14 @@ import type { SceneDrives } from "./drives.ts";
  * each, loaded together after the page's first paint; until they are here the
  * scene shows plain.
  *
- * Two passes. The first makes a small copy of the picture with all its
- * smaller sizes (mipmaps), so a filter reads the light of a whole cell in one
- * tap and a thin line in the cell still counts. The second is the filter. The
- * copy has the same height on every screen, so a filter looks the same on a
- * phone and on a 4K wall.
+ * First the stage makes a small copy of the picture with all its smaller sizes
+ * (mipmaps), so a filter reads the light of a whole cell in one tap and a thin
+ * line in the cell still counts. The copy has the same height on every screen,
+ * so a filter looks the same on a phone and on a 4K wall. Then the filter
+ * draws. What it needs many times for every pixel (the height of a column, the
+ * edge of a sheet) it works out once, in a pass of its own as big as the copy:
+ * its `first`, which its `body` reads back. Without that the costly ones took
+ * five to fifteen times as long.
  *
  * More than three flashes a second over a quarter of the picture can set off a
  * seizure (WCAG 2.3.1), and on a white scene a filter that moves does flash. So
@@ -98,7 +101,18 @@ export function strikePoint(count: number): [number, number] {
   return [spread(0.7548776662), spread(0.569840291)];
 }
 
-let shaders: Readonly<Record<FilterName, string>> | null = null;
+/** One filter's GLSL; the head below it is shared. */
+export interface FilterShader {
+  /** `vec4 first(vec2 at)` for each whole texel `at` of uFirst, a picture as big as the small copy. All
+   *  four values have to lie between 0 and 1: a device that can't draw into half floats stores bytes. */
+  first?: string;
+  /** How big uFirst is next to the small copy, for a soft one that needs less. */
+  firstScale?: number;
+  /** `vec3 filtered(vec2 uv)`, the filtered picture's colour. */
+  body: string;
+}
+
+let shaders: Readonly<Record<FilterName, FilterShader>> | null = null;
 let loading: Promise<void> | null = null;
 
 /** Fetches the filters' shaders, once. A failed fetch is tried again by the next call. */
@@ -157,7 +171,9 @@ precision highp float;
 in vec2 vUv;
 uniform sampler2D uPic;
 uniform sampler2D uSmall;
-uniform vec2 uRes;
+uniform highp sampler2D uFirst;
+// The picture's size and uFirst's, in pixels.
+uniform vec2 uRes, uFirstSize;
 uniform float uTime, uSize, uAmount;
 // How far the last hit has faded (1 to 0), the same times the Punch slider, and which hit it was.
 uniform float uHit, uPunch, uCount;
@@ -204,11 +220,13 @@ float ring(vec2 at, float sharp) {
 }
 `;
 
-const MAIN = `
-void main() { o = vec4(mix(pic(vUv), clamp(filtered(vUv), 0.0, 1.0), uAmount), 1.0); }`;
-
-/** One filter's whole fragment shader; `body` is a file of filters/. */
-export const filterShader = (body: string): string => HEAD + body + MAIN;
+/** One filter's whole fragment shaders, its first pass (if it has one) before the one that draws the picture. */
+export const filterShaders = ({ first, body }: FilterShader): string[] => [
+  ...(first ? [`${HEAD}${first}
+void main() { o = first(floor(gl_FragCoord.xy)); }`] : []),
+  `${HEAD}${body}
+void main() { o = vec4(mix(pic(vUv), clamp(filtered(vUv), 0.0, 1.0), uAmount), 1.0); }`,
+];
 
 /** The moment a filter is drawn for. */
 export interface FilterFrame {
@@ -229,9 +247,11 @@ export interface FilterStage {
 
 export function createFilterStage(gl: WebGL2RenderingContext): FilterStage {
   const targets = createTargetList();
-  const programs = new Map<FilterName, GLProgram>();
+  const programs = new Map<FilterName, GLProgram[]>();
   const hits = new Map<string, FilterHit>();
   let small: ColorTarget | null = null;
+  /** By firstScale. */
+  const firsts = new Map<number, ColorTarget>();
   let shrink: GLProgram | null = null;
   let vao: WebGLVertexArrayObject | null = null;
   let clock = 0;
@@ -242,20 +262,48 @@ export function createFilterStage(gl: WebGL2RenderingContext): FilterStage {
     const sw = Math.max(1, Math.round((w * sh) / h));
     if (small && small.w === sw && small.h === sh) return small;
     targets.freeAll(gl);
+    firsts.clear();
     small = targets.add(gl, sw, sh, { internalFormat: gl.SRGB8_ALPHA8, minFilter: gl.LINEAR_MIPMAP_LINEAR, mipmap: true, label: "filter stage" });
     return small;
   }
 
-  function programFor(name: FilterName): GLProgram {
-    let p = programs.get(name);
-    if (!p) {
-      p = createProgram(gl, filterShader(shaders![name]));
-      p.use();
-      p.setI("uPic", 0);
-      p.setI("uSmall", 1);
-      programs.set(name, p);
+  function firstFor(copy: ColorTarget, scale: number): ColorTarget {
+    const known = firsts.get(scale);
+    if (known) return known;
+    const [w, h] = [Math.ceil(copy.w * scale), Math.ceil(copy.h * scale)];
+    const add = (opts: ColorTargetOptions): ColorTarget => targets.add(gl, w, h, { ...opts, label: "filter stage" });
+    let t: ColorTarget | null = null;
+    if (gl.getExtension("EXT_color_buffer_float") ?? gl.getExtension("EXT_color_buffer_half_float")) {
+      try {
+        t = add({ internalFormat: gl.RGBA16F, type: gl.HALF_FLOAT });
+      } catch {
+        // Some devices name the extension and still can't draw into one.
+      }
     }
-    return p;
+    t ??= add({});
+    firsts.set(scale, t);
+    return t;
+  }
+
+  function programsFor(name: FilterName): GLProgram[] {
+    let list = programs.get(name);
+    if (!list) {
+      list = filterShaders(shaders![name]).map((source) => {
+        const p = createProgram(gl, source);
+        p.use();
+        p.setI("uPic", 0);
+        p.setI("uSmall", 1);
+        p.setI("uFirst", 2);
+        return p;
+      });
+      programs.set(name, list);
+    }
+    return list;
+  }
+
+  function bind(unit: number, tex: WebGLTexture | null): void {
+    gl.activeTexture(gl.TEXTURE0 + unit);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
   }
 
   return {
@@ -273,42 +321,43 @@ export function createFilterStage(gl: WebGL2RenderingContext): FilterStage {
         shrink.setI("uPic", 0);
       }
       const copy = smallFor(w, h);
-      const p = programFor(look.name);
-      gl.activeTexture(gl.TEXTURE1);
-      gl.bindTexture(gl.TEXTURE_2D, null);
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, from);
+      const passes = programsFor(look.name);
+      const first = passes.length > 1 ? firstFor(copy, shaders![look.name].firstScale ?? 1) : null;
+      for (const unit of [2, 1]) bind(unit, null);
+      bind(0, from);
       gl.bindFramebuffer(gl.FRAMEBUFFER, copy.fbo);
       gl.viewport(0, 0, copy.w, copy.h);
       shrink.use();
       shrink.setV2("uStep", 1 / copy.w, 1 / copy.h);
       drawFullscreenQuad(gl, vao);
-
-      gl.bindFramebuffer(gl.FRAMEBUFFER, into);
-      gl.viewport(0, 0, w, h);
-      gl.activeTexture(gl.TEXTURE1);
-      gl.bindTexture(gl.TEXTURE_2D, copy.tex);
+      bind(1, copy.tex);
       gl.generateMipmap(gl.TEXTURE_2D);
-      p.use();
-      p.setV2("uRes", w, h);
-      p.setF("uTime", clock);
-      p.setF("uSize", filterSize(look.size, w / h));
-      p.setF("uAmount", look.amount);
-      p.setF("uHit", hit.level);
-      p.setF("uPunch", hit.level * look.punch);
-      p.setF("uCount", hit.count % 256);
+
       const [x, y] = strikePoint(hit.count);
-      p.setV2("uStruck", (x * w) / h, y);
-      drawFullscreenQuad(gl, vao);
-      gl.activeTexture(gl.TEXTURE1);
-      gl.bindTexture(gl.TEXTURE_2D, null);
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, null);
+      for (const p of passes) {
+        const isFirst = first !== null && p === passes[0];
+        if (first) bind(2, isFirst ? null : first.tex);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, isFirst ? first.fbo : into);
+        gl.viewport(0, 0, isFirst ? first.w : w, isFirst ? first.h : h);
+        p.use();
+        p.setV2("uRes", w, h);
+        if (first) p.setV2("uFirstSize", first.w, first.h);
+        p.setF("uTime", clock);
+        p.setF("uSize", filterSize(look.size, w / h));
+        p.setF("uAmount", look.amount);
+        p.setF("uHit", hit.level);
+        p.setF("uPunch", hit.level * look.punch);
+        p.setF("uCount", hit.count % 256);
+        p.setV2("uStruck", (x * w) / h, y);
+        drawFullscreenQuad(gl, vao);
+      }
+      for (const unit of [2, 1, 0]) bind(unit, null);
     },
     dispose() {
       targets.freeAll(gl);
+      firsts.clear();
       small = null;
-      for (const p of programs.values()) p.dispose();
+      for (const list of programs.values()) for (const p of list) p.dispose();
       programs.clear();
       shrink?.dispose();
       shrink = null;
