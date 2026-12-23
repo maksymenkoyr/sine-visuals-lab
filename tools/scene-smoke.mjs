@@ -9,7 +9,8 @@
 //
 // Then it opens FILTER_SCENE once more and picks every picture filter from the
 // panel, one after the other, and holds each to the same (`--only filters` for
-// this alone).
+// this alone). A filter that isn't drawn leaves the plain scene, which looks
+// fine, so every pick also has to draw with a shader the page hasn't used yet.
 //
 // It drives dist/, not the dev server: only the production build runs the GLSL
 // strip plugin and the es2017 target, and that is what ships. The cost is that
@@ -114,10 +115,11 @@ function isAllowed(msg) {
   return ALLOWED_CONSOLE.some((a) => url.startsWith(a.urlPrefix) && a.text.test(msg.text()));
 }
 
-/** Runs in the page: picks filter `n` from the panel, and says whether there is one. */
+/** Runs in the page: clicks tile `n` of the panel's filters, and says whether there is one. */
 function pickFilter(n) {
   if (!document.querySelector(".vc-tiles")?.checkVisibility()) document.getElementById("menuBtn").click();
   const tile = document.querySelectorAll(".vc-tiles > button")[n];
+  window.__smokeNewShader = false;
   tile?.click();
   return tile !== undefined;
 }
@@ -133,6 +135,13 @@ async function smokeScene(browser, helper, origin, scene, { filters = false } = 
           window.__smokeFrames++;
           cb(t);
         });
+      const used = new WeakSet();
+      const useProgram = WebGL2RenderingContext.prototype.useProgram;
+      WebGL2RenderingContext.prototype.useProgram = function (program) {
+        if (program && !used.has(program)) window.__smokeNewShader = true;
+        if (program) used.add(program);
+        return useProgram.call(this, program);
+      };
     });
     const page = await context.newPage();
     const problems = [];
@@ -176,21 +185,29 @@ async function smokeScene(browser, helper, origin, scene, { filters = false } = 
     let seenAt = 0;
     let seenFrames = 0;
     let lastBlankCheck = 0;
-    let state = { hash: "", tag: "", frames: 0 };
+    let state = { hash: "", tag: "", frames: 0, newShader: false };
     let blankChecks = 0;
-    let picked = 0;
+    // The tile picked last. The first, 0, is the plain scene: with it the panel
+    // opens, and what that draws with must not pass for a filter.
+    let picked = -1;
     while (Date.now() - since < capMs) {
       state = await page.evaluate(() => ({
         hash: location.hash,
         tag: document.getElementById("sceneTag")?.textContent ?? "",
         frames: window.__smokeFrames,
+        newShader: window.__smokeNewShader,
       }));
       if (problems.length) return { ok: false, reason: problems[0], retry: false };
       if (state.hash !== `#/v/${scene.id}`) {
         return { ok: false, reason: `left the scene (hash is ${state.hash || "empty"})`, retry: false };
       }
       const now = Date.now();
-      if (!seenAt && state.tag === scene.name && now - lastBlankCheck >= BLANK_CHECK_MS) {
+      if (!seenAt && picked > 0) {
+        if (state.newShader) {
+          seenAt = now;
+          seenFrames = state.frames;
+        }
+      } else if (!seenAt && state.tag === scene.name && now - lastBlankCheck >= BLANK_CHECK_MS) {
         lastBlankCheck = now;
         blankChecks++;
         if (!(await frameIsBlank())) {
@@ -200,23 +217,27 @@ async function smokeScene(browser, helper, origin, scene, { filters = false } = 
       }
       if (seenAt && Date.now() - seenAt >= SETTLE_MS && state.frames - seenFrames >= SETTLE_FRAMES) {
         if (problems.length) return { ok: false, reason: problems[0], retry: false };
+        // Only now: right after the pick a screenshot can still show the picture before it.
+        if (picked > 0 && (await frameIsBlank())) return { ok: false, reason: `filter ${picked}: blank frame`, retry: true };
         if (filters && (await page.evaluate(pickFilter, picked + 1))) {
           picked++;
           since = Date.now();
           seenAt = 0;
           continue;
         }
-        if (filters && picked === 0) return { ok: false, reason: "the panel has no filter tiles", retry: false };
+        if (filters && picked < 1) return { ok: false, reason: "the panel has no filter tiles", retry: false };
         return { ok: true, seconds: (Date.now() - opened) / 1000, frames: state.frames };
       }
       await page.waitForTimeout(POLL_MS);
     }
     if (problems.length) return { ok: false, reason: problems[0], retry: false };
-    const cause = !seenAt
-      ? state.tag === scene.name
-        ? `blank frame (uniform, ${blankChecks} checks), frames=${state.frames}`
-        : `timed out after ${capMs} ms before the scene started (tag "${state.tag}", frames=${state.frames})`
-      : `timed out after ${capMs} ms waiting for ${SETTLE_FRAMES} frames (frames=${state.frames - seenFrames})`;
+    const cause = seenAt
+      ? `timed out after ${capMs} ms waiting for ${SETTLE_FRAMES} frames (frames=${state.frames - seenFrames})`
+      : picked > 0
+        ? `not drawn within ${capMs} ms of its click`
+        : state.tag === scene.name
+          ? `blank frame (uniform, ${blankChecks} checks), frames=${state.frames}`
+          : `timed out after ${capMs} ms before the scene started (tag "${state.tag}", frames=${state.frames})`;
     return { ok: false, reason: picked > 0 ? `filter ${picked}: ${cause}` : cause, retry: true };
   } catch (err) {
     const text = clip(String(err?.message ?? err));
