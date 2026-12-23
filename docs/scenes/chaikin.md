@@ -45,7 +45,7 @@ by the level and by the drop. Released.
   bisectors, dots, line candidates), `verify` (only near a corner or a line:
   is the corner real, is the line's bisector an edge, via `clipEdge`).
   Rounded corners are a tangent circle that takes at most half of either
-  wall; cells too small to resolve fade to their average
+  wall and eases out deeper in the cell (`CORNER_DEEP`, `CORNER_EASE`); cells too small to resolve fade to their average
   (`CORE_PX0`/`CORE_PX1`); the eye and its rim are `EYE`, `HALO` and
   `HALO_FLARE`.
 - `src/render/scenes/chaikin/card.ts` — the scene's card, loaded with the page: id,
@@ -266,10 +266,15 @@ and `ours-chaikin/cells-ours.json`):
   - GPU, `gpu-bench --scenes chaikin --w 1920 --h 1080 --frames 1500`,
     interleaved, best of three on a busy machine: 3.9 → 4.6 ms. It was 5.5 ms
     until threads were left out of small cells and only the shortest thread per
-    pixel was checked.
+    pixel was checked. Not measured since the corner change below.
   - tune-real, a real song at 121 BPM for 30 s, then silence: change median
     18.26, p95 24.73 on the song, 3.99 and 4.34 in silence; hits a minute 410
     and 0; drops 2 and 0.
+  - After review: on a portrait screen the eye wanders less, so it stays whole;
+    kicks survive a change of audio source; a strong Fireflies wire no longer
+    scrambles them. Edges goes to 0 again and hides the walls; creases inside
+    cells and torn corners at high Round are gone, bar a few barbs at Round 3.
+    Looks saved before this day are not converted and may open differently.
 
 ## Tuning notes
 

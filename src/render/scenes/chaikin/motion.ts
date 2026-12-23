@@ -213,6 +213,13 @@ export function resetFireflies(f: Fireflies): void {
   f.rows = 0;
 }
 
+/** The neighbours' pull for In step at a drive reading: squared, so a quiet
+ *  passage scatters. The reading stops counting at 1, because the coupling's
+ *  explicit steps overshoot when it is several times PULL_GAIN. */
+export function flyPull(inStep: number, drive: number): number {
+  return inStep * Math.min(1, Math.max(0, drive)) ** 2;
+}
+
 export interface FirefliesInput {
   dtSec: number;
   /** The frame's lattice: rows filled from ROW_LO, columns, whole zoom rows. */
@@ -298,7 +305,11 @@ export function stepFireflies(f: Fireflies, inp: FirefliesInput): void {
   if (inp.snap > 0) {
     const beat = TAU * inp.beatPhase;
     const a = Math.min(1, inp.snap);
-    for (let i = 0; i < rows * cols; i++) grid[i] += a * wrapPi(beat - grid[i]);
+    for (let i = 0; i < rows * cols; i++) {
+      // Back into 0..2π: addPop reads how far round the clock a cell is.
+      const p = grid[i] + a * wrapPi(beat - grid[i]);
+      grid[i] = p - TAU * Math.floor(p / TAU);
+    }
   }
   for (let t = 0; t < rows; t++) {
     const g = (((t + ROW_LO - inp.zRow) % ROW_PERIOD) + ROW_PERIOD) % ROW_PERIOD;

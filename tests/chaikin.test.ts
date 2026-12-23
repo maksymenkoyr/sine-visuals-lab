@@ -55,6 +55,7 @@ import {
   createFireflies,
   fireOrder,
   firePop,
+  flyPull,
   stepFireflies,
   swellBar,
   swellFrame,
@@ -215,12 +216,24 @@ describe("chaikin launch clock", () => {
     expect(kickRing(ringsNow(s, rings), r)).toBe(0);
   });
 
-  it("keeps the eye inside the frame while it wanders", () => {
-    expect(eyeAt(0)).toEqual([0, 0]);
-    for (let z = 0; z < 50; z += 0.1) {
-      const [x, y] = eyeAt(z);
-      expect(Math.max(Math.abs(x), Math.abs(y))).toBeLessThan(0.5);
+  it("keeps the eye whole inside the frame while it wanders, on a phone held upright too", () => {
+    const eyeR = Math.exp(FLOOR);
+    for (const aspect of [16 / 9, 1, 9 / 19.5]) {
+      expect(eyeAt(0, aspect)).toEqual([0, 0]);
+      for (let z = 0; z < 50; z += 0.1) {
+        const [x, y] = eyeAt(z, aspect);
+        expect(Math.abs(x) + eyeR).toBeLessThan(aspect);
+        expect(Math.abs(y) + eyeR).toBeLessThan(1);
+      }
     }
+  });
+
+  it("still hears kicks after the audio clock starts again", () => {
+    const s = createLaunchState();
+    stepLaunch(s, input({ timeSec: 300, kick: 1 }));
+    stepLaunch(s, input({ timeSec: 0.5, kick: 1 }));
+    stepLaunch(s, input({ timeSec: 1, kick: 1 }));
+    expect(Array.from(s.kickAmp).filter((a) => a > 0)).toHaveLength(3);
   });
 
   it("splits the zoom into wrapped whole rows and a fraction without losing precision", () => {
@@ -429,6 +442,11 @@ describe("chaikin motion", () => {
     expect(Math.abs(localOrder(free))).toBeLessThan(0.3);
   });
 
+  it("a wire past full strength pulls no harder than a full one", () => {
+    expect(flyPull(0.5, 0.5)).toBeCloseTo(0.125, 9);
+    expect(flyPull(1, 4)).toBe(flyPull(1, 1));
+  });
+
   it("a strong beat lock puts every firefly on the beat", () => {
     const f = createFireflies();
     runFlies(f, 8, { pull: 0, lock: 1, spread: 0.2 });
@@ -442,6 +460,14 @@ describe("chaikin motion", () => {
     stepFireflies(f, flyInput({ dtSec: 0, beatPhase: 0, snap: 1 }));
     expect(fireOrder(f)).toBeCloseTo(1, 6);
     expect(firePop(f, 3, 7)).toBeCloseTo(1, 6);
+  });
+
+  it("a drop leaves every phase within one turn, where the lights read it", () => {
+    for (const beatPhase of [0.05, 0.8]) {
+      const f = createFireflies();
+      stepFireflies(f, flyInput({ beatPhase, snap: 1 }));
+      for (let i = 0; i < f.rows * f.cols; i++) expect(f.grid[i]).toBeCloseTo(2 * Math.PI * beatPhase, 6);
+    }
   });
 
   it("lights some cells on their pop, and fades them", () => {

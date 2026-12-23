@@ -60,8 +60,7 @@ uniform float uAwake;
 uniform float uTrail;
 uniform float uFlow;
 uniform float uFlare;
-uniform float uEyeX;
-uniform float uEyeY;
+uniform vec2 uEye;
 uniform float uKidLo;
 uniform float uKidHi;
 uniform float uRingR[${RING_SLOTS}];
@@ -111,8 +110,14 @@ const float LINE_GAIN = 0.8;
 const float ROUND_K = 0.22;
 // The longest stretch of wall a corner may take, in its own radii.
 const float ROUND_TOUCH = 0.75;
-// Deeper into a cell than this (in cells) no wall's light is left to round.
+// How deep into a cell its corners are rounded, in cells: a floor, and a depth
+// per unit of Round. Rounding deeper costs pass 3 on more pixels; stopping
+// inside the solid of a corner tears it. From CORNER_EASE of the depth the arc's
+// distance eases into the straight wall's, since the wall's light is still
+// strong there and would show a crease.
 const float CORNER_DEEP = 0.16;
+const float CORNER_DEEP_ROUND = 0.1;
+const float CORNER_EASE = 0.6;
 // The per-pixel picture fades to its average between these cell sizes (px).
 const float CORE_PX0 = 2.0;
 const float CORE_PX1 = 4.0;
@@ -282,7 +287,7 @@ void main() {
   float aspect = (uResolution.x / max(uViewport.z, 1e-4)) / (uResolution.y / max(uViewport.w, 1e-4));
   vec2 p = (roomUv(vUv) - 0.5) * 2.0;
   p.x *= aspect;
-  p -= vec2(uEyeX, uEyeY);
+  p -= uEye;
   gP = p;
   gPx = 2.0 * uViewport.w / uResolution.y;
 
@@ -337,7 +342,8 @@ ${eachCandidate("survey(s, id);")}
   float sh = sqrt(max(0.5 * (1.0 + dot(na, nb)), 0.0));
   float slope = sh / sqrt(max(1.0 - sh * sh, 1e-6));
   rho = min(rho, ROUND_TOUCH * rho * slope);
-  if (n0 != 0 && ib >= 0 && ea < CORNER_DEEP * cellSize && roundAt(rho) < 1e20) {
+  float deep = max(CORNER_DEEP, CORNER_DEEP_ROUND * uRound) * cellSize;
+  if (n0 != 0 && ib >= 0 && ea < deep && roundAt(rho) < 1e20) {
     float det = na.x * nb.y - na.y * nb.x;
     corner = true;
     vtx = vec2(ha * nb.y - hb * na.y, na.x * hb - nb.x * ha) / det;
@@ -359,7 +365,7 @@ ${eachCandidate("verify(s, id);")}
     corner = dCorner < 1e20;
   }
   want1 = want1 && lo1 < hi1;
-  float d = corner ? dCorner : ea;
+  float d = corner ? mix(dCorner, ea, smoothstep(CORNER_EASE * deep, deep, ea)) : ea;
   float lineM = want1 ? cov1 * min(s0.w, la1) : 0.0;
   lineM *= threads;
 
@@ -370,7 +376,9 @@ ${eachCandidate("verify(s, id);")}
   float ringC = n0 == 0 ? 0.0 : kickRing(seedR);
 
   float hw = uEdges * EDGE_HALF * mix(EDGE_FAR, EDGE_NEAR, far) * (1.0 + 1.2 * ringP);
-  float edge = clamp((hw - d) / gPx + 0.5, 0.0, 1.0);
+  // A line of no width still covers half a pixel, so near 0 the walls fade.
+  float wall = clamp(uEdges * 4.0, 0.0, 1.0);
+  float edge = wall * clamp((hw - d) / gPx + 0.5, 0.0, 1.0);
   if (gDotR <= 0.0) trailM = 0.0;
   float dotM = gDotR > 0.0 && n0 != 0 ? clamp(0.5 - dotD / gPx, 0.0, 1.0) : 0.0;
   float lineLum = clamp(LINE_LUM * uLines * (LINE_FLOOR + LINE_GAIN * linesDrive(uHigh)), 0.0, 1.0);
@@ -388,7 +396,7 @@ ${eachCandidate("verify(s, id);")}
   float crest = floor(light0 / 256.0) / 255.0;
   vec3 fill = vec3(0.0);
   if (n0 != 0) {
-    fill += hue * shade * (RIM_LIGHT * wake * wake * mix(0.35, 1.0, far) + CREST_LIGHT * crest);
+    fill += hue * shade * (wall * RIM_LIGHT * wake * wake * mix(0.35, 1.0, far) + CREST_LIGHT * crest);
     fill += mix(hue, hot, 0.3) * (0.3 + 0.7 * shade) * RING_LIGHT * ringC;
     fill += hue * (0.12 + 0.88 * shade) * STREAM_LIGHT * (1.0 - exp(-0.2 * uFlow)) * exp(-pr / STREAM_REACH);
     // A firefly glows from its seed, where the wall light is weakest.

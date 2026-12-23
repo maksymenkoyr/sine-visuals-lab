@@ -99,7 +99,7 @@ const LUNGE_SPEED_MAX = 2;
 const TRAIL_SEC = 0.2;
 const TRAIL_MAX = 0.14;
 /** The eye wanders off the centre as the zoom goes: how far across and down
- *  (half-heights), and radians per U of zoom. */
+ *  (half-heights; eyeAt narrows the first on a portrait screen), and radians per U of zoom. */
 const WANDER = [0.42, 0.2] as const;
 const WANDER_RATE = [0.7, 1.13] as const;
 /** Lattice rows wrap at this period for the hash (a power of two — seeds.ts
@@ -261,7 +261,8 @@ export function stepLaunch(s: LaunchState, inp: LaunchInput): LaunchOutput {
     if (age >= KICK_LIFE_SEC) s.kickAmp[i] = 0;
     s.kickAge[i] = Math.min(KICK_LIFE_SEC, age);
   }
-  if (inp.kick && inp.kick > 0 && inp.timeSec - s.lastKickSec >= KICK_MIN_GAP_SEC) {
+  // timeSec starts again near 0 when the audio source changes, hence the abs.
+  if (inp.kick && inp.kick > 0 && Math.abs(inp.timeSec - s.lastKickSec) >= KICK_MIN_GAP_SEC) {
     const i = s.kickNext;
     s.kickZ[i] = s.z;
     s.kickAge[i] = 0;
@@ -273,9 +274,9 @@ export function stepLaunch(s: LaunchState, inp: LaunchInput): LaunchOutput {
   return { front, frontU: latticeU(Math.exp(front)), k };
 }
 
-/** Where the eye is, in half-heights from the centre. */
-export function eyeAt(z: number): [number, number] {
-  return [WANDER[0] * Math.sin(WANDER_RATE[0] * z), WANDER[1] * Math.sin(WANDER_RATE[1] * z)];
+/** Where the eye is, in half-heights from the centre of a room `aspect` wide. */
+export function eyeAt(z: number, aspect: number): [number, number] {
+  return [WANDER[0] * Math.min(1, aspect) * Math.sin(WANDER_RATE[0] * z), WANDER[1] * Math.sin(WANDER_RATE[1] * z)];
 }
 
 /** The zoom cut into lattice rows for the GPU: `row` is the whole number of

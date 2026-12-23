@@ -67,6 +67,7 @@ import {
   addSwell,
   createFireflies,
   fireOrder,
+  flyPull,
   resetFireflies,
   stepFireflies,
   swellBar,
@@ -87,7 +88,6 @@ let state: LaunchState = createLaunchState();
 let front = FRONT_START;
 let frontU = latticeU(Math.exp(FRONT_START));
 let rate = 0;
-let eye: [number, number] = [0, 0];
 let lastTimeSec = -1;
 let timeSec = 0;
 const rings = createRings();
@@ -182,7 +182,6 @@ function step(frame: Frame, anim: Anim, get: (key: string) => number, drives: Dr
   front = out.front;
   frontU = out.frontU;
   rate = out.k;
-  eye = eyeAt(state.z);
   ringsNow(state, rings);
 
   const level = drives.value("swell", levelOf(frame), SWELL_REST);
@@ -205,7 +204,7 @@ function step(frame: Frame, anim: Anim, get: (key: string) => number, drives: Dr
   popAmount = get("fireflies") * (FLY_FLOOR + (1 - FLY_FLOOR) * flyDrive);
   const inStep = get("fliesPull");
   fly.dt = Math.min(anim.dtSec, MAX_STEP_SEC);
-  fly.pull = inStep * flyDrive * flyDrive;
+  fly.pull = flyPull(inStep, flyDrive);
   fly.lock = FLY_LOCK * inStep * inStep;
   fly.bpm = anim.tempoBpm;
   fly.beatPhase = anim.beatPhase;
@@ -252,8 +251,9 @@ function beforeDraw(ctx: SceneContext, prog: GLProgram, viewport: Viewport): voi
   gl.activeTexture(gl.TEXTURE0);
   gl.bindTexture(gl.TEXTURE_2D, tex);
   const cells = getSetting("cells");
-  // The room's farthest point from the eye, in half-heights.
   const roomAspect = gl.drawingBufferWidth / Math.max(viewport.w, 1e-4) / (gl.drawingBufferHeight / Math.max(viewport.h, 1e-4));
+  const eye = eyeAt(state.z, roomAspect);
+  // The room's farthest point from the eye, in half-heights.
   const rows = rowsFor(Math.hypot(roomAspect + Math.abs(eye[0]), 1 + Math.abs(eye[1])), cells);
   if (filledAt !== timeSec || rows > filledRows) {
     const zoom = splitZoom(state.z, deltaFor(cells));
@@ -278,6 +278,7 @@ function beforeDraw(ctx: SceneContext, prog: GLProgram, viewport: Viewport): voi
     filledRows = rows;
   }
   prog.setI("uSeeds", 0);
+  prog.setV2("uEye", eye[0], eye[1]);
   gl.uniform1f(gl.getUniformLocation(prog.program, "uRows"), filledRows);
   gl.uniform1f(gl.getUniformLocation(prog.program, "uKidLo"), kidLo);
   gl.uniform1f(gl.getUniformLocation(prog.program, "uKidHi"), kidHi);
@@ -305,8 +306,6 @@ const inner = createFullscreenScene(card.id, card.name, CHAIKIN_FRAG, {
       uTrail: state.trail,
       uFlow: rate / K_CRUISE,
       uFlare: kickFlare(state),
-      uEyeX: eye[0],
-      uEyeY: eye[1],
       uRingR: rings.r,
       uRingAmp: rings.amp,
     };
