@@ -1,12 +1,12 @@
 # Code Rain (`coderain`)
 
-A 3D field of falling glyph columns with a dancer drawn in tiny raining
-glyphs among them. The camera stands still. In a dev build (`npm run dev`)
+A 3D field of falling glyph columns at three depths, with a dancer drawn in
+tiny raining glyphs among them, lit from the left. The camera stands still. In a dev build (`npm run dev`)
 only, a viewer can walk through the rain and look round by hand, like in a
 game: click the picture, then the mouse looks and the keys walk, and Esc
-stops. Kicks start fresh heads from the top of the view and flare the heads;
-the overall level speeds the fall. In development, in the gallery's
-development section.
+stops. A kick drives the rain down and sends a bright wave through it and over
+the dancer; the overall level speeds and thickens the rain. With no beat the
+dancer stands with its arms open. Released.
 
 ## Where the code is
 
@@ -14,11 +14,11 @@ development section.
   `SETTINGS`, the `gallery` record and `loadBody`. The body spreads the card, so the
   registered settings are the body's own objects.
 - `src/render/scenes/coderain/index.ts` — the body, loaded after first paint: drives, camera, fall
-  clock, the hit-burst ring (`BURST_SLOTS`), the draws.
+  clock, the hit-burst ring (`BURST_SLOTS`), the three `LAYERS`, the draws.
 - `glyphs.ts` — the hand-drawn stroke glyph set and `buildGlyphAtlas`.
-- `figure.ts` — the dancer: the Dancers scene's choreographer and rig, flattened to 2D capsules.
+- `figure.ts` — the dancer: the Dancers scene's choreographer and rig, flattened to 2D capsules (`PARTS`) that keep their depth for the light, and the tiles that tell the shader which capsules are near.
 - `src/render/freeLook.ts` and `src/ui/freeLook.ts` — the walk by hand, shared rather than the scene's own: the card's `freeLook` turns it on, and the body moves its camera with a `createWalker`.
-- `glsl.ts` — `RAIN_VERT`/`RAIN_FRAG` (instanced columns) and `FIGURE_VERT`/`FIGURE_FRAG`; hashes via `noiseHash.ts`'s `uhash` on integers only.
+- `glsl.ts` — `RAIN_VERT`/`RAIN_FRAG` (one instanced quad per trail) and `FIGURE_VERT`/`FIGURE_FRAG`; hashes via `noiseHash.ts`'s `uhash` on integers only.
 - `tests/coderain.test.ts`; the walk's own in `tests/freeLook.test.ts`.
 
 ## References
@@ -115,6 +115,51 @@ hear run but ~106.7 on the ref-shoot run.
   `npm run dev` walks and Stable, Insiders and the PR previews drop the code
   and keep the still camera alone. Nothing the scene draws or hears changed,
   so the tune-real numbers above stand.
+- 2026-12-23 — Scene factory pass: the owner on all their scenes, "quite
+  unfinished", "delete useles controls", with a finished scene in commercial
+  VJ software as the level. The camera and the dance itself stay as they were.
+  - Picture: the rain is drawn at three depths (`LAYERS`): a dim blue-green
+    curtain, the middle rain, and a few big soft columns in front. The figure
+    is a rounded body lit from the upper left with a dark right side; it hides
+    the rain behind it, and the rain parts round it. It gained shoulders and
+    hips, which the rig leaves as gaps, and its quad no longer cuts raised
+    hands. Tails fall to blue green and heads have a short hot neck. With no
+    beat the arms open and the face lifts, in place of hanging arms.
+  - Kick: Downpour and Hit glow answered the same kick and neither showed, so
+    they are one control, Kick wave (key `downpour`, a saved value carries
+    over; a saved `hitGlow` is ignored). A kick pushes the whole rain down
+    some rows (`SURGE_ROWS`), the fall then hangs back (`HOLD`), and a bright
+    front crosses the view and the dancer.
+  - Cut: Flicker, fixed at its old default; it only re-rolled glyphs and no
+    value looked different from another. Hit glow, as above.
+  - Repaired: Trail length, whose gap grew with the trail so long trails never
+    filled a column (`GAP` is now rows); Rush, which now also thickens the
+    rain. Ranges lost their dead ends, and the defaults moved together. Figure
+    is labelled Dancer (key unchanged). Finish rests at 0.3.
+  - Fast check, before then after:
+
+    | Scene | Frame used | Song against silence | After a kick | Lightness | Energy | Flashes/s | Verdict |
+    |---|---|---|---|---|---|---|---|
+    | before | 87% | 2.6x | +5% | 5% | 0.39 | 0 | a kick adds 5% movement, wants 20%; black for 3.5 s |
+    | after | 100% | 5.3x | +22% | 22% | 0.72 | 0 | pass |
+
+  - tune-real, a 121 BPM song then silence, 30 s, before then after, change
+    median / p95: song 1.63 / 2.06, then 7.98 / 13.87; silence 0.65 / 0.81,
+    then 1.07 / 1.38 (song p95 over silence 2.5x, then 10.1x); hits a minute
+    408, then 402 on the song, 0 in silence both times.
+  - Cost, `tools/gpu-bench.mjs` at 3840x2160, median of seven interleaved runs
+    on a busy machine: 5.6 ms, then 6.2 ms, without Finish. The three layers
+    first cost far more; a quad per trail instead of per column, and the
+    figure drawn as tiles, earned it back.
+  - Two blind judges, shown both versions unlabelled, chose the new look (93 %
+    sure each); a third scored it 25 of 32 on the bar, against 14. What the old
+    one did better: darker and quieter, a figure made of the code itself.
+    Still missing: one layout for the whole song.
+  - Tried and taken out: a wave that turned the rain nearly white (the whole
+    frame flashed and the dancer drowned); a strong cool light on the dancer's
+    far side (it lost its dark side); fewer, larger near columns (one of them
+    read as a giant column on its own); Finish at the plan's 0.5 was not
+    tried, 0.3 already gives the halo.
 
 ## Known issues and next steps
 
@@ -124,6 +169,11 @@ hear run but ~106.7 on the ref-shoot run.
 - No walk on a touch screen: it has no pointer lock, and nothing else is
   wired.
 
+- The layout doesn't change over a song: the pose, the thickness and the speed
+  do, the framing never does. A second layout has to fit the still, level
+  camera.
+- In a dev-build walk the figure is always drawn over the far and middle rain,
+  also over columns that stand nearer than it.
 - No `auto` weight tables yet (every setting manual).
 - The reference's ghosts carry image colour; ours is pale green — ask whether a colour option is wanted.
 - Tempo tracker held ×3/2 on one run of this clip (`src/audio/tempoAnalyzer.ts` to-do).
@@ -136,6 +186,8 @@ hear run but ~106.7 on the ref-shoot run.
 
 ## Resume here
 
+- `node tools/scene-check.mjs coderain`, then look at its moments sheet: the dancer
+  must stay the brightest large thing in every row.
 - `npm run dev`, then `/?audio=synthetic&bpm=120#/v/coderain`; click the picture to walk.
 - `node tools/ref-shoot.mjs tools/.cache/refs/matrix-rain --scene coderain --port <p> --size 1280x720`.
 - Shell guard in the worktree rejects compound commands; use plain ones.

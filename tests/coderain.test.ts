@@ -102,12 +102,12 @@ describe("coderain figure", () => {
       anim.barPhase = (i / 120) % 1;
       const f = fig.advance(anim, 120, 1 / 60, 1);
       expect(f.caps.length).toBe(FIGURE_CAPSULES * 4);
-      for (const v of f.caps) expect(Number.isFinite(v)).toBe(true);
+      for (const v of [...f.caps, ...f.solids, ...f.skull]) expect(Number.isFinite(v)).toBe(true);
       for (let c = 0; c < FIGURE_CAPSULES; c++) {
         expect(f.caps[c * 4 + 1]).toBeGreaterThanOrEqual(-0.05);
         expect(f.caps[c * 4 + 1]).toBeLessThanOrEqual(FIGURE_HEIGHT);
       }
-      expect(f.skull[1] + f.skull[2]).toBeLessThanOrEqual(FIGURE_HEIGHT);
+      expect(f.skull[1] + f.skull[3]).toBeLessThanOrEqual(FIGURE_HEIGHT);
     }
   });
 });
