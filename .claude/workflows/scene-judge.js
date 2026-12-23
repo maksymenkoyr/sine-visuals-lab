@@ -35,6 +35,8 @@ export const meta = {
 //     pairs: [{ id, what, a: '<sheet>', b: '<sheet>', newIs: 'a' | 'b' }] }
 
 const { pairs, bar, need = 65 } = args
+const unsaid = pairs.filter((p) => p.newIs !== 'a' && p.newIs !== 'b').map((p) => p.id)
+if (unsaid.length) throw new Error(`newIs has to be 'a' or 'b' for ${unsaid.join(', ')}: pairs.json says which`)
 
 const VERDICT = {
   type: 'object',

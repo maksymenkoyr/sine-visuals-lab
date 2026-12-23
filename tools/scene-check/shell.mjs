@@ -406,6 +406,8 @@ window.__check = {
     if (!x || !y) throw new Error(`compare: no run kept as "${x ? b : a}"`);
     return { ...compareRuns(x.samples, y.samples), ...lookDistance(x.look, y.look, floor) };
   },
+  /** One photograph of a kept run as a file, or null when it took fewer. */
+  photo: (name, i) => kept.get(name)?.shots[i]?.toDataURL("image/jpeg", 0.92) ?? null,
   drop(names) {
     if (names) for (const n of names) kept.delete(n);
     else kept.clear();

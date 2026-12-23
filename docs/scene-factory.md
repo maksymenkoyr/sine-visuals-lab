@@ -89,7 +89,8 @@ than three of these, and never one in bold.
 What a weak scene does instead: a flat empty backdrop, flat fills, one layer, a
 whole frame that only gets brighter, every hue at once, nothing new over a song,
 one size of detail, no focus, washed-out or muddy light, a bare diagram of the
-sound with no world around it.
+sound with no world around it, a first second of noise or black, a silence as busy
+as the song, the same composition ten seconds later.
 
 A scene that is calm on purpose says so in its record, on a line starting "Calm
 on purpose". It is then held to the loudness of the song instead of the kick.

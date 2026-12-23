@@ -30,14 +30,17 @@ already under it: older directions still hold unless a newer one replaces them.
 4. Run the workflow `scene-build` with `{ scenes: [{ id, steer, notes }], base,
    reports: "<cache>/scene-check" }`; `base` is a branch that has this check.
    Each scene gets a builder in its own worktree and branch (`scene-<id>`), which
-   measures and looks after every change. Look at its sheet yourself.
+   measures and looks after every change. Look at its sheet yourself, and at
+   full size with `--stills 2,12,22`: teeth on edges, steps in a gradient, speckle
+   and a first second of noise don't show on a sheet.
 5. `npm run scene-check -- <id> --only scene --at scene-<id> --against origin/main`.
    Nothing may get worse that the plan didn't mean to change. A default you doubt
    needs no edit to try: `--set <key>=<value>,<key>=<value>` draws the scene with
    other values, on its own sheet. Then the real-song table of
    `tools/tune-real.mjs`, which CLAUDE.md asks for.
-6. Pass the `pairs.json` that run wrote to the workflow `scene-judge`, with `what`
-   still true of the new picture. A scene the judges refuse goes back to step 4
+6. Pass the `pairs.json` that run wrote to the workflow `scene-judge`, at most
+   three pairs a run, with `what` true of both pictures: it must not say which
+   one is new. A scene the judges refuse goes back to step 4
    once, with their reasons as `notes`; so does one that still misses a bold point
    of the bar. Refused twice, the picture goes back to what it was and the control
    fixes stay.

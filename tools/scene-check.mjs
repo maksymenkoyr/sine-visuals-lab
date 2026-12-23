@@ -8,6 +8,7 @@
 //   npm run scene-check -- caustics --only scene # just the scene measures (seconds)
 //   npm run scene-check -- caustics --controls grain,flare
 //   npm run scene-check -- caustics --set grain=0.4,flare=1   # as it looks with other values, into tried/
+//   npm run scene-check -- caustics --stills 2,12   # full-size pictures instead of measures
 //   npm run scene-check -- caustics --against origin/main   # this checkout beside another version
 //   npm run scene-check -- caustics --at scene-caustics --against origin/main   # another branch instead of this checkout
 //   npm run scene-check -- --plans <result file>   # keep what scene-deep-check returned
@@ -28,7 +29,10 @@
 // value. The table on stdout names songs by their tempo only, so it can go in
 // a pull request. --against writes the other version beside it in against/, and
 // pairs/ for .claude/workflows/scene-judge.js: both sheets under names that
-// don't say which is new, and pairs.json, the workflow's `args`. --plans takes
+// don't say which is new, and pairs.json, the workflow's `args`. --stills writes
+// stills/: the scene a second after it is picked, at each second named (counted
+// like the rows of moments.jpg) and in silence. Teeth on an edge, steps in a
+// gradient and noise show only there. --plans takes
 // the result file of a scene-deep-check run apart into plans/<scene>.json,
 // which scene-build.js's builders read, so a plan can be edited in between.
 //
@@ -81,6 +85,12 @@ const SHAPES = [
  *  when it stops growing. */
 const GROW_SEC = 12;
 const GROW_STEP = 2;
+/** Where in the sweep's song the moments sheet and the stills start. */
+const SHEET_FROM = 14;
+const STILL_SIZE = [1920, 1080];
+const STILL_WIDTH = 1600;
+/** How long a scene draws before its stills when no report says how long it needs. */
+const STILL_SETTLE_SEC = 4;
 /** A page is replaced after this many runs: each run evaluates the app again,
  *  and what a scene doesn't free adds up on the GPU. */
 const RUNS_PER_PAGE = 90;
@@ -91,7 +101,7 @@ const opt = (n, d) => {
   const i = args.indexOf(n);
   return i >= 0 ? args[i + 1] : d;
 };
-const VALUED = new Set(["--only", "--controls", "--set", "--at", "--against", "--pages", "--out", "--plans"]);
+const VALUED = new Set(["--only", "--controls", "--set", "--stills", "--at", "--against", "--pages", "--out", "--plans"]);
 const ids = args.filter((a, i) => !a.startsWith("--") && !VALUED.has(args[i - 1])).flatMap((a) => a.split(","));
 const onlyControls = opt("--controls", null)?.split(",") ?? null;
 const pages = Number(opt("--pages", "2"));
@@ -102,6 +112,7 @@ const target = trying ? "tried" : "now";
 const only = trying ? "scene" : opt("--only", null);
 const at = opt("--at", null);
 const against = opt("--against", null);
+const stills = opt("--stills", null)?.split(",").map(Number) ?? null;
 const outRoot = opt("--out", cacheRoot());
 
 const round = (v) => (typeof v === "number" ? Number(v.toPrecision(4)) : v);
@@ -212,8 +223,8 @@ async function checkScene(pool, scene, feeds, profile, dir, warm, calm, set) {
       const long = { scene: scene.id, feed: feeds.sweep.id, settleSec: profile.settleSec, hz: 2, size: SONG_SIZE, shotWidth: 480, set };
       const rows = [0, 10, 20, 30];
       const shots = rows.flatMap((s) => [0.1, 0.35, 0.7, 1.05].map((d) => s + d));
-      await p.run({ ...long, from: 14, sec: 31.2, shots, keep: "song" });
-      await p.run({ ...long, feed: "quiet", from: 14, sec: 8.2, shots: [0.1, 2.7, 5.4, 8.1], keep: "quiet" });
+      await p.run({ ...long, from: SHEET_FROM, sec: 31.2, shots, keep: "song" });
+      await p.run({ ...long, feed: "quiet", from: SHEET_FROM, sec: 8.2, shots: [0.1, 2.7, 5.4, 8.1], keep: "quiet" });
       return {
         moments: await p.strip([
           ...rows.map((s, i) => ({ run: "song", shots: [i * 4, i * 4 + 4], label: `${s} s later`, note: "four moments,\na third of a\nsecond apart" })),
@@ -237,6 +248,31 @@ async function checkScene(pool, scene, feeds, profile, dir, warm, calm, set) {
     errors,
   });
   return { ...verdict, perSong: Object.fromEntries(feeds.songs.map((f, i) => [f.id, songs[i].metrics])), quiet: quiet.metrics };
+}
+
+/** Pictures big enough to look at, one file each. */
+async function takeStills(pool, scene, feeds, settleSec, dir, warm, set) {
+  const run = { scene: scene.id, feed: feeds.sweep.id, from: SHEET_FROM, settleSec, hz: 2, size: STILL_SIZE, shotWidth: STILL_WIDTH, set };
+  const at = [...stills].sort((a, b) => a - b);
+  const jobs = [
+    { names: ["open"], req: { settleSec: 0, sec: 1.2, shots: [1] } },
+    { names: at.map((s) => `${s}s`), req: { sec: at[at.length - 1] + 0.2, shots: at } },
+    { names: ["silence"], req: { feed: "quiet", sec: 4.2, shots: [4] } },
+  ];
+  mkdirSync(dir, { recursive: true });
+  const results = await pool.all(
+    jobs.map(({ names, req }) => async (p) => {
+      const r = await p.run({ ...run, ...req, keep: "stills" });
+      for (let i = 0; i < names.length; i++) {
+        const picture = await p.photo("stills", i);
+        if (picture) save(join(dir, `${names[i]}.jpg`), picture);
+      }
+      await p.drop(["stills"]);
+      return r;
+    }),
+    warm,
+  );
+  return results.map((r) => r.error).filter(Boolean);
 }
 
 /** One control over its range, on one page: the runs, the strip and the raw rows.
@@ -458,14 +494,20 @@ async function checkAll(checkout, label, wanted) {
       mkdirSync(dir, { recursive: true });
       // Thrown away: a scene's first run in a page can hold a black frame while its shaders compile.
       const warm = (p) => p.run({ scene: scene.id, feed: feeds.sweep.id, from: feeds.sweep.sweepFrom, sec: 0.6, settleSec: 0.2 });
+      // A run of one half keeps the other half's last result; `at` says how old each is.
+      const last = existsSync(join(dir, "report.json")) ? JSON.parse(readFileSync(join(dir, "report.json"), "utf8")) : {};
+      if (stills) {
+        const errors = await takeStills(pool, scene, feeds, last.settleSec ?? STILL_SETTLE_SEC, join(dir, "stills"), warm, label === "tried" ? set : {});
+        console.log(`${scene.id}: ${errors.join("; ") || `stills in ${join(dir, "stills")}`}`);
+        reports.push({ id: scene.id, error: errors[0] });
+        continue;
+      }
       const profile = await profileScene(pool, scene, feeds, warm);
       if (profile.error) {
         console.log(`${scene.id}: does not draw: ${profile.error}`);
         reports.push({ id: scene.id, error: profile.error });
         continue;
       }
-      // A run of one half keeps the other half's last result; `at` says how old each is.
-      const last = existsSync(join(dir, "report.json")) ? JSON.parse(readFileSync(join(dir, "report.json"), "utf8")) : {};
       const report = { id: scene.id, name: scene.name, stage: scene.stage, settleSec: profile.settleSec, scene: last.scene, controls: last.controls, at: last.at ?? {} };
       const now = new Date().toISOString().slice(0, 16);
       if (only !== "controls" && !onlyControls) {
@@ -553,11 +595,13 @@ if (plansFrom) {
 const stray = args.find((a) => a.startsWith("--") && a !== "--all" && !VALUED.has(a));
 if (stray) fail(`no option ${stray}`);
 if (!ids.length && !flag("--all")) fail("name scenes (caustics sky) or pass --all");
+if (stills?.some((s) => !(s >= 0))) fail("--stills takes seconds: --stills 2,12");
 const feedsInfo = loadFeeds();
 const wanted = ids.length ? ids : null;
 const reports = at ? await onCheckout(at, (dir) => checkAll(dir, target, wanted)) : await checkAll(ROOT, target, wanted);
 
-if (against) {
+if (against && stills) await onCheckout(against, (dir) => checkAll(dir, "against", wanted));
+else if (against) {
   const before = await onCheckout(against, (dir) => checkAll(dir, "against", wanted));
   console.log(`\n## ${against}, then ${at ?? "this checkout"}\n${SCENE_HEAD}`);
   reports.forEach((r, i) => {

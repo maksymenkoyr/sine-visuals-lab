@@ -125,6 +125,7 @@ export async function openPage(browser, url) {
     listen: call("listen"),
     compare: call("compare"),
     strip: call("strip"),
+    photo: call("photo"),
     drop: call("drop"),
     scenes: call("scenes"),
     gpu: call("gpu"),
