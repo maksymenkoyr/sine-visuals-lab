@@ -19,7 +19,8 @@ import type { WholeLook } from "./wholePicture.ts";
  *   Past an edge the picture goes on as its own mirror image, so nothing shows
  *   a cut or a black corner. Symmetry repeats the slice that points straight
  *   down: most scenes have more there than above, and a single figure stays
- *   whole.
+ *   whole. A screen that shows one part of a picture spread over several folds
+ *   that part: it has no other.
  * - Trails keep the last picture: light comes at once and falls off slowly. A
  *   tail lies only over what is darker than itself, and as a whole colour: the
  *   brightest of each channel would turn a colourful picture white.

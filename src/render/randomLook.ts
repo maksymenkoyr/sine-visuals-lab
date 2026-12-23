@@ -1,4 +1,3 @@
-import { setAutoEnabled } from "./autoTune.ts";
 import { resetCustomValue } from "./customValues.ts";
 import { isProLocked, setSceneSetting, type SceneSetting } from "./sceneSettings.ts";
 import { isWholeSetting } from "./sharedSettings.ts";
@@ -114,7 +113,6 @@ export function applyRoll(sceneId: string, specs: readonly SceneSetting[], roll:
   for (const spec of specs) {
     const value = roll.values[spec.key];
     if (value === undefined) continue;
-    setAutoEnabled(sceneId, spec.key, false);
     resetCustomValue(sceneId, spec.key);
     setSceneSetting(sceneId, spec, value);
   }
