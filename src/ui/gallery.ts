@@ -261,12 +261,12 @@ ${rowStyles}
   .gal-page { gap: 16px; }
   .gal-rows { gap: 20px; }
   .gal-big { flex-direction: column; }
-  .gal-big .gal-shot { flex: none; height: auto; aspect-ratio: 16 / 9; }
-  .gal-big-text { flex: none; gap: 7px; padding: 14px 16px 16px; }
+  .gal-big .gal-shot { flex: none; height: auto; aspect-ratio: 2 / 1; }
+  /* The button beside the name: below the text it would push the row out of the first screen. */
+  .gal-big-text { flex: none; display: grid; grid-template-columns: 1fr auto; gap: 7px 12px; padding: 14px 16px 16px; }
   .gal-big-title { font-size: 24px; }
-  .gal-big-line { max-width: none; }
-  /* The whole card is the button; on a phone that needs no saying twice. */
-  .gal-big-go { display: none; }
+  .gal-big-line { grid-area: 3 / 1 / auto / -1; max-width: none; }
+  .gal-big-go { grid-area: 1 / 2 / span 2; margin: 0; }
   /* No room for the label beside the mark and both options on a phone — the
    * hint takes its place on its own line above the buttons instead. */
   .gal-source-top { flex-direction: column; align-items: flex-start; gap: 6px; }
@@ -779,7 +779,7 @@ export function createGallery(deps: GalleryDeps): Gallery {
       picture.src = NEWS_PICTURE_URL;
       shot.append(picture);
     }
-    card.append(shot, bigText(news.label, news.title, news.line, "See what changed"));
+    card.append(shot, bigText(news.label, news.title, news.line, "What changed"));
     return card;
   }
 
@@ -817,7 +817,8 @@ export function createGallery(deps: GalleryDeps): Gallery {
       const cap = el("div", "gal-cap");
       const capName = el("div", "gal-cap-name");
       capName.append(el("div", "gal-cap-name-text", entry.scene.name));
-      const verBadge = sceneVersionBadge(entry.scene.id);
+      // Recommended is for people new here, to whom "0.0.7" reads as unfinished.
+      const verBadge = place === "recommended" ? null : sceneVersionBadge(entry.scene.id);
       if (verBadge) capName.append(verBadge);
       cap.append(capName);
       const tag = entry.enabled ? (place === "draft" ? "Draft" : null) : (entry.reason ?? "Unavailable");

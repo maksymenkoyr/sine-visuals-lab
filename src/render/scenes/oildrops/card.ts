@@ -157,7 +157,7 @@ const SETTINGS: SceneSetting[] = [
 export const card: SceneCard = {
   id: "oildrops",
   name: "Oil Drops",
-  line: "Glossy drops on glitter paint. A kick makes every one of them jump.",
+  line: "Glossy drops on glitter paint. Every kick drum makes them jump.",
   energy: 0.55,
   settings: SETTINGS,
 };

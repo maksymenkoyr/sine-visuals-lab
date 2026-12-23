@@ -25,6 +25,8 @@ export const rowStyles = `
   margin-inline: calc(-1 * var(--gal-bleed, 0px)); padding-inline: var(--gal-bleed, 0px); scroll-padding-inline: var(--gal-bleed, 0px);
 }
 .gal-strip::-webkit-scrollbar { display: none; }
+/* A share of the width, so that on every phone the second tile is cut off. */
+@media (max-width: 480px) { .gal-strip { grid-auto-columns: 58%; } }
 .gal-strip > * { scroll-snap-align: start; }
 .gal-turn { display: none; gap: 4px; }
 @media (hover: hover) and (pointer: fine) { .gal-turn[data-more] { display: flex; } }

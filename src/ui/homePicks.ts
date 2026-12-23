@@ -18,7 +18,7 @@ export const RECOMMENDED: readonly string[] = ["caustics", "sky", "ledhearts", "
 export const RELEASE_NEWS: HomeNews = {
   added: "2026-12-23",
   label: "New in 0.3.0",
-  title: "Run a whole set",
+  title: "A control desk",
   line: "See the next look beside the live one, fire pads and effects, and post a clip.",
   href: `${SOURCE_URL}/releases/latest`,
 };
