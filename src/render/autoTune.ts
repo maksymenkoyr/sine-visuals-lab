@@ -225,6 +225,13 @@ export function isAutoEnabled(sceneId: string, key: string): boolean {
   return autoOn[settingScope(sceneId, key)]?.[key] === true;
 }
 
+/** Whether the music sets `spec` now. The flag alone doesn't say: applying a
+ *  look marks every setting the look doesn't list, also one that has no rule to
+ *  be set by. */
+export function isOnAuto(sceneId: string, spec: SceneSetting): boolean {
+  return (spec.auto !== undefined || spec.macro !== undefined) && isAutoEnabled(sceneId, spec.key);
+}
+
 export function setAutoEnabled(sceneId: string, key: string, on: boolean): void {
   const scope = settingScope(sceneId, key);
   if (on) {

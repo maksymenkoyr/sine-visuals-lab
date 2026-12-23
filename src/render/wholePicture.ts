@@ -1,6 +1,6 @@
+import { lateModule } from "../lateModule.ts";
 import { resolveSceneSetting } from "./autoTune.ts";
 import type { SceneDrives } from "./drives.ts";
-import { lateModule } from "./lateModule.ts";
 import type { Scene } from "./scene.ts";
 import { WHOLE_SETTINGS, type WholeName } from "./sharedSettings.ts";
 import type { WholeStage } from "./wholePictureStage.ts";

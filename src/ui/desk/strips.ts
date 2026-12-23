@@ -17,7 +17,7 @@ import { clearDriveSolo, getDriveSolo, setDriveSolo } from "../../render/driveSo
 import { isDriveMuted, toggleDriveMute } from "../../render/driveMute.ts";
 import type { SceneSetting } from "../../render/sceneSettings.ts";
 
-/** How many channel strips the desk shows: the scene's first settings that have a drive and are not advanced. app.ts applies both filters. */
+/** How many channel strips the desk shows: the scene's first reactive settings, as app.ts picks them (deskSettings). */
 export const DESK_STRIPS_MAX = 6;
 
 /** Fader step for Master Scale and Expansion (their dials do not name one). */
@@ -28,7 +28,7 @@ const RIDE_SEND_MS = 33;
 
 export interface StripsDeps {
   sceneId(): string;
-  /** The scene's settings that get a strip: up to six with a `drive`, not `advanced`. */
+  /** The scene's settings that get a strip, up to DESK_STRIPS_MAX. */
   settings(): readonly SceneSetting[];
   value(spec: SceneSetting): number;
   setValue(spec: SceneSetting, v: number): void;

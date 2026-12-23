@@ -1,13 +1,14 @@
-import { resetCustomValue } from "./customValues.ts";
-import { isProLocked, setSceneSetting, type SceneSetting } from "./sceneSettings.ts";
+import type { SceneLook } from "./sceneLooks.ts";
+import { isProLocked, type SceneSetting } from "./sceneSettings.ts";
 import { isWholeSetting } from "./sharedSettings.ts";
 
 /**
  * The Random button: new values for what a person would otherwise turn by hand,
- * the scene's own settings, the palette and the Whole picture sliders. It
- * leaves alone what someone chose on purpose (wires, settings on Auto, the
- * Style, the filter, the finish, Scale and Expansion) and what only works in
- * step with other values: rows folded away as advanced and per-item tables.
+ * the scene's own settings, the palette and the Whole picture sliders. A roll
+ * is a partial look (sceneLooks.ts): it leaves alone what someone chose on
+ * purpose (wires, settings on Auto, the Style, the filter, the finish, Scale
+ * and Expansion) and what only works in step with other values: rows folded
+ * away as advanced and per-item tables.
  *
  * Most rolls should be worth looking at, so:
  *
@@ -38,21 +39,15 @@ const WHOLE_NONE = 0.3;
 const WHOLE_ONE = 0.45;
 
 export interface RollFrom {
+  sceneId: string;
   specs: readonly SceneSetting[];
   seed: number;
   /** Whether the music sets it: left alone. */
-  isAuto(spec: SceneSetting): boolean;
+  onAuto(spec: SceneSetting): boolean;
   /** Its default in the scene's present Style. */
   defaultOf(spec: SceneSetting): number;
   /** The palettes to pick from, the one on screen left out. */
   paletteIds: readonly string[];
-}
-
-export interface Roll {
-  /** Every setting the roll touches, by key. */
-  values: Record<string, number>;
-  /** Null when there was none to pick from. */
-  paletteId: string | null;
 }
 
 /** mulberry32. */
@@ -91,29 +86,19 @@ function rolled(spec: SceneSetting, home: number, rnd: () => number): number {
   return Math.max(spec.min, Math.min(spec.max, Number((spec.min + steps * spec.step).toFixed(6))));
 }
 
-export function rollLook({ specs, seed, isAuto, defaultOf, paletteIds }: RollFrom): Roll {
+export function rollLook({ sceneId, specs, seed, onAuto, defaultOf, paletteIds }: RollFrom): SceneLook {
   const rnd = rng(seed);
-  const values: Record<string, number> = {};
-  const mine = specs.filter((s) => s.random !== false && !s.variant && !s.advanced && !s.dev && !s.item && !isAuto(s));
+  const manual: Record<string, number> = {};
+  const mine = specs.filter((s) => s.random !== false && !s.variant && !s.advanced && !s.dev && !s.item && !onAuto(s));
   for (const spec of mine) {
     const home = defaultOf(spec);
-    values[spec.key] = isWholeSetting(spec) || rnd() < DEFAULT_SHARE ? home : rolled(spec, home, rnd);
+    manual[spec.key] = isWholeSetting(spec) || rnd() < DEFAULT_SHARE ? home : rolled(spec, home, rnd);
   }
   const whole = mine.filter(isWholeSetting);
   const pick = rnd();
   for (let n = pick < WHOLE_NONE ? 0 : pick < WHOLE_NONE + WHOLE_ONE ? 1 : 2; n > 0 && whole.length > 0; n--) {
     const [spec] = whole.splice(Math.floor(rnd() * whole.length), 1);
-    values[spec.key] = rolled(spec, spec.default, rnd);
+    manual[spec.key] = rolled(spec, spec.default, rnd);
   }
-  return { values, paletteId: paletteIds[Math.floor(rnd() * paletteIds.length)] ?? null };
-}
-
-/** Puts a roll's values on `sceneId`. The palette is the caller's. */
-export function applyRoll(sceneId: string, specs: readonly SceneSetting[], roll: Roll): void {
-  for (const spec of specs) {
-    const value = roll.values[spec.key];
-    if (value === undefined) continue;
-    resetCustomValue(sceneId, spec.key);
-    setSceneSetting(sceneId, spec, value);
-  }
+  return { name: "", sceneId, manual, paletteId: paletteIds[Math.floor(rnd() * paletteIds.length)], partial: true };
 }

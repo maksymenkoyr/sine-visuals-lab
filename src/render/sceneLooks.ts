@@ -1,7 +1,7 @@
 import { deflateSync, inflateSync, strFromU8, strToU8 } from "fflate";
 import type { SceneSetting } from "./sceneSettings.ts";
 import { getSceneSetting, setSceneSetting, settingDefault, variantFirst } from "./sceneSettings.ts";
-import { isAutoEnabled, seedAuto, setAutoEnabled } from "./autoTune.ts";
+import { isOnAuto, seedAuto, setAutoEnabled } from "./autoTune.ts";
 import { fitCustom, getCustomValue, resetCustomValue, setCustomValue, stretchSlider } from "./customValues.ts";
 import { defaultDriveSetting, sameDriveSetting, type DriveSetting } from "./drives.ts";
 import { encodeDriveSetting, getDriveSetting, resetDriveSetting, sanitizeDriveSetting, setDriveSetting, type StoredDriveSetting } from "./driveStore.ts";
@@ -111,6 +111,9 @@ export interface SceneLook {
   /** The palette (palette.ts id) showing when the look was saved; absent on
    *  a look saved before looks carried one. */
   paletteId?: string;
+  /** Applying it changes the settings it lists and nothing else: a Random roll
+   *  (randomLook.ts) and the way back from one. Never saved or shared. */
+  partial?: true;
 }
 
 const STORAGE_KEY = "vibe.looks";
@@ -289,7 +292,7 @@ export function captureLook(name: string, sceneId: string, specs: readonly Scene
     // out would apply its keys into whatever option the receiver was on.
     // A custom value (customValues.ts) is the number on screen, so it is the
     // one carried; an app that predates custom values clamps it on apply.
-    if (spec.variant || !isAutoEnabled(sceneId, spec.key)) {
+    if (spec.variant || !isOnAuto(sceneId, spec)) {
       manual[spec.key] = getCustomValue(sceneId, spec.key) ?? getSceneSetting(sceneId, spec);
     }
     if (spec.drive) {
@@ -305,7 +308,8 @@ export function captureLook(name: string, sceneId: string, specs: readonly Scene
  *  every other key to auto at its default. See the module header for why
  *  this has to be authoritative rather than additive. Same rule for a
  *  `SceneSetting.drive` spec's setting: listed in `look.drives` -> set to
- *  that setting, absent -> back to `spec.drive.default`. */
+ *  that setting, absent -> back to `spec.drive.default`. A `partial` look is
+ *  the exception: it leaves alone what it doesn't list, every wire included. */
 export function applyLook(look: SceneLook, specs: readonly SceneSetting[]): void {
   // The variant goes first (sceneSettings.ts's variantFirst): every other
   // key is stored per variant option, so it has to be switched before they
@@ -324,14 +328,14 @@ export function applyLook(look: SceneLook, specs: readonly SceneSetting[]): void
         setCustomValue(look.sceneId, spec.key, custom);
         stretchSlider(look.sceneId, spec.key, custom);
       } else resetCustomValue(look.sceneId, spec.key);
-    } else {
+    } else if (!look.partial) {
       const base = settingDefault(look.sceneId, spec);
       setSceneSetting(look.sceneId, spec, base);
       resetCustomValue(look.sceneId, spec.key);
       seedAuto(look.sceneId, spec.key, base);
       setAutoEnabled(look.sceneId, spec.key, true);
     }
-    if (spec.drive) {
+    if (spec.drive && !look.partial) {
       const raw = look.drives?.[spec.key];
       const setting = raw === undefined ? null : currentDriveSetting(raw);
       if (setting !== null) setDriveSetting(look.sceneId, spec, setting);
@@ -431,9 +435,14 @@ export function decodeLook(code: string): SceneLook | null {
 const undo: Record<string, SceneLook[]> = {};
 const UNDO_STEPS = 10;
 
-/** `paletteId` is the palette showing now, so Undo can put it back too. */
-export function primeUndo(sceneId: string, specs: readonly SceneSetting[], paletteId?: string): void {
-  undo[sceneId] = [...(undo[sceneId] ?? []), { ...captureLook("", sceneId, specs), paletteId }].slice(-UNDO_STEPS);
+/** `paletteId` is the palette showing now, so Undo can put it back too. `next`
+ *  is the look about to be applied: before a partial one, only what it changes
+ *  is kept (and the variant, whose profile that belongs to), so that Undo
+ *  leaves the rest alone as well. */
+export function primeUndo(sceneId: string, specs: readonly SceneSetting[], paletteId?: string, next?: SceneLook): void {
+  const kept = next?.partial ? specs.filter((s) => s.variant || s.key in next.manual) : specs;
+  const before: SceneLook = { ...captureLook("", sceneId, kept), paletteId, partial: next?.partial };
+  undo[sceneId] = [...(undo[sceneId] ?? []), before].slice(-UNDO_STEPS);
 }
 
 export function takeUndo(sceneId: string): SceneLook | null {

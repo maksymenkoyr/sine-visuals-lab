@@ -79,7 +79,7 @@ import { loadWholePicture } from ${src("src/render/wholePicture.ts")};
 
 const app = globalThis.__sceneCheckApp;
 const open = app.open;
-// What draws the Whole picture sliders comes late (src/render/lateModule.ts),
+// What draws the Whole picture sliders comes late (src/lateModule.ts),
 // and a run never waits for it: without this a roll's sliders would be missing
 // from its first frames, or from all of them.
 app.open = async (gl, options) => {
@@ -90,7 +90,10 @@ app.rolls = (id, seeds) => {
   const scene = listScenes().find((s) => s.id === id);
   // "neon" is what a run shows when it names no palette, so it is the one on screen.
   const paletteIds = PALETTES.map((p) => p.id).filter((p) => p !== "neon");
-  return seeds.map((seed) => rollLook({ specs: scene.settings, seed, isAuto: () => false, defaultOf: (s) => settingDefault(id, s), paletteIds }));
+  return seeds.map((seed) => {
+    const { manual, paletteId } = rollLook({ sceneId: id, specs: scene.settings, seed, onAuto: () => false, defaultOf: (s) => settingDefault(id, s), paletteIds });
+    return { values: manual, paletteId };
+  });
 };
 `;
 
@@ -233,7 +236,7 @@ async function cures(pool, scene, base, own, rolls, warm) {
   const tries = bad.flatMap((r) => [
     ...Object.keys(r.values)
       .filter((key) => r.values[key] !== defaults.get(key))
-      .map((key) => ({ name: key, was: r.values[key], run: { set: { ...r.values, [key]: defaults.get(key) }, palette: r.paletteId ?? undefined } })),
+      .map((key) => ({ name: key, was: r.values[key], run: { set: { ...r.values, [key]: defaults.get(key) }, palette: r.paletteId } })),
     { name: "the palette", was: r.paletteId, run: { set: r.values } },
   ]);
   const results = await pool.all(tries.map((t) => (p) => p.run({ ...base, ...t.run })), warm);
@@ -303,7 +306,7 @@ async function checkScene(pool, scene, stretch, o, outRoot) {
       const { values, paletteId } = rolled[i];
       const pictured = o.sheet && i < SHEET_ROLLS;
       const keep = pictured ? { keep: "roll", shots: [SEC / 2], shotWidth: SHOT_WIDTH } : {};
-      const r = await p.run({ ...base, set: values, palette: paletteId ?? undefined, ...keep });
+      const r = await p.run({ ...base, set: values, palette: paletteId, ...keep });
       const picture = pictured ? await p.photo("roll", 0) : null;
       if (pictured) await p.drop(["roll"]);
       process.stderr.write(`${scene.id} ${++done}/${seeds.length}\r`);
@@ -323,7 +326,7 @@ async function checkScene(pool, scene, stretch, o, outRoot) {
 
   const dir = join(outRoot, scene.id);
   mkdirSync(dir, { recursive: true });
-  const tiles = rolls.filter((r) => r.picture).map((r) => ({ picture: r.picture, label: `roll ${r.seed} · ${r.paletteId ?? ""}${r.blamed.length ? ` · ${r.blamed.join(", ")}` : ""}` }));
+  const tiles = rolls.filter((r) => r.picture).map((r) => ({ picture: r.picture, label: `roll ${r.seed} · ${r.paletteId}${r.blamed.length ? ` · ${r.blamed.join(", ")}` : ""}` }));
   if (tiles.length) {
     const [sheet] = await pool.all([(p) => contactSheet(p, tiles)]);
     if (typeof sheet === "string") writeFileSync(join(dir, "sheet.jpg"), Buffer.from(sheet.split(",")[1], "base64"));

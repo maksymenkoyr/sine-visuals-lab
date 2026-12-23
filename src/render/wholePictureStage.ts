@@ -47,8 +47,10 @@ const HUE_SEC = 48;
 const FOUR_TAPS_FROM = 1.3;
 /** A longer gap between two frames is a stall, not time a tail lived through. */
 const MAX_STEP_MS = 100;
-/** A tail nobody drew for this long is let go. */
-const FORGET_MS = 500;
+/** A tail nobody drew for this long is let go. Longer than any beat: a wire can
+ *  let Trails rest between two hits, and making the textures anew each time
+ *  would cost a frame. */
+const FORGET_MS = 5000;
 
 /** How much of a tail is left after `stepMs`. */
 export const tailKept = (trails: number, stepMs: number): number =>
@@ -164,7 +166,7 @@ export interface WholeStage {
    *  the canvas). Leaves its own program, viewport and framebuffer bound.
    *  Expects BLEND, DEPTH_TEST, SCISSOR_TEST and CULL_FACE off. */
   draw(look: WholeLook, frame: WholeFrame, from: WebGLTexture, w: number, h: number, into: WebGLFramebuffer | null): void;
-  /** Lets go of tails nobody draws any more. Once a frame, whatever is on. */
+  /** Lets go of tails nobody draws any more. Once a frame, before any draw. */
   sweep(nowMs: number): void;
   dispose(): void;
 }
@@ -174,6 +176,8 @@ interface Tail {
   now: ColorTarget;
   next: ColorTarget;
   atMs: number;
+  /** It missed a frame: what it holds is of another moment. */
+  old: boolean;
 }
 
 export function createWholeStage(gl: WebGL2RenderingContext): WholeStage {
@@ -181,6 +185,7 @@ export function createWholeStage(gl: WebGL2RenderingContext): WholeStage {
   let program: GLProgram | null = null;
   let vao: WebGLVertexArrayObject | null = null;
   let turn = 0;
+  let sweptMs = 0;
 
   function drop(sceneId: string): void {
     tails.get(sceneId)?.targets.freeAll(gl);
@@ -193,7 +198,7 @@ export function createWholeStage(gl: WebGL2RenderingContext): WholeStage {
     drop(sceneId);
     const targets = createTargetList();
     const add = (): ColorTarget => targets.add(gl, w, h, { label: "whole picture" });
-    const tail = { targets, now: add(), next: add(), atMs: nowMs };
+    const tail = { targets, now: add(), next: add(), atMs: nowMs, old: false };
     tails.set(sceneId, tail);
     return tail;
   }
@@ -230,7 +235,6 @@ export function createWholeStage(gl: WebGL2RenderingContext): WholeStage {
       p.setV4("uPart", part.x, part.y, part.w, part.h);
       turn = (turn + 1) % 4096;
       if (look.trails <= 0) {
-        drop(sceneId);
         bind(1, null);
         pass(into, from, true, 0, true);
       } else {
@@ -238,7 +242,8 @@ export function createWholeStage(gl: WebGL2RenderingContext): WholeStage {
         const step = Math.min(MAX_STEP_MS, Math.max(0, nowMs - tail.atMs));
         tail.atMs = nowMs;
         bind(1, tail.now.tex);
-        pass(tail.next.fbo, from, true, tailKept(look.trails, step), false);
+        pass(tail.next.fbo, from, true, tail.old ? 0 : tailKept(look.trails, step), false);
+        tail.old = false;
         bind(1, null);
         pass(into, tail.next.tex, false, 0, true);
         [tail.now, tail.next] = [tail.next, tail.now];
@@ -246,7 +251,11 @@ export function createWholeStage(gl: WebGL2RenderingContext): WholeStage {
       bind(0, null);
     },
     sweep(nowMs) {
-      for (const [id, tail] of tails) if (nowMs - tail.atMs > FORGET_MS) drop(id);
+      for (const [id, tail] of tails) {
+        if (nowMs - tail.atMs > FORGET_MS) drop(id);
+        else if (tail.atMs < sweptMs) tail.old = true;
+      }
+      sweptMs = nowMs;
     },
     dispose() {
       for (const id of [...tails.keys()]) drop(id);

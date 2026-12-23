@@ -1,15 +1,15 @@
+import { lateModule } from "../lateModule.ts";
 import { resolveSceneSetting } from "./autoTune.ts";
 import type { SceneDrives } from "./drives.ts";
 import type { FilterStage } from "./filterStage.ts";
-import { lateModule } from "./lateModule.ts";
 import type { Scene } from "./scene.ts";
 import { FILTER_AMOUNT_KEY, FILTER_KEY, FILTER_NAMES, FILTER_PUNCH_KEY, FILTER_SIZE_KEY, type FilterName } from "./sharedSettings.ts";
 
 /**
  * Which picture filter a scene has on now: the small half of the filters, the
  * only one a page loads before its first paint. filterStage.ts, which draws
- * them, and all their shaders come after that (`loadFilters`, the end of
- * scenes/index.ts's sweep); until then a scene shows plain.
+ * them, and all their shaders come after that (lateModule.ts); until then a
+ * scene shows plain.
  */
 
 export interface FilterLook {

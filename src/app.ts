@@ -143,8 +143,8 @@ import {
   settingScope,
   type SceneSetting,
 } from "./render/sceneSettings.ts";
-import { settingsInPlay } from "./render/sharedSettings.ts";
-import { lateModule } from "./render/lateModule.ts";
+import { isWholeSetting, settingsInPlay } from "./render/sharedSettings.ts";
+import { lateModule } from "./lateModule.ts";
 import {
   createPictureMeter,
   createPictureAverager,
@@ -251,6 +251,7 @@ import {
   resolveExpansion,
   resolveSmoothing,
   isAutoEnabled,
+  isOnAuto,
   setAutoEnabled,
   isSceneAuto,
   setSceneAuto,
@@ -712,6 +713,15 @@ const random = lateModule("Random", () => import("./render/randomLook.ts"));
 const panelSettings = (sceneId: string): SceneSetting[] =>
   settingsInPlay(getScene(sceneId)?.settings ?? [], (spec) => getSceneSetting(sceneId, spec));
 
+/** The settings that get a strip on the desk. A Whole picture slider only once something is plugged into it: they come unwired, and there is no room for all of them. */
+const deskSettings = (sceneId: string): SceneSetting[] => {
+  const plugged = (s: SceneSetting): boolean => {
+    const wire = getDriveSetting(sceneId, s);
+    return wire !== "scene" && wire.sources.length > 0;
+  };
+  return panelSettings(sceneId).filter((s) => s.drive && !s.advanced && (!isWholeSetting(s) || plugged(s)));
+};
+
 /** The input a setting is wired to, as its strip names it: its first source that is on, and how many more. */
 function deskInput(sceneId: string, spec: SceneSetting): { name: string; color: string } {
   const setting = getDriveSetting(sceneId, spec);
@@ -792,7 +802,7 @@ function applyDesk(): void {
         },
         strips: {
           sceneId: () => scene.id,
-          settings: () => panelSettings(scene.id).filter((s) => s.drive && !s.advanced).slice(0, DESK_STRIPS_MAX),
+          settings: () => deskSettings(scene.id).slice(0, DESK_STRIPS_MAX),
           value: (spec) => getSceneSetting(scene.id, spec),
           setValue: (spec, v) => setSceneSetting(scene.id, spec, v),
           liveValue: (spec) => deskLiveValue(SCENE_SETTINGS_KEY, settingDefault(scene.id, spec), settingScope(scene.id, spec.key), spec.key),
@@ -1971,22 +1981,22 @@ function wireDeviceMenu(): void {
       if (look) applyLookAndPalette(look);
     },
     onRandomLook: (sceneId) => {
-      const rolls = random.now();
-      if (!rolls) {
-        showHud("Random is still loading — try again");
+      const dice = random.now();
+      if (!dice) {
+        showHud("Random hasn't loaded yet. Reload the page if it stays that way.");
         return;
       }
       const specs = getScene(sceneId)?.settings ?? [];
-      primeUndo(sceneId, specs, palette.id);
-      const roll = rolls.rollLook({
+      const roll = dice.rollLook({
+        sceneId,
         specs,
         seed: Math.floor(Math.random() * 2 ** 32),
-        isAuto: (s) => (s.auto !== undefined || s.macro !== undefined) && isAutoEnabled(sceneId, s.key),
+        onAuto: (s) => isOnAuto(sceneId, s),
         defaultOf: (s) => settingDefault(sceneId, s),
         paletteIds: PALETTES.map((p) => p.id).filter((id) => id !== palette.id),
       });
-      rolls.applyRoll(sceneId, specs, roll);
-      applyCarriedPalette(roll.paletteId ?? undefined);
+      primeUndo(sceneId, specs, palette.id, roll);
+      applyLookAndPalette(roll);
     },
     set: {
       pads: () => listPads(),
@@ -2651,7 +2661,7 @@ async function boot(): Promise<void> {
   // (pinnedAssets.ts header). Scene media waits for its scene or a show
   // (pinMediaOncePaired, the pop-out's onStatus). The sweep waits for the
   // scene bodies, which get the bandwidth first.
-  void preloadScenes().then(random.load).then(pinEverything);
+  void preloadScenes().then(pinEverything);
 
   // Started first so it resolves alongside detectQuality()'s await; awaited
   // before routing, since a deep-linked scene's enterViz() makes the first

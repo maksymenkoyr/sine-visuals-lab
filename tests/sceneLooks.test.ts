@@ -27,7 +27,7 @@ import { freshWireMod } from "../src/render/wireMod.ts";
 // that; only cross-reload persistence depends on it.
 
 const FOCUS: SceneSetting = { key: "focus", label: "Focus", min: 0, max: 1, step: 0.01, default: 0.5 };
-const BREATHE: SceneSetting = { key: "breathe", label: "Breathe", min: 0, max: 1, step: 0.01, default: 0.3 };
+const BREATHE: SceneSetting = { key: "breathe", label: "Breathe", min: 0, max: 1, step: 0.01, default: 0.3, auto: { pulse: 0.5 } };
 const FLASH: SceneSetting = {
   key: "flash",
   label: "Flash",
@@ -226,6 +226,13 @@ describe("captureLook", () => {
     setAutoEnabled(sceneId, BREATHE.key, true);
     const look = captureLook("Test", sceneId, SPECS);
     expect(look.manual).toEqual({ focus: 0.8 });
+  });
+
+  it("keeps a setting that has no rule to be automatic by, whatever a look without it left behind", () => {
+    const sceneId = "look-capture-flagged";
+    applyLook({ name: "Older than Focus", sceneId, manual: { breathe: 0.4 } }, SPECS);
+    setSceneSetting(sceneId, FOCUS, 0.8);
+    expect(captureLook("Test", sceneId, SPECS).manual).toEqual({ focus: 0.8, breathe: 0.4 });
   });
 
   it("captures a drive setting's choice only when it isn't already the default", () => {

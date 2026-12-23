@@ -153,5 +153,5 @@ export function settingsInPlay(specs: SceneSetting[], value: (spec: SceneSetting
 }
 
 export function sharedSettings(card: { finish?: number }): SceneSetting[] {
-  return [finishSetting(card.finish ?? 0), ...Object.values(WHOLE_SETTINGS), ...FILTER_SETTINGS];
+  return [finishSetting(card.finish ?? 0), ...FILTER_SETTINGS, ...Object.values(WHOLE_SETTINGS)];
 }

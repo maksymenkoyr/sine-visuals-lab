@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { getDriveSetting, setDriveSetting } from "../src/render/driveStore.ts";
+import { getDriveSetting, getDriveThresholdState, setDriveThreshold } from "../src/render/driveStore.ts";
 import { PALETTES } from "../src/render/palette.ts";
-import { applyRoll, rollLook, type Roll } from "../src/render/randomLook.ts";
+import { rollLook } from "../src/render/randomLook.ts";
 import { listScenes, type Scene } from "../src/render/scene.ts";
-import type { SceneSetting } from "../src/render/sceneSettings.ts";
+import { applyLook, primeUndo, takeUndo, type SceneLook } from "../src/render/sceneLooks.ts";
+import { getSceneSetting, setSceneSetting, type SceneSetting } from "../src/render/sceneSettings.ts";
 import "../src/render/scenes/index.ts";
 import { isWholeSetting } from "../src/render/sharedSettings.ts";
 
@@ -11,8 +12,8 @@ const SEEDS = 200;
 const PALETTE_IDS = PALETTES.slice(1).map((p) => p.id);
 
 const isAuto = (s: SceneSetting): boolean => s.auto !== undefined || s.macro !== undefined;
-const roll = (scene: Scene, seed: number): Roll =>
-  rollLook({ specs: scene.settings!, seed, isAuto, defaultOf: (s) => s.default, paletteIds: PALETTE_IDS });
+const roll = (scene: Scene, seed: number): SceneLook =>
+  rollLook({ sceneId: scene.id, specs: scene.settings!, seed, onAuto: isAuto, defaultOf: (s) => s.default, paletteIds: PALETTE_IDS });
 
 /** What is wrong with one rolled value, or null. */
 function fault(spec: SceneSetting, value: number): string | null {
@@ -39,9 +40,9 @@ describe("a roll", () => {
     for (const scene of listScenes()) {
       const byKey = new Map(scene.settings!.map((s) => [s.key, s]));
       for (let seed = 1; seed <= SEEDS; seed++) {
-        const { values, paletteId } = roll(scene, seed);
+        const { manual, paletteId } = roll(scene, seed);
         let moved = 0;
-        for (const [key, value] of Object.entries(values)) {
+        for (const [key, value] of Object.entries(manual)) {
           const spec = byKey.get(key)!;
           const why = fault(spec, value);
           if (why) faults.add(`${scene.id}.${key} ${why}: ${value}`);
@@ -61,7 +62,7 @@ describe("a roll", () => {
         const room = spec.type === "boolean" ? (spec.label.startsWith("Room ") ? 1 : -1) : (spec.options ?? []).indexOf("Room");
         if (room < 0) continue;
         for (let seed = 1; seed <= SEEDS; seed++) {
-          const value = roll(scene, seed).values[spec.key];
+          const value = roll(scene, seed).manual[spec.key];
           if (value === undefined) continue;
           expect([room, spec.default], scene.id).toContain(value);
           if (value === room) taken.add(scene.id);
@@ -71,16 +72,26 @@ describe("a roll", () => {
     expect(taken).not.toEqual(new Set());
   });
 
-  it("leaves every wire as it was", () => {
+  it("changes what it lists and nothing else, and Undo puts exactly that back", () => {
     for (const scene of listScenes()) {
-      const wired = scene.settings!.filter((s) => s.drive);
-      for (const spec of wired) setDriveSetting(scene.id, spec, { mix: "add", sources: [{ choice: "anim.mid", weight: 1 }] });
-      const before = wired.map((spec) => getDriveSetting(scene.id, spec));
-      applyRoll(scene.id, scene.settings!, roll(scene, 1));
-      expect(
-        wired.map((spec) => getDriveSetting(scene.id, spec)),
-        scene.id,
-      ).toEqual(before);
+      const specs = scene.settings!;
+      const wires = () => specs.filter((s) => s.drive).map((s) => [s.key, getDriveSetting(scene.id, s), getDriveThresholdState(scene.id, s)]);
+      const values = (of: (s: SceneSetting) => boolean) => specs.filter(of).map((s) => [s.key, getSceneSetting(scene.id, s)]);
+      for (const spec of specs) {
+        // A wire left at its default but tuned: a look doesn't carry that.
+        if (spec.drive) setDriveThreshold(scene.id, spec, 0.4);
+        if (!spec.type && !spec.variant) setSceneSetting(scene.id, spec, spec.min);
+      }
+      const look = roll(scene, 1);
+      const others = (s: SceneSetting) => !(s.key in look.manual);
+      const before = { wires: wires(), others: values(others), all: values(() => true) };
+      primeUndo(scene.id, specs, "neon", look);
+      applyLook(look, specs);
+      expect({ wires: wires(), others: values(others) }, scene.id).toEqual({ wires: before.wires, others: before.others });
+      const back = takeUndo(scene.id)!;
+      applyLook(back, specs);
+      expect({ wires: wires(), all: values(() => true) }, scene.id).toEqual({ wires: before.wires, all: before.all });
+      expect(back.paletteId).toBe("neon");
     }
   });
 });
