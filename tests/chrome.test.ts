@@ -11,6 +11,7 @@ import {
   ARRANGEMENT_SEC,
   ARRANGEMENTS,
   BEAT_FALL_SEC,
+  BEAT_GAP_SEC,
   chromeArrangement,
   chromeDomes,
   chromeFlows,
@@ -18,6 +19,7 @@ import {
   chromeReach,
   chromeSwells,
   chromeTwist,
+  createBeatLight,
   createJourney,
   createRings,
   FBM_OCTAVES,
@@ -29,10 +31,12 @@ import {
   FLOW_ROOM,
   FLOW_SITE_RATES,
   HOME,
+  KICKS_GONE_SEC,
   LAMP_LOUD,
   LAMP_REST,
   LAMP_SWINGS,
   PASSAGE_SEC,
+  REST_SEC,
   RING_COUNT,
   RING_FADE_SEC,
   RING_REACH,
@@ -48,12 +52,25 @@ import { card } from "../src/render/scenes/chrome.card.ts";
 import { NOISE_PERIOD, wrapFlow } from "../src/render/noiseHash.ts";
 
 describe("chrome lamps", () => {
-  const after = (from: number, sec: number, reading: number) => {
+  const after = (from: number, sec: number, reading: number, kicks = 1) => {
     let l = from;
-    for (let t = 0; t < sec; t += 1 / 60) l = advanceLamps(l, 1 / 60, reading);
+    for (let t = 0; t < sec; t += 1 / 60) l = advanceLamps(l, 1 / 60, reading, kicks);
     return l;
   };
-  it("rest dim in silence, rise with a song and leave most of the light to the kick", () => {
+  /** A kick every `gap` seconds; the light's rises are the flares. */
+  const kicks = (gap: number, sec: number, ripple = 1, b = createBeatLight()) => {
+    let flares = 0;
+    for (let i = 1, next = 0; i <= sec * 60; i++) {
+      const lands = i / 60 >= next;
+      if (lands) next += gap;
+      const was = b.light;
+      advanceBeat(b, 1 / 60, lands ? ripple : 0, ripple);
+      if (b.light > was + 0.3) flares++;
+    }
+    return { b, flares };
+  };
+
+  it("rest dim in silence, rise with a song and leave most of the light to the kicks", () => {
     expect(after(LAMP_REST, 10, 0)).toBeCloseTo(LAMP_REST, 6);
     expect(after(LAMP_REST, 10, 5)).toBeCloseTo(LAMP_LOUD, 6);
     expect(after(LAMP_REST, 10, 0.6)).toBeGreaterThan(LAMP_REST + 0.03);
@@ -61,13 +78,29 @@ describe("chrome lamps", () => {
     expect(LAMP_LOUD).toBeLessThan(0.5);
   });
 
+  it("follow loudness all the way when no kick carries the light", () => {
+    expect(after(LAMP_REST, 10, 1, createBeatLight().share)).toBeCloseTo(1, 6);
+    expect(kicks(0.5, 8).b.share).toBeGreaterThan(0.99);
+    expect(kicks(KICKS_GONE_SEC - 0.4, 12).b.share).toBeGreaterThan(0.95); // a slow song
+    expect(kicks(0.5, 8, 0).b.share).toBe(0); // Hit ripple at 0
+    const { b } = kicks(0.5, 8);
+    for (let t = 0; t < 10; t += 1 / 60) advanceBeat(b, 1 / 60, 0, 1);
+    expect(b.share).toBeLessThan(0.02); // a break
+  });
+
   it("flare within the kick's own frame, by its size, and fall back fast", () => {
-    expect(advanceBeat(0, 1 / 60, 0.8)).toBeCloseTo(0.8);
-    expect(advanceBeat(0, 1 / 60, 0.4)).toBeCloseTo(0.4);
-    expect(advanceBeat(0.8, BEAT_FALL_SEC, 0)).toBeCloseTo(0.8 / Math.E);
-    expect(advanceBeat(0.8, 0, 0.1)).toBeCloseTo(0.8); // a soft hit never dims a hard one
-    expect(advanceBeat(0, 1 / 60, 9)).toBeLessThan(1.5);
-    expect(advanceBeat(0, 1 / 60, 0)).toBe(0);
+    const flare = (kick: number) => advanceBeat(createBeatLight(), 1 / 60, kick, 1);
+    expect(flare(0.8).light).toBeCloseTo(0.8);
+    expect(flare(0.4).light).toBeCloseTo(0.4);
+    expect(advanceBeat(flare(0.8), BEAT_FALL_SEC, 0, 1).light).toBeCloseTo(0.8 / Math.E);
+    expect(flare(9).light).toBeLessThan(1.5);
+    expect(flare(0).light).toBe(0);
+  });
+
+  it("flare on every kick up to dance tempos, and never more than three times a second", () => {
+    expect(kicks(60 / 128, 10).flares).toBeCloseTo((10 * 128) / 60, -0.5);
+    for (const gap of [0.05, 0.15, 60 / 215, 60 / 190]) expect(kicks(gap, 10).flares).toBeLessThanOrEqual(30);
+    expect(BEAT_GAP_SEC).toBeGreaterThan(1 / 3);
   });
 
   it("swing within their reach, each at its own pace", () => {
@@ -140,6 +173,29 @@ describe("chrome journey", () => {
       if (seen.at(-1) !== j.index) seen.push(j.index);
     }
     expect(seen.slice(0, 8)).toEqual([0, 1, 2, 3, 4, 5, 0, 1]);
+  });
+
+  it("rests in every arrangement even at double the fastest tempo", () => {
+    const j = createJourney();
+    let rested = 0;
+    for (let t = 0, was = 0; t < 120; t += 1 / 60) {
+      advanceJourney(j, 1 / 60, 430, 1, 1);
+      if (j.index !== was) {
+        expect(j.index).toBe((was + 1) % ARRANGEMENTS.length);
+        expect(rested).toBeGreaterThan(REST_SEC * 0.9);
+        rested = 0;
+        was = j.index;
+      } else if (j.passage >= 1) rested += 1 / 60;
+    }
+  });
+
+  it("draws a layout's own ribbons whole however little Split asks for", () => {
+    const broad = { at: 2.9, index: 2, passage: 1 };
+    for (const reach of [0.2, 0.36, 1]) {
+      expect(chromeArrangement(broad, reach).broad).toBe(1);
+      expect(chromeDomes(0, chromeArrangement(broad, reach))[3]).toBe(0);
+    }
+    expect(chromeArrangement(broad, 0)).toEqual(HOME);
   });
 
   it("stays home with Split at 0, and the section only leans on it", () => {

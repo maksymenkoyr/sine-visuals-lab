@@ -28,15 +28,18 @@
 // moved on by beats, by plain time without a tempo, and not at all in silence.
 // No signal could: over half a minute even the song's section hardly changes.
 // Split says how far from home it goes. The layout without domes swaps the cell
-// contours for a few broad ribbons (uBroad), and skips the cell search.
+// contours for a few broad ribbons (uBroad), and skips the cell search. Every
+// mount starts the walk afresh.
 //
-// Music: loudness speeds the flow and brings the lamps up a little (Flow); the
+// Music: loudness speeds the flow and brings the lamps up (Flow), a little while
+// kicks land and all the way when none do; the
 // smoothed bass winds the ribbons around the domes and heaves the swells
 // (Swirl); the section leans on how far the layouts go (Split, key `spread`);
 // and a kick (Hit ripple, key `shine`) flares the lamps on the metal near the
 // domes for a moment (advanceBeat) and starts a ripple that bends and lights
 // it where its crest passes. The far metal and the dark take little of either,
-// so the frame as a whole never flashes. Each reads its drive, never a signal.
+// and flares keep BEAT_GAP_SEC apart, because fast flashes over much of the frame
+// can trigger seizures. Each reads its drive, never a signal.
 import { createFullscreenScene } from "../fullscreenScene.ts";
 import { NOISE_HASH_GLSL, NOISE_MASK, wrapFlow } from "../noiseHash.ts";
 import { card } from "./chrome.card.ts";
@@ -215,8 +218,9 @@ export const ARRANGEMENTS: readonly Arrangement[] = [
 /** Beats an arrangement lasts while a tempo is held, and seconds while none is. */
 export const ARRANGEMENT_BEATS = 16;
 export const ARRANGEMENT_SEC = 9;
-/** Seconds the passage to the next one takes. */
+/** Seconds the passage to the next one takes, and the scene then rests at least. */
 export const PASSAGE_SEC = 3.5;
+export const REST_SEC = 1;
 /** Where in the first arrangement the scene opens: late, so whoever picks it
  *  sees it travel within seconds. */
 const OPENS_AT = 0.4;
@@ -239,8 +243,8 @@ export function createJourney(): Journey {
  *  a song that stops never leaves the scene between two layouts. */
 export function advanceJourney(j: Journey, dtSec: number, bpm: number, lock: number, loudness: number): Journey {
   const dt = Math.max(0, dtSec);
-  const perSec = lock > 0.5 && bpm > 0 ? bpm / 60 / ARRANGEMENT_BEATS : 1 / ARRANGEMENT_SEC;
-  j.at = (j.at + dt * perSec * Math.min(1, Math.max(0, loudness) / AWAKE_AT)) % ARRANGEMENTS.length;
+  const sec = lock > 0.5 && bpm > 0 ? Math.max(PASSAGE_SEC + REST_SEC, (ARRANGEMENT_BEATS * 60) / bpm) : ARRANGEMENT_SEC;
+  j.at = (j.at + (dt / sec) * Math.min(1, Math.max(0, loudness) / AWAKE_AT)) % ARRANGEMENTS.length;
   j.passage = Math.min(1, j.passage + dt / PASSAGE_SEC);
   if (Math.floor(j.at) !== j.index && j.passage >= 1) {
     j.index = Math.floor(j.at);
@@ -257,9 +261,12 @@ export function chromeReach(split: number, reading: number): number {
   return Math.min(1, Math.max(0, split) * (1 - SECTION_LEAN + SECTION_LEAN * Math.max(0, reading)));
 }
 
-/** Split's reach from which the broad ribbons are whole: half of them drawn over
- *  half of the eddies is neither. */
+/** Share of a passage in which the broad ribbons take over from the eddies: half
+ *  of one drawn over half of the other is neither. */
 const BROAD_AT = 0.7;
+/** The reach from which a layout has its own kind of ribbons and its own domes.
+ *  Below it they fade to home's; above it Split only moves things. */
+const KIND_AT = 0.15;
 
 const smooth = (t: number): number => t * t * (3 - 2 * t);
 
@@ -269,7 +276,10 @@ export function chromeArrangement(j: Journey, reach: number, out: Arrangement = 
   const from = ARRANGEMENTS[(j.index + ARRANGEMENTS.length - 1) % ARRANGEMENTS.length];
   const to = ARRANGEMENTS[j.index];
   const t = smooth(j.passage);
-  for (const k of Object.keys(HOME) as Array<keyof Arrangement>) out[k] = HOME[k] + (from[k] + (to[k] - from[k]) * t - HOME[k]) * reach;
+  const kind = smooth(Math.min(1, reach / KIND_AT));
+  for (const k of Object.keys(HOME) as Array<keyof Arrangement>) {
+    out[k] = HOME[k] + (from[k] + (to[k] - from[k]) * t - HOME[k]) * (k === "broad" || k === "dome" ? kind : reach);
+  }
   return out;
 }
 
@@ -296,33 +306,64 @@ export function advanceSplit(split: number, dtSec: number, target: number): numb
   return to + (split - to) * Math.exp(-Math.max(0, dtSec) / SPLIT_SEC);
 }
 
-/** The lamps' light in silence and at full loudness, as a share of full, and the
- *  seconds they take to rise and to sink. The rest belongs to the kick: loudness
- *  stays near its top through a mastered song, so a lamp that followed it alone
- *  stood still. */
+/** The lamps' light in silence, and at full loudness while kicks land, as shares
+ *  of full. The rest belongs to the kick: loudness stays near its top through a
+ *  mastered song, so a lamp that followed it alone stood still. */
 export const LAMP_REST = 0.29;
 export const LAMP_LOUD = 0.46;
+/** Seconds the lamps take to rise and to sink. */
 const LAMP_RISE_SEC = 0.25;
 const LAMP_FALL_SEC = 0.6;
 /** Above 1 keeps a verse dim. */
 const LAMP_CURVE = 2;
 
-/** The lamps' light (LAMP_REST to LAMP_LOUD) after `dtSec` of a loudness reading. */
-export function advanceLamps(light: number, dtSec: number, reading: number): number {
-  const target = LAMP_REST + (LAMP_LOUD - LAMP_REST) * Math.min(1, Math.max(0, reading)) ** LAMP_CURVE;
-  const tau = target > light ? LAMP_RISE_SEC : LAMP_FALL_SEC;
-  return target + (light - target) * Math.exp(-Math.max(0, dtSec) / tau);
+const eased = (from: number, dtSec: number, to: number, riseSec: number, fallSec: number): number =>
+  to + (from - to) * Math.exp(-Math.max(0, dtSec) / (to > from ? riseSec : fallSec));
+
+/** The lamps' light after `dtSec` of a loudness reading; `kicks` (BeatLight.share)
+ *  is how much of the light the kicks carry now. */
+export function advanceLamps(light: number, dtSec: number, reading: number, kicks: number): number {
+  const top = 1 + (LAMP_LOUD - 1) * Math.min(1, Math.max(0, kicks));
+  return eased(light, dtSec, LAMP_REST + (top - LAMP_REST) * Math.min(1, Math.max(0, reading)) ** LAMP_CURVE, LAMP_RISE_SEC, LAMP_FALL_SEC);
 }
 
 /** The kick's own light: there within the frame, gone by e in this many seconds. */
 export const BEAT_FALL_SEC = 0.28;
-/** The light a full kick adds at Hit ripple 1, and the most a harder one does. */
-const BEAT_LIGHT = 1;
+/** The most a harder kick, or a higher Hit ripple, adds. */
 const BEAT_MOST = 1.1;
+/** Seconds between two flares at least, so no song flashes the frame more than
+ *  three times a second: a kick that lands sooner sends its ripple only. */
+export const BEAT_GAP_SEC = 0.335;
+/** Seconds without a kick until loudness takes the light back: longer than the
+ *  gap between kicks in a slow song. */
+export const KICKS_GONE_SEC = 2.5;
+const SHARE_RISE_SEC = 0.4;
+const SHARE_FALL_SEC = 1.5;
+
+export interface BeatLight {
+  light: number;
+  /** Seconds since the last flare. */
+  since: number;
+  /** How much of the light the kicks carry, 0 to 1: none with Hit ripple at 0,
+   *  its wire out or a song without kicks. */
+  share: number;
+}
+
+export function createBeatLight(): BeatLight {
+  return { light: 0, since: Number.POSITIVE_INFINITY, share: 0 };
+}
 
 /** The kick's light after `dtSec`; `kick` above 0 is one landing, times Hit ripple. */
-export function advanceBeat(light: number, dtSec: number, kick: number): number {
-  return Math.max(light * Math.exp(-Math.max(0, dtSec) / BEAT_FALL_SEC), Math.min(BEAT_MOST, BEAT_LIGHT * kick));
+export function advanceBeat(b: BeatLight, dtSec: number, kick: number, ripple: number): BeatLight {
+  const dt = Math.max(0, dtSec);
+  b.light *= Math.exp(-dt / BEAT_FALL_SEC);
+  b.since += dt;
+  if (kick > 0 && b.since >= BEAT_GAP_SEC) {
+    b.light = Math.max(b.light, Math.min(BEAT_MOST, kick));
+    b.since = 0;
+  }
+  b.share = eased(b.share, dt, b.since < KICKS_GONE_SEC ? Math.min(1, Math.max(0, ripple)) : 0, SHARE_RISE_SEC, SHARE_FALL_SEC);
+  return b;
 }
 
 /** How far each lamp swings about the line of sight (radians, big lamp first),
@@ -674,40 +715,41 @@ void main() {
 }
 `;
 
+const createState = () => ({ rings: createRings(), journey: createJourney(), split: 0, beat: createBeatLight(), swell: 0, lamps: LAMP_REST });
+let st = createState();
+
 export const chromeScene = createFullscreenScene(card.id, card.name, FRAG, {
   settings: card.settings,
   extraUniformDecls: `uniform float uDrift[${FLOW_LEN}];\nuniform float uBandPhase;\nuniform float uOrbit[2];\nuniform vec4 uRing[${RING_COUNT}];\nuniform vec4 uDome[2];\nuniform float uPull;\nuniform float uFoot;\nuniform float uBroad;\nuniform float uSecond;\nuniform float uBeat;\nuniform float uTwist;\nuniform float uLamps;\nuniform float uLampTurn[4];\nuniform float uSwell[${SWELL_WAVES.length}];`,
+  onInit: () => {
+    st = createState();
+  },
   extraUniforms: (() => {
     const flowBuf = new Float32Array(FLOW_LEN);
     const swellBuf = new Float32Array(SWELL_WAVES.length);
     let ph = 0;
-    const rings = createRings();
     const ringBuf = new Float32Array(RING_COUNT * 4);
     const orbitBuf = new Float32Array(2);
     const domeBuf = new Float32Array(8);
-    const journey = createJourney();
     const drawn = { ...HOME };
-    let split = 0;
-    let beat = 0;
     const turnBuf = new Float32Array(4);
-    let swell = 0;
-    let lamps = LAMP_REST;
     return (frame, anim, getSetting, drives) => {
       ph = advanceChromePhase(ph, anim.dtSec, getSetting("flow"), drives.value("flow", levelOf(frame)));
       const orbit = (ph * ORBIT_RATE) % (2 * Math.PI);
-      split = advanceSplit(split, anim.dtSec, chromeReach(getSetting("spread"), drives.value("spread", anim.sectionIntensity, 1)));
-      chromeArrangement(advanceJourney(journey, anim.dtSec, anim.tempoBpm, anim.tempoLock, levelOf(frame)), split, drawn);
+      st.split = advanceSplit(st.split, anim.dtSec, chromeReach(getSetting("spread"), drives.value("spread", anim.sectionIntensity, 1)));
+      chromeArrangement(advanceJourney(st.journey, anim.dtSec, anim.tempoBpm, anim.tempoLock, levelOf(frame)), st.split, drawn);
       orbitBuf[0] = Math.cos(orbit);
       orbitBuf[1] = Math.sin(orbit);
       chromeDomes(orbit, drawn, domeBuf);
       const hit = drives.fired("shine", anim.song.kickOnset);
       const kick = hit ? drives.hitSize("shine") : 0;
-      advanceRings(rings, anim.dtSec, kick, domeBuf, ringBuf);
-      beat = advanceBeat(beat, anim.dtSec, kick * getSetting("shine"));
-      swell = advanceSwell(swell, anim.dtSec, Math.max(0, drives.value("swirl", anim.low)));
-      lamps = advanceLamps(lamps, anim.dtSec, drives.value("flow", levelOf(frame), 1)); // with no wire, fully lit
+      advanceRings(st.rings, anim.dtSec, kick, domeBuf, ringBuf);
+      const ripple = getSetting("shine");
+      const beat = advanceBeat(st.beat, anim.dtSec, kick * ripple, ripple);
+      st.swell = advanceSwell(st.swell, anim.dtSec, Math.max(0, drives.value("swirl", anim.low)));
+      st.lamps = advanceLamps(st.lamps, anim.dtSec, drives.value("flow", levelOf(frame), 1), beat.share); // with no wire, as if at full loudness
       const bandPhase = ph * BAND_RATE;
-      return { uDrift: chromeFlows(ph, flowBuf), uBandPhase: bandPhase - Math.floor(bandPhase), uOrbit: orbitBuf, uRing: { vec4: ringBuf }, uDome: { vec4: domeBuf }, uPull: drawn.pull, uFoot: Math.max(0, drawn.foot), uBroad: smooth(Math.min(1, drawn.broad / BROAD_AT)), uSecond: drawn.second, uBeat: beat, uTwist: chromeTwist(getSetting("swirl"), swell), uLamps: lamps, uLampTurn: chromeLampTurns(ph, turnBuf), uSwell: chromeSwells(ph, swellBuf) };
+      return { uDrift: chromeFlows(ph, flowBuf), uBandPhase: bandPhase - Math.floor(bandPhase), uOrbit: orbitBuf, uRing: { vec4: ringBuf }, uDome: { vec4: domeBuf }, uPull: drawn.pull, uFoot: Math.max(0, drawn.foot), uBroad: smooth(Math.min(1, drawn.broad / BROAD_AT)), uSecond: drawn.second, uBeat: beat.light, uTwist: chromeTwist(getSetting("swirl"), st.swell), uLamps: st.lamps, uLampTurn: chromeLampTurns(ph, turnBuf), uSwell: chromeSwells(ph, swellBuf) };
     };
   })(),
 });
