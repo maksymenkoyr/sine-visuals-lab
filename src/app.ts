@@ -876,7 +876,7 @@ function applyDesk(): void {
           },
         },
         sidecar: {
-          liveName: () => listPads().find((p) => p.id === setLivePadId)?.name ?? scene.name,
+          liveName: () => listPads().find((p) => p.id === setLivePadId)?.name ?? sceneOnShow().name,
           prev: () => stepDeskPad(-1),
           next: () => stepDeskPad(1),
           holdEffect: (id, on) => effectControls?.hold(id, on),
@@ -1143,6 +1143,8 @@ const sceneBeforePending = new Map<Scene, Scene>();
 function bailFromScene(next: Scene, prev: Scene, unattended = false): void {
   showHud(`${next.name} can't run on this device`, true);
   scene = prev;
+  // Following Main it goes on naming the room's scene (net/controllerLook.ts); Autopilot's pick was only ours.
+  if (unattended) controllerLook?.noteScene(prev.id);
   if (!bypassGallery && !unattended) {
     navigate({ kind: "gallery" }, "replace");
   } else if (prev !== next) {
@@ -1230,8 +1232,11 @@ function currentPadId(): string | null {
   return pad && pad.look.sceneId === scene.id ? pad.id : null;
 }
 
+/** On the laptop that hears the music. In a keyed room that is the one that
+ *  started it: the others follow Main, and two would take turns at it. */
 function setAutopilotRuns(): boolean {
-  return !isController && ownInput();
+  const conn = activeConn();
+  return !isController && ownInput() && (!conn?.keyed || conn === hostConn);
 }
 
 /** Loads a pad's clip: look, palette, then scene (the order startMainPlay uses,
@@ -1308,10 +1313,10 @@ function matchPool(): MatchScene[] {
     .map(matchScene);
 }
 
-/** What the audience sees: the output's scene, or this window's with none open. */
+/** What the audience sees: the outputs' scene, or this window's with none. */
 function sceneOnShow(): Scene {
-  const live = allOutputs?.liveScene() ?? null;
-  return (live !== null ? getScene(live) : undefined) ?? scene;
+  const program = allOutputs?.program();
+  return (program ? getScene(program.scene) : undefined) ?? scene;
 }
 
 function stepSongAutopilot(anim: AnimFrame, nowMs: number): void {
@@ -1324,53 +1329,57 @@ function stepSongAutopilot(anim: AnimFrame, nowMs: number): void {
   }
   if (allOutputs?.status().cue) return;
   matchState ??= createMatch();
-  const move = stepMatch(
+  stepMatch(
     matchState,
     {
       timeSec: nowMs / 1000,
       beats: anim.metronomeBeats,
       tempo: anim.metronomeOn,
-      playing: anim.song.playing >= 0.5,
-      intensity: anim.sectionIntensity,
+      // `anim` stays at its last reading once the input stops.
+      playing: lastVis !== null && anim.song.playing >= 0.5,
+      fullness: songChange.fullness,
       change,
     },
     matchPool,
     matchScene(sceneOnShow()),
+    playWithSong,
   );
   if (matchState.quiet) songChange.reset();
-  if (move) playWithSong(move);
 }
 
 /** Shows Autopilot's pick on every output, and here unless this window holds
- *  another look than they do: then someone is lining that up. */
-function playWithSong(move: MatchMove): void {
+ *  another look than they do: then someone is lining that up. False when it
+ *  won't start here. */
+function playWithSong(move: MatchMove): boolean {
   const next = getScene(move.sceneId);
-  if (!next) return;
+  if (!next) return false;
   const transition = songTransition(move.why, getSceneTransition());
-  const outputs = allOutputs?.status().open ? allOutputs : null;
-  if (!outputs?.status().differs) {
+  const program = allOutputs?.program() ?? null;
+  const here = program === null || program.same;
+  if (here) {
     if (!applyScene(next, transition, true)) {
       wontStart.add(next.id);
-      return;
+      return false;
     }
     deviceMenu?.sceneChanged();
   }
-  const lengthMs = transitionLengthMs(transition, lastAnim?.metronomeOn ? lastAnim.metronomeBpm : 0);
-  if (outputs) {
-    outputs.goScene(next.id, lengthMs);
+  if (program) {
+    const lengthMs = transitionLengthMs(transition, lastAnim?.metronomeOn ? lastAnim.metronomeBpm : 0);
+    allOutputs?.goScene(next.id, lengthMs, here);
     setLivePadId = null;
     // Alone in its room the laptop's program is Main without a Play (playMainWhileAlone).
-    if (ownsRoom() && roomBridge && !roomBridge.status().open) mainPlay?.playScene(next.id, lengthMs);
+    if (ownsRoom() && roomBridge && !roomBridge.status().open) mainPlay?.playScene(next.id, lengthMs, here);
   }
   // Over a show nobody is steering the message would only be in the way.
   if (!document.body.classList.contains("chrome-idle")) showHud(songChangeText(next.name, move.why));
+  return true;
 }
 
 /** What the Set card and the desk say comes next; null while it isn't playing scenes here. */
 function songAutopilotLine(): string | null {
-  if (!matchState || !lastAnim) return null;
+  if (!matchState) return null;
   if (matchState.quiet) return "Waiting for music.";
-  const ahead = peekMatch(matchState, lastAnim.sectionIntensity, matchPool(), matchScene(sceneOnShow()));
+  const ahead = peekMatch(matchState, songChange.fullness, matchPool(), matchScene(sceneOnShow()));
   return ahead ? songAheadText(ahead, (id) => getScene(id)?.name ?? id) : "No other scene to change to here.";
 }
 
@@ -1648,6 +1657,9 @@ function attachCapture(handle: CaptureHandle): void {
   // blow the visuals out for its ~1.25s re-adaptation on the big level jump of a
   // mic-to-screen swap.
   extractor = new FeatureExtractor();
+  // The same jump would be heard as a drop.
+  songChange.reset();
+  heardChange = null;
   bandAnalyser = createBandAnalyser(handle.context, handle.sourceNode);
   stemGate = createStemGate(createStemSplitter(bandAnalyser.binsDb.length, bandAnalyser.binHz));
   waveformAnalyser = createWaveformAnalyser(handle.context, handle.sourceNode);

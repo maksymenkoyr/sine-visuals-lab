@@ -119,29 +119,58 @@ describe("outputBridge status and power", () => {
 
   it("goScene changes the output's scene alone, over a length, and leaves NEXT", () => {
     const { bridge, posted, receive } = setup();
-    expect(bridge.liveScene()).toBeNull();
-    bridge.goScene("mesh", 900);
+    expect(bridge.program()).toBeNull();
+    bridge.goScene("mesh", 900, false);
     expect(posted).toEqual([]);
     receive({ t: "hello", haveState: false });
-    expect(bridge.liveScene()).toBe("spectrum");
+    expect(bridge.program()).toEqual({ scene: "spectrum", same: true });
     posted.length = 0;
-    bridge.goScene("mesh", 900);
+    bridge.goScene("mesh", 900, false);
     const sent = posted.filter((m) => m.t === "state");
     expect(sent).toHaveLength(1);
     expect(sent[0]).toMatchObject({ glideMs: 900, state: { scene: "mesh", palette: "neon" } });
-    expect(bridge.liveScene()).toBe("mesh");
+    expect(bridge.program()).toEqual({ scene: "mesh", same: false });
     expect(bridge.looks?.().next?.scene).toBe("spectrum");
-    expect(bridge.status().differs).toBe(true);
   });
 
-  it("goScene waits out a held Cue", () => {
-    const { bridge, posted, receive } = setup();
-    receive({ t: "hello", haveState: false });
+  /** A window whose scene and stored settings the test changes. */
+  function tunable() {
+    const values = new Map<string, string>();
+    const at = { scene: "spectrum" };
+    const t = fakeTransport();
+    const bridge = createOutputBridge({
+      transport: t.transport,
+      look: () => ({ scene: at.scene, palette: "neon" }),
+      storage: { getItem: (k) => values.get(k) ?? null, key: (i) => [...values.keys()][i] ?? null, get length() { return values.size; } },
+      power: () => POWER,
+      keyOf: (s) => s.scene,
+    });
+    t.receive({ t: "hello", haveState: false });
+    t.posted.length = 0;
+    const sent = () => t.posted.flatMap((m) => (m.t === "state" ? [m.state] : []));
+    return { bridge, values, at, sent };
+  }
+
+  it("goScene with the whole look brings what this window has stored for the scene", () => {
+    const { bridge, values, at, sent } = tunable();
+    values.set("vibe.sceneSettings", "mesh, tuned");
+    expect(bridge.program()?.same).toBe(true); // the scene on screen isn't touched
+    at.scene = "mesh";
+    bridge.goScene("mesh", 900, true);
+    expect(sent().map((s) => [s.scene, s.storage["vibe.sceneSettings"]])).toEqual([["mesh", "mesh, tuned"]]);
+    expect(bridge.program()).toEqual({ scene: "mesh", same: true });
+  });
+
+  it("a held Cue is not the program, and goScene waits it out", () => {
+    const { bridge, at, sent } = tunable();
+    at.scene = "sky";
     bridge.setCue(true);
-    posted.length = 0;
-    bridge.goScene("mesh", 900);
-    expect(posted).toEqual([]);
-    expect(bridge.liveScene()).toBe("spectrum");
+    expect(sent().map((s) => s.scene)).toEqual(["sky"]);
+    expect(bridge.program()).toEqual({ scene: "spectrum", same: false });
+    bridge.goScene("mesh", 900, false);
+    expect(sent()).toHaveLength(1);
+    bridge.setCue(false);
+    expect(bridge.program()?.scene).toBe("spectrum");
   });
 
   it("sendState posts a state message carrying the given state, only while an output is open", () => {

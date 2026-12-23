@@ -26,9 +26,8 @@ import { bindHint, hideTooltip } from "./tooltip.ts";
  * from and a line that says what comes next (`songLine`), updated in place.
  * For pads, "Every" N bars (the choices come from the host, not from here) and
  * the order; that needs at least `minPads` pads and says so in words when it
- * has fewer. On a phone controller it doesn't run at all — only the laptop
- * that hears the music does — so the row there is a one-line note
- * (`autopilotRuns` false).
+ * has fewer. On a phone, or a laptop in someone else's room, it doesn't run at
+ * all, so the row there is a one-line note (`autopilotRuns` false).
  *
  * Fully dependency-injected like every other card here — no store import.
  * `refresh()` is cheap to call every panel tick: it rebuilds the DOM only when
@@ -55,7 +54,7 @@ export interface SetCardDeps {
   outputOpen: () => boolean;
   autopilot: () => AutopilotConfig;
   onAutopilotChange: (change: Partial<AutopilotConfig>) => void;
-  /** False on a device that doesn't run Autopilot (a phone controller). */
+  /** False on a device that doesn't run Autopilot (see the header). */
   autopilotRuns: () => boolean;
   /** What comes next while Autopilot plays scenes; null while it doesn't. */
   songLine: () => string | null;
@@ -218,7 +217,7 @@ export function createSetCard(deps: SetCardDeps): SetCard {
     autopilotHost.innerHTML = "";
     if (!deps.autopilotRuns()) {
       const msg = document.createElement("div");
-      msg.textContent = "Autopilot runs on the laptop that hears the music.";
+      msg.textContent = "Autopilot runs on the laptop that started the room, while it hears the music itself.";
       msg.style.cssText = noteStyle;
       autopilotHost.appendChild(msg);
       return;

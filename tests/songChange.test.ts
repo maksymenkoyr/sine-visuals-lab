@@ -71,6 +71,24 @@ describe("song change", () => {
     expect(hear([[64, room]])).toEqual([]);
   });
 
+  it("reads how full the song is off its bass, whatever the volume", () => {
+    for (const quieter of [0, 25]) {
+      const at = (s: Float32Array) => s.map((db) => db - quieter);
+      const d = createSongChange();
+      const after = (beats: number, s: Float32Array) => {
+        for (let i = 0; i < beats * BEAT * 60; i++) d.update(at(s), 1 / 60, BEAT);
+        return d.fullness;
+      };
+      expect(d.fullness).toBe(1);
+      expect(after(32, GROOVE)).toBeCloseTo(1, 1);
+      expect(after(16, NO_BASS)).toBe(0);
+      expect(after(16, sound(-30, -30, -40))).toBeCloseTo(0.6, 0);
+      expect(after(16, GROOVE)).toBeCloseTo(1, 1);
+      d.reset();
+      expect(d.fullness).toBe(1);
+    }
+  });
+
   it("starts over after a reset", () => {
     const d = createSongChange();
     for (let i = 0; i < 60 * 20; i++) d.update(NO_BASS, 1 / 60, BEAT);

@@ -28,7 +28,7 @@ interface Song {
   bars: number;
   /** Changes by the bar they are heard on. */
   changes?: Record<number, SongChange>;
-  intensity?: (bar: number) => number;
+  fullness?: (bar: number) => number;
   playing?: (bar: number) => boolean;
   tempo?: (bar: number) => boolean;
   /** Beats the metronome's count has skipped by then (metronome.ts, barMoved). */
@@ -42,10 +42,13 @@ interface Host {
   on?: string;
   random?: () => number;
   state?: MatchState;
+  /** Scenes that won't start: left out of the pool once tried. */
+  broken?: string[];
 }
 
 /** Plays a song at 60 frames a second and returns every scene change with its bar. */
-function play(song: Song, { pool = POOL, on = "even", random = () => 0.5, state = createMatch() }: Host = {}) {
+function play(song: Song, { pool = POOL, on = "even", random = () => 0.5, state = createMatch(), broken = [] }: Host = {}) {
+  const tried: string[] = [];
   const moves: Array<MatchMove & { bar: number }> = [];
   const take = <T>(from: Record<number, T> | undefined) => {
     const due = Object.entries(from ?? {}).map(([bar, what]) => ({ bar: Number(bar), what }));
@@ -66,11 +69,12 @@ function play(song: Song, { pool = POOL, on = "even", random = () => 0.5, state 
         beats: tempo ? beats + (song.skipped?.(bar) ?? 0) : 0,
         tempo,
         playing: song.playing?.(bar) ?? true,
-        intensity: song.intensity?.(bar) ?? 0.5,
+        fullness: song.fullness?.(bar) ?? 0.5,
         change: changeAt(bar),
       },
-      () => pool,
+      () => pool.filter((p) => !tried.includes(p.id)),
       scene(on),
+      ({ sceneId }) => !broken.includes(sceneId) || (tried.push(sceneId), false),
       random,
     );
     if (move) {
@@ -93,7 +97,7 @@ describe("autopilot that follows the song", () => {
   });
 
   it("meets any other new part with a scene as energetic as the song", () => {
-    const at = (intensity: number) => play({ bars: 10, changes: { 9: "part" }, intensity: () => intensity })[0]!;
+    const at = (fullness: number) => play({ bars: 10, changes: { 9: "part" }, fullness: () => fullness })[0]!;
     expect(at(0).why).toBe("part");
     expect(energy(at(0).sceneId)).toBeLessThan(energy(at(1).sceneId));
   });
@@ -176,6 +180,21 @@ describe("autopilot that follows the song", () => {
     const moves = play({ bars: 40, changes: { 10: "breakdown" } }, { pool: few, on: "still" });
     expect(moves.map((m) => m.why)).toEqual(["time"]);
     expect(barsOf(moves)).toEqual([10 + MATCH_MAX_BARS]);
+  });
+
+  it("draws another when its pick won't start, so the moment isn't missed", () => {
+    const drops = { bars: 14, changes: { 8: "drop", 12.5: "drop" } } as const;
+    const moves = play(drops, { broken: ["wild", "peak"] });
+    expect(moves.map((m) => [m.why, m.bar])).toEqual([["drop", 8], ["drop", 12.5]]);
+    expect(moves.map((m) => m.sceneId)).not.toContain("wild");
+  });
+
+  it("goes on as before when nothing it draws will start", () => {
+    const state = createMatch();
+    const broken = POOL.filter((p) => p.id !== "even").map((p) => p.id);
+    expect(play({ bars: 9, changes: { 8: "drop" } }, { state, broken: broken.slice(-3) })).toEqual([]);
+    expect(state.on).toBe("even");
+    expect(peekMatch(state, 0.5, POOL, scene("even"))!.inBars).toBe(MATCH_MAX_BARS - 8);
   });
 
   it("does nothing with no other scene to show", () => {

@@ -14,6 +14,11 @@ import { NUM_BANDS } from "./types.ts";
  * - **Breakdown:** the whole spectrum has moved, and the bass fell.
  * - **Part:** the whole spectrum has moved some other way.
  *
+ * `fullness` says how full the song is in between: its bass over the last bar
+ * against the loudest it has been lately. On the same songs it told a loud bar
+ * from a quiet one 86 to 91% of the time; animClock.ts's sectionIntensity, the
+ * scenes' own reading of it, did no better than a guess.
+ *
  * Measured on 13 full songs (86 to 176 bpm) with a known beat grid, against
  * changes found with the whole file in hand; the numbers are in #863. The Drop
  * signal the scenes use (render/animClock.ts's dropOnset) missed most of the
@@ -42,6 +47,8 @@ const PART_MOVE_DB = 6;
 const PART_REARM = 0.8;
 /** A new part whose bass fell by this is a breakdown. */
 const BREAKDOWN_FALL_DB = 8;
+/** Bass this far under the loudest lately is an empty part of the song. */
+const FULLNESS_RANGE_DB = 20;
 /** Quieter than this is the room, not the song. */
 const FLOOR_DB = -85;
 /** Nothing is called before this many beats have been heard: there is nothing to compare with. */
@@ -54,6 +61,8 @@ const NO_TEMPO_BEAT_SEC = 0.5;
 const SLOTS = Math.ceil(((BEFORE_BEATS + PART_BEATS) * SLOWEST_BEAT_SEC) / SLOT_SEC);
 
 export interface SongChangeDetector {
+  /** 0 a part with no bass, 1 the loudest bass lately; 1 before it can tell. */
+  readonly fullness: number;
   /** One frame of the live analyser's bands. Returns the change heard on this
    *  frame, or null. `beatSec` is the length of a beat, 0
    *  when no tempo is known. */
@@ -74,6 +83,7 @@ export function createSongChange(): SongChangeDetector {
   let moved = false;
   /** Slots left in which the spectrum's move still belongs to the last drop. */
   let dropSlots = 0;
+  let fullness = 1;
   const now = new Float64Array(NUM_BANDS);
   const before = new Float64Array(NUM_BANDS);
 
@@ -115,6 +125,7 @@ export function createSongChange(): SongChangeDetector {
     bassUp = up;
 
     compare(PART_BEATS, beat);
+    fullness = Math.min(1, Math.max(0, 1 + (mean(now, BASS_BANDS) - best) / FULLNESS_RANGE_DB));
     let move = 0;
     for (let b = 0; b < NUM_BANDS; b++) move += Math.abs(now[b] - before[b]);
     move /= NUM_BANDS;
@@ -129,6 +140,9 @@ export function createSongChange(): SongChangeDetector {
   }
 
   return {
+    get fullness() {
+      return fullness;
+    },
     update(bandsDb, dtSec, beatSec) {
       for (let b = 0; b < NUM_BANDS; b++) sum[b] += Math.max(FLOOR_DB, bandsDb[b]);
       sumFrames++;
@@ -152,6 +166,7 @@ export function createSongChange(): SongChangeDetector {
       bassUp = false;
       moved = false;
       dropSlots = 0;
+      fullness = 1;
     },
   };
 }

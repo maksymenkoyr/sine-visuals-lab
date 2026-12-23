@@ -366,19 +366,41 @@ describe("play", () => {
     const main = doc("mesh", { "vibe.a": "1" });
     const r = joined(main, { isOwner: true, look: doc("mesh", { "vibe.a": "2" }) });
     expect(r.mp.mainScene()).toBe("mesh");
-    r.mp.playScene("sky", 900);
+    r.mp.playScene("sky", 900, false);
     expect(lookMsgs(r)).toEqual([{ type: "lookPatch", n: 1, scene: "sky", glideMs: 900 }]);
     expect(r.mp.mainScene()).toBe("sky"); // in flight counts as Main
     expect(r.applied).toEqual([]);
     expect(r.look).toEqual(doc("mesh", { "vibe.a": "2" }));
-    r.mp.playScene("sky", 900);
+    r.mp.playScene("sky", 900, false);
     expect(lookMsgs(r)).toHaveLength(1);
+  });
+
+  it("playScene as part of the whole look takes the rest along, the shelves too, and stays on air", () => {
+    const r = joined(doc("mesh", { "vibe.a": "1", "vibe.set": "off" }), { isOwner: true });
+    r.look = doc("sky", { "vibe.a": "1", "vibe.set": "on" });
+    r.mp.playScene("sky", 900, true);
+    expect(lookMsgs(r)).toEqual([{ type: "lookPatch", n: 1, scene: "sky", set: { "vibe.set": "on" }, glideMs: 900 }]);
+    r.mp.onAck(1, 2);
+    expect(r.mp.status().onAir).toBe(true);
+  });
+
+  it("a scene played alone leaves the word that someone else changed Main", () => {
+    const r = joined(doc("mesh", { "vibe.a": "1" }), { isOwner: true, names: { d2: "iPad" } });
+    r.look = doc("mesh", { "vibe.a": "2" });
+    r.mp.onPatch(2, { set: { "vibe.b": "5" }, by: "d2" });
+    expect(r.mp.status().changedBy).toBe("iPad");
+    r.mp.playScene("sky", 900, false);
+    r.mp.onAck(1, 3);
+    expect(r.mp.status().changedBy).toBe("iPad");
+    r.mp.play();
+    r.mp.onAck(2, 4);
+    expect(r.mp.status().changedBy).toBeNull();
   });
 
   it("playScene has nowhere to go before Main is known", () => {
     const r = rig();
     expect(r.mp.mainScene()).toBeNull();
-    r.mp.playScene("sky", 900);
+    r.mp.playScene("sky", 900, true);
     expect(r.sent).toEqual([]);
   });
 
@@ -549,5 +571,62 @@ describe("status", () => {
     r.look = doc("mine");
     r.mp.tick(5000);
     expect(seen).toEqual([]);
+  });
+});
+
+describe("shelves while following", () => {
+  const main = doc("mesh", { "vibe.set": "one pad" });
+  const setShown = (r: Rig) => r.look.storage["vibe.set"];
+
+  it("keeps a pad added here and not played when someone else plays something else", () => {
+    const r = joined(main, { isOwner: true });
+    r.look = doc("mesh", { "vibe.set": "two pads" });
+    r.mp.onPatch(2, { palette: "p2", by: "d2" });
+    expect(r.look.palette).toBe("p2");
+    expect(setShown(r)).toBe("two pads");
+    r.mp.onPatch(3, { scene: "sky", by: "d2" });
+    expect(setShown(r)).toBe("two pads");
+    expect(r.mp.play()).toBe("sent");
+    expect(lookMsgs(r)[0].set).toEqual({ "vibe.set": "two pads" });
+  });
+
+  it("keeps a shelf emptied here", () => {
+    const r = joined(main);
+    r.look = doc("mesh");
+    r.mp.onPatch(2, { palette: "p2", by: "d2" });
+    expect(setShown(r)).toBeUndefined();
+  });
+
+  it("takes the room's when that changed, whatever was changed here", () => {
+    const r = joined(main);
+    r.look = doc("mesh", { "vibe.set": "two pads" });
+    r.mp.onPatch(2, { set: { "vibe.set": "three pads" }, by: "d2" });
+    expect(setShown(r)).toBe("three pads");
+  });
+
+  it("catches up with a shelf it missed while it had unplayed edits", () => {
+    const r = joined(main);
+    r.look = doc("mesh", { "vibe.set": "one pad", "vibe.a": "1" });
+    r.mp.onPatch(2, { set: { "vibe.set": "two pads" }, by: "d2" });
+    expect(setShown(r)).toBe("one pad");
+    r.look = doc("mesh", { "vibe.set": "one pad" });
+    r.mp.onPatch(3, { palette: "p2", by: "d2" });
+    expect(setShown(r)).toBe("two pads");
+  });
+
+  it("counts what it played as the room's from then on", () => {
+    const r = joined(main);
+    r.look = doc("mesh", { "vibe.set": "two pads" });
+    r.mp.play();
+    r.mp.onAck(1, 2);
+    r.mp.onPatch(3, { set: { "vibe.set": "three pads" }, by: "d2" });
+    expect(setShown(r)).toBe("three pads");
+  });
+
+  it("Take Main takes them all", () => {
+    const r = joined(main);
+    r.look = doc("mesh", { "vibe.set": "two pads", "vibe.a": "1" });
+    r.mp.take();
+    expect(setShown(r)).toBe("one pad");
   });
 });

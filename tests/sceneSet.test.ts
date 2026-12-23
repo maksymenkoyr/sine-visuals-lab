@@ -9,6 +9,7 @@ import {
   SET_MAX_PADS,
   addCapturedPad,
   addPad,
+  autopilotOf,
   capturePad,
   defaultPadName,
   emptySet,
@@ -169,7 +170,7 @@ describe("serialize / parse", () => {
     const doc = parseSet(JSON.stringify(parsed));
     expect(doc.pads.length).toBeLessThanOrEqual(SET_MAX_PADS);
     expect(doc.pads.some((p) => p.id === "p99")).toBe(false);
-    expect(doc.autopilot).toEqual({
+    expect(autopilotOf(doc)).toEqual({
       on: false,
       plays: "pads",
       everyBars: AUTOPILOT_EVERY_DEFAULT,
@@ -182,10 +183,19 @@ describe("serialize / parse", () => {
     const before = (pads: number) => {
       const parsed = JSON.parse(serializeSet(filled(pads)));
       parsed.autopilot = { on: true, everyBars: 8, order: "inOrder" };
-      return parseSet(JSON.stringify(parsed)).autopilot.plays;
+      return autopilotOf(parseSet(JSON.stringify(parsed))).plays;
     };
-    expect(parseSet(null).autopilot.plays).toBe("scenes");
+    expect(autopilotOf(parseSet(null)).plays).toBe("scenes");
     expect([0, 1, 2, 3].map(before)).toEqual(["scenes", "scenes", "pads", "pads"]);
+  });
+
+  it("a new Set plays its pads too, until a dial is turned: that keeps what was shown", () => {
+    const saved = (doc: ReturnType<typeof emptySet>) => parseSet(serializeSet(doc));
+    expect([0, 1, 2, 3].map((n) => autopilotOf(saved(filled(n))).plays)).toEqual(["scenes", "scenes", "pads", "pads"]);
+    const started = saved(withAutopilot(emptySet(), { on: true }));
+    const more = saved({ ...filled(3), autopilot: started.autopilot });
+    expect(autopilotOf(more)).toMatchObject({ on: true, plays: "scenes" });
+    expect(autopilotOf(removePad(withAutopilot(filled(2), { on: true }), "p1")).plays).toBe("pads");
   });
 });
 

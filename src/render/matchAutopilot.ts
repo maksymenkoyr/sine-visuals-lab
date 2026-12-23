@@ -6,8 +6,9 @@ import { crossedBeatMultiple, METRONOME_BEATS_PER_BAR } from "./metronome.ts";
  * song, as a pure state machine. The pads' own Autopilot (setAutopilot.ts)
  * counts bars; this one listens for the song changing (audio/songChange.ts)
  * and keeps the count only as a fallback. app.ts feeds it once per render tick
- * on the device that hears the music and shows the scene it returns, with
- * sceneTransition.ts's songTransition: a cut on a drop, a fade otherwise.
+ * on the device that hears the music and shows the scene it is handed, with
+ * sceneTransition.ts's songTransition: a cut on a drop, a fade otherwise. One
+ * that won't start is left out and another drawn, so the moment isn't missed.
  *
  * When. A drop, a breakdown or another new part changes the scene, and after
  * MATCH_MAX_BARS with none heard the next bar line does. Only a drop comes
@@ -22,7 +23,7 @@ import { crossedBeatMultiple, METRONOME_BEATS_PER_BAR } from "./metronome.ts";
  *
  * Which. Every scene has an energy, 0 calm to 1 peak (scene.ts's SceneCard),
  * and every moment asks for one: a drop for a high one, a breakdown for a low
- * one, any other for one that follows how intense the song is. It draws among
+ * one, any other for one that follows how full the song is. It draws among
  * the MATCH_NEAREST scenes closest to that, none of them more than MATCH_NEAR
  * further from it than the closest; never the scene on screen, nor the one
  * before it when another fits as well. When the scene on screen fits a drop or
@@ -38,15 +39,16 @@ export interface MatchScene {
   energy: number;
 }
 
-/** What the tick says. `beats`, `tempo` and `intensity` are AnimFrame's
- *  metronomeBeats, metronomeOn and sectionIntensity. */
+/** What the tick says. `beats` and `tempo` are AnimFrame's metronomeBeats and
+ *  metronomeOn. */
 export interface MatchClock {
   timeSec: number;
   beats: number;
   tempo: boolean;
   playing: boolean;
-  intensity: number;
-  /** songChange.ts's reading since the last step. */
+  /** songChange.ts's `fullness`. */
+  fullness: number;
+  /** What songChange.ts heard since the last step. */
   change: SongChange | null;
 }
 
@@ -68,9 +70,11 @@ const FALLBACK_BEATS_PER_SEC = 2;
 const MATCH_DROP_ENERGY = 0.9;
 const MATCH_BREAKDOWN_ENERGY = 0.2;
 const PART_ENERGY_BASE = 0.25;
-const PART_ENERGY_PER_INTENSITY = 0.6;
+const PART_ENERGY_PER_FULLNESS = 0.6;
 const MATCH_NEAREST = 3;
 const MATCH_NEAR = 0.25;
+/** Each scene that won't start costs a shader compile, seen as a stall. */
+const SHOW_TRIES = 3;
 
 /** What a moment is drawn for: a drop, a breakdown, or the song as it stands. */
 type Mood = "drop" | "breakdown" | "now";
@@ -108,14 +112,14 @@ export function createMatch(): MatchState {
   };
 }
 
-const energyFor = (mood: Mood, intensity: number): number =>
+const energyFor = (mood: Mood, fullness: number): number =>
   mood === "drop" ? MATCH_DROP_ENERGY
   : mood === "breakdown" ? MATCH_BREAKDOWN_ENERGY
-  : PART_ENERGY_BASE + PART_ENERGY_PER_INTENSITY * intensity;
+  : PART_ENERGY_BASE + PART_ENERGY_PER_FULLNESS * fullness;
 
 /** The scenes a moment draws from; none when the one on screen should stay. */
-function fitting(pool: readonly MatchScene[], on: MatchScene, previous: string | null, mood: Mood, intensity: number): string[] {
-  const wanted = energyFor(mood, intensity);
+function fitting(pool: readonly MatchScene[], on: MatchScene, previous: string | null, mood: Mood, fullness: number): string[] {
+  const wanted = energyFor(mood, fullness);
   const off = (p: MatchScene): number => Math.abs(p.energy - wanted);
   const others = pool.filter((p) => p.id !== on.id).sort((a, b) => off(a) - off(b));
   if (others.length === 0) return [];
@@ -127,8 +131,8 @@ function fitting(pool: readonly MatchScene[], on: MatchScene, previous: string |
 }
 
 /** The pick for `mood`, kept while it is still one the moment would draw. */
-function pick(s: MatchState, mood: Mood, pool: readonly MatchScene[], on: MatchScene, intensity: number, random: () => number): string | null {
-  const from = fitting(pool, on, s.previous, mood, intensity);
+function pick(s: MatchState, mood: Mood, pool: readonly MatchScene[], on: MatchScene, fullness: number, random: () => number): string | null {
+  const from = fitting(pool, on, s.previous, mood, fullness);
   const kept = s.picks[mood];
   if (kept !== null && from.includes(kept)) return kept;
   s.picks[mood] = from.length === 0 ? null : from[Math.min(from.length - 1, Math.floor(random() * from.length))]!;
@@ -157,13 +161,15 @@ function countBeats(s: MatchState, clock: MatchClock): void {
   s.last = at;
 }
 
-/** The scene to change to now, or null. `on` is the scene on screen; `pool` is
- *  asked only when a change is due. */
+/** Changes the scene when one is due: `show` puts it on and says whether it
+ *  did, and `pool`, asked only then, leaves out from then on what it couldn't.
+ *  `on` is the scene on screen. Returns the change made. */
 export function stepMatch(
   s: MatchState,
   clock: MatchClock,
   pool: () => readonly MatchScene[],
   on: MatchScene,
+  show: (move: MatchMove) => boolean,
   random: () => number = Math.random,
 ): MatchMove | null {
   noteScene(s, on.id);
@@ -182,16 +188,20 @@ export function stepMatch(
   // Half a bar early, so it takes the bar line nearest to the limit.
   if (why === null && bars >= MATCH_MAX_BARS - 0.5 && crossedBeatMultiple(lastAt, s.last, METRONOME_BEATS_PER_BAR)) why = "time";
   if (why === null) return null;
-  const scenes = pool();
-  const sceneId = pick(s, moodOf(why), scenes, on, clock.intensity, random);
-  if (sceneId === null && scenes.every((p) => p.id === on.id)) return null;
-  s.why = why;
-  s.counted = 0;
-  s.picks = { ...NO_PICKS };
-  if (sceneId === null) return null;
-  s.previous = on.id;
-  s.on = sceneId;
-  return { sceneId, why };
+  for (let tries = 0; tries < SHOW_TRIES; tries++) {
+    const scenes = pool();
+    const sceneId = pick(s, moodOf(why), scenes, on, clock.fullness, random);
+    if (sceneId === null && scenes.every((p) => p.id === on.id)) return null;
+    if (sceneId !== null && !show({ sceneId, why })) continue;
+    s.why = why;
+    s.counted = 0;
+    s.picks = { ...NO_PICKS };
+    if (sceneId === null) return null;
+    s.previous = on.id;
+    s.on = sceneId;
+    return { sceneId, why };
+  }
+  return null;
 }
 
 export interface MatchAhead {
@@ -206,18 +216,18 @@ export interface MatchAhead {
 /** What comes next, drawing it now if it isn't yet, for stepMatch to keep. Null with nothing to change to. */
 export function peekMatch(
   s: MatchState,
-  intensity: number,
+  fullness: number,
   pool: readonly MatchScene[],
   on: MatchScene,
   random: () => number = Math.random,
 ): MatchAhead | null {
   noteScene(s, on.id);
-  const now = pick(s, "now", pool, on, intensity, random);
+  const now = pick(s, "now", pool, on, fullness, random);
   if (now === null) return null;
   const counted = s.counting === null ? 0 : s.counted / METRONOME_BEATS_PER_BAR;
   return {
-    drop: pick(s, "drop", pool, on, intensity, random),
-    breakdown: pick(s, "breakdown", pool, on, intensity, random),
+    drop: pick(s, "drop", pool, on, fullness, random),
+    breakdown: pick(s, "breakdown", pool, on, fullness, random),
     now,
     inBars: Math.max(0, Math.ceil(MATCH_MAX_BARS - counted)),
   };

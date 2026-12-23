@@ -101,6 +101,14 @@ export interface OutputStatus {
   canPlay?: boolean;
 }
 
+/** An output as Autopilot sees it. */
+export interface OutputProgram {
+  /** What it shows for good; a held Cue's preview is not it. */
+  scene: string;
+  /** This window shows the same look. */
+  same: boolean;
+}
+
 export interface OutputBridge {
   /** Open the output window. The pop-out's bridge asks one already open, or
    *  still loading, to come to the front instead (outputBridge.ts's header). */
@@ -132,14 +140,14 @@ export interface OutputBridge {
   looks?(): { next: OutputState | null; live: OutputState | null };
   /** Sends `state` as the new program (CueController.goState). False while no output is open. */
   sendState?(state: OutputState, glideMs?: number): boolean;
-  /** The scene the output shows by itself (a held Cue aside). Null while none
-   *  is open, or before it is known. */
-  liveScene(): string | null;
-  /** Changes only the scene on the output, over `lengthMs`, and leaves this
-   *  window's own look alone: Autopilot's change with the song must not
-   *  touch what someone is lining up here. Does nothing while no output is
-   *  open or Cue is held. */
-  goScene(scene: string, lengthMs: number): void;
+  /** Null with nothing this device can change there: none open, not known
+   *  yet, or a room it may not play to. */
+  program(): OutputProgram | null;
+  /** Autopilot's change with the song, over `lengthMs`. `whole`: this window
+   *  shows `scene` too, so all of its look goes along and the two stay the
+   *  same. Without it only the scene changes there: someone is lining up
+   *  another look here. Does nothing with no program(), or while Cue is held. */
+  goScene(scene: string, lengthMs: number, whole: boolean): void;
   /** Drop this device's unplayed edits and show what Main shows now (the room
    *  bridge's answer to `changedBy`). The pop-out has nothing to take. */
   take?(): void;
@@ -319,11 +327,18 @@ export function createOutputBridge(opts: OutputBridgeOptions): OutputBridge {
       preview();
       return { next: cue.current(), live: cue.held() };
     },
-    liveScene: () => (outputOpen ? (cue.held()?.scene ?? null) : null),
-    goScene(scene, lengthMs) {
-      const live = cue.held();
-      if (!outputOpen || !live || cue.cueOn()) return;
-      cue.goState({ ...live, scene }, lengthMs);
+    program() {
+      const program = outputOpen ? cue.program() : null;
+      return program && { scene: program.scene, same: !cue.cueOn() && !cue.differs() };
+    },
+    goScene(scene, lengthMs, whole) {
+      if (!outputOpen || cue.cueOn()) return;
+      // Matching pictures can still have other scenes stored differently
+      // (lookDiff.ts's pictureKey), so `whole` takes this window's own.
+      if (whole) preview();
+      const look = whole ? cue.current() : cue.program();
+      if (!look) return;
+      cue.goState({ ...look, scene }, lengthMs);
       emitIfChanged();
     },
     sendState(state, glideMs) {

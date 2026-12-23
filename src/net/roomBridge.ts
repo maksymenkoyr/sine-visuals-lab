@@ -1,4 +1,4 @@
-import { statusKey, type OutputBridge, type OutputStatus } from "./outputBridge.ts";
+import { statusKey, type OutputBridge, type OutputProgram, type OutputStatus } from "./outputBridge.ts";
 import type { MainPlay } from "./mainPlay.ts";
 
 /**
@@ -101,10 +101,13 @@ export function createRoomBridge(opts: RoomBridgeOptions): RoomBridge {
       emitIfChanged();
       return result === "glide";
     },
-    liveScene: () => (opts.present() ? play.mainScene() : null),
-    goScene(scene, lengthMs) {
+    program() {
+      const scene = opts.present() && opts.mayPlay() ? play.mainScene() : null;
+      return scene === null ? null : { scene, same: play.status().onAir };
+    },
+    goScene(scene, lengthMs, whole) {
       if (!opts.present() || !opts.mayPlay()) return;
-      play.playScene(scene, lengthMs);
+      play.playScene(scene, lengthMs, whole);
       emitIfChanged();
     },
     update(nowMs) {
@@ -135,7 +138,7 @@ export function createRoomBridge(opts: RoomBridgeOptions): RoomBridge {
  *  any is cued, "differs" while any shows something other than the preview and
  *  "canCue" while an open one can cue, "canPlay" while any open one can (or
  *  none is open, so the bar shows PLAY as it would alone); `changedBy` is the first one set, and so is
- *  the live scene. `take` reaches every output that has one. Frames, power and render readouts are
+ *  the scene of `program`, which is the same as this window's only when every one is. `take` reaches every output that has one. Frames, power and render readouts are
  *  the first output's, the pop-out's. */
 export function combineBridges(bridges: [OutputBridge, ...OutputBridge[]]): OutputBridge {
   const [first] = bridges;
@@ -186,15 +189,16 @@ export function combineBridges(bridges: [OutputBridge, ...OutputBridge[]]): Outp
       for (const b of live()) glided = b.go(glideMs) || glided;
       return glided;
     },
-    liveScene() {
+    program() {
+      let shown: OutputProgram | null = null;
       for (const b of bridges) {
-        const scene = b.liveScene();
-        if (scene !== null) return scene;
+        const p = b.program();
+        if (p) shown = shown ? { scene: shown.scene, same: shown.same && p.same } : p;
       }
-      return null;
+      return shown;
     },
-    goScene(scene, lengthMs) {
-      for (const b of live()) b.goScene(scene, lengthMs);
+    goScene(scene, lengthMs, whole) {
+      for (const b of live()) b.goScene(scene, lengthMs, whole);
     },
     update(nowMs) {
       for (const b of bridges) b.update(nowMs);

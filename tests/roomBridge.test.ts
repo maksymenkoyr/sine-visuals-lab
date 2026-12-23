@@ -23,7 +23,7 @@ function fakePlay(init: Partial<MainPlayStatus> = {}) {
       return result;
     },
     mainScene: () => "sky",
-    playScene: (scene, ms) => void calls.push(`playScene:${scene}:${ms}`),
+    playScene: (scene, ms, whole) => void calls.push(`playScene:${scene}:${ms}:${whole}`),
     take: () => void calls.push("take"),
     status: () => st,
     onStatus: (cb) => {
@@ -174,16 +174,19 @@ describe("createRoomBridge", () => {
   });
 
   it("changes Main's scene alone only while someone is there and this device may play", () => {
-    const { bridge, calls, env } = setup();
-    expect(bridge.liveScene()).toBe("sky");
-    bridge.goScene("caustics", 900);
+    const { bridge, calls, env, set } = setup();
+    expect(bridge.program()).toEqual({ scene: "sky", same: true });
+    set({ onAir: false });
+    expect(bridge.program()).toEqual({ scene: "sky", same: false });
+    bridge.goScene("caustics", 900, false);
     env.mayPlay = false;
-    bridge.goScene("caustics", 900);
+    bridge.goScene("caustics", 900, false);
+    expect(bridge.program()).toBeNull();
     env.mayPlay = true;
     env.present = false;
-    bridge.goScene("caustics", 900);
-    expect(bridge.liveScene()).toBeNull();
-    expect(calls.filter((c) => c.startsWith("playScene"))).toEqual(["playScene:caustics:900"]);
+    bridge.goScene("caustics", 900, false);
+    expect(bridge.program()).toBeNull();
+    expect(calls.filter((c) => c.startsWith("playScene"))).toEqual(["playScene:caustics:900:false"]);
   });
 
   it("OUTPUT shows the room view", () => {
@@ -211,8 +214,8 @@ function fakeBridge(init: OutputStatus, scene = "sky") {
     sendPower: () => calls.push("power"),
     sendEffects: () => calls.push("effects"),
     outputStatus: () => null,
-    liveScene: () => (st.open ? scene : null),
-    goScene: (to, ms) => void calls.push(`goScene:${to}:${ms}`),
+    program: () => (st.open ? { scene, same: !st.differs } : null),
+    goScene: (to, ms, whole) => void calls.push(`goScene:${to}:${ms}:${whole}`),
     take: () => void calls.push("take"),
   };
   return {
@@ -256,13 +259,15 @@ describe("combineBridges", () => {
     const pop = fakeBridge(closed, "caustics");
     const rm = fakeBridge(room, "chladni");
     const both = combineBridges([pop.bridge, rm.bridge]);
-    expect(both.liveScene()).toBe("chladni");
-    both.goScene("mesh", 900);
+    expect(both.program()).toEqual({ scene: "chladni", same: true });
+    both.goScene("mesh", 900, true);
     pop.set(open);
-    expect(both.liveScene()).toBe("caustics");
-    both.goScene("mesh", 1);
-    expect(pop.calls).toEqual(["goScene:mesh:1"]);
-    expect(rm.calls).toEqual(["goScene:mesh:900", "goScene:mesh:1"]);
+    expect(both.program()).toEqual({ scene: "caustics", same: true });
+    rm.set({ ...room, differs: true });
+    expect(both.program()).toEqual({ scene: "caustics", same: false });
+    both.goScene("mesh", 1, false);
+    expect(pop.calls).toEqual(["goScene:mesh:1:false"]);
+    expect(rm.calls).toEqual(["goScene:mesh:900:true", "goScene:mesh:1:false"]);
   });
 
   it("sends Play to the open outputs only, and reports a glide if any glided", () => {
