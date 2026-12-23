@@ -1,16 +1,19 @@
 // Liquid Chrome: a mirror of liquid metal. Tight ribbons wrap into eddies,
-// and between them the surface opens into calm pools. Built against a measured
+// between them the surface opens into calm pools, and one big smooth dome
+// heaves out of it, or two when the song is loud. Built against a measured
 // reference (docs/scenes/chrome.md, References and Measurements).
 //
-// The surface is one slope with three parts. Ribbons: contours of h, a
+// The surface is one slope with four parts. Domes: two bumps on one spot that
+// part with Split (chromeDomes), the form the eye lands on. Ribbons: contours of h, a
 // smoothed distance to orbiting cell points (cellField), bent by two fbm warp
 // fields, each band a rounded ridge (bandProfile). Swells: a few long sine
 // waves (SWELL_WAVES) that curve everything, pools included. Ripples: a ring
-// per kick. A mask m, from the swells and one big pool that circles the
-// middle, sets how tight the ribbons are and how tall they stand.
+// per kick, from a dome. A mask m, from the swells and the domes, sets how
+// tight the ribbons are and how tall they stand.
 //
 // The picture is what that slope reflects, and nothing else: a near-black room
-// with a big lamp and a strip lamp (lamp()). The palette only tints the
+// with a big lamp and a strip lamp (lamp()), each swinging at its own pace
+// (LAMP_SWINGS). Away from the domes it is dimmer and out of focus. The palette only tints the
 // reflections. All slopes are worked out along with their fields (vnoise says
 // why), and the lamps' edges are never sharper than a pixel of reflection.
 //
@@ -21,10 +24,12 @@
 // phase, accumulated in JS, and reaches the shader wrapped, as noiseHash.ts's
 // header requires; the shader never sees a growing phase.
 //
-// Music: loudness speeds the flow and brings up the lamps (Flow), the smoothed bass deepens the warp
-// and heaves the swells (Swirl), and a kick starts a ripple that bends and
-// lights the metal only where its crest passes (Hit ripple, key `shine`), so
-// the frame as a whole never flashes. Each reads its drive, never a signal.
+// Music: loudness speeds the flow and brings up the lamps (Flow); the smoothed
+// bass winds the ribbons around the domes and heaves the swells (Swirl); a loud
+// section parts the domes, pulls the view back and spreads the second colour
+// (Split, key `spread`); and a kick starts a ripple that bends and lights the
+// metal only where its crest passes (Hit ripple, key `shine`), so the frame as
+// a whole never flashes. Each reads its drive, never a signal.
 import { createFullscreenScene } from "../fullscreenScene.ts";
 import { NOISE_HASH_GLSL, NOISE_MASK, wrapFlow } from "../noiseHash.ts";
 import { card } from "./chrome.card.ts";
@@ -85,14 +90,12 @@ export const RING_COUNT = 4;
 export const RING_START = 0.16;
 export const RING_REACH = 0.9;
 export const RING_SPREAD_SEC = 0.3;
-export const RING_FADE_SEC = 0.16;
-/** Share of the frame, around its middle, a ripple may start in. */
-export const RING_SPAN = 0.7;
+export const RING_FADE_SEC = 0.22;
 
 export interface ChromeRings {
-  /** Per ring: x and y from the middle in shares of the frame, age, strength. */
+  /** Per ring: its origin, placed like a dome (chromeDomes), age, strength. */
   rings: Array<{ x: number; y: number; age: number; strength: number }>;
-  /** Kicks so far: the next one's place in the sequence of origins. */
+  /** Kicks so far: they strike the two domes in turn. */
   count: number;
 }
 
@@ -101,24 +104,27 @@ export function createRings(): ChromeRings {
 }
 
 /** Ages the ripples, starts one of size `kick` when it is above 0, and fills
- *  `out` with each one's (x, y, radius, height). Origins follow the R2
- *  low-discrepancy sequence: neighbours in time land far apart, and a run
- *  repeats exactly, which a random place would not. */
-export function advanceRings(state: ChromeRings, dtSec: number, kick: number, out: Float32Array = new Float32Array(RING_COUNT * 4)): Float32Array {
+ *  `out` with each one's (x, y, radius, height). A ripple starts on one of the
+ *  two `domes` (chromeDomes), the form people are looking at, and keeps that
+ *  origin while the dome moves on. */
+export function advanceRings(state: ChromeRings, dtSec: number, kick: number, domes: Float32Array, out: Float32Array = new Float32Array(RING_COUNT * 4)): Float32Array {
   for (const ring of state.rings) ring.age += Math.max(0, dtSec);
   if (kick > 0) {
     const n = ++state.count;
     const ring = state.rings[(n - 1) % RING_COUNT];
-    ring.x = (((n * 0.7548776662) % 1) - 0.5) * RING_SPAN;
-    ring.y = (((n * 0.5698402910) % 1) - 0.5) * RING_SPAN;
+    const dome = ((n - 1) % 2) * 4;
+    ring.x = domes[dome];
+    ring.y = domes[dome + 1];
     ring.age = 0;
     ring.strength = kick;
   }
   state.rings.forEach((ring, i) => {
     out[i * 4] = ring.x;
     out[i * 4 + 1] = ring.y;
-    out[i * 4 + 2] = RING_START + RING_REACH * (1 - Math.exp(-ring.age / RING_SPREAD_SEC));
-    out[i * 4 + 3] = ring.strength * Math.exp(-ring.age / RING_FADE_SEC);
+    const radius = RING_START + RING_REACH * (1 - Math.exp(-ring.age / RING_SPREAD_SEC));
+    out[i * 4 + 2] = radius;
+    // Thinner as it widens, or the whole frame flashes on every kick.
+    out[i * 4 + 3] = ring.strength * Math.exp(-ring.age / RING_FADE_SEC) * (RING_START / radius) ** 0.35;
   });
   return out;
 }
@@ -167,19 +173,72 @@ export function advanceChromePhase(ph: number, dtSec: number, flow: number, read
   return ph + Math.max(0, dtSec) * flow * (FLOW_REST + FLOW_LOUD * ease(Math.max(0, reading), 1, FLOW_ROOM));
 }
 
+/** The domes: how far the middle between them circles from the frame's, their
+ *  distance apart and their radius, in screen heights, as one (the first) and
+ *  fully split (the second). */
+export const DOME_ORBIT = [0.22, 0.09] as const;
+export const DOME_APART = 1;
+export const DOME_RADIUS = [0.42, 0.36] as const;
+/** How far the line between the domes rocks out of level, in radians. */
+export const DOME_ROCK = 0.5;
+
+/** Fills `out` with both domes' (x, y, radius, 0) at orbit angle `orbit` and
+ *  split 0 to 1, measured from the middle of the frame. */
+export function chromeDomes(orbit: number, split: number, out: Float32Array = new Float32Array(8)): Float32Array {
+  const mix = ([a, b]: readonly [number, number]) => a + (b - a) * split;
+  const lean = DOME_ROCK * Math.sin(orbit);
+  for (let i = 0; i < 2; i++) {
+    const side = (i === 0 ? -0.5 : 0.5) * DOME_APART * split;
+    out[i * 4] = mix(DOME_ORBIT) * Math.cos(orbit) + side * Math.cos(lean);
+    out[i * 4 + 1] = mix(DOME_ORBIT) * Math.sin(orbit) + side * Math.sin(lean);
+    out[i * 4 + 2] = mix(DOME_RADIUS);
+  }
+  return out;
+}
+
+/** Seconds the domes take to part or to join by e: slow enough that a hit wired
+ *  to Split leans on them and never jerks the view. */
+export const SPLIT_SEC = 2.5;
+
+/** The split (0 to 1) after `dtSec`, on its way to `target`. */
+export function advanceSplit(split: number, dtSec: number, target: number): number {
+  const to = Math.min(1, Math.max(0, target));
+  return to + (split - to) * Math.exp(-Math.max(0, dtSec) / SPLIT_SEC);
+}
+
 /** The lamps' light at rest, as a share of full, the loudness that brings them
  *  all the way up, and the seconds they take to rise and to sink. The room is
  *  dim in silence, or a still of it looks as busy as the loudest passage. */
 export const LAMP_REST = 0.4;
-const LAMP_FULL_AT = 0.5;
-const LAMP_RISE_SEC = 0.35;
-const LAMP_FALL_SEC = 2;
+const LAMP_FULL_AT = 1;
+const LAMP_RISE_SEC = 0.25;
+const LAMP_FALL_SEC = 0.6;
+/** Above 1 keeps a verse dim and saves the light for the loud part. */
+const LAMP_CURVE = 2.5;
 
 /** The lamps' light (LAMP_REST to 1) after `dtSec` of a loudness reading. */
 export function advanceLamps(light: number, dtSec: number, reading: number): number {
-  const target = LAMP_REST + (1 - LAMP_REST) * Math.min(1, Math.max(0, reading) / LAMP_FULL_AT);
+  const target = LAMP_REST + (1 - LAMP_REST) * Math.min(1, Math.max(0, reading) / LAMP_FULL_AT) ** LAMP_CURVE;
   const tau = target > light ? LAMP_RISE_SEC : LAMP_FALL_SEC;
   return target + (light - target) * Math.exp(-Math.max(0, dtSec) / tau);
+}
+
+/** How far each lamp swings about the line of sight (radians, big lamp first),
+ *  its pace per unit of flow phase, and its start: out of step, so the
+ *  highlights slide over the metal in different directions. */
+export const LAMP_SWINGS = [
+  [0.3, 0.9, 0],
+  [0.55, 0.63, 1],
+] as const;
+
+/** Fills `out` with both lamps' (cos, sin) at flow phase `ph`. */
+export function chromeLampTurns(ph: number, out: Float32Array = new Float32Array(4)): Float32Array {
+  LAMP_SWINGS.forEach(([reach, pace, start], i) => {
+    const a = reach * Math.sin(ph * pace + start);
+    out[i * 2] = Math.cos(a);
+    out[i * 2 + 1] = Math.sin(a);
+  });
+  return out;
 }
 
 /** The bass swell after `dtSec`, on its way to `target`. */
@@ -259,20 +318,23 @@ vec3 fbm(vec2 p, int site, uint seed) {
 // Smoothed distance to the nearest cell point, with its gradient: rings
 // around each point, merging into parallel stripes between points, with the
 // even spacing plain noise contours lack. Points sit in the middle of their
-// cell and orbit it; uOrbit is wrapped to one turn, so nothing here grows.
+// cell and orbit it; uOrbit is that turn's cos and sin, so nothing here grows.
 vec3 cellField(vec2 p) {
   const float K = ${CELL_SMOOTH.toFixed(1)};
   vec2 i = floor(p);
   vec2 f = fract(p);
   float acc = 1e-6;
   vec2 grad = vec2(0.0);
-  vec2 turn = vec2(cos(uOrbit), sin(uOrbit));
   for (int y = -1; y <= 1; y++) {
     for (int x = -1; x <= 1; x++) {
       vec2 o = vec2(float(x), float(y));
+      // A point strays at most 0.43 from its cell's middle: a cell this far off
+      // can't reach here, so its hash is saved.
+      vec2 mid = f - o - 0.5;
+      if (dot(mid, mid) >= 2.66) continue;
       vec2 rnd = hash2Cell(i + o, ${NOISE_MASK}, 51u);
-      float s = fract(rnd.y * 16.0) > 0.5 ? turn.y : -turn.y;
-      vec2 d = f - o - 0.5 - 0.6 * mat2(turn.x, s, -s, turn.x) * (rnd - 0.5);
+      float s = fract(rnd.y * 16.0) > 0.5 ? uOrbit[1] : -uOrbit[1];
+      vec2 d = mid - 0.6 * mat2(uOrbit[0], s, -s, uOrbit[0]) * (rnd - 0.5);
       float d2 = dot(d, d);
       if (d2 >= 1.44) continue;
       // The window ends a point's reach before the 3x3 search does, or its
@@ -312,44 +374,77 @@ float lamp(vec2 e, vec2 at, vec2 along, vec2 halfSize, float grow, float soft) {
   return max(core * (1.0 - 0.45 * satin * satin), 0.45 * min(0.5 + satin * 1.7, 1.0) * exp(-max(dist, 0.0) * 9.0));
 }
 
+// e as a lamp turned by (cos a, sin a) sees it.
+vec2 turned(vec2 e, float ca, float sa) {
+  return vec2(ca * e.x + sa * e.y, ca * e.y - sa * e.x);
+}
+
+const float DOME_WARP = 0.12;
+// The steepest a dome's flank gets is 1.54 times this: enough to see the big
+// lamp on its upper left and the strip lamp on its lower right wherever it is.
+const float DOME_LEAN = 0.29;
+// Radians a full twist winds the ribbons at a dome's middle, and how far out, in
+// screen heights, the winding fades by e.
+const float WIND = 2.5;
+const float WIND_REACH = 0.55;
+
+// The domes are laid out for a wide screen. A narrower one gets them smaller and
+// a tall one also on end, or two would hang half over its edges.
+float domeFit(float aspect) {
+  return clamp(aspect / 1.6, 0.625, 1.0);
+}
+vec2 domeAt(vec2 at, float aspect) {
+  return (aspect < 1.0 ? at.yx : at) * domeFit(aspect);
+}
+
 void main() {
   vec2 uv = roomUv(vUv);
   float aspect = uResolution.x / uResolution.y;
   // Typed values reach past both sliders. At 0 eddies the slopes divide by
-  // zero; ribbons finer than both sliders' tops together break into moire.
-  float zoom = max(uZoom, 0.1);
-  float lines = min(uLines, 14.0 / zoom);
+  // zero. Eddies times Lines is what hatches: the cap is both sliders' tops.
+  float zoom = max(uZoom, 0.1) * (1.0 + 0.35 * uSplit);
+  float lines = min(uLines, 6.0 / zoom);
   float scale = 4.5 * zoom;
   vec2 p = (uv - 0.5) * vec2(aspect, 1.0) * scale + 7.3;
 
-  float swirl = 0.9 * (1.0 + uTwist);
+  float swirl = 0.9 * (1.0 + 0.5 * uTwist);
   vec3 qx = fbm(p * 0.6, 0, 11u);
   vec3 qy = fbm(p * 0.6 + vec2(5.2, 1.3), 1, 23u);
   vec2 q = vec2(qx.x, qy.x) - 0.5;
   float pixScale = scale / uResolution.y;
 
-  // Pools: where the ribbons spread out and leave a bare mirror. One big one
-  // circles the middle, so there is always a place for the eye to land.
+  // The domes: big smooth heaves of the same metal, where the eye lands. Each
+  // is (1 - r^2/R^2)^2 inside its radius, joined as 1 - (1-b1)(1-b2), so two
+  // on one spot draw one and two apart keep a saddle between them.
   vec2 c = (uv - 0.5) * vec2(aspect, 1.0);
   vec3 sw = swells(c);
-  vec2 toPool = c - 0.22 * vec2(cos(uOrbit), sin(uOrbit)) + 0.35 * q;
-  float poolDist = length(toPool);
-  float pool = 1.0 - smoothstep(0.12, 0.34, poolDist);
-  float m = smoothstep(-0.45, 0.05, sw.x) * (1.0 - pool);
+  vec3 dome = vec3(0.0);
+  float near = 1e3;
+  for (int k = 0; k < 2; k++) {
+    vec2 d = c - domeAt(uDome[k].xy, aspect) + DOME_WARP * q;
+    float R = uDome[k].z * domeFit(aspect);
+    near = min(near, length(d) / R);
+    float a = max(1.0 - dot(d, d) / (R * R), 0.0);
+    vec2 g = -4.0 * a / (R * R) * (d + DOME_WARP * 0.6 * scale * (d.x * qx.yz + d.y * qy.yz));
+    dome = vec3(dome.x + a * a * (1.0 - dome.x), dome.yz * (1.0 - a * a) + g * (1.0 - dome.x));
+  }
 
-  // d smoothstep / d its input, written out for both masks.
+  // Pools: where the ribbons spread out and leave a bare mirror, in the
+  // swells' troughs and on top of the domes; ribbons run up the flanks.
+  float pt = clamp((dome.x - 0.12) / 0.5, 0.0, 1.0);
+  float pool = pt * pt * (3.0 - 2.0 * pt);
   float st = clamp((sw.x + 0.45) / 0.5, 0.0, 1.0);
-  float pt = clamp((poolDist - 0.12) / 0.22, 0.0, 1.0);
-  vec2 poolGrad = toPool / max(poolDist, 1e-3);
-  poolGrad = poolGrad / scale + 0.35 * 0.6 * (poolGrad.x * qx.yz + poolGrad.y * qy.yz);
-  vec2 gm = (1.0 - pool) * 12.0 * st * (1.0 - st) * sw.yz / scale + smoothstep(-0.45, 0.05, sw.x) * 6.0 * pt * (1.0 - pt) / 0.22 * poolGrad;
+  float open = st * st * (3.0 - 2.0 * st);
+  float m = open * (1.0 - pool);
+  vec2 gm = ((1.0 - pool) * 12.0 * st * (1.0 - st) * sw.yz - open * 6.0 * pt * (1.0 - pt) / 0.5 * dome.yz) / scale;
 
   // The kicks' ripples: how high the crests stand here and which way they lean.
   float crest = 0.0;
   vec2 lean = vec2(0.0);
   for (int k = 0; k < ${RING_COUNT}; k++) {
     if (uRing[k].w * uShine < 0.004) continue;
-    vec2 d = c - uRing[k].xy * vec2(aspect, 1.0);
+    // Bent by the warp: a true circle looks laid on top of the metal.
+    vec2 d = c - domeAt(uRing[k].xy, aspect) + 0.25 * q;
     float len = max(length(d), 1e-3);
     float u = (len - uRing[k].z) / 0.09;
     float bell = uRing[k].w * uShine * exp(-u * u);
@@ -363,12 +458,26 @@ void main() {
   float lit = 1.0; // how open a ribbon's fold is to the room
   float blur = 0.0;
   if (m > 0.002) {
-    vec3 cell = cellField(p + swirl * 1.4 * q);
+    // Bass winds the ribbons around each dome. Both turn the same way: opposite
+    // turns would cancel while the domes are one.
+    vec2 wound = vec2(0.0);
+    mat2 J = mat2(1.0);
+    float reach = WIND_REACH * domeFit(aspect);
+    for (int k = 0; k < 2; k++) {
+      vec2 d = c - domeAt(uDome[k].xy, aspect);
+      float a = WIND * uTwist * mix(0.5, 1.0, uSplit) * exp(-dot(d, d) / (reach * reach));
+      float ca = cos(a);
+      float sa = sin(a);
+      mat2 turn = mat2(ca, sa, -sa, ca);
+      wound += turn * d - d;
+      J += turn - mat2(1.0) + outerProduct(vec2(-sa * d.x - ca * d.y, ca * d.x - sa * d.y), -2.0 * a / (reach * reach) * d);
+    }
+    vec3 cell = cellField(p + scale * wound + swirl * 1.4 * q);
     // Around the field's middle value, so a change of density bunches the
     // ribbons at a pool's edge as little as it can.
     float h = cell.x - 0.35;
-    // The field's gradient per unit of p, through the warp.
-    vec2 gh = cell.yz + swirl * 1.4 * 0.6 * (cell.y * qx.yz + cell.z * qy.yz);
+    // The field's gradient per unit of p, through the winding and the warp.
+    vec2 gh = cell.yz * J + swirl * 1.4 * 0.6 * (cell.y * qx.yz + cell.z * qy.yz);
     float dens = lines * mix(0.3, 1.35, m);
     vec2 gx = gh * dens + h * lines * 1.05 * gm;
     // Bands per pixel: ribbons under about four pixels fade before they shimmer.
@@ -380,7 +489,9 @@ void main() {
     lit = mix(1.0, smoothstep(0.0, 0.5, band.x), relief);
     blur = min(0.07 * band.z * length(gx) * perPx * m, 0.6);
   }
-  slope += sw.yz * 0.14 * (1.0 + 0.6 * uTwist);
+  // Calm on a dome, or the swells tear its highlight apart.
+  slope += sw.yz * 0.14 * (1.0 + 0.6 * uTwist) * (1.0 - 0.75 * smoothstep(0.0, 0.5, dome.x));
+  slope += dome.yz * uDome[0].z * domeFit(aspect) * DOME_LEAN;
   slope -= lean * 0.9;
   vec3 n = normalize(vec3(-slope, 1.0));
 
@@ -392,9 +503,15 @@ void main() {
   // A typed Gloss may lie past 1, where an unclamped soft turns the lamps inside out.
   float satin = clamp(1.0 - uGloss, 0.0, 1.0);
   // Never sharper than a pixel's worth of reflection, or tight ribbons sparkle.
-  float soft = 0.012 + 0.28 * satin + 0.12 * satin * satin + blur;
-  float keyLamp = lamp(e, vec2(-0.30, 0.36), vec2(0.77, 0.64), vec2(0.70, 0.045), 0.12 * crest, soft) * lit * uLamps;
-  float stripLamp = lamp(e, vec2(0.40, -0.34), vec2(0.65, 0.76), vec2(0.70, 0.02), 0.12 * crest, soft) * lit * uLamps;
+  // Away from the domes the metal is dimmer and out of focus: near and far.
+  float far = smoothstep(0.9, 2.3, near);
+  float soft = 0.012 + 0.28 * satin + 0.12 * satin * satin + blur + 0.18 * far;
+  float lamps = uLamps * (1.0 - 0.45 * far);
+  // Loud light also swells the lamps a little and fills the metal's body, so a
+  // verse is fine lines on black and a chorus glows.
+  float loud = (uLamps - ${LAMP_REST.toFixed(2)}) / ${(1 - LAMP_REST).toFixed(2)};
+  float keyLamp = lamp(turned(e, uLampTurn[0], uLampTurn[1]), vec2(-0.30, 0.36), vec2(0.77, 0.64), vec2(0.70, 0.045), 0.12 * crest + 0.02 * loud, soft) * lit * lamps;
+  float stripLamp = lamp(turned(e, uLampTurn[2], uLampTurn[3]), vec2(0.40, -0.34), vec2(0.65, 0.76), vec2(0.70, 0.02), 0.12 * crest + 0.02 * loud, soft) * lit * lamps;
 
   vec3 deep, flank, bright, glintCol;
   if (uColors < 0.5) {
@@ -414,38 +531,50 @@ void main() {
     glintCol = vec3(0.95, 0.74, 0.52);
   }
 
+  // The second colour spreads as the domes part, so the loud part of a song has
+  // another balance of the same palette.
+  flank = mix(flank, glintCol * 0.45, 0.6 * uSplit);
+
   // The dark is not empty: a faint glow behind the big lamp, gone again above
   // it, so a steep flank doesn't fill with flat colour.
   float up = dot(e, vec2(-0.55, 0.83));
   float sky = smoothstep(-0.1, 0.45, up) * (1.0 - 0.75 * smoothstep(0.5, 1.0, up));
-  vec3 col = deep * (0.6 + 0.4 * lit) + flank * (0.05 + 0.40 * sky) * lit * uLamps;
+  vec3 col = deep * (0.6 + 0.4 * lit) + flank * (0.05 + 0.40 * sky) * (0.75 + 0.65 * loud) * lit * lamps;
   col = mix(col, mix(bright, vec3(0.97, 1.0, 0.98), smoothstep(0.3, 0.9, keyLamp) * 0.95), keyLamp * 0.96);
   col = mix(col, mix(glintCol, vec3(0.95, 1.0, 1.0), smoothstep(0.6, 1.0, stripLamp) * 0.6), stripLamp * 0.8);
-  col += mix(glintCol, vec3(1.0), 0.3) * crest * (0.04 + 0.6 * smoothstep(0.1, 0.8, length(e))) * lit;
+  col += mix(glintCol, vec3(1.0), 0.3) * crest * (0.04 + 0.9 * smoothstep(0.1, 0.8, length(e))) * lit;
   outColor = vec4(col, 1.0);
 }
 `;
 
 export const chromeScene = createFullscreenScene(card.id, card.name, FRAG, {
   settings: card.settings,
-  extraUniformDecls: `uniform float uDrift[${FLOW_LEN}];\nuniform float uBandPhase;\nuniform float uOrbit;\nuniform vec4 uRing[${RING_COUNT}];\nuniform float uTwist;\nuniform float uLamps;\nuniform float uSwell[${SWELL_WAVES.length}];`,
+  extraUniformDecls: `uniform float uDrift[${FLOW_LEN}];\nuniform float uBandPhase;\nuniform float uOrbit[2];\nuniform vec4 uRing[${RING_COUNT}];\nuniform vec4 uDome[2];\nuniform float uSplit;\nuniform float uTwist;\nuniform float uLamps;\nuniform float uLampTurn[4];\nuniform float uSwell[${SWELL_WAVES.length}];`,
   extraUniforms: (() => {
     const flowBuf = new Float32Array(FLOW_LEN);
     const swellBuf = new Float32Array(SWELL_WAVES.length);
     let ph = 0;
     const rings = createRings();
     const ringBuf = new Float32Array(RING_COUNT * 4);
+    const orbitBuf = new Float32Array(2);
+    const domeBuf = new Float32Array(8);
+    let split = 0;
+    const turnBuf = new Float32Array(4);
     let swell = 0;
     let lamps = LAMP_REST;
     return (frame, anim, getSetting, drives) => {
       ph = advanceChromePhase(ph, anim.dtSec, getSetting("flow"), drives.value("flow", levelOf(frame)));
+      const orbit = (ph * ORBIT_RATE) % (2 * Math.PI);
+      split = advanceSplit(split, anim.dtSec, getSetting("spread") * drives.value("spread", anim.sectionIntensity, 1));
+      orbitBuf[0] = Math.cos(orbit);
+      orbitBuf[1] = Math.sin(orbit);
+      chromeDomes(orbit, split, domeBuf);
       const hit = drives.fired("shine", anim.song.kickOnset);
-      advanceRings(rings, anim.dtSec, hit ? drives.hitSize("shine") : 0, ringBuf);
+      advanceRings(rings, anim.dtSec, hit ? drives.hitSize("shine") : 0, domeBuf, ringBuf);
       swell = advanceSwell(swell, anim.dtSec, Math.max(0, drives.value("swirl", anim.low)));
       lamps = advanceLamps(lamps, anim.dtSec, drives.value("flow", levelOf(frame), 1)); // with no wire, fully lit
       const bandPhase = ph * BAND_RATE;
-      const orbit = (ph * ORBIT_RATE) % (2 * Math.PI);
-      return { uDrift: chromeFlows(ph, flowBuf), uBandPhase: bandPhase - Math.floor(bandPhase), uOrbit: orbit, uRing: { vec4: ringBuf }, uTwist: chromeTwist(getSetting("swirl"), swell), uLamps: lamps, uSwell: chromeSwells(ph, swellBuf) };
+      return { uDrift: chromeFlows(ph, flowBuf), uBandPhase: bandPhase - Math.floor(bandPhase), uOrbit: orbitBuf, uRing: { vec4: ringBuf }, uDome: { vec4: domeBuf }, uSplit: split, uTwist: chromeTwist(getSetting("swirl"), swell), uLamps: lamps, uLampTurn: chromeLampTurns(ph, turnBuf), uSwell: chromeSwells(ph, swellBuf) };
     };
   })(),
 });

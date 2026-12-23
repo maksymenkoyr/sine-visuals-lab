@@ -3,11 +3,16 @@ import {
   advanceChromePhase,
   advanceLamps,
   advanceRings,
+  advanceSplit,
   advanceSwell,
+  chromeDomes,
   chromeFlows,
+  chromeLampTurns,
   chromeSwells,
   chromeTwist,
   createRings,
+  DOME_APART,
+  DOME_RADIUS,
   FBM_OCTAVES,
   FLOW_LEN,
   FLOW_LOUD,
@@ -17,11 +22,12 @@ import {
   FLOW_ROOM,
   FLOW_SITE_RATES,
   LAMP_REST,
+  LAMP_SWINGS,
   RING_COUNT,
   RING_FADE_SEC,
   RING_REACH,
-  RING_SPAN,
   RING_START,
+  SPLIT_SEC,
   SWELL_FALL_SEC,
   SWELL_RISE_SEC,
   SWELL_WAVES,
@@ -39,10 +45,48 @@ describe("chrome lamps", () => {
   };
   it("rest dim in silence, come up fast with a song and sink slowly after it", () => {
     expect(after(LAMP_REST, 10, 0)).toBeCloseTo(LAMP_REST, 6);
-    expect(after(LAMP_REST, 1.5, 0.6)).toBeGreaterThan(0.95);
-    expect(after(1, 1, 0)).toBeGreaterThan(0.7);
+    expect(after(LAMP_REST, 1.5, 1)).toBeGreaterThan(0.95);
+    expect(after(1, 0.3, 0)).toBeGreaterThan(0.7);
     expect(after(1, 10, 0)).toBeLessThan(LAMP_REST + 0.02);
     expect(after(LAMP_REST, 10, 5)).toBeLessThanOrEqual(1);
+  });
+
+  it("keep a verse well below a chorus and above silence", () => {
+    const verse = after(LAMP_REST, 10, 0.6);
+    expect(verse).toBeGreaterThan(LAMP_REST + 0.05);
+    expect(verse).toBeLessThan(0.7);
+  });
+
+  it("swing within their reach, each at its own pace", () => {
+    const angle = (ph: number, i: number) => {
+      const out = chromeLampTurns(ph);
+      return Math.atan2(out[i * 2 + 1], out[i * 2]);
+    };
+    for (let ph = 0; ph < 50; ph += 0.7) LAMP_SWINGS.forEach(([reach], i) => expect(Math.abs(angle(ph, i))).toBeLessThanOrEqual(reach + 1e-6));
+    expect(LAMP_SWINGS[0][1]).not.toBe(LAMP_SWINGS[1][1]);
+  });
+});
+
+describe("chrome domes", () => {
+  it("are one at split 0 and two apart at split 1", () => {
+    for (const orbit of [0, 1, 4]) {
+      const one = chromeDomes(orbit, 0);
+      expect(one[0]).toBeCloseTo(one[4], 6);
+      expect(one[1]).toBeCloseTo(one[5], 6);
+      expect(one[2]).toBeCloseTo(DOME_RADIUS[0], 6);
+      const two = chromeDomes(orbit, 1);
+      expect(Math.hypot(two[4] - two[0], two[5] - two[1])).toBeCloseTo(DOME_APART, 5);
+      expect(DOME_APART).toBeGreaterThan(2 * DOME_RADIUS[1]);
+    }
+  });
+
+  it("part slowly, so a hit wired to Split only leans on them", () => {
+    let split = 0;
+    for (let i = 0; i < 6; i++) split = advanceSplit(split, 1 / 60, 1); // a tenth of a second at full
+    expect(split).toBeLessThan(0.05);
+    expect(advanceSplit(0, SPLIT_SEC, 1)).toBeCloseTo(1 - 1 / Math.E);
+    expect(advanceSplit(0.5, 100, 4)).toBeLessThanOrEqual(1);
+    expect(advanceSplit(0.5, 100, -1)).toBeGreaterThanOrEqual(0);
   });
 });
 
@@ -118,28 +162,31 @@ describe("chrome bass swell", () => {
 });
 
 describe("chrome ripples", () => {
+  const domes = chromeDomes(1, 1);
   it("stay flat until a kick, then one spreads and fades", () => {
     const state = createRings();
-    expect([...advanceRings(state, 0.1, 0)].filter((_, i) => i % 4 === 3)).toEqual(new Array(RING_COUNT).fill(0));
-    const hit = advanceRings(state, 0.016, 0.7);
+    expect([...advanceRings(state, 0.1, 0, domes)].filter((_, i) => i % 4 === 3)).toEqual(new Array(RING_COUNT).fill(0));
+    const hit = advanceRings(state, 0.016, 0.7, domes);
     expect(hit[2]).toBeCloseTo(RING_START);
     expect(hit[3]).toBeCloseTo(0.7);
-    const later = advanceRings(state, RING_FADE_SEC, 0);
+    const later = advanceRings(state, RING_FADE_SEC, 0, domes);
     expect(later[2]).toBeGreaterThan(RING_START);
     expect(later[2]).toBeLessThan(RING_START + RING_REACH);
-    expect(later[3]).toBeCloseTo(0.7 / Math.E);
+    expect(later[3]).toBeLessThanOrEqual(0.7 / Math.E);
+    expect(later[3]).toBeGreaterThan(0);
   });
 
-  it("start each kick somewhere else, within the middle, on the oldest ring", () => {
+  it("start on the two domes in turn, on the oldest ring, and stay where they started", () => {
     const state = createRings();
-    const seen: Array<[number, number]> = [];
     for (let n = 0; n < RING_COUNT * 3; n++) {
-      const out = advanceRings(state, 0.4, 1);
+      const out = advanceRings(state, 0.4, 1, domes);
       const i = (n % RING_COUNT) * 4;
       expect(out[i + 3]).toBe(1);
-      expect(Math.max(Math.abs(out[i]), Math.abs(out[i + 1]))).toBeLessThanOrEqual(RING_SPAN / 2);
-      seen.push([out[i], out[i + 1]]);
+      expect(out[i]).toBe(domes[(n % 2) * 4]);
+      expect(out[i + 1]).toBe(domes[(n % 2) * 4 + 1]);
     }
-    for (let n = 1; n < seen.length; n++) expect(Math.hypot(seen[n][0] - seen[n - 1][0], seen[n][1] - seen[n - 1][1])).toBeGreaterThan(0.2);
+    const before = advanceRings(state, 0.1, 0, domes).slice();
+    const moved = advanceRings(state, 0.1, 0, chromeDomes(4, 0.3));
+    for (let k = 0; k < RING_COUNT; k++) expect([moved[k * 4], moved[k * 4 + 1]]).toEqual([before[k * 4], before[k * 4 + 1]]);
   });
 });
