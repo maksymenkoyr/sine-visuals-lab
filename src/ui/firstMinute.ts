@@ -32,10 +32,10 @@ export interface Heard {
   onBeat: boolean;
 }
 
-// How long the page may take before the bar gives its verdict. Measured on 48
-// starts in the middle of a song (clean files, a laptop's microphone in a quiet
-// and in a noisy room, phone videos of a party; 23 December 2026): by then the
-// beat was found in 47, and none of them read as too quiet.
+// How long the page may take before the bar gives its verdict. Measured on 59
+// starts with music already playing (clean files, a laptop's microphone in a
+// quiet and in a noisy room, phone videos of a party; 23 December 2026): by then
+// the beat was found in 55, and none of them read as too quiet.
 export const VERDICT_SEC = 10;
 /** How long good news stays up. */
 export const GOODBYE_SEC = 2.5;
@@ -176,9 +176,9 @@ body.in-gallery #hearBar, body:has(.vc-root.vc-open) #hearBar { display: none; }
 const WARNING_ICON = `<svg viewBox="0 0 18 18" aria-hidden="true"><path d="M9 2 16.5 15.5h-15zM9 7v4M9 12.9v.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
 /** What the start screen asks for. */
-export interface StartAsk {
+interface StartAsk {
   scene: string;
-  /** "Microphone", or the kind of input the visitor chose instead. */
+  /** "Mic", or the kind of input the visitor chose instead. */
   input: string;
   /** Why the last try gave no microphone. */
   problem: string | null;

@@ -918,9 +918,12 @@ function activeConn(): AnyConn | null {
   return hostConn ?? controllerConn ?? rendererConn;
 }
 
+/** Whether the corner #hud stands in is free: the gallery covers it, and in a narrower window the
+ *  scene's buttons do. */
+const hudHasRoom = (): boolean => inViz && innerWidth >= 1100;
+
 function showHud(text: string, persist = false): void {
-  // The scene's buttons fill the corner that line stands in.
-  if (handheld && deviceMenu) {
+  if (!hudHasRoom() && deviceMenu) {
     deviceMenu.say(text, persist ? 10_000 : undefined);
     return;
   }
@@ -2818,7 +2821,7 @@ async function enterViz(next: Scene): Promise<void> {
   if (!mountOrBail(next, prev, fromScene ? getSceneTransition() : null)) return;
   updateSceneVersionLabel(next);
 
-  if (!handheld) {
+  if (!handheld && hudHasRoom()) {
     const walk = import.meta.env.DEV && next.freeLook && !isController ? "\nclick the picture to walk" : "";
     showHud(`${isController ? "remote" : mode}${roomCode ? ` (${roomCode})` : ""}  quality: ${quality.preset}  scene: ${scene.name}  palette: ${palette.name}${walk}`);
   }
