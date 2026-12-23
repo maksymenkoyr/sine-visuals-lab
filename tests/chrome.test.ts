@@ -11,7 +11,6 @@ import {
   ARRANGEMENT_SEC,
   ARRANGEMENTS,
   BEAT_FALL_SEC,
-  BEAT_GAP_SEC,
   chromeArrangement,
   chromeDomes,
   chromeFlows,
@@ -59,15 +58,18 @@ describe("chrome lamps", () => {
   };
   /** A kick every `gap` seconds; the light's rises are the flares. */
   const kicks = (gap: number, sec: number, ripple = 1, b = createBeatLight()) => {
-    let flares = 0;
+    let [flares, landed] = [0, 0];
     for (let i = 1, next = 0; i <= sec * 60; i++) {
       const lands = i / 60 >= next;
-      if (lands) next += gap;
+      if (lands) {
+        next += gap;
+        landed++;
+      }
       const was = b.light;
       advanceBeat(b, 1 / 60, lands ? ripple : 0, ripple);
       if (b.light > was + 0.3) flares++;
     }
-    return { b, flares };
+    return { b, flares, landed };
   };
 
   it("rest dim in silence, rise with a song and leave most of the light to the kicks", () => {
@@ -98,9 +100,11 @@ describe("chrome lamps", () => {
   });
 
   it("flare on every kick up to dance tempos, and never more than three times a second", () => {
-    expect(kicks(60 / 128, 10).flares).toBeCloseTo((10 * 128) / 60, -0.5);
+    for (const bpm of [96, 128, 150, 172, 175, 178]) {
+      const { flares, landed } = kicks(60 / bpm, 10);
+      expect(flares, `${bpm} BPM`).toBe(landed);
+    }
     for (const gap of [0.05, 0.15, 60 / 215, 60 / 190]) expect(kicks(gap, 10).flares).toBeLessThanOrEqual(30);
-    expect(BEAT_GAP_SEC).toBeGreaterThan(1 / 3);
   });
 
   it("take a weak kick by its size, and never hold a strong one back for it", () => {

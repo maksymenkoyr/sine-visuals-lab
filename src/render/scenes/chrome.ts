@@ -332,8 +332,9 @@ export const BEAT_FALL_SEC = 0.28;
 /** The most a harder kick, or a higher Hit ripple, adds. */
 const BEAT_MOST = 1.1;
 /** Seconds between two flares at least, so no song flashes the frame more than
- *  three times a second: a kick that lands sooner sends its ripple only. */
-export const BEAT_GAP_SEC = 0.335;
+ *  three times a second: a kick that lands sooner sends its ripple only. A little
+ *  under a third, or a steady 175 BPM would lose some to the rounding of frames. */
+const BEAT_GAP_SEC = 0.33;
 /** A kick weaker than this is no flash: it lights by its size and holds nothing
  *  back, or it would cost a strong kick right after it its light. */
 const KICK_COUNTS = 0.3;
