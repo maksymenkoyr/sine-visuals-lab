@@ -82,19 +82,19 @@ browser may also send Cloudflare automatic network-error reports (NEL) if a
 request fails — that reporting is part of how Cloudflare operates the edge,
 not something this app adds.
 
-**One anonymous usage count.** When a scene starts running on live audio, the
-app sends a single message saying so: which scene, whether the audio is the
-microphone, a shared tab, a song file (never which song) or a paired phone,
-and one word for where your visit came from: a search engine, an AI chat, a
-social site, one of this site's own pages, another site, or nowhere (typed or
-bookmarked). That word is worked out in your browser; the address of the page
-you came from is never sent. Nothing else is in the message. The server adds
-your country and whether you're on a phone or a computer, both taken from the
-request, and records that as a count in Cloudflare's analytics store. It
-records no IP address, device id or browser details, and nothing that links
-one count to another or to you. Just opening the page or browsing the gallery
-sends nothing. The code is in [`src/net/usage.ts`](src/net/usage.ts) and
-[`server/usage.ts`](server/usage.ts).
+**One anonymous usage count.** When a scene starts running on live audio, or
+you change to another kind of source, the app sends a single message saying
+so: which scene, whether the audio is the microphone, a shared tab, a song
+file (never which song) or a paired phone, and one word for where your visit
+came from: a search engine, an AI chat, a social site, one of this site's own
+pages, another site, or nowhere (typed or bookmarked). That word is worked out
+in your browser; the address of the page you came from is never sent. Nothing
+else is in the message. The server adds your country and whether you're on a
+phone or a computer, both taken from the request, and records that as a count
+in Cloudflare's analytics store. It records no IP address, device id or
+browser details, and nothing that links one count to another or to you. Just
+opening the page or browsing the gallery sends nothing. The code is in
+[`src/net/usage.ts`](src/net/usage.ts) and [`server/usage.ts`](server/usage.ts).
 
 **No accounts, no cookies, no tracking.** The app has no sign-up, sets no
 cookies, and does not follow you across visits or sites. Settings you change

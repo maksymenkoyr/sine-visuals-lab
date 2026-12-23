@@ -36,8 +36,11 @@ import { readCappedText } from "./cappedBody.ts";
 import { rateLimitKey, type RateLimiter } from "./rateLimit.ts";
 
 /** A scene started running on live audio: `start` for the first one in a
- *  page load, `scene` for each different scene after it. */
-type UsageEventKind = "start" | "scene";
+ *  page load, `scene` for each different scene after it. `source` is the first
+ *  time in a page load that another source than the first drives a scene, so
+ *  `start` and `source` together count the visits that heard each source. It
+ *  is not a view of its own. */
+type UsageEventKind = "start" | "scene" | "source";
 export type UsageSource = "mic" | "display" | "file" | "remote";
 /** `site` is one of our own pages, such as a scene page (/scenes/<id>/). */
 export type VisitFrom = "search" | "ai" | "social" | "site" | "direct" | "other";
@@ -52,7 +55,7 @@ export interface UsageEvent {
   from?: VisitFrom;
 }
 
-const KINDS: readonly string[] = ["start", "scene"] satisfies UsageEventKind[];
+const KINDS: readonly string[] = ["start", "scene", "source"] satisfies UsageEventKind[];
 const SOURCES: readonly string[] = ["mic", "display", "file", "remote"] satisfies UsageSource[];
 const FROMS: readonly string[] = ["search", "ai", "social", "site", "direct", "other"] satisfies VisitFrom[];
 const SCENE_ID_RE = /^[a-z0-9-]{1,40}$/;
