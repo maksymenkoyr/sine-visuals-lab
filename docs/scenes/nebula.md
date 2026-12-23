@@ -543,7 +543,10 @@ again on 11-10 on top of them, both below.
   | | Frame used | Song against silence | After a kick | Lightness | Flashes/s |
   |---|---|---|---|---|---|
   | before | 99% | 3.5x | +4% | 43% | 0.5 |
-  | after | 99% | 3.9x | +21% | 42% | 0.5 |
+  | after | 99% | 2.2x | +23% | 45% | 0.5 |
+
+  The check always opens at 215, the calmest of the ten places below; over all
+  of them the song moves it 2.2 to 4.6 times as much as silence.
 
   - Flare. A kick only brightened rims that were already near white, and the
     resolve spread it over eight frames. It now lights pockets inside the
@@ -585,20 +588,21 @@ again on 11-10 on top of them, both below.
     - 230: streaks left, a long blue arm reaching up to the right.
     - 255: a coral-like tangle left, black sky above, a cone right.
     - 275: a tongue of gas hanging into the middle, a mound under it.
-  - GPU: old and new drawn on alternate frames in one page, median of the
-    paired ratios over 240 pairs: 0.99 and 1.01 at 1920x1080, 1.01 at
-    3024x1890, away from a kick (about 7.4 ms both). With the pocket code
-    always running, as during a kick: 1.01 to 1.02. Separate
-    gpu-bench runs that day swung threefold with the machine's load.
+  - GPU: old and new drawn in turn in one page from the same opening, a kick
+    every half second, 480 pairs at 1920x1080, three runs: 1.07, 1.07 and 1.08
+    of the old frame's time (about 8 ms); 1.09 to 1.10 in the ten frames after
+    a kick. `tools/gpu-bench.mjs` plays no kick, so it doesn't show this.
   - A 121 BPM song, then silence (`tools/tune-real.mjs`): change median 5.87
-    and p95 9.62 per 100 ms against 2.02 and 2.60; 105 kicks a minute
+    and p95 12.31 per 100 ms against 2.27 and 3.36; 99 kicks a minute
     against 0.
-  - Three rounds of two blind judges each, old and new unlabelled. The first
-    two versions tied. Of the last, both leaned to the new one, 58 % and 57 %
-    sure, which `docs/scene-factory.md` counts as no clear difference; a third
-    judge gave it 30 of 32 on the bar, against 28. It stays because the kick
-    was the fault: both named it as what they saw. What they still miss on a
-    hit: a little of the filaments' shading in the brightest clouds.
+  - Four rounds of two blind judges each, old and new unlabelled, and none
+    found a clear difference. The first two tied; in the third both leaned to
+    the new one, 58 % and 57 % sure; in the last, with the swell, one chose the
+    new one (68 %) and one the old (57 %), and a third judge gave 28 of 32 on
+    the bar against 29. It stays because the kick was the fault, and still
+    pictures hardly show a kick. What all three of the last round disliked:
+    half a minute in, a near cloud fills half the frame as one flat magenta
+    wall. Finer texture on gas this near is the next thing to try.
   - Tried and taken out: pockets at the plan's first strength and edges (a
     kick added 13%, and in some views no pocket fell on screen, so every
     cloud now takes a small share, `POCKET_REST`); a random pattern per kick

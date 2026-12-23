@@ -47,12 +47,12 @@
  * the depth where the gas turns opaque, which stars.ts reads to hide the
  * stars behind it; its second attachment holds that light-weighted depth.
  *
- * The music's reactions ride on the march (reactions.ts holds their state): Flare swells
- * pockets of the gas on a kick, lights their fill, shells and veins and whitens the edges, while OUT_BODY lifts the filaments and
- * holds the glare back so the light doesn't flatten them; Inner light scales the shells, veins
- * and, a little, the fill; Drop shock's front, a sphere around uShockAt, swells the gas it crosses
- * and multiplies the light of the rims, shells and veins there, and the gas behind it burns on as
- * embers; Colour tilt adds to the hue turn. Twinkle is in stars.ts.
+ * The music's reactions ride on the march (reactions.ts holds their state): Flare swells pockets
+ * of the gas on a kick, lights their fill, shells and veins and whitens the edges, while OUT_BODY
+ * lifts the filaments and holds the glare back so the light doesn't flatten them; Inner light
+ * scales the shells, veins and, a little, the fill; Drop shock's front, a sphere around uShockAt,
+ * swells the gas it crosses and multiplies the light of the rims, shells and veins there, and the
+ * gas behind it burns on as embers; Colour tilt adds to the hue turn. Twinkle is in stars.ts.
  *
  * Every TS number that reaches the shader goes through `.toFixed()`, so
  * GLSL never sees an int where it wants a float. Nothing that grows with

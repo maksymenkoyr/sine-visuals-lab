@@ -5,8 +5,9 @@
  * - Twinkle: each hat starts a flash in one of two slots, the older one, so a hat landing while the
  *   last flash fades doesn't cut it off. A slot's seed picks which stars it lights (stars.ts).
  * - Flare: each kick starts a light that climbs in two frames and falls within half a beat, in
- *   pockets inside the clouds, which swell by the same amount (glsl.ts). KICK_PATTERNS patterns of pockets take turns, each with a level of its
- *   own, so a hit landing while the last one still glows doesn't move that glow to other clouds.
+ *   pockets inside the clouds, which swell by the same amount (glsl.ts). KICK_PATTERNS patterns of
+ *   pockets take turns, each with a level of its own, so a hit landing while the last one still
+ *   glows doesn't move that glow to other clouds.
  * - Drop shock: a drop fixes a burst centre ahead of the camera, in world units, and starts a clock.
  *   The shader gets the centre as an offset from the camera, so the distance flown never reaches it,
  *   and the front's radius. The front fades fast; the gas it crossed burns on for longer.
