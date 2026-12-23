@@ -4,9 +4,10 @@ Red fire rising out of black: a full-screen fluid simulation fed red dye and
 an upward push by a row of burners along the bottom, so the fire rolls over
 itself, curls and sheds mushroom-capped blobs; the dye fades as it climbs,
 which leaves the black above. Over a few bars the fire swells up the screen
-and sinks back. Kicks surge the burners and flare the glow, the bass heats
-it, louder sections churn the fluid harder. In development, added 2026-10-21;
-on main.
+and sinks back, lowest on a downbeat. Fresh fuel burns orange, older dye cools
+to deep red, warm air hangs around it and sparks climb out of it. Kicks surge
+the burners, flash at the fuel and throw sparks; the bass heats it, loudness
+speeds it up, louder sections churn the fluid harder, highs bring sparks. Released.
 
 ## Where the code is
 
@@ -20,19 +21,25 @@ on main.
   edge pass off), the splats it feeds each frame (burners, stirrers, the
   bed), the warm start (`WARM_SEC`, `WARM_STEPS`), and the constants that
   set force, dye and timing (`BURN_*`, `STIR_*`, `BED_*`, `LIFT_*`,
-  `RISE_TIME`).
-- `src/render/scenes/ember/glsl.ts` — `buildDisplayFrag`: reads the dye
-  sharp, through a near ring of taps (soft body + its gradient for the rims)
-  and a far ring (the smoke halo); a hotter base and core; own red or the
-  room palette.
+  `BAR_*`, `PACE_*`).
+- `src/render/scenes/ember/glsl.ts` — `buildDisplayFrag`: one temperature a
+  pixel, from the dye's density and its fast-fading tag channel (what is
+  fresh), shaded by the slope of the folds, plus the rims, the kick's flash
+  and the warm air; `HEAT_RAMP_GLSL` turns it into colour, or the room
+  palette does.
+- `src/render/scenes/ember/haze.ts` — the warm air: the dye as light, blurred
+  twice in a small target.
+- `src/render/scenes/ember/sparks.ts` — the spark pool (no GL) and the shaders
+  of its one additive draw. Tested in `tests/emberSparks.test.ts`.
 - `src/render/scenes/ember/motion.ts` — `SWELL_SHAPE` (the measured swell),
-  `swellAt`, `swellRate`, the kick lift envelope (`advanceLift`), and the
+  `swellAt`, `swellRate`, `advanceSwell` (steers it onto the bar line),
+  `barSurge`, the kick envelopes (`advanceLift`, `advanceFlash`), and the
   splat paths: `burnerAt` (`BURNERS` along the bottom) and `stirrerAt`
   (`STIRRERS`, force-only, through the body). Tested in
   `tests/emberMotion.test.ts`.
 - Shared systems: `fluidSim.ts` (the stable-fluids solver Neon Fluid and Sky
   use — units and codecs are in its header), drives (`lift` on a hit;
-  `churn`, `heat` and `rise` on levels).
+  `churn`, `heat`, `rise` and `sparks` on levels).
 
 ## References
 
@@ -131,35 +138,82 @@ both.
     median 0.82 → 0.8, p95 2.21 → 2.27 on the song, median 0.35 → 0.36, p95
     0.41 → 0.43 in silence; hits a minute 408 → 398 on the song, 0 → 0 in
     silence.
+- 2026-12-22 — Finished through the scene factory. Owner's direction: "delete
+  useles controls. some have bad range either to narrow or to wide and default
+  setup is behind".
+  - Colour: brightness curves that piled up at full red became one temperature
+    and a ramp from near-black through deep red and a short orange to pale
+    yellow. The sim's unused tag channel marks fresh fuel, so cores burn hot
+    and rolls cool as they age. Folds turn to a light from the fire bed.
+  - Air: a real wide blur replaced the far ring's smoke, which showed as
+    copies of the fire. Sparks are new, on their own paths.
+  - Music: kicks flash at the fuel instead of flaring the whole frame; the
+    swell settles with its lowest point on a downbeat, and each bar starts
+    with a small push; loudness moves the pace much further.
+  - Controls: Swell length cut (its rows only showed the fluid drifting to
+    another arrangement; it stays at `SWELL_BARS`). Sparks added. Rim glow is
+    advanced. Fire height now sets where the flames end, not only how solid
+    they are. Rise speed lost its empty 0 and answers to its top. Churn's dead
+    upper half is gone. Heat's ends came in. Glow sets how far the air is lit.
+  - Fast check, before and after (frame used, song against silence, after a
+    kick, lightness, flashes a second): 75%, 1.8x, +32%, 36%, 0, and 82%,
+    5.5x, +30%, 27%, 0. The first failed on song against silence.
+  - Red-channel shares over the check's four song rows, before and after:
+    <0.1 0.19 and 0.30; 0.1–0.3 0.11 and 0.22; 0.3–0.5 0.09 and 0.20; 0.5–0.7
+    0.13 and 0.12; 0.7–0.85 0.16 and 0.08; ≥0.85 0.32 and 0.07. Orange and
+    hotter is 5% of the frame, pale yellow 1%.
+  - tune-real on a real song at 121 BPM, then silence: change median 2.38
+    and p95 6.11 on the song, 0.34 and 0.46 in silence (13.3x at p95), 400
+    hits a minute on the song and none in silence. The last run of the old
+    version (2026-10-30, not rerun) had 0.83 and 2.46, and 0.35 and 0.43.
+  - Finish rests at 0.4. Two blind judges saw no difference with it, there or at
+    0.9. It stays for its grain: without it the dark reds have flat colour steps
+    up to 500 pixels wide, which a projector shows.
+  - Tried and taken out: a stronger hot channel and no ceiling on the body's
+    heat (pale yellow filled whole plumes on kicks); warm air without a limit
+    (it outshone a lobe's dim edge and drew a dark line around it); long
+    straight sparks (read as rain); the floor strip (a flat bright line, now
+    just off screen, `FLOOR`).
+- 2026-12-23 — Two blind judges, shown both versions unlabelled, chose the new
+  look (92% and 93% sure); a third scored it 29 of 32 on the bar in
+  `docs/scene-factory.md`, against 18. What the old one did better: bolder
+  mushroom silhouettes, and more light in silence.
 
 ## Tuning notes
 
-- At rest (silence) Heat and Churn sit where the silent reference does;
-  music only adds on top.
-- Fire height sets how fast the dye fades as it climbs.
-- Swell length is in bars; at the rest tempo its default matches the
-  reference loop.
+- In silence the fire is dimmer and slower than the reference, so that a song
+  has somewhere to go; the swell keeps the reference's shape and length.
+- Fire height sets how fast the dye fades as it climbs, and a little of the
+  burners' push.
+- `BODY_GAIN`, `HOT_GAIN` and `BODY_TOP` decide between fire and red paint:
+  dye reaches the sim's `DYE_MAX`, so small gains go a long way.
+- `HAZE_TOP` and the falloff beside it have to keep the sum rising with the
+  body's heat, or lobes get dark outlines.
 - Room colours off keeps the reference's own red; on, the body follows the
   room palette's ramp.
 
 ## Known issues and next steps
 
-- Tones are still split: too much near-black and too much hot red against
-  the reference's mid-reds (table above).
 - The sim's thin jets with mushroom caps are livelier than the reference.
-- The swell runs at the tempo's rate but isn't phase-locked to the downbeat.
-- Cost: the sim's passes plus two rings of `RING_TAPS` taps a pixel; not
-  yet measured with `tools/gpu-bench.mjs`.
+- A kick lifts the light by 0.016, four times what it did but short of the
+  0.02 the plan asked for; the fuel is already near its ceiling there.
+- Only one layout: fire from the bottom edge.
+- About a tenth dearer than before: 5.7 ms a frame, now 6.3
+  (`tools/gpu-bench.mjs`, 1920x1080, taking turns on a quiet machine,
+  2026-12-23). Above Rise speed 2 or so, or on a slow frame, the sim takes a
+  second step.
 
 ## Materials
 
 - `ember/vg2cB1EeJpo/` — our half of the `/ref` bundle (report, data, our
-  same-beat shots of the current version), saved with `tools/ref-keep.py`.
+  same-beat shots of the 2026-10-24 version), saved with `tools/ref-keep.py`.
 - The reference media and comparison sheets: the local `/ref` cache and the
   private archive (`tools/ref-archive.py`), never this repo.
 
 ## Resume here
 
+- `npm run scene-check -- ember` for the numbers and the picture strips; next
+  is the owner's look.
 - `npm run dev`, then `/?audio=synthetic&bpm=120#/v/ember`.
 - Same-beat comparison: `node tools/ref-shoot.mjs tools/.cache/refs/vg2cB1EeJpo --scene ember --port <port> --min-rank 8 --max-beats 8`
   (the bundle audio is silent, so this shows Ember at rest, as the reference
@@ -168,11 +222,12 @@ both.
 - Gotchas: Homebrew ffmpeg needed the old x265 keg on `DYLD_LIBRARY_PATH`,
   through wrapper scripts on `PATH` (`/usr/bin/env` strips `DYLD_*`); a
   shader compile error shows up in ref-shoot only as a mic timeout; the
-  display's brightness saturates easily on raw dye density (up to the sim's
-  `DYE_MAX`), so a gain change that "does nothing" usually means another
-  term is already saturating.
+  display's heat saturates easily on raw dye density (up to the sim's
+  `DYE_MAX`), so a gain change that "does nothing" usually means the body is
+  already at `BODY_TOP`.
 
 ## History
 
 - 2026-10-21 — #652, first draft (noise fronts).
 - 2026-10-24 — #652, rebuilt on the fluid sim.
+- 2026-12-22 — heat ramp, warm air, sparks and a new set of controls.
