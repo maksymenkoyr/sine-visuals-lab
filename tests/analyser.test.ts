@@ -4,18 +4,22 @@
 // folding, and that the offline copy the tempo eval runs on
 // (tests/tempoEval/bands.ts) still folds the same way.
 import { describe, expect, it } from "vitest";
-import { createBandAnalyser } from "../src/audio/analyser.ts";
+import { ANALYSER_MAX_DB, ANALYSER_MIN_DB, createBandAnalyser } from "../src/audio/analyser.ts";
 import { MAX_HZ_CAP, MIN_HZ } from "../src/audio/bandScale.ts";
 import { NUM_BANDS } from "../src/audio/types.ts";
 import { readBandsDb, readBinsDb } from "./tempoEval/bands.ts";
 
 /** An analyser on a made-up microphone at `sampleRate`. `bins` is what the
- *  browser would have measured, `wired` everything that got connected. */
+ *  browser would have measured, `wired` everything that got connected. The node
+ *  starts with the browser's own defaults. */
 function setup(sampleRate: number, bins: (i: number) => number) {
   const wired: unknown[][] = [];
   const connect = (from: string) => (to: unknown) => void wired.push([from, to]);
   const node = {
-    fftSize: 0,
+    fftSize: 2048,
+    smoothingTimeConstant: 0.8,
+    minDecibels: -100,
+    maxDecibels: -30,
     get frequencyBinCount() {
       return this.fftSize / 2;
     },
@@ -68,6 +72,24 @@ describe("band analyser", () => {
   it("passes silence on as silence", () => {
     const { a } = setup(48000, () => -Infinity);
     expect([...a.readBandsDb()]).toEqual(Array(NUM_BANDS).fill(-Infinity));
+  });
+
+  it("turns the browser's own smoothing off and sets the range the meters use", () => {
+    const { a, node } = setup(48000, () => -50);
+    expect(node.smoothingTimeConstant).toBe(0);
+    expect([node.minDecibels, node.maxDecibels]).toEqual([ANALYSER_MIN_DB, ANALYSER_MAX_DB]);
+    expect(a.dbRange).toEqual({ min: ANALYSER_MIN_DB, max: ANALYSER_MAX_DB });
+  });
+
+  it("hands out the bins behind each reading, in the same array every time", () => {
+    let level = -40;
+    const { a } = setup(48000, (i) => level - i);
+    const bins = a.binsDb;
+    for (level of [-40, -10]) {
+      a.readBandsDb();
+      expect(a.binsDb).toBe(bins);
+      expect([bins.length, bins[0], bins[1023]]).toEqual([1024, level, level - 1023]);
+    }
   });
 
   it("only listens: the microphone goes to the analyser, and nothing goes to the speakers", () => {

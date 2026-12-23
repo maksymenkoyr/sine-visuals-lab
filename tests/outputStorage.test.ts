@@ -2,32 +2,40 @@
 // thing it depends on: being in place before any store module reads
 // localStorage. Too late, or not at all, and nothing looks broken; the pop-out
 // just follows the main window's live settings, so Cue stops holding them back.
+// The TV and a phone controller rest on the same thing with their own modules
+// (src/net/roomStorage.ts, tests/roomStorage.test.ts), so they are held to it here.
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const KEY = "vibe.sceneMaster";
 const LIVE = "1.7";
 
-function mainWindowStorage() {
+/** What the device has saved, as every page of the site finds it. */
+function savedStorage() {
   const map = new Map([[KEY, LIVE]]);
   return {
     map,
+    get length() {
+      return map.size;
+    },
+    key: (i: number) => [...map.keys()][i] ?? null,
     getItem: (k: string) => map.get(k) ?? null,
     setItem: (k: string, v: string) => void map.set(k, v),
     removeItem: (k: string) => void map.delete(k),
   };
 }
 
-describe("the pop-out's storage", () => {
+describe("a page's stand-in for localStorage", () => {
   const own = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
-  let real: ReturnType<typeof mainWindowStorage>;
+  let real: ReturnType<typeof savedStorage>;
 
   beforeEach(() => {
-    real = mainWindowStorage();
+    real = savedStorage();
     Object.defineProperty(globalThis, "localStorage", { value: real, configurable: true });
     // As in a page, where `window` is the global object: replacing
     // window.localStorage also replaces the bare `localStorage` a store reads.
     vi.stubGlobal("window", globalThis);
+    vi.stubGlobal("location", { search: "?role=controller" });
     vi.resetModules();
   });
 
@@ -38,14 +46,14 @@ describe("the pop-out's storage", () => {
     vi.resetModules();
   });
 
-  it("takes the place of window.localStorage and starts empty", async () => {
+  it("takes the place of window.localStorage and starts empty, on the pop-out", async () => {
     const { outputStorage } = await import("../src/net/outputStorage.ts");
     expect(window.localStorage).toBe(outputStorage);
     expect(outputStorage.length).toBe(0);
     expect(outputStorage.getItem(KEY)).toBeNull();
   });
 
-  it("reads and writes in memory, and leaves the main window's storage alone", async () => {
+  it("reads and writes in memory and leaves the saved settings alone, on the pop-out", async () => {
     const { outputStorage: s } = await import("../src/net/outputStorage.ts");
     s.setItem(KEY, "0.4");
     s.setItem("vibe.palette", 3 as unknown as string);
@@ -58,16 +66,24 @@ describe("the pop-out's storage", () => {
     expect([...real.map]).toEqual([[KEY, LIVE]]);
   });
 
-  it("hides the live settings from a store that loads after it, and the store's changes from them", async () => {
-    const mainWindow = await import("../src/render/sceneSettings.ts");
-    expect(mainWindow.getSceneMaster()).toBe(Number(LIVE));
+  it("is not there for a page that installs none", async () => {
+    const store = await import("../src/render/sceneSettings.ts");
+    expect(store.getSceneMaster()).toBe(Number(LIVE));
+    store.setSceneMaster(0.4);
+    expect(real.map.get(KEY)).toBe("0.4");
+  });
 
-    vi.resetModules();
-    await import("../src/net/outputStorage.ts");
-    const popOut = await import("../src/render/sceneSettings.ts");
-    expect(popOut.getSceneMaster()).toBe(popOut.SCENE_MASTER_DEFAULT);
-    popOut.setSceneMaster(0.4);
-    expect(real.map.get(KEY)).toBe(LIVE);
+  it.each([
+    ["the pop-out", () => import("../src/net/outputStorage.ts"), null],
+    ["a TV", () => import("../src/net/tvStorageBoot.ts"), null],
+    ["a phone controller", () => import("../src/net/controllerStorageBoot.ts"), Number(LIVE)],
+  ])("is what a store loaded after it reads and writes, on %s", async (_page, install, startsAt) => {
+    await install();
+    const store = await import("../src/render/sceneSettings.ts");
+    expect(store.getSceneMaster()).toBe(startsAt ?? store.SCENE_MASTER_DEFAULT);
+    store.setSceneMaster(0.4);
+    expect(store.getSceneMaster()).toBe(0.4);
+    expect([...real.map]).toEqual([[KEY, LIVE]]);
   });
 });
 
@@ -77,6 +93,7 @@ describe("the module that swaps a page's storage", () => {
     ["src/tv.ts", "./net/tvStorageBoot.ts"],
     ["src/app.ts", "./net/controllerStorageBoot.ts"],
   ])("is the first import of %s", (page, boot) => {
-    expect(/^import\b[^"]*"([^"]+)"/m.exec(readFileSync(page, "utf8"))?.[1]).toBe(boot);
+    // Up to the first quote of either kind, so a statement above it can't be skipped.
+    expect(/^(?:import|export)\b[^"']*["']([^"']+)["']/m.exec(readFileSync(page, "utf8"))?.[1]).toBe(boot);
   });
 });
