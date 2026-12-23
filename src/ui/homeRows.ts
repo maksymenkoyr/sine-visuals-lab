@@ -38,7 +38,7 @@ export interface HomeNews {
 
 export type HomeRowId = "recommended" | "new" | "more" | "development";
 
-export interface HomeRow {
+interface HomeRow {
   id: HomeRowId;
   /** Scene ids, left to right. */
   scenes: string[];
