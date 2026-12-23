@@ -7,7 +7,7 @@
 export const LAUNCH_SLOTS = 8;
 /** Shortest gap between two launches — a fast hi-hat run mustn't stack a
  *  square per sixteenth. */
-export const LAUNCH_MIN_GAP_SEC = 0.22;
+const LAUNCH_MIN_GAP_SEC = 0.22;
 /** What a launch keeps of its light once a newer one has left. */
 const STEPPED_BACK = 0.25;
 const STEP_BACK_SEC = 0.3;
