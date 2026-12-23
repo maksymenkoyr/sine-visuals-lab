@@ -53,8 +53,10 @@ const HAZE_EFOLD_SOFT = 0.1;
  *  in half-heights at full blur. */
 const EDGE_SHARP_LEDS = 0.45;
 const EDGE_SOFT = 0.07;
-/** How much softer, in cells, a near, fading layer gets at full blur. */
+/** How much softer, in cells, a near heart gets at full blur, and how much
+ *  further its haze reaches. Far ones stay sharp, or they turn into blobs. */
 const NEAR_BLUR = 0.3;
+const NEAR_HAZE = 1.5;
 /** The heart's outline, in any unit: a lobe disc on each side and a small
  *  disc at the bottom tip, joined along their outer tangents. Only the tip is
  *  rounded: a rounded cleft fills in, and a heart a few LEDs tall then reads
@@ -94,11 +96,14 @@ const JITTER = 0.24;
 export const LOOKUP_REACH = 1 - JITTER;
 /** Share of hearts in the rose accent colour instead of magenta. */
 const ROSE_SHARE = 0.1;
-/** Share of hearts that turn all the way round; the rest rock by WOBBLE
- *  radians either way. The reference's hearts read 0.82–0.97 wide for tall,
- *  so most face the viewer and only a few show edge-on. */
+/** At Spin 1: the share of hearts that turn all the way round, and how far
+ *  either way the rest rock, in radians. The reference's hearts read 0.82–0.97
+ *  wide for tall, so most face the viewer and only a few show edge-on. Both
+ *  follow Spin, up to their MAX. */
 const SPIN_SHARE = 0.15;
+const SPIN_SHARE_MAX = 0.75;
 const WOBBLE = 0.6;
+const WOBBLE_MAX = 1;
 /** How much further a hit swings the rocking hearts: with WOBBLE it ends about
  *  where MIN_WIDTH stops a heart, before the violet of a turning one. */
 const SWING = 0.5;
@@ -188,6 +193,7 @@ vec3 hueShift(vec3 c, float deg) {
 float gEdge;
 float gHazeEfold;
 float gNearBlur;
+float gBlur;
 
 // The light of a drop's wave, at distance r from the centre.
 float dropWave(float r) {
@@ -208,6 +214,10 @@ vec4 layerLight(vec2 p, int k, bool halo) {
   float depth = smoothstep(0.1, 0.7, grow);
   vec2 q = p / scale;
   vec2 base = floor(q - 0.5);
+  float spinShare = min(${SPIN_SHARE.toFixed(3)} * uTurning * uTurning, ${SPIN_SHARE_MAX.toFixed(3)});
+  float rock = min(${WOBBLE.toFixed(3)} * uTurning, ${WOBBLE_MAX.toFixed(3)}) + ${SWING.toFixed(3)} * uSwing;
+  float soft = gEdge / scale + max(near, depth * depth) * gNearBlur;
+  float hazeEfold = gHazeEfold * (1.0 + ${NEAR_HAZE.toFixed(2)} * depth * depth * gBlur);
   vec3 acc = vec3(0.0);
   float cover = 0.0;
   for (int j = 0; j < 4; j++) {
@@ -221,7 +231,7 @@ vec4 layerLight(vec2 p, int k, bool halo) {
       * (fract(h.y * 41.9) < 0.5 ? -1.0 : 1.0);
     float turn = uSpinPhase * rate + TAU * h.y;
     // Most hearts face the viewer and only rock; a few turn all the way.
-    float c = cos(fract(h.y * 29.1) < ${SPIN_SHARE.toFixed(3)} ? turn : (${WOBBLE.toFixed(3)} + ${SWING.toFixed(3)} * uSwing) * sin(turn));
+    float c = cos(fract(h.y * 29.1) < spinShare ? turn : rock * sin(turn));
     float squash = max(abs(c), ${MIN_WIDTH.toFixed(3)});
     vec2 d = q - ctr;
     float reach = 1.0 - smoothstep(${HEART_REACH.toFixed(4)} * a, ${LOOKUP_REACH.toFixed(4)}, length(d));
@@ -230,8 +240,8 @@ vec4 layerLight(vec2 p, int k, bool halo) {
     vec2 shape = heart(vec2(d.x / squash, d.y), a);
     float sd = shape.x * mix(squash, 1.0, 0.5);
     float cov = halo
-      ? exp(-max(sd, 0.0) * scale / gHazeEfold)
-      : 1.0 - smoothstep(-1.0, 1.0, sd / (gEdge / scale + near * gNearBlur));
+      ? exp(-max(sd, 0.0) * scale / hazeEfold)
+      : 1.0 - smoothstep(-1.0, 1.0, sd / soft);
     float inner = halo ? 0.0 : smoothstep(0.0, 0.85, shape.y);
 
     vec3 col = fract(h2.y * 3.7) < ${ROSE_SHARE.toFixed(3)} ? ROSE : mix(HEART, NEAR, depth * (1.0 - 0.7 * inner));
@@ -284,6 +294,7 @@ void main() {
   float blur = clamp(blurSet + (${BLUR_MAX.toFixed(3)} - blurSet) * blurDrive(0.0), 0.0, ${BLUR_MAX.toFixed(3)});
   gEdge = mix(${EDGE_SHARP_LEDS.toFixed(3)} * pitch, ${EDGE_SOFT.toFixed(3)}, blur);
   gHazeEfold = mix(${HAZE_EFOLD_SHARP.toFixed(3)}, ${HAZE_EFOLD_SOFT.toFixed(3)}, blur);
+  gBlur = blur / ${BLUR_MAX.toFixed(3)};
   gNearBlur = ${NEAR_BLUR.toFixed(3)} * blur;
 
   vec3 core = vec3(0.0);

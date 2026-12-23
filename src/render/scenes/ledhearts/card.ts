@@ -65,7 +65,7 @@ const SETTINGS: SceneSetting[] = [
     max: 2,
     step: 0.05,
     default: 1,
-    description: "How much the hearts turn, and how hard each hit swings them.",
+    description: "How many hearts turn and how far the rest rock, and how hard each hit swings them.",
     drive: { default: "anim.chordOnset", hit: { reactionLabel: "spin" } },
   },
   {
@@ -94,8 +94,8 @@ const SETTINGS: SceneSetting[] = [
     key: "ledRows",
     label: "LED rows",
     group: "Look",
-    min: 40,
-    max: 130,
+    min: 30,
+    max: 116,
     step: 2,
     default: 108,
     description: "How many rows of LEDs fill the height. Fewer rows, bigger dots.",
@@ -119,7 +119,7 @@ const SETTINGS: SceneSetting[] = [
     max: BLUR_MAX,
     step: 0.01,
     default: 0.05,
-    description: "How soft the hearts' edges and glow are. A wire pushes them softer from here.",
+    description: "How far out of focus the near hearts are, and how soft the glow is. A wire pushes it softer from here.",
     drive: { default: { mix: "add", sources: [] } },
   },
   {
