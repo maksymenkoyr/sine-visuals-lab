@@ -57,6 +57,11 @@ describe("describeRow", () => {
     expect(describeRow(row, names)).toEqual({ name: "Density Auto", from: "off", to: "on" });
   });
 
+  it("names a value typed past the slider's end apart from the slider's own row", () => {
+    const row: LookRow = { id: "e:vibe.customValues|caustics|density", kind: "entry", storageKey: "vibe.customValues", scope: "caustics", key: "density", from: undefined, to: 1.5 };
+    expect(describeRow(row, names)).toEqual({ name: "Density past its slider", from: "off", to: "1.50" });
+  });
+
   it("reads a drive entry that exists on one side only as default on the other", () => {
     const added: LookRow = { id: "e:vibe.drives|caustics|density", kind: "entry", storageKey: "vibe.drives", scope: "caustics", key: "density", from: undefined, to: { patch: "bass" } };
     expect(describeRow(added, names)).toEqual({ name: "Density wires", from: "default", to: "wires" });

@@ -77,6 +77,23 @@ export function takeRow(live: OutputState, next: OutputState, row: LookRow): Out
   return { ...live, storage };
 }
 
+/** NEXT once a scene row is dropped: LIVE's look, but with every other scene as
+ *  NEXT has it stored. Tuning a scene that isn't on screen makes no row, so
+ *  going back to LIVE must not take it away unseen. */
+export function dropSceneRow(next: OutputState, live: OutputState): OutputState {
+  const storage = { ...live.storage };
+  for (const key of SCENE_STORE_KEYS) {
+    const stores = [readNested(rawOf(next.storage, key)), readNested(rawOf(live.storage, key))];
+    const obj: Record<string, unknown> = {};
+    stores.forEach((store, isLive) => {
+      for (const scope of Object.keys(store)) if (isScopeOf(scope, live.scene) === Boolean(isLive)) setOwn(obj, scope, store[scope]);
+    });
+    if (Object.keys(obj).length > 0) setOwn(storage, key, JSON.stringify(obj));
+    else delete storage[key];
+  }
+  return { ...live, storage };
+}
+
 /** The text NEXT's storage should hold for `row.storageKey` once the row is
  *  dropped (LIVE's value put back), null to remove the key. Undefined for a
  *  scene or palette row, which the caller drops another way. */

@@ -763,12 +763,12 @@ function applyDesk(): void {
             deviceMenu?.sceneChanged();
           },
           dropPalette: (id) => applyCarriedPalette(id),
-          dropScene: (live) => {
+          dropScene: (look) => {
             // Only the look's own keys: the shelves (saved Looks, the Set) are
             // this window's and LIVE holds an older copy of them.
-            applySyncedStorage(live.storage, localStorage, isLookKey);
-            applyCarriedPalette(live.palette);
-            const next = getScene(live.scene);
+            applySyncedStorage(look.storage, localStorage, isLookKey);
+            applyCarriedPalette(look.palette);
+            const next = getScene(look.scene);
             if (next && next.id !== scene.id) {
               if (presetAllows(next, effectivePreset())) applyScene(next);
               else showHud("scene unavailable on this device", true);

@@ -56,6 +56,7 @@ export function describeRow(row: LookRow, names: RowNames): RowWords {
     case "entry":
       if (row.storageKey === "vibe.drives") return driveRow(row, names);
       if (row.storageKey === "vibe.sceneAuto") return autoRow(row, names);
+      if (row.storageKey === "vibe.customValues") return customRow(row, names);
       return settingRow(row, names);
     case "key":
       return {
@@ -82,6 +83,13 @@ function driveRow(row: Extract<LookRow, { kind: "entry" }>, names: RowNames): Ro
 function autoRow(row: Extract<LookRow, { kind: "entry" }>, names: RowNames): RowWords {
   const word = (v: unknown): string => (v === true ? "on" : "off");
   return { name: `${names.setting(row.scope, row.key) ?? row.key} Auto`, from: word(row.from), to: word(row.to) };
+}
+
+/** A value typed past the slider's end (render/customValues.ts). The slider's
+ *  own row says where the slider stands, so this one needs its own name. */
+function customRow(row: Extract<LookRow, { kind: "entry" }>, names: RowNames): RowWords {
+  const word = (v: unknown): string => (v === undefined ? "off" : entryValue(v));
+  return { name: `${names.setting(row.scope, row.key) ?? row.key} past its slider`, from: word(row.from), to: word(row.to) };
 }
 
 function entryValue(v: unknown): string {

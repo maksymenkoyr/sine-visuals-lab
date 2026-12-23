@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { diffLooks, dropRowText, pictureKey, takeRow, type LookRow } from "../src/net/lookDiff.ts";
+import { diffLooks, dropRowText, dropSceneRow, pictureKey, takeRow, type LookRow } from "../src/net/lookDiff.ts";
 import type { OutputState } from "../src/net/outputSync.ts";
 
 const params = { sens: 1, exp: 1, smoothing: 1 };
@@ -180,6 +180,17 @@ describe("dropRowText", () => {
     const l = look({ "vibe.sceneSettings": json({}) });
     const [row] = diffLooks(n, l);
     expect(dropRowText(n, l, row)).toBeNull();
+  });
+});
+
+describe("dropSceneRow", () => {
+  it("goes back to LIVE's look and keeps what other scenes have stored since", () => {
+    const live = look({ "vibe.sceneMaster": "1", "vibe.sceneSettings": json({ spectrum: { bars: 4 }, "spectrum@Wide": { bars: 5 }, mesh: { glow: 1 } }) });
+    const next = look({ "vibe.sceneMaster": "1.4", "vibe.sceneSettings": json({ spectrum: { bars: 8 }, mesh: { glow: 2 } }), "vibe.drives": json({ mesh: { glow: { patch: 1 } }, spectrum: { bars: {} } }) }, "tunnel", "mono");
+    const back = dropSceneRow(next, live);
+    expect(diffLooks(back, live)).toEqual([]);
+    expect(JSON.parse(back.storage["vibe.sceneSettings"])).toEqual({ spectrum: { bars: 4 }, "spectrum@Wide": { bars: 5 }, mesh: { glow: 2 } });
+    expect(JSON.parse(back.storage["vibe.drives"])).toEqual({ mesh: { glow: { patch: 1 } } });
   });
 });
 
