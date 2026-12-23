@@ -231,7 +231,7 @@ Some views are Pro content and locked outside a dev build. Released.
     picture.
 - 2026-10-08 — Launch became a hit driver (the Reaction row, Flat or Sized; drives.ts's header, "Hit drivers"). Sized scales the launched square or ring's brightness (launchAmp) by how far the hit stood out; Flat, the default, is unchanged.
 - 2026-10-24 — Id, name, settings and gallery record moved to `src/render/scenes/longplay/card.ts`, so the scene's code loads after the page's first paint. Nothing visible changed. (#536)
-- 2026-12-23 — Finished against `docs/scene-factory.md`'s bar. The view was
+- 2026-12-23 (#907) — Finished against `docs/scene-factory.md`'s bar. The view was
   black between hits and in silence, and drawn only in hairlines.
   - **Tunnel**: "black between flashes" (2026-10-03, a builder's reading of the
     reference) is dropped. It is now a corridor in perspective: standing ribs,

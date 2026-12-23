@@ -115,7 +115,7 @@ hear run but ~106.7 on the ref-shoot run.
   `npm run dev` walks and Stable, Insiders and the PR previews drop the code
   and keep the still camera alone. Nothing the scene draws or hears changed,
   so the tune-real numbers above stand.
-- 2026-12-23 — Scene factory pass: the owner on all their scenes, "quite
+- 2026-12-23 (#907) — Scene factory pass: the owner on all their scenes, "quite
   unfinished", "delete useles controls", with a finished scene in commercial
   VJ software as the level. The camera and the dance itself stay as they were.
   - Picture: the rain is drawn at three depths (`LAYERS`): a dim blue-green

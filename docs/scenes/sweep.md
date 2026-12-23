@@ -151,7 +151,7 @@ each piece of the reel. Released.
     432, in silence 0 → 0; main's bass / mid / treble lanes 146 / 128 /
     242 a minute against kick / clap / hats / chord 112 / 42 / 282 / 116.
 
-- 2026-12-23 — finished for release: fewer controls, a full frame, no moiré.
+- 2026-12-23 (#907) — finished for release: fewer controls, a full frame, no moiré.
   The owner's words the day before, about all their scenes: "quite unfinished",
   "some controls are unneded", "default setup is behind", "delete useles
   controls".
