@@ -576,8 +576,8 @@ the same beat. The scene was calm on purpose until 2026-12-23.
     small far clouds standing at mid-frame in the bank, which grew out of the
     large ones like thumbs; a far veil at 0.42, whose soft squares showed high in
     the frame; the bowtie at the plan's strength, a coloured cross over the scene.
-  - `tune-real.mjs` on a 117 BPM song, then silence: change median 2.28 and 0.17,
-    p95 14.08 and 0.23; 380 and 0 hits a minute.
+  - `tune-real.mjs` on a 121 BPM song, then silence: change median 3.43 and 0.18,
+    p95 16.04 and 0.23; 432 and 0 hits a minute.
   - GPU at 1920x1080 on a busy machine, eight interleaved rounds of 200 frames:
     median 11.7 ms before, 12.0 after, so about the same. The absolute figures are
     three times a quiet machine's.
