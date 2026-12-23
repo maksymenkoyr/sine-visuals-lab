@@ -75,6 +75,26 @@ describe("createCanvasSizer (rect-reading mode)", () => {
     expect(onWidthChange).toHaveBeenCalledTimes(1);
   });
 
+  it("follows a new height without rebuilding history", () => {
+    setDpr(2);
+    const { canvas, ctx, raw } = stubCanvas(300);
+    const onWidthChange = vi.fn();
+    const sizer = createCanvasSizer(canvas, ctx, { heightCssPx: 19, observe: false, onWidthChange });
+    sizer.ensure();
+    expect([raw.width, raw.height]).toEqual([600, 38]);
+
+    sizer.setHeight(56);
+    expect(sizer.ensure()).toBe(true);
+    expect([raw.width, raw.height, sizer.version]).toEqual([600, 112, 2]);
+    sizer.ensure();
+    expect(sizer.version).toBe(2);
+
+    sizer.setHeight(19);
+    sizer.ensure();
+    expect([raw.width, raw.height]).toEqual([600, 38]);
+    expect(onWidthChange).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps its size while the canvas is hidden again", () => {
     setDpr(1);
     const { canvas, ctx, raw } = stubCanvas(300);

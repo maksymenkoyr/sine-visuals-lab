@@ -25,7 +25,8 @@
  *    display moves the ratio without changing any CSS width, and the backing
  *    store must follow. A ratio-only change re-applies the backing store but
  *    is NOT a width change, so `onWidthChange` (where a history buffer is
- *    rebuilt) does not fire and the history survives.
+ *    rebuilt) does not fire and the history survives. A new height
+ *    (`setHeight`, a monitor row opening tall) goes the same way.
  *
  * Resizing a canvas's backing store clears it, so `version` counts every
  * (re)size: a meter that skips redundant redraws keys its memo on it.
@@ -48,6 +49,9 @@ export interface CanvasSizer {
   /** Sizes the backing store if the width or ratio moved. False while the
    *  canvas has no layout — the caller skips its draw. */
   ensure(): boolean;
+  /** The plot's CSS height from the next `ensure()` on. The canvas's own style
+   *  is the caller's to change along with it. */
+  setHeight(cssPx: number): void;
   /** CSS pixel width last sized to (0 before the first layout). */
   readonly width: number;
   /** Bumped each time the backing store is (re)sized, i.e. each time its
@@ -61,6 +65,8 @@ export function createCanvasSizer(
   opts: CanvasSizerOpts,
 ): CanvasSizer {
   let cssWidth = 0;
+  let cssHeight = opts.heightCssPx;
+  let lastHeight = 0;
   let lastDpr = 0;
   let version = 0;
 
@@ -78,12 +84,13 @@ export function createCanvasSizer(
     const w = observer ? observed : Math.round(canvas.getBoundingClientRect().width);
     if (w <= 0) return false;
     const dpr = window.devicePixelRatio || 1;
-    if (w === cssWidth && dpr === lastDpr) return true;
+    if (w === cssWidth && cssHeight === lastHeight && dpr === lastDpr) return true;
     const widthChanged = w !== cssWidth;
     cssWidth = w;
+    lastHeight = cssHeight;
     lastDpr = dpr;
     canvas.width = Math.round(w * dpr);
-    canvas.height = Math.round(opts.heightCssPx * dpr);
+    canvas.height = Math.round(cssHeight * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     version++;
     if (widthChanged) opts.onWidthChange?.(w);
@@ -92,6 +99,9 @@ export function createCanvasSizer(
 
   return {
     ensure,
+    setHeight(cssPx) {
+      cssHeight = cssPx;
+    },
     get width() {
       return cssWidth;
     },

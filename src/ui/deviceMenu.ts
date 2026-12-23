@@ -405,9 +405,10 @@ import { buildGateFormulaPicker } from "./gateFormulaPicker.ts";
  * Keyboard layer, live only while the panel is open (see onKeyDown): H
  * closes it, M hides/shows the meters column, O solos the pinned setting (or the Scene card), ?
  * lists the keys. Tab / Shift+Tab walk a ring over every
- * .vc-slider/.vc-toggle/.vc-picker in document order, wrapping at both ends
- * and skipping every chip and button — so Tab alone never leaves the panel
- * and never lands anywhere but a control. That's the soft (preview) walk;
+ * .vc-slider/.vc-toggle/.vc-picker in document order, then the monitor rows'
+ * names (Enter opens one tall, audioMeters.ts), wrapping at both ends
+ * and skipping every other chip and button — so Tab alone never leaves the
+ * panel. That's the soft (preview) walk;
  * while a setting is pinned, Tab / Shift+Tab instead carry the pin itself
  * to the next/previous drive row, wrapping (moveTabPin) — skipping the
  * pinned row's own patch panel and every row that can't be pinned. On whichever control has focus, A
@@ -6549,9 +6550,12 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
   // is detached outside line mode; such a control would sit in the ring and
   // fail to focus. The Power column's Resolution slider is left out, as its
   // chips are: a folded Power card is only visibility:hidden (it keeps its
-  // layout box), so Tab would dead-end on a hidden control.
+  // layout box), so Tab would dead-end on a hidden control. The monitor rows'
+  // names (audioMeters.ts) come last, though they stand first in the document:
+  // the panel opens on its first setting.
   function ringElements(): HTMLElement[] {
-    return [...root.querySelectorAll<HTMLElement>(".vc-slider, .vc-toggle, .vc-picker")].filter(
+    const controls = root.querySelectorAll<HTMLElement>(".vc-slider, .vc-toggle, .vc-picker");
+    return [...controls, ...root.querySelectorAll<HTMLElement>(".vc-row-name")].filter(
       (el) => el.getClientRects().length > 0 && !el.closest(".vc-power-col"),
     );
   }
@@ -6618,6 +6622,10 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
     }
     if (e.key === "Escape" && cableLayer.knotOpen()) {
       cableLayer.closeKnot();
+      e.preventDefault();
+      return;
+    }
+    if (e.key === "Escape" && audioMeters.closeTallRow()) {
       e.preventDefault();
       return;
     }
