@@ -20,7 +20,7 @@ export const SETTINGS: SceneSetting[] = [
     key: "rise",
     label: "Rise speed",
     group: "Motion",
-    min: 0.3,
+    min: 0,
     max: 2.5,
     step: 0.05,
     default: 1.3,

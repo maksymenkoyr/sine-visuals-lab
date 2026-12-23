@@ -1,11 +1,12 @@
 // Ember's swell, kick lift and splats (src/render/scenes/ember/motion.ts's
 // header): the swell follows the measured shape and never jumps, its period
 // is whole bars at the held tempo and settles on the bar line, a kick's lift
-// arrives over its attack and falls back to rest, and the burners and
+// arrives over its attack and falls back to rest, a long frame never buys the
+// sim more steps, and the burners and
 // stirrers stay where the sim can use them.
 
 import { describe, it, expect } from "vitest";
-import { BURNERS, REST_BPM, STIRRERS, SWELL_BARS, SWELL_SHAPE, advanceFlash, advanceLift, advanceSwell, barSurge, burnerAt, createLiftState, stirrerAt, swellAt, swellRate } from "../src/render/scenes/ember/motion.ts";
+import { BURNERS, REST_BPM, STIRRERS, SWELL_BARS, SWELL_SHAPE, advanceFlash, advanceLift, advanceSwell, barSurge, burnerAt, createLiftState, planSteps, stirrerAt, swellAt, swellRate } from "../src/render/scenes/ember/motion.ts";
 
 describe("Ember swell", () => {
   it("passes through every measured step and wraps without a jump", () => {
@@ -89,6 +90,31 @@ describe("Ember kick lift", () => {
     const s = createLiftState();
     for (let i = 0; i < 100; i++) advanceLift(s, 1 / 60, 0);
     expect(s.level).toBe(0);
+  });
+});
+
+describe("Ember sim steps", () => {
+  it("covers the whole frame at 60 a second, up to the fastest rise", () => {
+    for (const pace of [0.5, 1.3, 1.95, 2.4, 3.75]) {
+      const { steps, dt } = planSteps(1 / 60, pace);
+      expect(steps * dt).toBeCloseTo(pace / 60, 9);
+      expect(steps).toBe(pace > 2 ? 2 : 1);
+    }
+  });
+
+  it("never takes more steps because the frames are long", () => {
+    for (const pace of [0, 0.5, 1.3, 1.95, 3.75, 15]) {
+      const atSixty = planSteps(1 / 60, pace).steps;
+      for (const dt of [1 / 50, 1 / 30, 1 / 15, 0.25]) {
+        const plan = planSteps(dt, pace);
+        expect(plan.steps).toBeLessThanOrEqual(atSixty);
+        expect(plan.dt).toBeLessThanOrEqual(1 / 30);
+      }
+    }
+  });
+
+  it("stands still at pace 0", () => {
+    expect(planSteps(1 / 60, 0).dt).toBe(0);
   });
 });
 

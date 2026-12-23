@@ -159,6 +159,8 @@ out vec2 vShape;
 out vec3 vLook;
 void main() {
   // A spark thinner than a pixel and a half would crawl along the pixel grid.
+  // One widened to that gives up brightness for it, so a small tile gets the
+  // same light, not fat dots.
   float radius = max(aPlace.z, 0.75 * uViewport.w / uResolution.y);
   float trail = (1.0 - aLook.w) * ${TRAIL_SEC.toFixed(4)} * length(aLook.xy);
   vec2 along = normalize(aLook.xy + vec2(0.0, 1e-4));
@@ -166,7 +168,8 @@ void main() {
   vec2 reach = vec2(radius * 5.0, radius * 5.0 + trail);
   vAt = aCorner * reach;
   vShape = vec2(radius, trail);
-  vLook = vec3(aPlace.w, aLook.z, aLook.w);
+  float dim = aPlace.z * (aPlace.z + trail) / (radius * (radius + trail));
+  vLook = vec3(aPlace.w * dim, aLook.z, aLook.w);
   float aspect = (uResolution.x / uViewport.z) / (uResolution.y / uViewport.w);
   vec2 off = side * vAt.x + along * vAt.y;
   vec2 room = aPlace.xy + vec2(off.x / aspect, off.y);

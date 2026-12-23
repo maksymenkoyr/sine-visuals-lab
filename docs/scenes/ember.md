@@ -33,8 +33,8 @@ speeds it up, louder sections churn the fluid harder, highs bring sparks. Releas
   of its one additive draw. Tested in `tests/emberSparks.test.ts`.
 - `src/render/scenes/ember/motion.ts` — `SWELL_SHAPE` (the measured swell),
   `swellAt`, `swellRate`, `advanceSwell` (steers it onto the bar line),
-  `barSurge`, the kick envelopes (`advanceLift`, `advanceFlash`), and the
-  splat paths: `burnerAt` (`BURNERS` along the bottom) and `stirrerAt`
+  `barSurge`, `planSteps` (the sim steps a frame may take), the kick envelopes
+  (`advanceLift`, `advanceFlash`), and the splat paths: `burnerAt` (`BURNERS` along the bottom) and `stirrerAt`
   (`STIRRERS`, force-only, through the body). Tested in
   `tests/emberMotion.test.ts`.
 - Shared systems: `fluidSim.ts` (the stable-fluids solver Neon Fluid and Sky
@@ -153,8 +153,8 @@ both.
   - Controls: Swell length cut (its rows only showed the fluid drifting to
     another arrangement; it stays at `SWELL_BARS`). Sparks added. Rim glow is
     advanced. Fire height now sets where the flames end, not only how solid
-    they are. Rise speed lost its empty 0 and answers to its top. Churn's dead
-    upper half is gone. Heat's ends came in. Glow sets how far the air is lit.
+    they are. Rise speed's top is within what the sim can step at 60 frames a
+    second. Churn's dead upper half is gone. Heat's ends came in. Glow sets how far the air is lit.
   - Fast check, before and after (frame used, song against silence, after a
     kick, lightness, flashes a second): 75%, 1.8x, +32%, 36%, 0, and 82%,
     5.5x, +30%, 27%, 0. The first failed on song against silence.
@@ -178,6 +178,11 @@ both.
   look (92% and 93% sure); a third scored it 29 of 32 on the bar in
   `docs/scene-factory.md`, against 18. What the old one did better: bolder
   mushroom silhouettes, and more light in silence.
+  - After review: a slow device takes no extra sim steps, so there a fast fire
+    slows down, burners included. Rise speed and the Master's Scale reach 0
+    again. A wire is capped at a full reading. Sparks keep their light on small
+    canvases. Looks saved before 2026-12-23 may open as a different fire:
+    Fire height's curve is new, Heat starts higher, Swell length is gone.
 
 ## Tuning notes
 
@@ -200,8 +205,11 @@ both.
 - Only one layout: fire from the bottom edge.
 - About a tenth dearer than before: 5.7 ms a frame, now 6.3
   (`tools/gpu-bench.mjs`, 1920x1080, taking turns on a quiet machine,
-  2026-12-23). Above Rise speed 2 or so, or on a slow frame, the sim takes a
-  second step.
+  2026-12-23). At 60 frames a second the sim takes a second step once
+  the pace passes 2 sim seconds a second: on loud music that is just above the
+  default Rise speed. Below 60 frames a second the fastest fire runs slower.
+- Opened with Rise speed or the Master's Scale at 0 the screen stays near
+  black: nothing fills the tank.
 
 ## Materials
 

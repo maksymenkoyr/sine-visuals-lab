@@ -78,6 +78,22 @@ export function barSurge(barPhase: number, tempoBpm: number, tempoLock: number):
   return Math.min(1, Math.max(0, tempoLock)) * Math.min(1, (barPhase * barSec) / BAR_ATTACK_SEC) * Math.exp(-4 * barPhase);
 }
 
+/** The longest sim step; a slow frame is clamped so the solver stays stable. */
+const SIM_DT_MAX = 1 / 30;
+/** Sim steps a frame may take to keep up with a fast rise. */
+const MAX_STEPS = 2;
+
+/** The sim steps for a frame of `dtSec` at `pace` sim seconds a second. The
+ *  second step is granted by the pace alone, never by a long frame: a device
+ *  that can't hold 60 frames a second would only fall further behind, so there
+ *  the fire slows down instead. */
+export function planSteps(dtSec: number, pace: number): { steps: number; dt: number } {
+  const simSec = Math.max(0, dtSec * pace);
+  const perStep = (sec: number) => Math.ceil(sec / SIM_DT_MAX - 1e-9);
+  const steps = Math.min(MAX_STEPS, Math.max(1, Math.min(perStep(pace / 60), perStep(simSec))));
+  return { steps, dt: Math.min(SIM_DT_MAX, simSec / steps) };
+}
+
 export interface LiftState {
   /** What the kicks asked for, falling back to 0. */
   target: number;

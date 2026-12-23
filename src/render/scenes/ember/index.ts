@@ -32,7 +32,7 @@ import { DRIVE_GLSL, settingUniformName, uploadCommonUniforms } from "../../scen
 import { createFluidSim, detectSimFormat, MIRROR_OFF, sameSimSize, simResolutionFor, type FluidSim, type Splat } from "../fluidSim.ts";
 import { buildDisplayFrag, HEAT_RAMP_GLSL } from "./glsl.ts";
 import { createHaze, type Haze } from "./haze.ts";
-import { advanceFlash, advanceLift, advanceSwell, barSurge, BURNERS, burnerAt, createLiftState, STIRRERS, stirrerAt, swellAt } from "./motion.ts";
+import { advanceFlash, advanceLift, advanceSwell, barSurge, BURNERS, burnerAt, createLiftState, planSteps, STIRRERS, stirrerAt, swellAt } from "./motion.ts";
 import { createSparkPool, MAX_SPARKS, packSparks, SPARK_FLOATS, SPARK_VERT, sparkFrag, stepSparks } from "./sparks.ts";
 import { card, SETTINGS } from "./card.ts";
 import { levelOf } from "../../signals.ts";
@@ -70,10 +70,6 @@ const FADE_MAX = 0.75;
 const CHURN_REST = 0.6;
 /** fluidSim.ts's CURL_EPS_BASE / CURL_EPS_ENERGY. */
 const CURL_PER_ENERGY = 1.875;
-/** The longest sim step; a slow frame is clamped so the solver stays stable. */
-const SIM_DT_MAX = 1 / 30;
-/** Sim steps a frame may take to keep up with a fast rise. */
-const MAX_STEPS = 2;
 /** The longest frame step that counts as motion; a stalled tab's gap is clamped to this. */
 const MAX_DT_SEC = 0.25;
 const SIM_VISCOSITY = 0.1;
@@ -91,6 +87,9 @@ const STIR_SIGMA = 0.08;
 const BED_SPLATS = 3;
 const BED_SIGMA = 0.2;
 const BED_DYE = 1;
+/** Below this Rise speed fewer sparks are born: with no climb to carry them
+ *  off they would hang in the air as dots. */
+const SPARK_RISE_FULL = 0.3;
 
 const SETTINGS_GLSL = SETTINGS.map((s) => `uniform float ${settingUniformName(s.key)};`).join("\n");
 const setting = (key: string): number => {
@@ -172,10 +171,13 @@ function createEmberScene(): Scene {
       const want = simSize(ctx);
       if (!sameSimSize(want, sim.size)) sim.resize(want);
 
+      // Two sources at double weight add up to 4, which would race the flow and
+      // turn the body one flat colour.
+      const reading = (key: string, fallback: number, unplugged?: number) => Math.min(1, drives.value(key, fallback, unplugged));
       const dt = Math.min(Math.max(anim.dtSec, 0), MAX_DT_SEC);
       // Called every frame, unconditionally: fired() must see every frame.
       const fired = drives.fired("lift", anim.song.kickOnset);
-      const kick = fired ? drives.hitSize("lift") * setting("lift") : 0;
+      const kick = fired ? Math.min(1, drives.hitSize("lift")) * setting("lift") : 0;
       const lvl = advanceLift(lift, dt, kick);
       const flashLvl = advanceFlash(flash, dt, kick);
       const bar = barSurge(anim.barPhase, anim.tempoBpm, anim.tempoLock);
@@ -183,8 +185,15 @@ function createEmberScene(): Scene {
       const swell = swellAt(swellPhase);
       const rise = setting("rise");
       // Unplugged, the flow runs at the slider's own speed.
-      const simSec = dt * rise * (PACE_REST + PACE_SONG * drives.value("rise", levelOf(frame), (1 - PACE_REST) / PACE_SONG));
-      burnClock += simSec;
+      const pace = rise * (PACE_REST + PACE_SONG * reading("rise", levelOf(frame), (1 - PACE_REST) / PACE_SONG));
+      const warm = warmSec < WARM_SEC;
+      warmSec += dt;
+      const plan = planSteps(dt, pace);
+      const steps = warm ? WARM_STEPS : plan.steps;
+      // The burners keep the time the fluid really stepped, or they would sweep
+      // faster than the flow can carry their dye. The warm start's extra steps
+      // only fill the tank.
+      burnClock += plan.steps * plan.dt;
 
       const level = setting("level");
       const push = BURN_FORCE * (PUSH_LOW + (PUSH_HIGH - PUSH_LOW) * level) * (0.6 + 0.4 * swell) * (1 + LIFT_PUSH * lvl) * (1 + BAR_PUSH * bar);
@@ -207,19 +216,15 @@ function createEmberScene(): Scene {
         s.fy = STIR_FORCE * st.dy;
       }
       for (let i = 0; i < BED_SPLATS; i++) splats[BURNERS + STIRRERS + i].dye = BED_DYE * (0.35 + 0.65 * swell);
-      const churn = setting("churn") * (CHURN_REST + (1 - CHURN_REST) * drives.value("churn", anim.sectionIntensity, 1));
-      const warm = warmSec < WARM_SEC;
-      warmSec += dt;
-      const steps = warm ? WARM_STEPS : Math.min(MAX_STEPS, Math.max(1, Math.ceil(simSec / SIM_DT_MAX)));
-      const stepDt = Math.min(SIM_DT_MAX, warm ? simSec : simSec / steps);
+      const churn = setting("churn") * (CHURN_REST + (1 - CHURN_REST) * reading("churn", anim.sectionIntensity, 1));
       for (let n = 0; n < steps; n++) {
         sim.step({
-          dt: stepDt,
+          dt: plan.dt,
           // The sim's curl stops at 1; its energy input carries the strength on
           // in a straight line from there.
           curl: Math.min(1, churn),
           energy: Math.min(1, Math.max(0, (churn - 1) * CURL_PER_ENERGY)),
-          dissipation: Math.min(1, FADE_MAX * (1 - level) ** 2),
+          dissipation: Math.min(1, FADE_MAX * Math.max(0, 1 - level) ** 2),
           viscosity: SIM_VISCOSITY,
           splats,
         });
@@ -230,7 +235,7 @@ function createEmberScene(): Scene {
       gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
       displayProg.use();
       uploadCommonUniforms(displayProg, ctx, frame, viewport, palette, anim, ID, SETTINGS, bandsBuf, drives);
-      displayProg.setF("uHeatAmt", setting("heat") * (0.85 + 0.6 * drives.value("heat", anim.low, 0.25)) * (1 + BAR_HEAT * bar));
+      displayProg.setF("uHeatAmt", setting("heat") * (0.85 + 0.6 * reading("heat", anim.low, 0.25)) * (1 + BAR_HEAT * bar));
       // The fluid answers a push over a beat or so; the flash is what makes
       // each kick read at once.
       displayProg.setF("uFlash", flashLvl);
@@ -250,8 +255,12 @@ function createEmberScene(): Scene {
         gl.bindTexture(gl.TEXTURE_2D, null);
       }
 
-      const highs = Math.min(1, drives.value("sparks", anim.high));
-      const step = { dt, amount: setting("sparks"), drive: highs, kick, rise, aspect: sim.size.dyeW / sim.size.dyeH, burnClock };
+      const highs = reading("sparks", anim.high);
+      // Sparks live in room space, so a screen showing a slice of the room
+      // needs the room's aspect, as SPARK_VERT takes it.
+      const aspect = gl.drawingBufferWidth / viewport.w / (gl.drawingBufferHeight / viewport.h);
+      const amount = setting("sparks") * Math.min(1, rise / SPARK_RISE_FULL);
+      const step = { dt, amount, drive: highs, kick, rise, aspect, burnClock };
       stepSparks(sparks, step);
       const count = packSparks(sparks, rise, highs, sparkData);
       if (count === 0 || !sparkProg || !sparkVao || !sparkBuf) return;
