@@ -11,6 +11,11 @@ names. Only what differs from that skill goes here. -->
 - **PR:** in the body, keep the screenshots that still hold; `/release`
   writes the release notes from PR bodies, so it must describe the whole
   branch.
+- **After the PR:** leave the record that lets it be merged with nobody looking:
+  `node tools/runner-gate.mjs record <pr> --review <found>/<fixed>/<rejected>/<deferred>`
+  (or `--review skipped`), with `--scene <id>=pass/better` for each scene it
+  changed and `--tempo pass` after `npm run eval:tempo`. The tool's header has
+  the values. Do it again after a later push: a record is about one commit.
 - **After the PR:** record the difficulty and tokens of each issue it closes,
   also when the labels held: `npm run difficulty -- record <issue> --actual …
   --human … --tokens session --pr <pr> --why "…"`, adding earlier sessions'

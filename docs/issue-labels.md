@@ -48,6 +48,11 @@ chance of needing one. A person is needed to:
 Judge it when the issue is filed. If it turns out later that a person was
 needed, the record after the work (below) says so and adds the label.
 
+`needs-user` is another label, and nobody files an issue with it: it marks one
+whose question waits for the owner right now, in its last comment.
+`/handoff-auto` puts it on, and the runner's week page
+(`tools/runner-gate.mjs`) lists those first.
+
 ## Where it is enforced
 
 `.claude/hooks/issue-labels.mjs`, a PreToolUse hook on Bash and on the GitHub
