@@ -119,13 +119,15 @@ describe("measuring one run", () => {
 
 describe("a song played with faster kicks", () => {
   it("swaps the song's kicks for its own and keeps the off-beats", () => {
-    const at = (sec: number, hit: "kick" | "snare" | null) => {
-      const engine = { kick: hit === "kick" ? 1 : 0, snare: hit === "snare" ? 1 : 0, hat: 0, surge: hit ? 1 : 0, low: 0 };
-      return hammer({ onset: !!hit, pulseOnset: !!hit, bands: new Float32Array(24), song: { kick: hit === "kick" }, engine }, sec, 0.3);
+    const at = (sec: number, hits: { kick?: number; snare?: number; hat?: number }) => {
+      const engine = { kick: 0, snare: 0, hat: 0, ...hits, surge: Math.max(0, ...Object.values(hits)), low: 0 };
+      const any = engine.surge > 0;
+      return hammer({ onset: any, pulseOnset: any, bands: new Float32Array(24), song: { kick: engine.kick > 0 }, engine }, sec, 0.3);
     };
-    expect(at(0.3, null)).toMatchObject({ onset: true, song: { kick: true }, engine: { kick: 2 } });
-    expect(at(0.4, "kick")).toMatchObject({ onset: false, song: { kick: false }, engine: { kick: 0, surge: 0 } });
-    expect(at(0.4, "snare")).toMatchObject({ onset: true, pulseOnset: true, engine: { kick: 0, snare: 1, surge: 1 } });
+    expect(at(0.3, {})).toMatchObject({ onset: true, song: { kick: true }, engine: { kick: 2 } });
+    expect(at(0.4, { kick: 1 })).toMatchObject({ onset: false, song: { kick: false }, engine: { kick: 0, surge: 0 } });
+    expect(at(0.4, { snare: 1 })).toMatchObject({ onset: true, pulseOnset: true, engine: { kick: 0, snare: 1, surge: 1 } });
+    expect(at(0.4, { kick: 1.8, hat: 0.4 })).toMatchObject({ onset: true, song: { kick: false }, engine: { kick: 0, hat: 0.4, surge: 0.4 } });
   });
 });
 

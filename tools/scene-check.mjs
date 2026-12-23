@@ -12,6 +12,7 @@
 //   npm run scene-check -- caustics --stills 2,12   # full-size pictures instead of measures
 //   npm run scene-check -- caustics --against origin/main   # this checkout beside another version
 //   npm run scene-check -- caustics --at scene-caustics --against origin/main   # another branch instead of this checkout
+//   npm run scene-check -- caustics --before     # what a plan is made from, into before/
 //   npm run scene-check -- --plans <result file>   # keep what scene-deep-check returned
 //
 // The scene plays six real songs and silence on a virtual clock
@@ -26,8 +27,8 @@
 //
 // A scene too slow for its sweep is swept on a lower preset and at fewer values.
 // That is decided once, by the clock, and kept in its report, or a busy machine
-// would change the result; --against sweeps the other version the same way.
-// Delete the report to have it decided again.
+// would change the result; --before and --against sweep the same way.
+// Delete its reports to have it decided again.
 //
 // Output, in the main checkout's tools/.cache/scene-check/now/<scene>/ (never
 // in the repo): report.json, report.md, moments.jpg (the scene over a song, then
@@ -38,17 +39,18 @@
 // don't say which is new, and pairs.json, the workflow's `args`. --stills writes
 // stills/: the scene a second after it is picked, at each second named (counted
 // like the rows of moments.jpg) and in silence. Teeth on an edge, steps in a
-// gradient and noise show only there. --plans takes
+// gradient and noise show only there. --before measures into before/, which a plan
+// is made from and its builder compares with; no other run writes there, or a scene
+// measured again meanwhile would pass for the one the plan is about. --plans takes
 // the result file of a scene-deep-check run apart into plans/<scene>.json,
-// which scene-build.js's builders read, so a plan can be edited in between, and
-// copies the report each plan was made from into before/<scene>/.
+// which scene-build.js's builders read, so a plan can be edited in between.
 //
 // More pages at once (--pages, default 2) finish sooner; pictures don't change,
 // but each holds a browser and a GPU context.
 
 import { spawnSync } from "node:child_process";
 import { randomInt } from "node:crypto";
-import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -122,6 +124,7 @@ const opt = (n, d) => {
   const i = args.indexOf(n);
   return i >= 0 ? args[i + 1] : d;
 };
+const SWITCHES = new Set(["--all", "--before"]);
 const VALUED = new Set(["--only", "--controls", "--set", "--played", "--stills", "--at", "--against", "--pages", "--out", "--plans"]);
 const ids = args.filter((a, i) => !a.startsWith("--") && !VALUED.has(args[i - 1])).flatMap((a) => a.split(","));
 const onlyControls = opt("--controls", null)?.split(",") ?? null;
@@ -131,7 +134,7 @@ const set = Object.fromEntries((opt("--set", "") || "").split(",").filter(Boolea
 const playedSec = Number(opt("--played", "0"));
 const trying = Object.keys(set).length > 0 || playedSec > 0;
 /** Where this run's pictures go: a trial never replaces the scene's own report. */
-const target = trying ? "tried" : "now";
+const target = trying ? "tried" : flag("--before") ? "before" : "now";
 const only = trying ? "scene" : opt("--only", null);
 const at = opt("--at", null);
 const against = opt("--against", null);
@@ -641,7 +644,8 @@ async function checkScenes(pool, checkout, label, wanted, feeds, like) {
       reports.push({ id: scene.id, error: errors[0] });
       continue;
     }
-    const profile = await profileScene(pool, scene, feeds, warm, like?.find((r) => r.id === scene.id)?.sweep ?? last.sweep);
+    const swept = like?.find((r) => r.id === scene.id)?.sweep ?? [label, "now", "before"].map((l) => lastReport(l, scene.id).sweep).find(Boolean);
+    const profile = await profileScene(pool, scene, feeds, warm, swept);
     if (profile.error) {
       console.log(`${scene.id}: does not draw: ${profile.error}`);
       reports.push({ id: scene.id, error: profile.error });
@@ -730,21 +734,13 @@ function keepPlans(file) {
     if (!plan) continue;
     writeFileSync(planFile(id), JSON.stringify({ what: kept.what, plan, keep: kept.keeps, known_faults: kept.known_faults }, null, 1));
     console.log(planFile(id));
-    const [now, before] = ["now", "before"].map((label) => join(outRoot, label, id));
-    const drawn = statSync(join(now, "report.json"), { throwIfNoEntry: false });
-    if (!drawn || drawn.mtimeMs > statSync(file).mtimeMs) {
-      console.log(`${id}: ${before} left as it is, the report in now/ is not the one this plan was made from`);
-      continue;
-    }
-    rmSync(before, { recursive: true, force: true });
-    cpSync(now, before, { recursive: true });
   }
 }
 
 async function main() {
   const plansFrom = opt("--plans", null);
   if (plansFrom) return keepPlans(plansFrom);
-  const stray = args.find((a) => a.startsWith("--") && a !== "--all" && !VALUED.has(a));
+  const stray = args.find((a) => a.startsWith("--") && !SWITCHES.has(a) && !VALUED.has(a));
   if (stray) fail(`no option ${stray}`);
   if (!ids.length && !flag("--all")) fail("name scenes (caustics sky) or pass --all");
   if (stills?.some((s) => !(s >= 0))) fail("--stills takes seconds: --stills 2,12");

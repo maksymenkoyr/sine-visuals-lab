@@ -1,7 +1,7 @@
 export const meta = {
   name: 'scene-deep-check',
   description: 'Per scene: what must stay (record and code), what the pictures show (without having read the record), then one weighed list of changes',
-  whenToUse: 'Run through /scene-factory, after `npm run scene-check` has written its reports.',
+  whenToUse: 'Run through /scene-factory, after `npm run scene-check -- <ids> --before` has written its reports.',
   phases: [
     { title: 'Keep', detail: 'what the owner asked for, and what each control does in the code' },
     { title: 'Look', detail: 'what the strips and song sheets show, scored against the bar' },
@@ -28,12 +28,13 @@ export const meta = {
 // Agents that only read run as Explore: it loads neither CLAUDE.md nor the
 // memory index, which lists the owner's past picks.
 //
-// args: { scenes: ['caustics', 'sky'], reports: '<dir with one folder per scene>',
+// args: { scenes: ['caustics', 'sky'], reports: '<cache>/scene-check/before',
 //         repo: '<checkout to read>', steer: { sky: 'the owner\'s words, if any' },
 //         guide: '<checkout whose bar and scene-factory.md count, when repo is an older one>',
 //         notes: { sky: 'ideas from whoever runs the line, for Weigh alone' } }
 
 const { scenes, reports, repo, guide = repo, steer = {}, notes = {} } = args
+if (!/\/before\/?$/.test(reports)) throw new Error('reports has to be the before/ folder, which `npm run scene-check -- <ids> --before` writes: any other changes while the plan is made')
 const BAR = `${guide}/docs/scene-bar.md`
 const LESSONS = `${guide}/docs/scene-factory.md`
 
@@ -187,7 +188,7 @@ const lookOnce = (id, again) =>
 const weigh = (id, kept, seen) =>
   agent(
     `Row 3 (Opus 5.6 · medium): merging three sources that disagree into one plan a builder can follow; not row 5 because the call between them is the whole task.\n\n` +
-      `Scene "${id}" of a browser music visualizer, repo ${repo}. The owner's words for this work: "some controls are unneeded, some have bad range either too narrow or too wide and default setup is behind", "delete useless controls", and "bring scenes to the level of scenes in Synesthesia".` +
+      `Scene "${id}" of a browser music visualizer, repo ${repo}. The owner's words for this work: "some controls are unneeded, some have bad range either too narrow or too wide and default setup is behind", "delete useless controls", and to bring their scenes to the level of commercial VJ software.` +
       (steer[id] ? ` For this scene: ${steer[id]}` : '') +
       `\n\nYou have the numbers (${reports}/${id}/report.md, and report.json beside it for every value tried), and two agents' reports below. You may open the strips in ${reports}/${id}/controls/ and moments.jpg to settle a disagreement, and the scene's card and code in ${repo}/src/render/scenes/ to make a change exact.\n\n` +
       `Write the list of changes, in the order to build them.\n` +

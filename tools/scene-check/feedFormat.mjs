@@ -46,7 +46,7 @@ export function hammer(frame, sec, every) {
   frame.pulseOnset = lands || (offBeat && frame.pulseOnset);
   frame.song.kick = lands;
   frame.engine.kick = lands ? 2 : 0;
-  frame.engine.surge = lands ? 2 : offBeat ? frame.engine.surge : 0;
+  frame.engine.surge = lands ? 2 : Math.max(frame.engine.snare, frame.engine.hat);
   frame.engine.low = Math.max(0.25, ring);
   for (let b = 0; b < BANDS / 6; b++) frame.bands[b] = Math.max(0.4 * frame.bands[b], ring);
   return frame;

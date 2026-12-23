@@ -14,21 +14,22 @@ already under it: older directions still hold unless a newer one replaces them.
 
 **An existing scene**
 
-1. `npm run scene-check -- <ids>`: a scene takes a minute or two. Look at
+1. `npm run scene-check -- <ids> --before`: a scene takes a minute or two. Look at
    `moments.jpg` and at the strip of every control with a finding, yourself,
    before any agent does.
 2. Run the workflow `scene-deep-check` with
-   `{ scenes, reports: "<cache>/scene-check/now", repo: "<this checkout>", steer,
-   notes }`. The script prints the folder; `steer` maps a scene id to its
-   directions, `notes` to what you saw yourself and where you would take it,
-   which only the weighing agent reads. On a second round `notes` opens with
+   `{ scenes, reports: "<cache>/scene-check/before", repo: "<this checkout>", steer,
+   notes }`. The script prints the folder, and only `--before` writes there, so
+   the builder compares with what the plan was made from. `steer` maps a scene id
+   to its directions, `notes` to what you saw yourself and where you would take
+   it, which only the weighing agent reads. On a second round `notes` opens with
    what the last plan (`plans/<id>.json`) put off as "Next round:". At most
    three scenes a run: each takes three agents.
 3. `npm run scene-check -- --plans <the run's result file>` keeps each plan as
-   `plans/<id>.json`, and the report it was made from in `before/<id>/`. Check the
-   plan against the strips, and edit the file where you can see it is wrong. Show
-   the owner the list in a few lines and go on; they can stop you. Only what is
-   under `ask` waits for them, and the rest doesn't wait for that.
+   `plans/<id>.json`. Check the plan against the strips, and edit the file where
+   you can see it is wrong. Show the owner the list in a few lines and go on; they
+   can stop you. Only what is under `ask` waits for them, and the rest doesn't
+   wait for that.
 4. Run the workflow `scene-build` with `{ scenes: [{ id, steer, notes }], base,
    reports: "<cache>/scene-check" }`; `base` is a branch that has this check.
    Each scene gets a builder in its own worktree and branch (`scene-<id>`), which
