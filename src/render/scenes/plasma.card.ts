@@ -3,7 +3,7 @@ import type { Scene, SceneCard } from "../scene.ts";
 import type { SceneSetting } from "../sceneSettings.ts";
 
 // This scene's gallery section and the day it was added (scenes/sceneModules.ts).
-export const gallery = { stage: "development", added: "2026-11-07" } as const;
+export const gallery = { stage: "released", added: "2026-11-07" } as const;
 
 const SETTINGS: SceneSetting[] = [
   {
@@ -11,10 +11,10 @@ const SETTINGS: SceneSetting[] = [
     label: "Size",
     description: "How big the plasma's shapes are — further right shows fewer, larger ones.",
     group: "Form",
-    min: 0.4,
-    max: 2.5,
+    min: 0.7,
+    max: 1.8,
     step: 0.05,
-    default: 1,
+    default: 1.3,
     auto: { density: -0.2 },
   },
   {
@@ -23,18 +23,18 @@ const SETTINGS: SceneSetting[] = [
     description: "How hard the plasma is folded — smooth marbling at the left, tight streaky folds at the right.",
     group: "Form",
     min: 0,
-    max: 2,
+    max: 1.6,
     step: 0.05,
-    default: 1,
+    default: 0.8,
     auto: { dynamics: 0.2 },
   },
   {
     key: "lines",
     label: "Lines",
-    description: "How many glowing contour lines run through the plasma.",
+    description: "How much glowing outline runs through the plasma: none at the left, dense at the right.",
     group: "Form",
     min: 0,
-    max: 3,
+    max: 1.5,
     step: 0.05,
     default: 1,
     auto: { density: 0.25, brightness: 0.1 },
@@ -53,7 +53,7 @@ const SETTINGS: SceneSetting[] = [
   {
     key: "rush",
     label: "Rush",
-    description: "How much louder music speeds the churn up.",
+    description: "How much louder music speeds the plasma up and sets more of it alight.",
     group: "Motion",
     min: 0,
     max: 2,
@@ -77,7 +77,7 @@ const SETTINGS: SceneSetting[] = [
   {
     key: "sweep",
     label: "Sweep",
-    description: "How far a kick sends every glowing line across the plasma before it settles back.",
+    description: "How strongly a kick runs through the glowing lines, from the hot cores outward.",
     group: "Motion",
     min: 0,
     max: 2,
@@ -87,20 +87,9 @@ const SETTINGS: SceneSetting[] = [
     drive: { default: "anim.kickOnset", hit: { reactionLabel: "sweep" } },
   },
   {
-    key: "glow",
-    label: "Glow",
-    description: "How bright the contour lines burn.",
-    group: "Look",
-    min: 0,
-    max: 2,
-    step: 0.05,
-    default: 1,
-    auto: { brightness: 0.2 },
-  },
-  {
     key: "flash",
     label: "Flash",
-    description: "How hard a hit flashes the lines brighter and wider.",
+    description: "How hard a hit flashes the glowing lines.",
     group: "Look",
     min: 0,
     max: 2,
@@ -110,19 +99,9 @@ const SETTINGS: SceneSetting[] = [
     drive: { default: "feature.onset", hit: { reactionLabel: "flash" } },
   },
   {
-    key: "haze",
-    label: "Violet",
-    description: "How much violet haze fills the dark channels.",
-    group: "Look",
-    min: 0,
-    max: 2,
-    step: 0.05,
-    default: 1,
-  },
-  {
     key: "colors",
     label: "Colour",
-    description: "Crimson keeps the measured red; Room takes the room palette.",
+    description: "Crimson burns from violet blue through red to nearly white; Room takes the room palette.",
     group: "Look",
     min: 0,
     max: 1,
@@ -137,8 +116,9 @@ const SETTINGS: SceneSetting[] = [
 export const card: SceneCard = {
   id: "plasma",
   name: "Plasma",
-  energy: 0.5,
+  energy: 0.2,
   settings: SETTINGS,
+  finish: 0.8,
 };
 
 export const loadBody = (): Promise<Scene> => import("./plasma.ts").then((m) => m.plasmaScene);

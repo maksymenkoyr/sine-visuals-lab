@@ -1,6 +1,7 @@
 import { createFullscreenScene } from "../fullscreenScene.ts";
 import { card } from "./ink.card.ts";
-import { NOISE_HASH_GLSL, NOISE_MASK, wrapFlow } from "../noiseHash.ts";
+import { wrapFlow } from "../noiseHash.ts";
+import { createNoiseCells, NOISE_CELLS_GLSL } from "../noiseCells.ts";
 import { createScaledPhase } from "../flowClock.ts";
 
 /**
@@ -332,9 +333,9 @@ mat2 rot2(float a) {
   return mat2(c, -s, s, c);
 }
 
-// The integer lattice hash (hashCell) — see the file header's precision
-// paragraph and noiseHash.ts.
-${NOISE_HASH_GLSL}
+// The integer lattice hash, read from noiseCells.ts's table — see the file
+// header's precision paragraph and noiseHash.ts.
+${NOISE_CELLS_GLSL}
 
 // Value noise with a smooth blend over the periodic lattice, and an fbm
 // rotated between octaves so its ridges don't line up with the axes.
@@ -342,11 +343,8 @@ float vnoise(vec2 p) {
   vec2 i = floor(p);
   vec2 f = fract(p);
   vec2 u = f * f * (3.0 - 2.0 * f);
-  float a = hashCell(i, ${NOISE_MASK}, 0u);
-  float b = hashCell(i + vec2(1.0, 0.0), ${NOISE_MASK}, 0u);
-  float c = hashCell(i + vec2(0.0, 1.0), ${NOISE_MASK}, 0u);
-  float d = hashCell(i + vec2(1.0, 1.0), ${NOISE_MASK}, 0u);
-  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+  vec4 c = cellCorners(i);
+  return mix(mix(c.x, c.y, u.x), mix(c.z, c.w, u.x), u.y);
 }
 
 // site picks this call's block of per-octave flow offsets in uNoiseFlow
@@ -484,8 +482,12 @@ void main() {
 }
 `;
 
+const cells = createNoiseCells();
+
 export const inkScene = createFullscreenScene(card.id, card.name, FRAG, {
   settings: card.settings,
+  beforeDraw: ({ gl }, prog) => cells.bind(gl, prog, 0),
+  onDispose: ({ gl }) => cells.dispose(gl),
   extraUniformDecls: `uniform float uParams[${PARAM_COUNT}];\nuniform float uStretchEnv;\nuniform float uNoiseFlow[${NOISE_FLOW_LEN}];\nuniform float uSinPhase[${SIN_FLOW_RATES.length}];`,
   extraUniforms: (() => {
     const drift = createParamDrift();

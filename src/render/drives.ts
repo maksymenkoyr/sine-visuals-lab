@@ -209,9 +209,8 @@ import { createWireModState, freshWireMod, clampWireMod, sameWireMod, stepWireMo
  * setting and nothing else changes: `value()`/`valueOf()` return the
  * caller's own `rest` argument (default 0) in that case, skipping `gain`
  * and the generic gate entirely, rather than reading `combine()`'s honest 0
- * for an empty sum. A caller whose neutral silence isn't 0 (physarum2's
- * `nutrient`) passes its own `rest`; every
- * other caller's implicit 0 is exactly right for a hit-only setting (Beat
+ * for an empty sum. A caller whose neutral silence isn't 0 passes its own
+ * `rest`; every other caller's implicit 0 is exactly right for a hit-only setting (Beat
  * flash, Beat ripple) that simply has nothing to react to. `uniformPair()`
  * has no `rest` of its own — an unplugged patch still uploads `{drive: 0,
  * custom: 1}` — so this is also why every GLSL coupling built on that pair

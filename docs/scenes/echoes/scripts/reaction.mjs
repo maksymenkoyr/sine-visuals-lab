@@ -9,7 +9,7 @@
 // also sets the trail, is unplugged instead, so it rests at its middle.
 //
 //   node reaction.mjs --port P --wav song.wav --out results.jsonl \
-//        [--shapes 0,6,9] [--wires all,flow,kick,breathe,shock] [--from 6] [--seconds 16]
+//        [--shapes 0,6,9] [--wires all,flow,kick,shock] [--from 6] [--seconds 16]
 //        [--settings JSON]
 import { appendFileSync } from "node:fs";
 import { launchWithMic, openScene } from "../../../../tools/ref-browser.mjs";
@@ -23,13 +23,13 @@ const port = opt("--port", "5373");
 const wav = opt("--wav");
 const out = opt("--out");
 const shapes = opt("--shapes", "0,6,9").split(",").map(Number);
-const wires = opt("--wires", "all,flow,kick,breathe,shock").split(",");
+const wires = opt("--wires", "all,flow,kick,shock").split(",");
 const fromSec = Number(opt("--from", "6"));
 const seconds = Number(opt("--seconds", "16"));
 const extra = JSON.parse(opt("--settings", "{}"));
 const NAMES = ["Circle", "Triangle", "Square", "Pentagon", "Hexagon", "Tetrahedron", "Cube", "Octahedron", "Icosahedron", "Tesseract", "16-cell", "24-cell", "Dodecahedron", "Cuboctahedron", "5-cell"];
 
-const AMOUNT_WIRES = ["kick", "breathe", "shock"];
+const AMOUNT_WIRES = ["kick", "shock"];
 function plan(wire) {
   const settings = { spin: 0, drift: 0, ...extra };
   const drives = {};
