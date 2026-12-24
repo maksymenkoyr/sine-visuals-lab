@@ -9,7 +9,7 @@ treble hits riding on top. Ships from the initial commit and is on main
 
 Thin threads of light wandering over dark water, drawn live and moved by your music: free, in your browser, nothing to install.
 
-Each beat sends a ripple ring through the water that bends the light as it passes. High sounds, like hi-hats and cymbals, make the threads sparkle. Each new chord snaps the light into flat steps with a bright line along every edge, like a contour map, before it melts back into water. The pool drifts faster as the music gets louder.
+Each beat sends a ripple ring through the water that bends the light as it passes. High sounds, like hi-hats and cymbals, make the threads sparkle. Each new chord snaps the light into flat steps with a bright line along every edge, like a contour map, before it melts back into water. The water drifts faster as the music gets louder.
 
 Put it on a big screen at a party or behind a DJ set and let it run: it keeps following the music with nobody at the controls.
 
