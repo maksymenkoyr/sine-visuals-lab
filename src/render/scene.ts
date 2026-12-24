@@ -2,6 +2,7 @@ import type { FeatureFrame } from "../audio/types.ts";
 import type { QualitySettings } from "./quality.ts";
 import type { Palette } from "./palette.ts";
 import { registerVariant, type SceneSetting } from "./sceneSettings.ts";
+import { sharedSettings } from "./sharedSettings.ts";
 import type { AnimFrame } from "./animClock.ts";
 import type { SceneDrives } from "./drives.ts";
 
@@ -59,10 +60,10 @@ export interface PanelSection {
 export interface SceneCard {
   id: string;
   name: string;
-  /** 0 calm to 1 peak: how much the picture moves, and less so how bright and
-   *  how full it is, ranked against the other scenes on the same nine seconds
-   *  of a song. Measured, not judged (the table is in the pull request of
-   *  issue #863); measure again when a scene's picture changes. Autopilot
+  /** 0 calm to 1 peak: how much the picture moves with a song, and less so how
+   *  bright it is, as `npm run scene-check -- --all --only scene` measures the
+   *  two, ranked against the other scenes (the table is in the pull request of
+   *  issue #863). Measure again when a scene's picture changes. Autopilot
    *  picks scenes by it (matchAutopilot.ts); a scene without one counts as
    *  SCENE_ENERGY_DEFAULT. A draft needs none. */
   energy?: number;
@@ -74,6 +75,9 @@ export interface SceneCard {
    *  plain per-setting rows — see PanelSection above. Omit for a scene with
    *  nothing custom to show (every setting renders as an ordinary row). */
   panel?: readonly PanelSection[];
+  /** How much of the house finish (pictureStage.ts) this scene is shown with
+   *  until someone moves the Finish slider, 0 to 1. Omitted = none. */
+  finish?: number;
   /** Settings the arrow keys move while this scene is on screen — see
    *  SceneArrows. Omit for a scene the arrows leave alone. */
   arrows?: SceneArrows;
@@ -159,6 +163,8 @@ export interface SceneGallery {
 const registry = new Map<string, Scene>();
 
 export function registerScene(scene: Scene): void {
+  // On the registered object alone: the body keeps the card's own list.
+  scene.settings = [...(scene.settings ?? []), ...sharedSettings(scene)];
   registry.set(scene.id, scene);
   registerVariant(scene.id, scene.settings);
 }

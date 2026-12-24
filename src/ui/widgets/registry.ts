@@ -67,7 +67,7 @@ import type { CardSpec } from "../controlsKit.ts";
  *  `opts.linked` doc comment below for the full contract. */
 export interface LinkedSetting {
   /** The same-param setting on another selected item (e.g. another
-   *  strain's own Nutrient spec). */
+   *  strain's own Sensor range spec). */
   spec: SceneSetting;
   /** This item's own short display name (e.g. "PP-C3"), for a "Mixed — …"
    *  drive summary. */

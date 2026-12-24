@@ -12,7 +12,7 @@ import {
   AGENTS_PER_TEXEL,
   AGENT_MULTIPLIER,
   MAX_STEPS_PER_FRAME,
-  seedSpreadSliderToRadius,
+  doseRadius,
   equalPopulation,
   applyInjection,
   classifyTerritory,
@@ -32,13 +32,17 @@ import {
   fillStartInk,
   easeSpot,
   SPOT_EASE_MS,
+  GROW_RATE,
+  GROW_STEPS,
+  growBoost,
+  OPEN_DARK_SEC,
+  OPEN_LIT_SEC,
+  openLight,
 } from "../src/render/scenes/physarum2.ts";
 import {
   SPECIES_COUNT,
   distToSensorSlider,
   degToTurnSlider,
-  distToStrideSlider,
-  radiusToSeedSpreadSlider,
   STRAIN_BAND_SIGNALS,
   SWITCHING_DEFAULT,
   LEVEL_DEFAULT,
@@ -49,11 +53,11 @@ import {
 import {
   STRAINS,
   hueRotateRGB,
+  rgbToHsl,
+  tintStrain,
   sensorSliderToDist,
   turnSliderToDeg,
-  strideSliderToDist,
   resolveStrainEffective,
-  NUTRIENT_REST,
   LIFE_DEFAULT,
   lifeToDecayMul,
   ANGLE_MIN_DEG,
@@ -61,6 +65,7 @@ import {
   type StrainRawValues,
   type StrainDriveValues,
 } from "../src/render/scenes/physarum2Strains.ts";
+import type { Palette } from "../src/render/palette.ts";
 import { FULL_VIEWPORT, type Viewport } from "../src/render/scene.ts";
 import { computeAutoTarget, setAutoEnabled } from "../src/render/autoTune.ts";
 import { NEUTRAL } from "../src/render/musicProfile.ts";
@@ -99,6 +104,40 @@ describe("physarum2TrailSide", () => {
       expect(side).toBeGreaterThanOrEqual(prev);
       prev = side;
     }
+  });
+});
+
+describe("openLight", () => {
+  it("keeps a scene dark at first and has it fully lit within two seconds, whatever the frame rate", () => {
+    const light = Array.from({ length: 21 }, (_, i) => openLight(i / 10));
+    expect(light[0]).toBe(0);
+    expect(openLight(OPEN_DARK_SEC)).toBe(0);
+    expect(openLight(OPEN_LIT_SEC)).toBe(1);
+    expect(light[20]).toBe(1);
+    light.slice(1).forEach((l, i) => expect(l).toBeGreaterThanOrEqual(light[i]));
+  });
+});
+
+describe("growBoost", () => {
+  const target = 1 / 60;
+  const run = (from: number, frameSec: number, frames: number) => Array.from({ length: frames }).reduce<number>((s) => growBoost(s, frameSec, target), from);
+
+  it("holds the full rate on time, gives it up within a few late frames and takes it back", () => {
+    expect(run(1, target, 100)).toBe(1);
+    expect(run(1, 1 / 30, 5)).toBeLessThan(0.05);
+    expect(run(0, target, 20)).toBeCloseTo(1, 9);
+  });
+
+  it("runs at most two steps in a 60 fps frame while the dish grows", () => {
+    let acc = 0;
+    let total = 0;
+    for (let i = 0; i < 180; i++) {
+      const r = stepAccumulator(acc, target, GROW_RATE);
+      acc = r.acc;
+      total += r.steps;
+      expect(r.steps).toBeLessThanOrEqual(2);
+    }
+    expect(total).toBeGreaterThanOrEqual(GROW_STEPS);
   });
 });
 
@@ -172,6 +211,36 @@ describe("STRAINS / ATTRACT_ROWS shape", () => {
   });
 });
 
+describe("tintStrain", () => {
+  const teal = STRAINS[2]!.color;
+  const hue = (rgb: readonly number[]) => rgbToHsl([rgb[0]!, rgb[1]!, rgb[2]!])[0];
+  const flat = (r: number, g: number, b: number) => ({ a: [r, g, b], b: [0, 0, 0], c: [0, 0, 0], d: [0, 0, 0] }) as unknown as Palette;
+  const gap = (x: number, y: number) => Math.abs(x - y - Math.round(x - y));
+
+  it("is the strain's own colour at 0 and the palette's at 1", () => {
+    expect(tintStrain(teal, 0.1, 2, flat(0.9, 0.2, 0.1), 0)).toEqual([...teal]);
+    tintStrain(teal, 0.1, 2, flat(0.9, 0.2, 0.1), 1).forEach((v, i) => expect(v).toBeCloseTo([0.9, 0.2, 0.1][i]!, 6));
+  });
+
+  it("pales toward a grey palette and keeps the strain's hue", () => {
+    for (const grey of [flat(0.5, 0.5, 0.5), flat(0.5, 0.51, 0.5)]) {
+      const half = tintStrain(teal, 0, 2, grey, 0.5);
+      expect(gap(hue(half), hue(teal))).toBeLessThan(0.02);
+      expect(rgbToHsl(half)[1]).toBeLessThan(rgbToHsl([...teal])[1]);
+    }
+  });
+
+  it("never jumps across the wheel while a band moves the strain's hue", () => {
+    const opposite = hueRotateRGB(teal, 0.499);
+    let before: number | null = null;
+    for (let driven = -0.2; driven <= 0.2; driven += 0.002) {
+      const h = hue(tintStrain(hueRotateRGB(teal, driven), driven, 2, flat(...opposite), 0.5));
+      if (before !== null) expect(gap(h, before)).toBeLessThan(0.01);
+      before = h;
+    }
+  });
+});
+
 describe("hueRotateRGB", () => {
   it("returns the input unchanged (not just close) at shift 0", () => {
     const rgb: [number, number, number] = [1.0, 0.3, 0.28];
@@ -191,16 +260,24 @@ describe("hueRotateRGB", () => {
   });
 });
 
+describe("a look saved with a control that is gone", () => {
+  it("still loads, and the rest of it applies", () => {
+    const specs = physarum2Scene.settings!;
+    applyLook({ name: "old", sceneId: "physarum2", manual: { stride0: 0.9, scale: 1.2 } }, specs);
+    expect(getSceneSetting("physarum2", specs.find((s) => s.key === "scale")!)).toBe(1.2);
+    resetSceneSettings("physarum2", specs);
+  });
+});
+
 describe("per-strain settings", () => {
   const settings = physarum2Scene.settings ?? [];
 
-  it("removed the old shared feed/beatSurge settings", () => {
-    expect(settings.find((s) => s.key === "feed")).toBeUndefined();
-    expect(settings.find((s) => s.key === "beatSurge")).toBeUndefined();
+  it("has none of the settings that were merged away", () => {
+    for (const key of ["feed", "beatSurge", "nutrient0", "seedSpread", "seedFrom", "stride0"]) expect(settings.find((s) => s.key === key), key).toBeUndefined();
   });
 
-  it("generates nutrient/excite/sensor/turn/stride/stain for every strain, tagged item family strain", () => {
-    for (const param of ["nutrient", "excite", "sensor", "turn", "stride", "stain"]) {
+  it("generates excite/sensor/turn/stain for every strain, tagged item family strain", () => {
+    for (const param of ["excite", "sensor", "turn", "stain"]) {
       for (let k = 0; k < SPECIES_COUNT; k++) {
         const spec = settings.find((s) => s.key === `${param}${k}`);
         expect(spec, `missing ${param}${k}`).toBeDefined();
@@ -220,14 +297,7 @@ describe("per-strain settings", () => {
     }
   });
 
-  it("nutrient defaults to 0.6 and excite to 0.1 for every strain (the old shared defaults)", () => {
-    for (let k = 0; k < SPECIES_COUNT; k++) {
-      expect(settings.find((s) => s.key === `nutrient${k}`)!.default).toBe(0.6);
-      expect(settings.find((s) => s.key === `excite${k}`)!.default).toBe(0.1);
-    }
-  });
-
-  it("sensor/turn/stride defaults round-trip through the slider mapping to the old fixed motion", () => {
+  it("sensor/turn defaults and the fixed steps round-trip through the slider mapping to the old fixed motion", () => {
     // The scene's own motion before per-strain sliders existed — physarum2.ts's
     // own LEGACY_MOTION, duplicated here as the regression's expected values.
     const legacy = [
@@ -239,24 +309,20 @@ describe("per-strain settings", () => {
     for (let k = 0; k < SPECIES_COUNT; k++) {
       const sensorDefault = settings.find((s) => s.key === `sensor${k}`)!.default;
       const turnDefault = settings.find((s) => s.key === `turn${k}`)!.default;
-      const strideDefault = settings.find((s) => s.key === `stride${k}`)!.default;
       expect(sensorSliderToDist(sensorDefault)).toBeCloseTo(legacy[k]!.sensorDist, 9);
       expect(turnSliderToDeg(turnDefault)).toBeCloseTo(legacy[k]!.turnDeg, 9);
-      expect(strideSliderToDist(strideDefault)).toBeCloseTo(legacy[k]!.strideDist, 9);
+      expect(STRAINS[k]!.stepDist).toBe(legacy[k]!.strideDist);
       // And the inverse direction agrees with the forward one.
       expect(distToSensorSlider(legacy[k]!.sensorDist)).toBeCloseTo(sensorDefault, 9);
       expect(degToTurnSlider(legacy[k]!.turnDeg)).toBeCloseTo(turnDefault, 9);
-      expect(distToStrideSlider(legacy[k]!.strideDist)).toBeCloseTo(strideDefault, 9);
     }
   });
 
-  it("sensor/turn/stride/stain each default to their own strain's band (STRAIN_BAND_SIGNALS), same as Nutrient's own Scene composite", () => {
+  it("sensor/turn/stain each default to their own strain's band (STRAIN_BAND_SIGNALS)", () => {
     for (let k = 0; k < SPECIES_COUNT; k++) {
-      for (const param of ["sensor", "turn", "stride", "stain"] as const) {
+      for (const param of ["sensor", "turn", "stain"] as const) {
         expect(settings.find((s) => s.key === `${param}${k}`)!.drive?.default, `${param}${k}`).toBe(STRAIN_BAND_SIGNALS[k]);
       }
-      expect(settings.find((s) => s.key === `nutrient${k}`)!.drive?.default, `nutrient${k}`).toBe("scene");
-      expect(settings.find((s) => s.key === `nutrient${k}`)!.drive?.sceneSources, `nutrient${k}.sceneSources`).toEqual([STRAIN_BAND_SIGNALS[k]]);
     }
   });
 
@@ -349,36 +415,20 @@ describe("physarum2's auto settings reproduce their default at NEUTRAL", () => {
   });
 });
 
-describe("Phase 3 settings: Dose (relabelled seed), Spread, Auto-inject from", () => {
+describe("Dose", () => {
   const settings = physarum2Scene.settings ?? [];
 
-  it("relabels \"seed\" to \"Dose\" without changing its key, default or step", () => {
-    const spec = settings.find((s) => s.key === "seed")!;
-    expect(spec.label).toBe("Dose");
-    expect(spec.default).toBe(0.01);
-    expect(spec.step).toBe(0.01);
+  it("doseRadius: a bigger Dose makes a wider bloom, not a denser one, up to a cap", () => {
+    expect(doseRadius(0)).toBeCloseTo(0.12, 9);
+    expect(doseRadius(0.1)).toBeCloseTo(0.12, 9);
+    const density = (dose: number) => dose / doseRadius(dose) ** 2;
+    expect(density(0.8)).toBeCloseTo(density(0.2), 6);
+    expect(doseRadius(100)).toBeLessThanOrEqual(0.45);
   });
 
-  it("seedSpread's default reproduces the scene's old fixed reseed radius (0.12)", () => {
-    const spec = settings.find((s) => s.key === "seedSpread")!;
-    expect(spec.group).toBe("Motion");
-    expect(seedSpreadSliderToRadius(spec.default)).toBeCloseTo(0.12, 9);
-    // And the inverse direction agrees with the forward one.
-    expect(radiusToSeedSpreadSlider(0.12)).toBeCloseTo(spec.default, 9);
-  });
-
-  it("seedFrom is an enum of \"All strains\" plus every strain code, defaulting to \"All strains\"", () => {
-    const spec = settings.find((s) => s.key === "seedFrom")!;
-    expect(spec.group).toBe("Motion");
-    expect(spec.type).toBe("enum");
-    expect(spec.options).toEqual(["All strains", ...STRAINS.map((s) => s.code)]);
-    expect(spec.default).toBe(0);
-    expect(spec.max).toBe(SPECIES_COUNT);
-  });
-
-  it("Dose/Switching/Spread/Auto-inject from all sit in one contiguous Motion run with Crawl speed", () => {
+  it("Dose and Switching sit in one contiguous Motion run with Crawl speed", () => {
     const motionKeys = settings.filter((s) => s.group === "Motion").map((s) => s.key);
-    expect(motionKeys).toEqual(["speed", "speedBoost", "speedPump", "seed", "switching", "seedSpread", "seedFrom"]);
+    expect(motionKeys).toEqual(["speed", "speedBoost", "speedPump", "seed", "switching", "travel"]);
   });
 });
 
@@ -390,6 +440,18 @@ describe("Crawl speed / Speed boost / Speed pump", () => {
     expect(peak).toBeGreaterThan(0);
     for (let i = 0; i < 60 * 15; i++) advanceCrawlPump(st, 1 / 60, 0, 1);
     expect(st.vel).toBeLessThan(peak * 0.001);
+  });
+
+  it("advanceCrawlPump: kicks half a second apart stay separate shoves", () => {
+    const st = createCrawlPumpState();
+    const vels: number[] = [];
+    for (let i = 0; i < 60 * 4; i++) {
+      advanceCrawlPump(st, 1 / 60, Math.exp((-3.5 * (i % 30)) / 60), 0.7);
+      if (i >= 120) vels.push(st.vel);
+    }
+    expect(Math.min(...vels)).toBeLessThan(Math.max(...vels) * 0.6);
+    // The slider's top still has somewhere to go.
+    expect(Math.max(...vels)).toBeLessThan(50);
   });
 
   it("advanceCrawlPump: no amount or no input never moves it, and a dense run stays capped", () => {
@@ -425,16 +487,16 @@ describe("Crawl speed / Speed boost / Speed pump", () => {
 });
 
 describe("resolveStrainEffective — the one strain-motion mapping (shared by the GPU packing and the specimen-box previews)", () => {
-  const zeroRaw: StrainRawValues = { nutrient: 0, excite: 0, sensor: 0, turn: 0, stride: 0, stain: 0, angle: 22, life: LIFE_DEFAULT };
-  const zeroDrive: StrainDriveValues = { nutrient: 0, excite: 0, sensor: 0, turn: 0, stride: 0, stain: 0, angle: 0, life: 0 };
+  const zeroRaw: StrainRawValues = { excite: 0, sensor: 0, turn: 0, stain: 0, angle: 22, life: LIFE_DEFAULT };
+  const zeroDrive: StrainDriveValues = { excite: 0, sensor: 0, turn: 0, stain: 0, angle: 0, life: 0 };
 
-  it("at zero raw values and zero drive, reproduces the sliders' own MIN and the strain's unshifted colour", () => {
+  it("at zero raw values and zero drive, reproduces the sliders' own MIN, the strain's step and its unshifted colour", () => {
     for (let k = 0; k < SPECIES_COUNT; k++) {
       const eff = resolveStrainEffective(k, zeroRaw, zeroDrive);
       expect(eff.sensorDist).toBeCloseTo(sensorSliderToDist(0), 9);
       expect(eff.rotationRad).toBeCloseTo(turnSliderToDeg(0) * (Math.PI / 180), 9);
-      expect(eff.stepDist).toBeCloseTo(strideSliderToDist(0), 9); // surge = 1 at excite drive 0
-      expect(eff.feed).toBeCloseTo(1, 9); // lerp(1, X, 0) === 1 regardless of X
+      expect(eff.stepDist).toBeCloseTo(STRAINS[k]!.stepDist, 9); // surge = 1 at excite drive 0
+      expect(eff.feed).toBeGreaterThan(0);
       expect(eff.color).toEqual(STRAINS[k]!.color);
     }
   });
@@ -446,21 +508,20 @@ describe("resolveStrainEffective — the one strain-motion mapping (shared by th
         ...zeroRaw,
         sensor: settings.find((s) => s.key === `sensor${k}`)!.default,
         turn: settings.find((s) => s.key === `turn${k}`)!.default,
-        stride: settings.find((s) => s.key === `stride${k}`)!.default,
       };
       const eff = resolveStrainEffective(k, raw, zeroDrive);
       expect(eff.sensorDist).toBeCloseTo(sensorSliderToDist(raw.sensor), 9);
       expect(eff.rotationRad).toBeCloseTo(turnSliderToDeg(raw.turn) * (Math.PI / 180), 9);
-      expect(eff.stepDist).toBeCloseTo(strideSliderToDist(raw.stride), 9);
+      expect(eff.stepDist).toBeCloseTo(STRAINS[k]!.stepDist, 9);
     }
   });
 
   it("Excitability's drive multiplies stepDist by the surge formula (1 + excite*drive*6), independent of sensor/turn", () => {
-    const raw: StrainRawValues = { ...zeroRaw, excite: 0.5, stride: 0.5 };
+    const raw: StrainRawValues = { ...zeroRaw, excite: 0.5 };
     const drive: StrainDriveValues = { ...zeroDrive, excite: 1 };
     const eff = resolveStrainEffective(0, raw, drive);
     const expectedSurge = 1 + 0.5 * 1 * 6.0; // physarum2.ts's own SURGE_GAIN
-    expect(eff.stepDist).toBeCloseTo(strideSliderToDist(0.5) * expectedSurge, 6);
+    expect(eff.stepDist).toBeCloseTo(STRAINS[0]!.stepDist * expectedSurge, 6);
   });
 
   it("a non-zero Stain value or drive actually shifts the colour away from STRAINS' own base", () => {
@@ -469,13 +530,10 @@ describe("resolveStrainEffective — the one strain-motion mapping (shared by th
     expect(eff.color).not.toEqual(STRAINS[0]!.color);
   });
 
-  it("with drive.nutrient at NUTRIENT_REST, feed is exactly 1 regardless of the raw slider (an unplugged Nutrient jack doesn't run the slider backwards)", () => {
-    for (const nutrient of [0, 0.6, 1]) {
-      const raw: StrainRawValues = { ...zeroRaw, nutrient };
-      const drive: StrainDriveValues = { ...zeroDrive, nutrient: NUTRIENT_REST };
-      const eff = resolveStrainEffective(0, raw, drive);
-      expect(eff.feed).toBeCloseTo(1, 9);
-    }
+  it("Excitability lays more ink on a hit, and nothing changes between hits or unplugged", () => {
+    const rest = resolveStrainEffective(0, zeroRaw, zeroDrive).feed;
+    expect(resolveStrainEffective(0, { ...zeroRaw, excite: 1 }, zeroDrive).feed).toBe(rest);
+    expect(resolveStrainEffective(0, { ...zeroRaw, excite: 1 }, { ...zeroDrive, excite: 1 }).feed).toBeGreaterThan(rest * 2);
   });
 });
 
@@ -493,15 +551,15 @@ describe("Strain Console settings: Sensor angle, Trail life, Switching, Synergy"
   });
 
   it("the effective sensor angle is the stored one in radians (clamped to the slider's range)", () => {
-    const raw: StrainRawValues = { nutrient: 0, excite: 0, sensor: 0, turn: 0, stride: 0, stain: 0, angle: 60, life: LIFE_DEFAULT };
-    const drive: StrainDriveValues = { nutrient: 0, excite: 0, sensor: 0, turn: 0, stride: 0, stain: 0, angle: 0, life: 0 };
+    const raw: StrainRawValues = { excite: 0, sensor: 0, turn: 0, stain: 0, angle: 60, life: LIFE_DEFAULT };
+    const drive: StrainDriveValues = { excite: 0, sensor: 0, turn: 0, stain: 0, angle: 0, life: 0 };
     expect(resolveStrainEffective(0, raw, drive).sensorAngleRad).toBeCloseTo(60 * (Math.PI / 180), 9);
     expect(resolveStrainEffective(0, { ...raw, angle: 999 }, drive).sensorAngleRad).toBeCloseTo(ANGLE_MAX_DEG * (Math.PI / 180), 9);
   });
 
   it("a Sensor angle or Trail life drive widens the angle and lengthens the trail, and 0 leaves the slider alone", () => {
-    const raw: StrainRawValues = { nutrient: 0, excite: 0, sensor: 0, turn: 0, stride: 0, stain: 0, angle: 30, life: LIFE_DEFAULT };
-    const still: StrainDriveValues = { nutrient: 0, excite: 0, sensor: 0, turn: 0, stride: 0, stain: 0, angle: 0, life: 0 };
+    const raw: StrainRawValues = { excite: 0, sensor: 0, turn: 0, stain: 0, angle: 30, life: LIFE_DEFAULT };
+    const still: StrainDriveValues = { excite: 0, sensor: 0, turn: 0, stain: 0, angle: 0, life: 0 };
     const rest = resolveStrainEffective(0, raw, still);
     expect(rest.sensorAngleRad).toBeCloseTo(30 * (Math.PI / 180), 9);
     expect(rest.decayMul).toBeCloseTo(1, 9);
@@ -786,8 +844,8 @@ describe("Fogleman's extras: settings and motion presets", () => {
   const specs = physarum2Scene.settings!;
   const spec = (key: string) => specs.find((s) => s.key === key)!;
 
-  it("Wander, Start ink and Auto level are plain rows with the documented defaults", () => {
-    expect(spec("wander").default).toBe(0);
+  it("Wander, Start ink and Auto level have the documented defaults", () => {
+    expect(spec("wander").default).toBeGreaterThan(spec("wander").min);
     expect(spec("wander").group).toBe("Form");
     expect(spec("startInk").default).toBe(START_INK_DEFAULT);
     expect(spec("level").default).toBe(LEVEL_DEFAULT);

@@ -161,7 +161,9 @@ Darker means more important.
         tracker's BPM. For DJs · `src/render/tapTempo.ts`
   - ●○○ **Look**
     - ●○○ **Master card** — Scale, Expansion and its shape for the whole
-      scene, and Auto for everything · `src/ui/leashGauge.ts`
+      scene, its Finish (a soft glow, grain and darker edges over the
+      picture), and Auto for everything · `src/ui/leashGauge.ts`,
+      `src/render/pictureStage.ts`
     - ●○○ **Scene card** — the scene's own settings, each with Auto and
       Reset, plus any custom widget the scene declares ·
       `src/render/sceneSettings.ts`, `src/ui/widgets/registry.ts`

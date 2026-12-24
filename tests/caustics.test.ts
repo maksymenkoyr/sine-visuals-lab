@@ -11,10 +11,12 @@ import {
   createPumpState,
   FRAG,
   DENSITY_GLIDE_SEC,
+  DENSITY_TOP,
   densityTargetFor,
   driftFlows,
   driftRatePerSec,
   focusSharp,
+  musicLight,
   fogFloorCut,
   fogRestingSharp,
   sparkleBrightGain,
@@ -394,15 +396,15 @@ describe("caustics caustic density", () => {
   // drives.ts's header's "Nothing plugged in" paragraph: an unplugged jack
   // (drive 0) leaves exactly the slider, never the coarsest cells; and #453:
   // Density reach 0 holds the slider at any reading.
-  it("densityTargetFor is the slider at drive 0 or reach 0, rises with both, and stays in 0..1", () => {
-    for (const slider of [0, 0.35, 0.7, 1]) {
+  it("densityTargetFor is the slider at drive 0 or reach 0, rises with both, and stays in 0..DENSITY_TOP", () => {
+    for (const slider of [0, 0.25, 0.35, DENSITY_TOP]) {
       for (const reach of [0, 0.15, 0.5, 1]) {
         expect(densityTargetFor(slider, reach, 0)).toBeCloseTo(slider, 10);
         let prev = densityTargetFor(slider, reach, 0);
         for (const drive of [0.25, 0.5, 1, 2]) {
           const t = densityTargetFor(slider, reach, drive);
           expect(t).toBeGreaterThanOrEqual(prev);
-          expect(t).toBeLessThanOrEqual(1);
+          expect(t).toBeLessThanOrEqual(DENSITY_TOP);
           if (reach === 0) expect(t).toBeCloseTo(slider, 10);
           prev = t;
         }
@@ -410,6 +412,12 @@ describe("caustics caustic density", () => {
       expect(densityTargetFor(slider, 0.5, 1)).toBeGreaterThanOrEqual(densityTargetFor(slider, 0.15, 1));
     }
     expect(densityTargetFor(0.35, 0.15, NaN)).toBeCloseTo(0.35, 10);
+    // A look saved while the slider still ran to 1 draws as it did.
+    for (const drive of [0, 1, 4]) expect(densityTargetFor(0.9, 1, drive)).toBeCloseTo(0.9, 10);
+  });
+
+  it("the Caustic density slider ends where the reach does", () => {
+    expect(causticsScene.settings!.find((s) => s.key === "causticDensity")!.max).toBe(DENSITY_TOP);
   });
 });
 
@@ -602,8 +610,17 @@ describe("caustics level glow (brightnessGain, #449)", () => {
     expect(brightnessGain(1, -0.5, 0, 0, 0)).toBeCloseTo(0.35, 10);
   });
 
+  it("the music's light favours a filament's core over the water between, and never the resting base", () => {
+    expect(musicLight(1)).toBeGreaterThan(1);
+    expect(musicLight(0)).toBeLessThan(1);
+    expect(brightnessGain(0.5, 0.6, 0.5, 1, 0, musicLight(1))).toBeGreaterThan(brightnessGain(0.5, 0.6, 0.5, 1, 0, musicLight(0)));
+    expect(brightnessGain(0, 1, 0, 1, 0, musicLight(1))).toBeCloseTo(0.35, 10);
+    expect(FRAG).toContain(`mix(${musicLight(0).toFixed(2)}, ${musicLight(1).toFixed(2)}, line)`);
+  });
+
   it("FRAG's brightness line is the one brightnessGain mirrors: level glow through its drive, no raw uEnergy", () => {
     expect(FRAG).toContain("uLevelGlow * 1.40 * pow(max(levelGlowDrive(uEnergy), 0.0), 1.50)");
+    expect(FRAG).toContain("float brightMul = rest + musicLight * level;");
     expect(FRAG).not.toContain("pow(uEnergy");
   });
 });

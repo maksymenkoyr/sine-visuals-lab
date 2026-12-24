@@ -1,16 +1,17 @@
 # Chaikin Curves (`chaikin`)
 
-A field of black, round-cornered Voronoi cells on white, a white dot on every
-seed and faint grey lines between neighbouring seeds, flying outward from a
-white core. It opens on one big cell; births fill in from a ring that closes
-on the centre while the zoom starts. The music sets how fast the cells fly
-(Speed), seeds a pulse of extra cells near the centre on each bass hit
-(Births), pulls the field back into one big cell on a drop (Relaunch) and
-brightens the lines with the treble (Lines). On top of the zoom the cells
-move in two layers, each with its own amount: Swell rolls water waves across
-the field, locked to the bar and rising with the level, and Fireflies gives
-every cell its own clock that pops it, pulled into step by its neighbours, by
-the level and by the drop. In development, on main.
+Round-cornered Voronoi cells with lit walls, streaming outward from a small
+dark eye with a hot rim: big thick-walled cells near the frame's edge, fine
+ones round the eye. It opens on that eye, about a third of the frame high;
+births fill in from a ring that closes on it while the field speeds up, and the
+eye wanders slowly off the centre. The music sets how fast the cells fly
+(Speed), sends a ring of light and new cells outward on each kick (Ring), pulls
+the middle back into the eye on a drop (Relaunch) and brightens the threads
+with the treble (Threads). On top of the zoom the cells move in two layers,
+each with its own amount: Swell rolls lit water waves across the field, locked
+to the bar and rising with the level, and Fireflies gives every cell its own
+clock that pops it and lights some of them, pulled into step by its neighbours,
+by the level and by the drop. Released.
 
 ## Where the code is
 
@@ -18,13 +19,15 @@ the level and by the drop. In development, on main.
   `tests/chaikin.test.ts`: `stepLaunch`/`createLaunchState` (zoom `z`,
   launch clock `tau`, the relaunch ease, the kick ring buffer), `frontAt`
   (the birth front, floored at `FRONT_FLOOR`), `zoomIntro` (the zoom's ramp
-  over the opening), `latticeU` (the lattice's radial coordinate, asinh of r
+  over the opening), `ringsNow`/`kickRing`/`kickFlare` (a kick's light),
+  `eyeAt` (where the eye is), `latticeU` (the lattice's radial coordinate, asinh of r
   over `CORE_R`), `splitZoom` (the zoom cut into whole rows plus a fraction,
   in float64) and `kickDeltaZ`. Its header says why the lattice isn't plain
   ln r.
 - `src/render/scenes/chaikin/seeds.ts` — every seed, laid out on the CPU
   each frame into a float array: `fillSeeds` (cells, births as a power
-  weight, kick children via `childAlive`), `rowsFor` (rows that reach the
+  weight, kick children via `childAlive`), `packLight` (a cell's two lights,
+  in the texel's w), `rowsFor` (rows that reach the
   screen's corner), and the texture layout (`TEX_W`, `PHASE_COL`,
   `MAX_ROWS`, `ROW_LO`). Hashes with the same integer hash as
   `noiseHash.ts`, on integer rows wrapped at `ROW_PERIOD`. A frame's `move`
@@ -41,9 +44,10 @@ the level and by the drop. In development, on main.
   three passes — `nearest` (power distance), `survey` (two nearest
   bisectors, dots, line candidates), `verify` (only near a corner or a line:
   is the corner real, is the line's bisector an edge, via `clipEdge`).
-  Rounded corners are a tangent circle; the white core is two fades
-  (`CORE_PX0`/`CORE_PX1` by pixel size, `CORE_FADE_IN`/`CORE_FADE_OUT` by a
-  cell's seed radius).
+  Rounded corners are a tangent circle that takes at most half of either
+  wall and eases out deeper in the cell (`CORNER_DEEP`, `CORNER_EASE`); cells too small to resolve fade to their average
+  (`CORE_PX0`/`CORE_PX1`); the eye and its rim are `EYE`, `HALO` and
+  `HALO_FLARE`.
 - `src/render/scenes/chaikin/card.ts` — the scene's card, loaded with the page: id,
   name, `CHAIKIN_SETTINGS` (exported for the body), the `gallery` record and
   `loadBody`. The body passes the card's id, name and settings to
@@ -55,9 +59,9 @@ the level and by the drop. In development, on main.
   also reads the motion settings and drives; `beforeDraw` steps the
   fireflies once a frame and hands `fillSeeds` the `moveSeed` callback. The
   probe reports the fireflies' `sync` (`fireOrder`).
-- Plugs into: drives (`drives.fired`/`drives.value` for Births, Relaunch,
-  Speed, Swell, Pull and Drop sync; `linesDrive` in GLSL for Lines), the palette roles (`uPalGround`,
-  `palRamp`, `uPalAccent`, for Colours), and `createFullscreenScene`'s
+- Plugs into: drives (`drives.fired`/`drives.value` for Ring, Relaunch,
+  Speed, Swell and Fireflies; `linesDrive` in GLSL for Threads), the palette
+  roles (`palRamp`, `uPalAccent`, for Colours), and `createFullscreenScene`'s
   `beforeDraw`/`onDispose` hooks, added for this scene's texture.
 
 ## References
@@ -225,45 +229,88 @@ and `ours-chaikin/cells-ours.json`):
     change median 17.77 → 17.51, p95 19.88 → 19.57 on the song, median 16.08
     → 15.97, p95 17.43 → 17.39 in silence; hits a minute 400 → 408 on the
     song, 0 → 0 in silence.
+- 2026-12-23 (#913), scene factory: from a black and white diagram to a lit picture.
+  - Scene check before: frame used 98%, song against silence 0.9x, after a kick
+    +10%, lightness 8%, black for 2.0 s, 21 controls. After: 100%, 6.2x, +24%,
+    lightness 37%, 0.5 flashes a second, no fault, 13 controls, 9 in
+    plain view.
+  - Opening: the hole starts at a third of the frame height, closes faster the
+    louder the music, and the zoom moves from the first frame. No spokes in it.
+  - The white core is now a small dark eye with a hot rim: `FRONT_FLOOR` stops
+    the front there. It hides the innermost cells, which were splinters.
+  - Light: walls thicker toward the frame's edge and round across, a glow from
+    the wall into each cell, light streaming from the eye with Speed, crests and
+    fireflies that light their cells, fading trails behind the dots. In silence
+    the whole field dims (`ASLEEP`). One hue family for walls, the accent only
+    for fireflies.
+  - Kick: a ring of light that bursts and slows, a push on the cells it
+    crosses, a flare round the eye and a short throw of the zoom. A ring at a
+    steady speed gave no kick reading (-1%): it covered more of the frame in the
+    lull than on the hit.
+  - The eye wanders off the centre with the zoom, so ten seconds later is
+    another composition.
+  - Cut: Wavelength, Travel, Order, Punch (nobody could aim them; constants in
+    index.ts now), Beat lock, Spread, Drop sync (one story with Pull, now In
+    step; a drop always puts the fireflies on the beat), Dots (now with Lines,
+    as Threads). Births is labelled Ring.
+  - Fixed: cell walls broken off along arcs near the front, because the shader
+    spent its rows on ones that can't hold a seed; solid wedges and barbs at sharp
+    corners, by fitting the circle to the real walls.
+  - Two blind judges, shown both versions unlabelled, chose the new look (97 %
+    sure each); a third scored it 28 of 32 on the bar, against 14. What the old
+    one did better: it went from a huge hole to a dense core, a longer arc over
+    half a minute. Still missing: one layout throughout.
+  - Tried and taken out: a ragged pale core round the eye (read as blocks), solid
+    cone trails (read as golf tees), dots in the accent colour (cyan snow in the
+    middle), the house finish at 0.3 (it only greyed the eye).
+  - GPU, `gpu-bench --scenes chaikin --w 1920 --h 1080 --frames 1500`,
+    interleaved, best of three on a busy machine: 3.9 → 4.6 ms. It was 5.5 ms
+    until threads were left out of small cells and only the shortest thread per
+    pixel was checked. Not measured since the corner change below.
+  - tune-real, a real song at 121 BPM for 20 s, then silence: change median
+    18.38, p95 24.67 on the song, 3.94 and 4.43 in silence; hits a minute 429
+    and 0.
+  - After review: on a portrait screen the eye wanders less, so it stays whole;
+    kicks survive a change of audio source; a strong Fireflies wire no longer
+    scrambles them. Edges goes to 0 again and hides the walls; creases inside
+    cells and torn corners at high Round are gone, bar a few barbs at Round 3.
+    Looks saved before this day are not converted and may open differently.
 
 ## Tuning notes
 
-- Judge the opening (first ~25 s after the scene opens) and the steady state
-  separately; the opening replays after every Relaunch.
-- Births: the visible reaction is the core swelling and relaxing with each
-  bass hit; at 1 the band stays dense through a fast kick pattern. Compare
-  with Births 0 to see it.
+- Judge the opening (the first few seconds with music, longer in silence) and
+  the steady state separately; the opening replays after every Relaunch.
+- Ring: the scene check calls the field chaotic, because one nudge of a slider
+  shifts every cell, so it judges Ring and Speed by overall look and gives them
+  small figures (5 to 6%). Judge them by their strips.
+- A kick has to do its moving in the first tenth of a second. `RING_TAU_SEC`,
+  `RING_FADE_LO` and `LUNGE` carry that; a slower ring loses it.
 - Relaunch: synthetic audio rarely makes a drop; to see it, wire Relaunch to
   a two-bar beat grid (`scripts/shot.mjs --drives`, its header has the JSON).
-- Speed rides Level over a floor, so a quiet passage still drifts.
+- Speed rides Level over a floor, so silence still drifts. At 0 the field and
+  the eye stand still, and a kick no longer throws the zoom.
 - Cells changes the lattice itself, so moving it reshuffles the pattern
   rather than resizing it.
 - Swell and Fireflies: compare against both at 0 to see what they add, and
   set Speed 0 to watch them without the zoom. Swell repeats on every bar, so
-  judge it over a few bars; its Punch shows best near 1. Fireflies tell their
+  judge it over a few bars. Fireflies tell their
   story over a song: watch a quiet passage drift apart and a drop pull them
   together. In full step every cell's weight rises at once, which moves no
-  walls, so a fully synced field only breathes outward.
+  walls, so a fully synced field breathes outward while its lit cells flash.
 
 ## Known issues and next steps
 
-- Only checked on synthetic audio; not yet on a real track or a real drop.
-- The outer rings read 15–20% darker than the reference (its lines look
-  more numerous and brighter); the innermost ring 10% brighter.
-- Around the end of the opening (τ ≈ 20–24 s) the last of the central cell
-  sits in the core as a small black blotch among half-born cells — the
-  reference does much the same, but ours is less tidy.
-- Near the centre the lattice is anisotropic and hidden by the core fade. An
-  isotropic alternative — rows with their own column counts, cells dividing
-  as they fly out — would match the reference's mid-radius sizes without
-  the fade, at the cost of seeds changing identity.
+- Near the centre the lattice is anisotropic, hidden by the eye. An isotropic
+  alternative — rows with their own column counts, cells dividing as they fly
+  out — would cost seeds changing identity.
+- Some of the spokes round the eye end in the air while the hole is still wide:
+  a newborn cell there reaches further than the rows the shader searches.
 - Not yet run on a phone; the seed texture is RGBA32F, uploaded every frame.
   The fireflies' step is the heaviest CPU part, worst at high Cells.
-- The motion layers are checked on synthetic audio only, and the app's
-  synthetic audio has no drop, so Drop sync was seen only in the prototype.
-- With motion on, white wedges at acute corners show more often (Measurements).
-  If they read as glitches on a real screen, a smaller corner radius on cells
-  being squeezed would be the next thing to try.
+- One plane still: the cells differ in size and weight, but nothing lies in front
+  of or behind the net. A second net would cost another cell search per pixel.
+- The look no longer aims at the reference's brightness (black cells, white
+  hairlines); Colours 0 is the nearest to it.
 - Not taken from the prototype: Shockwave and Drum skin (the page still has
   them, with formulas).
 
@@ -292,14 +339,17 @@ and `ours-chaikin/cells-ours.json`):
 ## Resume here
 
 - `npm run dev`, then `/?audio=synthetic&bpm=120#/v/chaikin`.
+- Numbers and pictures: `npm run scene-check -- chaikin`, and `--stills 2,12,22`
+  for edges and gradients at full size.
 - Frames: `node docs/scenes/chaikin/scripts/shot.mjs <prefix> --port P
   --at 1,5,9,15,22,34`; GPU cost: `node tools/gpu-bench.mjs --port P --app
   --scene chaikin --dpr 2 --wait 30` (`--wait` past the opening, which costs
   less than the steady state).
 - Re-measure: `scripts/record.mjs` then `uv run
   docs/scenes/chaikin/hebt-ab/scripts/cells.py <webm> 3 out.json`; set
-  `--settings '{"births":0,"swell":0,"fireflies":0}'` to compare with the
-  silent reference, which has none of the motion.
+  `--settings '{"births":0,"swell":0,"fireflies":0,"colours":0}'` to compare
+  with the silent reference, which has none of the motion. The comparison in
+  Measurements is of the scene before 2026-12-23.
 - Gotchas: a `Float32Array` stores `Math.min(LIFE, age)` as slightly under
   `LIFE`, so compare before storing (the kick ring buffer never retired
   until that was fixed); seed data built inside the shader was the slow
