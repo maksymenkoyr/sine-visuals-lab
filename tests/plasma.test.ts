@@ -2,19 +2,30 @@ import { describe, expect, it } from "vitest";
 import {
   advanceChurn,
   advanceFlash,
+  advanceFront,
   advanceSweep,
   BOIL_OCTAVE_GROWTH,
   BOIL_RATE,
+  BODY_RATE_MAX,
+  bodyCentres,
   boilDepths,
   DRIFT_LEN,
   FIELD_OCTAVES,
   FLASH_TAU_SEC,
+  followLoudness,
+  FRONT_SEC,
+  HEAT_RGB,
+  HEAT_V,
+  LIT_MAX,
+  loudnessLight,
   monotoneTangents,
   OCTAVE_SPEEDUP,
   OCTAVE_TURN,
   plasmaDrifts,
   plasmaTone,
   RUSH_GAIN,
+  STRONG_READING,
+  strongReading,
   SWEEP_PEAK,
   TONE_V,
   TONE_Z,
@@ -86,6 +97,21 @@ describe("plasma churn phase", () => {
   });
 });
 
+describe("plasma strong wires", () => {
+  it("leave a reading up to 1 alone and hold a stronger one under STRONG_READING", () => {
+    for (const x of [0, 0.3, 1]) expect(strongReading(x)).toBe(x);
+    expect(strongReading(2)).toBeGreaterThan(1);
+    expect(strongReading(4)).toBeGreaterThan(strongReading(2));
+    expect(strongReading(4)).toBeLessThan(STRONG_READING);
+  });
+
+  it("never carry the bodies round faster than BODY_RATE_MAX, which the defaults stay under", () => {
+    expect(advanceChurn(0, 0.1, 3, 2, 4, BODY_RATE_MAX)).toBeCloseTo(0.1 * BODY_RATE_MAX);
+    expect(advanceChurn(0, 0.1, 1, 0.8, 1, BODY_RATE_MAX)).toBeCloseTo(advanceChurn(0, 0.1, 1, 0.8, 1));
+    expect(advanceChurn(7, 0.1, 0, 2, 4, BODY_RATE_MAX)).toBe(7);
+  });
+});
+
 describe("plasma sweep envelope", () => {
   it("peaks at a kick's own size about a tenth of a second in, then settles back", () => {
     const dt = 1 / 240;
@@ -145,5 +171,67 @@ describe("plasma tone curve", () => {
     const m = monotoneTangents([0, 1, 2, 3], [0, 1, 1, 2]);
     expect(m[1]).toBe(0);
     expect(m[2]).toBe(0);
+  });
+});
+
+describe("plasma heat ramp", () => {
+  it("runs through its stops in order and never gets darker as it gets hotter", () => {
+    expect(HEAT_V.length).toBe(HEAT_RGB.length);
+    const luma = HEAT_RGB.map(([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b);
+    for (let k = 1; k < HEAT_V.length; k++) {
+      expect(HEAT_V[k]).toBeGreaterThan(HEAT_V[k - 1]);
+      expect(luma[k]).toBeGreaterThan(luma[k - 1]);
+    }
+  });
+});
+
+describe("plasma bodies", () => {
+  it("stay on opposite sides of the middle, the large one well inside the frame", () => {
+    for (let ph = 0; ph < 400; ph += 0.5) {
+      const [x1, y1, x2, y2] = bodyCentres(ph);
+      expect(Math.abs(x1)).toBeLessThan(0.5);
+      expect(Math.abs(y1)).toBeLessThan(0.5);
+      expect(x1 * x2 + y1 * y2).toBeLessThan(0);
+      expect(Math.max(Math.abs(x2), Math.abs(y2))).toBeLessThan(0.8);
+    }
+  });
+});
+
+describe("plasma loudness light", () => {
+  it("rises faster than it falls and settles on the reading", () => {
+    const up = followLoudness(0, 0.1, 1);
+    const down = 1 - followLoudness(1, 0.1, 0);
+    expect(up).toBeGreaterThan(down);
+    expect(followLoudness(0, 60, 0.8)).toBeCloseTo(0.8);
+  });
+
+  it("adds nothing without a reading or with Rush at 0, and never more than LIT_MAX", () => {
+    expect(loudnessLight(0, 2)).toBe(0);
+    expect(loudnessLight(1, 0)).toBe(0);
+    expect(loudnessLight(1, 50)).toBe(LIT_MAX);
+    expect(loudnessLight(1, 0.8)).toBeGreaterThan(loudnessLight(0.7, 0.8) * 2);
+  });
+});
+
+describe("plasma kick front", () => {
+  it("starts over on a kick and arrives after FRONT_SEC", () => {
+    let s = advanceFront({ run: 1, size: 0 }, 0.016, 0.7);
+    expect(s).toEqual({ run: 0, size: 0.7 });
+    s = advanceFront(s, FRONT_SEC / 2, 0);
+    expect(s.run).toBeCloseTo(0.5);
+    s = advanceFront(s, FRONT_SEC, 0);
+    expect(s).toEqual({ run: 1, size: 0.7 });
+  });
+
+  it("arrives between two kicks at tempo 130", () => {
+    expect(FRONT_SEC).toBeLessThan(60 / 130);
+  });
+
+  it("is not cut short by a weaker kick while it still shines brighter", () => {
+    const strong = advanceFront({ run: 1, size: 0 }, 0.016, 1);
+    const ghost = advanceFront(strong, 0.1, 0.1);
+    expect(ghost.size).toBe(1);
+    expect(ghost.run).toBeCloseTo(0.1 / FRONT_SEC);
+    expect(advanceFront(ghost, FRONT_SEC * 0.6, 0.1)).toEqual({ run: 0, size: 0.1 });
   });
 });

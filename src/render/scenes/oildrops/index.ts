@@ -6,12 +6,13 @@
 // the paint fullscreen, then one instanced quad per drop, biggest first,
 // blended over it.
 //
-// Music, each on its drive: Rush (loudness) speeds the sheet everything
-// rides, from the quiet clip's creep to the sweeping clip's pace; Swirl
-// (bass) stirs the eddies up; Shove (a kick) jolts every drop, the small ones
-// most; Pour (a drop in the music) sets a cluster of new drops down that
-// grow and push their neighbours aside; Glitter (treble) sets more of the
-// paint's flakes flashing. With no music the sheet still drifts and turns at
+// Music, each on its drive: loudness speeds the sheet everything rides
+// (Drift), from the quiet clip's creep to the sweeping clip's pace; a kick (Shove) sends a ring out from one of the
+// big drops that pushes the others apart, bends the paint and lights the rims
+// it passes; a drop in the music (Pour) sets a cluster of new drops down that
+// grow and push their neighbours aside; treble sets more of the paint's flakes
+// flashing (Glitter). The light over the paint and the drops follows the
+// song's loudness itself, whatever Drift is wired to. With no music the sheet still drifts and turns at
 // Drift's pace, the way the paint in the clips never quite stands still.
 import { createProgram, createFullscreenQuad, drawFullscreenQuad, type GLProgram } from "../../gl.ts";
 import { PALETTE_GLSL } from "../../palette.ts";
@@ -23,9 +24,9 @@ import type { Scene, SceneContext } from "../../scene.ts";
 import { COMMON_UNIFORMS_GLSL, DRIVE_GLSL, ROOM_UV_GLSL, SAMPLE_BANDS_GLSL, settingUniformName, uploadCommonUniforms } from "../../sceneCommon.ts";
 import type { SceneSetting } from "../../sceneSettings.ts";
 import { levelOf } from "../../signals.ts";
-import { card } from "./card.ts";
-import { createDropSim, DROP_FLOATS, dropCount, driftSpeed, eddyScale, MAX_DROPS, packDrops, stepDrops, type DropSim, type StepParams } from "./drops.ts";
-import { BOIL_OCTAVE_GROWTH, BOIL_RATE, BOIL_STAGGER, DROP_FRAG, DROP_VERT, FAMILY_RGB, FAMILY_SHADING, PAINT_FRAG, PAINT_FREQ, PAINT_LACUNARITY, PAINT_OCTAVES, PAINT_RGB } from "./glsl.ts";
+import { card, PAINT_ROOM } from "./card.ts";
+import { createDropSim, DROP_FLOATS, dropCount, driftSpeed, MAX_DROPS, packDrops, packRings, RING_COUNT, stepDrops, type DropSim, type StepParams } from "./drops.ts";
+import { BOIL_OCTAVE_GROWTH, BOIL_RATE, BOIL_STAGGER, DROP_FRAG, DROP_VERT, FAMILY_RGB, FAMILY_SHADING, PAINT_FRAG, PAINT_FREQ, PAINT_LACUNARITY, PAINT_OCTAVES, PAINT_RGB, OCTAVE_TURN, WARP_FREQ } from "./glsl.ts";
 
 const ID = card.id;
 const SETTINGS: SceneSetting[] = card.settings ?? [];
@@ -41,6 +42,10 @@ const settingFor = (key: string): SceneSetting => {
 export const GLITTER_REST = 0.45;
 export const GLITTER_GAIN = 0.9;
 
+/** How slowly the ground's light follows the loudness: with the song, not with
+ *  its beats. */
+const LIVE_TAU_SEC = 2;
+
 /** The paint's glitter amount: the slider's own share plus the treble lift,
  *  so an unplugged jack leaves the slider in charge. */
 export function glitterAmount(glitter: number, reading: number): number {
@@ -48,14 +53,27 @@ export function glitterAmount(glitter: number, reading: number): number {
 }
 
 /** Each paint octave's slide offset in its own lattice, wrapped
- *  (noiseHash.ts): the sheet's translation times the octave's frequency. */
+ *  (noiseHash.ts): the sheet's translation, turned and scaled as the shader
+ *  turns and scales the octave. Minus, because the noise is read at the point
+ *  the paint came from. */
 export function paintDrifts(paintX: number, paintY: number, out: Float32Array = new Float32Array(PAINT_OCTAVES * 2)): Float32Array {
   let freq = PAINT_FREQ;
   for (let k = 0; k < PAINT_OCTAVES; k++) {
-    out[k * 2] = wrapFlow(paintX * freq);
-    out[k * 2 + 1] = wrapFlow(paintY * freq);
+    const c = Math.cos(k * OCTAVE_TURN);
+    const s = Math.sin(k * OCTAVE_TURN);
+    out[k * 2] = wrapFlow(-(c * paintX - s * paintY) * freq);
+    out[k * 2 + 1] = wrapFlow(-(s * paintX + c * paintY) * freq);
     freq *= PAINT_LACUNARITY;
   }
+  return out;
+}
+
+/** The same for the lattices the folds and the threads' mask are read on. */
+export function warpDrifts(paintX: number, paintY: number, out: Float32Array = new Float32Array(WARP_FREQ.length * 2)): Float32Array {
+  WARP_FREQ.forEach((freq, k) => {
+    out[k * 2] = wrapFlow(-paintX * freq);
+    out[k * 2 + 1] = wrapFlow(-paintY * freq);
+  });
   return out;
 }
 
@@ -107,11 +125,15 @@ const instData = new Float32Array(MAX_DROPS * DROP_FLOATS);
 const order: number[] = [];
 const drifts = new Float32Array(PAINT_OCTAVES * 2);
 const depths = new Float32Array(PAINT_OCTAVES);
+const warps = new Float32Array(WARP_FREQ.length * 2);
+const rings = new Float32Array(RING_COUNT * 4);
 let sim: DropSim = createDropSim();
 let lastTime: number | null = null;
 let clockSec = 0;
+/** The loudness the ground's light follows, smoothed over LIVE_TAU_SEC. */
+let live = 0;
 
-const params: StepParams = { aspect: 9 / 16, count: 80, size: 1, nested: 0.5, paint: 0, speed: 0, eddy: 1, shove: 0, pour: 0 };
+const params: StepParams = { aspect: 9 / 16, count: 80, size: 1, paint: 0, speed: 0, shove: 0, pour: 0 };
 
 export const oilDropsScene: Scene = {
   ...card,
@@ -144,6 +166,7 @@ export const oilDropsScene: Scene = {
     sim = createDropSim();
     lastTime = null;
     clockSec = Math.random() * 1000;
+    live = 0;
   },
 
   render(ctx, frame, viewport, palette, anim, drives = PASSTHROUGH_DRIVES) {
@@ -165,10 +188,9 @@ export const oilDropsScene: Scene = {
     params.aspect = roomAspect;
     params.count = dropCount(get("drops"));
     params.size = get("size");
-    params.nested = get("nested");
     params.paint = Math.round(get("paint"));
-    params.speed = driftSpeed(get("drift"), get("rush"), drives.value("rush", levelOf(frame)));
-    params.eddy = eddyScale(get("swirl"), drives.value("swirl", anim.low));
+    params.speed = driftSpeed(get("drift"), drives.value("drift", levelOf(frame)));
+    live += (Math.min(1, Math.max(0, levelOf(frame))) - live) * (1 - Math.exp(-Math.min(dt, 0.1) / LIVE_TAU_SEC));
     // fired() consumes the edge and feeds the detector, so both hit drivers
     // are read every frame whatever their settings.
     params.shove = drives.fired("shove", anim.song.kickOnset) ? drives.hitSize("shove") * get("shove") : 0;
@@ -185,6 +207,8 @@ export const oilDropsScene: Scene = {
       prog.setV3v("uPaintMid", paintRgb[1]);
       prog.setV3v("uPaintPale", paintRgb[2]);
       prog.setF("uGlitterAmt", glitterAmt);
+      prog.setF("uRoomColors", params.paint === PAINT_ROOM ? 1 : 0);
+      prog.setF("uLive", live);
     };
 
     gl.disable(gl.DEPTH_TEST);
@@ -192,6 +216,9 @@ export const oilDropsScene: Scene = {
     paintProg.use();
     shared(paintProg);
     paintProg.setFv("uPaintDrift", paintDrifts(sim.paintX, sim.paintY, drifts));
+    paintProg.setFv("uWarpDrift", warpDrifts(sim.paintX, sim.paintY, warps));
+    packRings(sim, rings);
+    paintProg.setV4v("uRing", rings);
     paintProg.setFv("uBoilDepth", boilDepths(clockSec, depths));
     drawFullscreenQuad(gl, quadVao);
 

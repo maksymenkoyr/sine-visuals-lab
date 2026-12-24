@@ -3,7 +3,7 @@ import type { Scene, SceneCard } from "../scene.ts";
 import type { SceneSetting } from "../sceneSettings.ts";
 
 // This scene's gallery section and the day it was added (scenes/sceneModules.ts).
-export const gallery = { stage: "development", added: "2026-10-21" } as const;
+export const gallery = { stage: "released", added: "2026-10-21" } as const;
 
 const SETTINGS: SceneSetting[] = [
   {
@@ -11,11 +11,11 @@ const SETTINGS: SceneSetting[] = [
     label: "Cloud size",
     description: "How big the cloud's blobs are — bigger shows fewer, softer shapes.",
     group: "Form",
-    min: 0.4,
-    max: 2.5,
+    min: 0.6,
+    max: 3,
     step: 0.05,
-    default: 1,
-    auto: { density: -0.2 },
+    default: 1.4,
+    auto: { density: -0.25 },
   },
   {
     key: "warp",
@@ -23,10 +23,10 @@ const SETTINGS: SceneSetting[] = [
     description: "How hard the cloud is twisted — calm puffs at the left, tangled smoke at the right.",
     group: "Form",
     min: 0,
-    max: 2,
-    step: 0.05,
+    max: 3,
+    step: 0.1,
     default: 1,
-    auto: { dynamics: 0.2, brightness: 0.15 },
+    auto: { dynamics: 0.13, brightness: 0.1 },
   },
   {
     key: "filaments",
@@ -36,7 +36,7 @@ const SETTINGS: SceneSetting[] = [
     min: 0,
     max: 2,
     step: 0.05,
-    default: 1,
+    default: 0.8,
     auto: { brightness: 0.3 },
   },
   {
@@ -45,21 +45,21 @@ const SETTINGS: SceneSetting[] = [
     description: "How fast the cloud reshapes itself, even with no music.",
     group: "Motion",
     min: 0,
-    max: 3,
+    max: 2.5,
     step: 0.05,
-    default: 1,
-    auto: { tempo: 0.3, pulse: 0.15 },
+    default: 0.8,
+    auto: { tempo: 0.276, pulse: 0.138 },
   },
   {
     key: "surge",
     label: "Surge",
-    description: "How much the music speeds the churn up.",
+    description: "How much loud music speeds the churn and lights the cloud's heart.",
     group: "Motion",
     min: 0,
-    max: 3,
+    max: 2.5,
     step: 0.05,
     default: 1,
-    auto: { loudness: 0.2 },
+    auto: { loudness: 0.24 },
     drive: { default: "anim.energy" },
   },
   {
@@ -67,41 +67,29 @@ const SETTINGS: SceneSetting[] = [
     label: "Brightness",
     description: "How bright the whole cloud is.",
     group: "Look",
-    min: 0.3,
-    max: 1.6,
+    min: 0.5,
+    max: 1.4,
     step: 0.05,
     default: 1,
   },
   {
-    key: "glow",
-    label: "Glow",
-    description: "How much each hit lights the whole cloud up before it dims again.",
+    key: "wave",
+    label: "Light wave",
+    description: "How strongly each hit sends light out from the bright heart through the threads.",
     group: "Look",
     min: 0,
     max: 2,
     step: 0.05,
     default: 1,
     auto: { loudness: 0.2 },
-    // A pulse, not the bass level: a held level kept the whole picture
+    // A hit, not the bass level: a held level kept the whole picture
     // lifted for an entire song, which read as "brighter", not "reacting".
-    drive: { default: "anim.kickOnset" },
-  },
-  {
-    key: "flare",
-    label: "Flare",
-    description: "How bright the threads flash on a hit before they fade.",
-    group: "Look",
-    min: 0,
-    max: 2,
-    step: 0.05,
-    default: 0.8,
-    auto: { attack: 0.3 },
-    drive: { default: "feature.onset", hit: { reactionLabel: "flare" } },
+    drive: { default: "anim.kickOnset", hit: { reactionLabel: "light wave" } },
   },
   {
     key: "colours",
     label: "Colours",
-    description: "How far the cloud pulls toward the app's own palette instead of the measured blue.",
+    description: "How far the cloud pulls toward the app's own palette instead of its own blue.",
     group: "Look",
     min: 0,
     max: 1,
@@ -114,6 +102,7 @@ export const card: SceneCard = {
   id: "cloud",
   name: "Cosmic Cloud",
   settings: SETTINGS,
+  finish: 0.3,
 };
 
 export const loadBody = (): Promise<Scene> => import("./cloud.ts").then((m) => m.cloudScene);

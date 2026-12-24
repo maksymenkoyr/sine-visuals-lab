@@ -5004,7 +5004,8 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
   // Master: device-wide dials. Scale sets every numeric scene param's normal
   // line (autoTune.ts's resolveSceneSetting; not drives, enums/booleans or
   // Sensitivity/Expansion/Smoothing); Expansion sets how far and how long the music
-  // pulls the picture from it (drives.ts header, "Master Expansion"). Its own
+  // pulls the picture from it (drives.ts header, "Master Expansion"). Under
+  // them the sliders every scene shares, at this scene's own values. Its own
   // always-visible card, not part of the auto system, so it stays on scenes
   // with no settings. Violet like the Scene card because it scales that card.
   const masterCard = createCard({ title: "Master", accent: SCENE_VIOLET });
@@ -5076,7 +5077,9 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
   leashRow.className = "vc-row";
   leashRow.append(leashGauge.el);
   const leashOnScreen = watchOnScreen(leashRow);
-  masterCard.body.append(masterRow.el, masterExpansionRow.el, masterShapeRow.el, leashRow);
+  // The scene's shared sliders (render/sharedSettings.ts), refilled by renderSceneSettings.
+  const sharedRows = document.createElement("div");
+  masterCard.body.append(masterRow.el, masterExpansionRow.el, masterShapeRow.el, leashRow, sharedRows);
 
   // Binds a row's typed entry to deps.customValues. A dev build lifts
   // customReach's bound, for tuning.
@@ -5603,7 +5606,7 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
   const sceneWidgetCardsHost = document.createElement("div");
   /** Every top-level card a Scene-setting row's pin can live in. */
   function pinnableCards(): HTMLElement[] {
-    return [sceneCard.el, ...sceneWidgetCardsHost.querySelectorAll<HTMLElement>(":scope > .vc-card")];
+    return [masterCard.el, sceneCard.el, ...sceneWidgetCardsHost.querySelectorAll<HTMLElement>(":scope > .vc-card")];
   }
   /** The currently `.vc-drive-pinned` row, wherever it lives. */
   function findPinnedRowEl(): HTMLElement | null {
@@ -6063,8 +6066,10 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
   function renderSceneSettings(): void {
     const sceneId = deps.currentSceneId();
     renderedSceneId = sceneId;
-    const specs = deps.getSceneSettings(sceneId);
+    const all = deps.getSceneSettings(sceneId);
+    const specs = all.filter((s) => !s.shared);
     sceneRows.innerHTML = "";
+    sharedRows.innerHTML = "";
     sceneWidgetCardsHost.innerHTML = "";
     sceneRowHandles = [];
     sceneRowSyncs.clear();
@@ -6180,9 +6185,11 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
         sceneRows.appendChild(heading);
       }
       lastGroup = spec.group;
+      // A family's colour is the row's `accent` (not a --vc-accent override) so
+      // the A/T chips, styled from that parameter, tint too.
+      const accent = spec.family !== undefined ? accentForFamily(spec.family) : SCENE_VIOLET;
 
       if (spec.advanced) {
-        // Families don't reach into an advanced run (SceneSetting.family in sceneSettings.ts).
         if (!advancedBody) {
           if (!groupChanged && !first) sceneRows.appendChild(spacer());
           let count = 1;
@@ -6197,7 +6204,7 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
         } else {
           advancedBody.appendChild(spacer());
         }
-        appendSettingRow(advancedBody, sceneId, spec, specs);
+        appendSettingRow(advancedBody, sceneId, spec, specs, accent);
         first = false;
         continue;
       }
@@ -6205,11 +6212,9 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
 
       if (!groupChanged && !first) sceneRows.appendChild(spacer());
       first = false;
-      // A family's colour is the row's `accent` (not a --vc-accent override) so
-      // the A/T chips, styled from that parameter, tint too.
-      const accent = spec.family !== undefined ? accentForFamily(spec.family) : SCENE_VIOLET;
       appendSettingRow(sceneRows, sceneId, spec, specs, accent);
     }
+    for (const spec of all) if (spec.shared) appendSettingRow(sharedRows, sceneId, spec, all);
 
     // The Scene card title is the block only when the scene has settings but
     // no group headings; otherwise it and the first group heading would
@@ -6420,7 +6425,7 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
     soloOn = on;
     applySolo();
     if (!on) (narrowMQ.matches ? root : controlsCol).scrollTop += anchor.getBoundingClientRect().top - before;
-    slideFrom(sceneCard.el, before - anchor.getBoundingClientRect().top);
+    slideFrom(anchor.closest<HTMLElement>(".vc-card") ?? sceneCard.el, before - anchor.getBoundingClientRect().top);
     syncSoloEye(soloEyeEl);
     refreshCableVisibility();
     soloBtn.textContent = on ? "All  O" : "Solo  O";
@@ -6458,9 +6463,9 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
     root.classList.toggle("vc-solo", soloOn);
     if (!soloOn) return;
     // A pinned setting (its row plus its patch pane) alone stays, meters column
-    // included in what goes. The pinned row can live in the Scene card or a
-    // widget-mounted card (WidgetCtx.mountCard); whichever holds it is
-    // unfolded.
+    // included in what goes. The pinned row can live in the Scene card, a
+    // widget-mounted card (WidgetCtx.mountCard) or, for a shared slider, the
+    // Master card; whichever holds it is unfolded.
     const pinnedRow = findPinnedRowEl();
     const activeCard = pinnedRow?.closest<HTMLElement>(".vc-card") ?? sceneCard.el;
     if (activeCard.classList.contains("vc-folded")) activeCard.querySelector<HTMLButtonElement>(".vc-fold")?.click();

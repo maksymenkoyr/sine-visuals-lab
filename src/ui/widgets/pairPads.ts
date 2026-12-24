@@ -1151,8 +1151,9 @@ export function buildPairPads(spec: PairPadsSpec): PairPadsHandle {
   // panel ticks at the display's frame rate, so "every other tick" left a
   // pad at a quarter of the scene's own pace on a 30 fps device and its
   // network visibly frozen. They also mirror the scene's automatic beat
-  // reseed (probe()'s seedEpoch/seedDose/seedRadius) with seedColony, which
-  // is what keeps the scene's own networks being rebuilt.
+  // reseed (probe()'s seedEpoch/seedStrain/seedDose/seedRadius) with
+  // seedColony, in the pads that hold the strain that jumped: that is what
+  // keeps the scene's own networks being rebuilt.
   let stepDebt = 0;
   let lastTickMs = -1;
   let lastStatusSig = "";
@@ -1249,8 +1250,9 @@ export function buildPairPads(spec: PairPadsSpec): PairPadsHandle {
         if (!pad.culture || !pad.offscreen || !pad.imgBuf || !pad.img || !pad.visible) continue;
         // Hold still: the pad under the pointer keeps its network through a
         // beat reseed, so what a drag is doing stays readable.
-        const reseed = seedNow && !pad.hot && !pad.dragging;
-        if (reseed) pad.culture.seedColony(probeData?.seedDose ?? 0, probeData?.seedRadius ?? 0);
+        const jumped = probeData?.seedStrain;
+        const reseed = seedNow && (jumped === pad.a || jumped === pad.b) && !pad.hot && !pad.dragging;
+        if (reseed) pad.culture.seedColony(probeData?.seedDose ?? 0, probeData?.seedRadius ?? 0, jumped === pad.a ? 0 : 1);
         if (tickCount % PAD_MEASURE_EVERY === 0) measurePad(pad);
         if (steps === 0 && !reseed) continue;
         if (steps > 0) {
