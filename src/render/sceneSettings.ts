@@ -58,7 +58,9 @@ export interface SceneSetting {
    *  this names: if the value works the other way, name what grows ("Speed",
    *  not "Period") or invert the mapping. */
   label: string;
-  /** One-line plain-language note shown under the slider. Omit for no caption. */
+  /** One-line plain-language note shown under the slider. Omit for no caption.
+   *  To show it, take it through src/ui/helpTexts.ts: a build keeps the text
+   *  elsewhere. */
   description?: string;
   /** Optional section heading, from SETTING_GROUPS above. Consecutive
    *  settings sharing a group render under one heading in the device menu;
@@ -285,6 +287,10 @@ export interface SceneSetting {
    *  which relation or hour it is, and the panel would show the stored value
    *  while the scene runs the scaled one. */
   masterScale?: false;
+  /** What the Random button (randomLook.ts) may do with it: false keeps it out,
+   *  a range is the part of the slider it stays within. Left out: all of it but
+   *  the outer tenths. */
+  random?: false | readonly [number, number];
   /** Set false for a numeric slider that does real work whenever its value
    *  moves — rebuilds geometry, reseeds a simulation — so the pop-out
    *  output's Play glide (src/net/outputGlide.ts) must switch it in one step

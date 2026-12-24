@@ -154,8 +154,9 @@ Darker means more important.
   - ●○○ **Look**
     - ●○○ **Master card** — Scale, Expansion and its shape for the whole
       scene, its Finish (a soft glow, grain and darker edges over the
-      picture), and Auto for everything · `src/ui/leashGauge.ts`,
-      `src/render/pictureStage.ts`
+      picture), the Whole picture sliders (mirror, tiles, twist, trails and
+      colour on any scene), and Auto for everything · `src/ui/leashGauge.ts`,
+      `src/render/pictureStage.ts`, `src/render/wholePictureStage.ts`
     - ●●○ **Filter card** — any scene drawn again in another material: blocks,
       cracked glass, print dots, an old TV. Tap a tile to keep it, hold it to see
       it only while pressed; it moves with the hits. For both audiences: the scenes
@@ -164,8 +165,10 @@ Darker means more important.
       Reset, plus any custom widget the scene declares ·
       `src/render/sceneSettings.ts`, `src/ui/widgets/registry.ts`
     - ●●○ **Looks card** — save the current settings as a named Look, apply
-      it, or share it as a code. For both audiences: a host applies a Look
-      someone else made · `src/ui/looksCard.ts`, `src/render/sceneLooks.ts`
+      it, or share it as a code; Random rolls a new one, and Undo goes back.
+      For both audiences: a host applies a Look someone else made ·
+      `src/ui/looksCard.ts`, `src/render/sceneLooks.ts`,
+      `src/render/randomLook.ts`
     - ●●○ **Palette card** — the colour scheme, from `PALETTES`. The
       cheapest change that makes a scene feel new · `src/render/palette.ts`
   - ●○○ **Wires** — an input node's jack wired to an animation node's port, so

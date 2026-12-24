@@ -27,7 +27,7 @@ import { freshWireMod } from "../src/render/wireMod.ts";
 // that; only cross-reload persistence depends on it.
 
 const FOCUS: SceneSetting = { key: "focus", label: "Focus", min: 0, max: 1, step: 0.01, default: 0.5 };
-const BREATHE: SceneSetting = { key: "breathe", label: "Breathe", min: 0, max: 1, step: 0.01, default: 0.3 };
+const BREATHE: SceneSetting = { key: "breathe", label: "Breathe", min: 0, max: 1, step: 0.01, default: 0.3, auto: { pulse: 0.5 } };
 const FLASH: SceneSetting = {
   key: "flash",
   label: "Flash",
@@ -228,6 +228,13 @@ describe("captureLook", () => {
     expect(look.manual).toEqual({ focus: 0.8 });
   });
 
+  it("keeps a setting that has no rule to be automatic by, whatever a look without it left behind", () => {
+    const sceneId = "look-capture-flagged";
+    applyLook({ name: "Older than Focus", sceneId, manual: { breathe: 0.4 } }, SPECS);
+    setSceneSetting(sceneId, FOCUS, 0.8);
+    expect(captureLook("Test", sceneId, SPECS).manual).toEqual({ focus: 0.8, breathe: 0.4 });
+  });
+
   it("captures a drive setting's choice only when it isn't already the default", () => {
     const sceneId = "look-capture-2";
     const look = captureLook("Test", sceneId, SPECS_WITH_DRIVE);
@@ -376,6 +383,21 @@ describe("primeUndo / takeUndo", () => {
     primeUndo("undoScene", SPECS, "neon");
     expect(takeUndo("undoScene")?.paletteId).toBe("neon");
     expect(takeUndo("undoScene")).toBeNull();
+  });
+
+  it("gives back the last ten states, newest first, and keeps scenes apart", () => {
+    for (let i = 1; i <= 11; i++) {
+      setSceneSetting("undoMany", FOCUS, i / 20);
+      primeUndo("undoMany", SPECS);
+    }
+    setSceneSetting("undoOther", FOCUS, 0.9);
+    primeUndo("undoOther", SPECS);
+
+    const back: unknown[] = [];
+    for (let look = takeUndo("undoMany"); look; look = takeUndo("undoMany")) back.push(look.manual.focus);
+    expect(back).toEqual([11, 10, 9, 8, 7, 6, 5, 4, 3, 2].map((i) => i / 20));
+    expect(takeUndo("undoOther")?.manual.focus).toBe(0.9);
+    expect(takeUndo("undoOther")).toBeNull();
   });
 });
 

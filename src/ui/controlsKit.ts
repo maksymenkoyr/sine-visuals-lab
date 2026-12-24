@@ -236,6 +236,9 @@ export interface AdvancedSection {
    *  only while a disclosure is open reads this each frame rather than
    *  tracking the state itself a second time. */
   isOpen(): boolean;
+  /** Writes the toggle's text again, for a `title` that shows more than open
+   *  or closed. */
+  retitle(): void;
 }
 
 /** A per-group disclosure for rows a scene marked SceneSetting.advanced —
@@ -249,28 +252,36 @@ export interface AdvancedSection {
  *  filters controls by getClientRects(), so a collapsed body's rows drop out
  *  of the tab order for free. Deliberately not a markBlock() target either —
  *  block digit badges stop at nine, and a scene's own group headings already
- *  spend most of that budget. */
-export function createAdvancedSection(id: string, label: string): AdvancedSection {
+ *  spend most of that budget.
+ *
+ *  `title` gives the toggle's whole text, in place of the Show/Hide one. */
+export function createAdvancedSection(id: string, label: string, title?: (open: boolean) => string): AdvancedSection {
   const wrap = document.createElement("div");
   const toggle = document.createElement("button");
   toggle.type = "button";
   toggle.style.cssText = advancedToggleStyle;
   const body = document.createElement("div");
 
+  const isOpen = (): boolean => body.style.display !== "none";
+  const retitle = (): void => {
+    const open = isOpen();
+    const text = title ? title(open) : `${open ? "▾ Hide" : "▸ Show"} ${label}`;
+    if (toggle.textContent !== text) toggle.textContent = text;
+  };
   const apply = (open: boolean): void => {
     body.style.display = open ? "" : "none";
-    toggle.textContent = `${open ? "▾ Hide" : "▸ Show"} ${label}`;
+    retitle();
   };
   apply(!isFolded(id, true));
 
   toggle.addEventListener("click", () => {
-    const next = body.style.display === "none";
+    const next = !isOpen();
     apply(next);
     setFolded(id, !next, true);
   });
 
   wrap.append(toggle, body);
-  return { el: wrap, body, isOpen: () => body.style.display !== "none" };
+  return { el: wrap, body, isOpen, retitle };
 }
 
 // The "reacts to" strip (a setting row) and its always-visible head chip —

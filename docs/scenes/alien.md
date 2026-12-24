@@ -865,6 +865,9 @@ bundle, 12 s of white hiss at about −61 dBFS, 15 s more of the track), plus
   under its line sets the pace. Raise it for longer shots, or set the
   wire's Height to Graded and raise Camera cut line to cut only on the
   biggest kicks.
+- The Random button keeps to a part of the camera sliders (`random` in
+  `card.ts`): over the whole of them, about one roll in five left him a speck
+  on black (`node tools/random-rolls.mjs alien`, 2026-12-23).
 - Judge the look in loop 0 (`?loop=0`), whose framing is the closest to the
   reference.
 - To polish one dance, hold it on Dance and step through View; the strip's
@@ -1012,3 +1015,4 @@ bundle, 12 s of white hiss at about −61 dBFS, 15 s more of the track), plus
 - #840 (2026-11-10): Dance cut and Camera cut on a Line and a Wait
   (`src/render/lineTrigger.ts`); on 2026-11-11 the Wait became rows in each
   cut's wire panel (`drive.trigger`).
+- For #846 (draft, 2026-12-23): Random stays near the view that frames him.

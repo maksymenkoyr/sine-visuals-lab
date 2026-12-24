@@ -34,6 +34,7 @@
     "tools/mic-gap-analyze.ts",
     "tools/promo/make-test-wav.mjs",
     "tools/promo/measure-sync.mjs",
+    "tools/random-rolls.mjs",
     "tools/room-smoke.mjs",
     "tools/scene-versions.mjs",
     // Loaded by a page that perf.mjs or gpu-bench.mjs opens in the dev server.

@@ -139,6 +139,7 @@ export const SETTINGS: SceneSetting[] = [
   },
   // The camera by hand, on top of the view (camera.ts). Master Scale leaves
   // them alone: scaled, the camera would move whenever someone turned it.
+  // Random stays near the view, which frames him: further off he is a speck.
   {
     key: "orbit",
     label: "Orbit",
@@ -160,6 +161,7 @@ export const SETTINGS: SceneSetting[] = [
     step: 1,
     default: 0,
     masterScale: false,
+    random: [-20, 20],
   },
   {
     key: "distance",
@@ -171,6 +173,7 @@ export const SETTINGS: SceneSetting[] = [
     step: 0.01,
     default: 1,
     masterScale: false,
+    random: [0.7, 1.3],
   },
   {
     key: "height",
@@ -182,6 +185,7 @@ export const SETTINGS: SceneSetting[] = [
     step: 0.01,
     default: 0,
     masterScale: false,
+    random: false,
   },
   {
     key: "zoom",
@@ -193,6 +197,7 @@ export const SETTINGS: SceneSetting[] = [
     step: 0.01,
     default: 1,
     masterScale: false,
+    random: [0.9, 1.4],
   },
 ];
 

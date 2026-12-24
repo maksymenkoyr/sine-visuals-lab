@@ -13,11 +13,14 @@ import type { Scene, SceneContext, Viewport } from "./scene.ts";
 import { resolveSceneSetting } from "./autoTune.ts";
 import { SceneRenderError } from "./sceneGuard.ts";
 import { FINISH_KEY } from "./sharedSettings.ts";
+import { createWholeStage, wholeLook, type WholeLook } from "./wholePicture.ts";
+import type { WholeStage } from "./wholePictureStage.ts";
 
 /**
  * "Draw this frame": the one place app.ts, output.ts and tv.ts call instead of
- * a bare `scene.render(...)`. It adds five things on top of a scene — the
- * filter picked for it (filterStage.ts), a crossfade from the scene that was
+ * a bare `scene.render(...)`. It adds six things on top of a scene — the
+ * Whole picture sliders (wholePictureStage.ts), the filter picked for it
+ * (filterStage.ts), a crossfade from the scene that was
  * on screen to the one that replaced it (timing: crossfade.ts), the house
  * finish at the scene's own amount (pictureStage.ts), the held effects
  * (heldEffects.ts) and the output's projector grade (pictureGrade.ts) — and
@@ -46,8 +49,8 @@ import { FINISH_KEY } from "./sharedSettings.ts";
  * (`governable: false`) and the caller skips the quality governor for it, or
  * the doubled cost would step quality down for good.
  *
- * Freeze. Engaging it captures the finished picture (filter, crossfade and
- * finish included, other effects and the grade not) once; while held, that texture is presented and
+ * Freeze. Engaging it captures the finished picture (sliders, filter,
+ * crossfade and finish included, other effects and the grade not) once; while held, that texture is presented and
  * the scene is not rendered at all, so the scene carries on from where it was
  * on release.
  *
@@ -185,7 +188,7 @@ export function createCompositor(gl: WebGL2RenderingContext, opts: CompositorOpt
   let capA: Target | null = null;
   let capB: Target | null = null;
   let frozen: Target | null = null;
-  /** Where a filter draws to; it then trades places with the capture it read. */
+  /** Where a layer draws to; it then trades places with the capture it read. */
   let spare: Target | null = null;
   let program: GLProgram | null = null;
   let vao: WebGLVertexArrayObject | null = null;
@@ -197,6 +200,9 @@ export function createCompositor(gl: WebGL2RenderingContext, opts: CompositorOpt
   let filters: FilterStage | null = null;
   /** The filters that could not be built here: scenes show plain with them. */
   const brokenFilters = new Set<string>();
+  let whole: WholeStage | null = null;
+  /** Only the Whole picture sliders could not be built here. */
+  let wholeBroken = false;
 
   function fail(err: unknown): void {
     if (!broken) console.warn("Compositor: effects and crossfades are off on this GPU:", err);
@@ -209,6 +215,8 @@ export function createCompositor(gl: WebGL2RenderingContext, opts: CompositorOpt
     stage = null;
     filters?.dispose();
     filters = null;
+    whole?.dispose();
+    whole = null;
   }
 
   function ensureProgram(): void {
@@ -271,12 +279,38 @@ export function createCompositor(gl: WebGL2RenderingContext, opts: CompositorOpt
 
   const drivesOf = (f: CompositorFrame, scene: Scene): SceneDrives => (scene === f.scene ? f.drives : f.drivesFor(scene));
 
-  function filterOf(f: CompositorFrame, scene: Scene): FilterLook | null {
-    const look = broken ? null : filterLook(scene, () => drivesOf(f, scene));
-    return look && !brokenFilters.has(look.name) ? look : null;
+  /** One thing drawn over a scene's own picture, from its capture into another
+   *  (null = the canvas). False where this GPU can't build it: `into` is then
+   *  untouched. */
+  type Layer = (from: Target, into: Target | null) => boolean;
+  const NO_LAYERS: readonly Layer[] = [];
+
+  /** What lies over `scene`'s own picture now, first to last. */
+  function layersOf(f: CompositorFrame, scene: Scene): readonly Layer[] {
+    let layers = NO_LAYERS;
+    if (broken) return layers;
+    const drives = (): SceneDrives => drivesOf(f, scene);
+    const sliders = wholeBroken ? null : wholeLook(scene, drives);
+    if (sliders) layers = [(from, into) => drawWhole(f, scene, sliders, from, into)];
+    const filter = filterLook(scene, drives);
+    if (filter && !brokenFilters.has(filter.name)) layers = [...layers, (from, into) => drawFilter(f, scene, filter, from, into)];
+    return layers;
   }
 
-  /** `scene`'s picture `from` through `look` into `into` (null = the canvas). False where the filter can't be built. */
+  function drawWhole(f: CompositorFrame, scene: Scene, look: WholeLook, from: Target, into: Target | null): boolean {
+    try {
+      whole ??= createWholeStage(gl);
+      whole.draw(look, { sceneId: scene.id, nowMs: f.nowMs, part: f.viewport }, from.tex, from.w, from.h, into?.fbo ?? null);
+      return true;
+    } catch (err) {
+      console.warn("Compositor: the Whole picture sliders are off on this GPU:", err);
+      wholeBroken = true;
+      return false;
+    } finally {
+      resetGlState();
+    }
+  }
+
   function drawFilter(f: CompositorFrame, scene: Scene, look: FilterLook, from: Target, into: Target | null): boolean {
     try {
       filters ??= createFilterStage(gl);
@@ -291,14 +325,16 @@ export function createCompositor(gl: WebGL2RenderingContext, opts: CompositorOpt
     }
   }
 
-  /** `scene`'s capture with `look` over it: filtered into the spare target, which is the capture from now on. */
-  function filtered(f: CompositorFrame, scene: Scene, look: FilterLook | null, cap: Target): Target {
-    if (!look) return cap;
-    spare = sized(spare);
-    if (!drawFilter(f, scene, look, cap, spare)) return cap;
-    const done = spare;
-    spare = cap;
-    return done;
+  /** A capture with the first `count` of `layers` over it. Each is drawn into
+   *  the spare target, which is the capture from then on. */
+  function layered(cap: Target, layers: readonly Layer[], count = layers.length): Target {
+    for (let i = 0; i < count; i++) {
+      const into = (spare = sized(spare));
+      if (!layers[i](cap, into)) continue;
+      spare = cap;
+      cap = into;
+    }
+    return cap;
   }
 
   /** A scene's finish amount on this preset (sharedSettings.ts). */
@@ -421,21 +457,24 @@ export function createCompositor(gl: WebGL2RenderingContext, opts: CompositorOpt
       let amount = finishOf(shown, levels);
       if (blend && transition && view) amount = finishOf(transition.outgoing, levels) * (1 - view.mix) + amount * view.mix;
       const house: HouseFinish | null = amount > 0 ? { amount, levels, nowMs: f.nowMs, part: f.viewport } : null;
-      const filter = filterOf(f, shown);
+      const layers = layersOf(f, shown);
+      whole?.sweep(f.nowMs);
       const needsPass = blend || house !== null || fx.invert || fx.strobe || fx.freeze || blackLevel > 0 || !isNeutralGrade(g);
 
-      if (!needsPass && !filter) {
+      if (!needsPass && layers.length === 0) {
         spare = freeTarget(gl, spare);
         renderOne(f, shown);
         return { governable: true };
       }
 
       try {
-        if (!needsPass && filter) {
-          spare = freeTarget(gl, spare);
+        if (!needsPass) {
+          if (layers.length === 1) spare = freeTarget(gl, spare);
           capB = sized(capB);
           drawSceneInto(f, shown, capB);
-          if (!drawFilter(f, shown, filter, capB, null)) renderOne(f, shown);
+          const last = layers.length - 1;
+          capB = layered(capB, layers, last);
+          if (!layers[last](capB, null)) renderOne(f, shown);
           return { governable: true };
         }
         ensureProgram();
@@ -450,13 +489,13 @@ export function createCompositor(gl: WebGL2RenderingContext, opts: CompositorOpt
         if (blend && transition && view) {
           capA = sized(capA);
           drawSceneInto(f, transition.outgoing, capA);
-          a = capA = filtered(f, transition.outgoing, filterOf(f, transition.outgoing), capA);
+          a = capA = layered(capA, layersOf(f, transition.outgoing));
           mix = view.mix;
         } else {
           capA = freeTarget(gl, capA);
         }
         drawSceneInto(f, shown, capB);
-        capB = filtered(f, shown, filter, capB);
+        capB = layered(capB, layers);
         if (!blend) a = capB;
         if (fx.freeze) {
           frozen = makeTarget(gl, capB.w, capB.h);
@@ -489,6 +528,8 @@ export function createCompositor(gl: WebGL2RenderingContext, opts: CompositorOpt
       stage = null;
       filters?.dispose();
       filters = null;
+      whole?.dispose();
+      whole = null;
     },
   };
   return compositor;

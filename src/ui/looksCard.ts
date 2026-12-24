@@ -14,6 +14,10 @@ import { bindHint, hideTooltip } from "./tooltip.ts";
  * Fully dependency-injected like every other card here — no store import.
  * app.ts is the one place that wires these callbacks to sceneLooks.ts.
  *
+ * "Random" rolls new values for the scene (what a roll touches and what it
+ * leaves alone is in src/render/randomLook.ts). The header's Undo takes back a
+ * roll as it does an applied look.
+ *
  * "Save look" saves in one click: app.ts names the look (lookNames.ts makes
  * up a silly one) and the new row opens straight in rename, the made-up name
  * filled in and selected — type over it, or press Enter or leave the field
@@ -48,6 +52,7 @@ export interface LooksCardDeps {
   buildShareCode: (look: SceneLook) => string;
   hasUndo: (sceneId: string) => boolean;
   onUndoLook: (sceneId: string) => void;
+  onRandomLook: (sceneId: string) => void;
 }
 
 export interface LooksCard {
@@ -69,7 +74,7 @@ const iconBtnStyle = `
   padding: 3px 4px; cursor: pointer; flex-shrink: 0;
 `;
 const emptyStyle = `font: 400 11px/1.4 ${FONT_MONO}; color: rgba(255,255,255,0.4); padding: 2px 0 4px;`;
-const actionRowStyle = `display: flex; margin-top: 4px;`;
+const actionRowStyle = `display: flex; gap: 5px; margin-top: 4px;`;
 const inlineFormStyle = `display: flex; gap: 5px; margin-top: 6px;`;
 const inlineInputStyle = `
   flex: 1; min-width: 0; font: 300 13.5px/1.3 ${FONT_LABEL}; color: #fff;
@@ -147,7 +152,7 @@ function createInlineAction(chipText: string, chipTitle: string, placeholder: st
 }
 
 export function createLooksCard(deps: LooksCardDeps): LooksCard {
-  const undoChip = createChipButton("Undo", "Restore the tuning from before the last Look was applied", () => {
+  const undoChip = createChipButton("Undo", "Go back to before the last look or Random, up to ten times", () => {
     deps.onUndoLook(deps.currentSceneId());
     refresh();
   });
@@ -173,7 +178,13 @@ export function createLooksCard(deps: LooksCardDeps): LooksCard {
     refreshUndo();
   });
   saveChip.style.cssText = `${chipBtnStyle} flex: 1; text-align: center;`;
-  saveRow.appendChild(saveChip);
+  const randomChip = createChipButton("Random", "New values for the scene's settings, its palette and the Whole picture sliders. Undo takes it back.", () => {
+    deps.onRandomLook(deps.currentSceneId());
+    feedback.style.display = "none";
+    refreshUndo();
+  });
+  randomChip.style.cssText = saveChip.style.cssText;
+  saveRow.append(randomChip, saveChip);
 
   const pasteAction = createInlineAction("Paste a look", "Apply a look someone shared as a link", "Paste a look link", (text) => {
     const look = deps.decodeLook(lookCodeFrom(text));
