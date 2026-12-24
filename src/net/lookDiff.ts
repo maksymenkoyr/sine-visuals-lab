@@ -20,7 +20,7 @@
  * travels with it, so there is nothing smaller to send.
  */
 import type { OutputState } from "./outputSync.ts";
-import { isScopeOf, SCENE_STORE_KEYS, SHELF_KEYS, VOLATILE_PREFIXES } from "./syncedStores.ts";
+import { isScopeOf, ONE_SCENE_KEYS, SCENE_STORE_KEYS, SHELF_KEYS, VOLATILE_PREFIXES } from "./syncedStores.ts";
 
 /** What a stored entry draws, undefined when an untouched setting draws the
  *  same (render/drawnEntry.ts, the one that knows the scenes' settings). */
@@ -58,11 +58,17 @@ export function pictureKey(s: OutputState, reading: EntryReading = asStored): st
   return JSON.stringify([s.scene, s.palette, entries.sort(), [...otherTexts(s)].sort()]);
 }
 
-/** LIVE with only `row` taken from NEXT (a scene row gives NEXT itself). */
+/** LIVE with only `row` taken from NEXT (a scene row gives NEXT itself). The
+ *  shelves are NEXT's too: they make no row, and this one may point into one. */
 export function takeRow(live: OutputState, next: OutputState, row: LookRow): OutputState {
   if (row.kind === "scene") return next;
-  if (row.kind === "palette") return { ...live, palette: next.palette };
   const storage = { ...live.storage };
+  for (const key of SHELF_KEYS) {
+    const text = rawOf(next.storage, key);
+    if (text === null) delete storage[key];
+    else setOwn(storage, key, text);
+  }
+  if (row.kind === "palette") return { ...live, storage, palette: next.palette };
   if (row.kind === "key") {
     const text = rawOf(next.storage, row.storageKey);
     if (text === null) delete storage[row.storageKey];
@@ -91,6 +97,12 @@ export function dropSceneRow(next: OutputState, live: OutputState): OutputState 
     if (Object.keys(obj).length > 0) setOwn(storage, key, JSON.stringify(obj));
     else delete storage[key];
   }
+  for (const [key, scene] of ONE_SCENE_KEYS) {
+    if (scene === live.scene) continue;
+    const text = rawOf(next.storage, key);
+    if (text === null) delete storage[key];
+    else setOwn(storage, key, text);
+  }
   return { ...live, storage };
 }
 
@@ -117,7 +129,8 @@ export function isLookKey(key: string): boolean {
 /** The look's keys that are one text each, less the empty stores: one that
  *  writes "{}" on first touch draws what an absent key draws. */
 function otherTexts(s: OutputState): Map<string, string> {
-  return new Map(Object.entries(s.storage).filter(([key, text]) => isLookKey(key) && !SCENE_STORE_KEYS.has(key) && text !== "{}"));
+  const drawn = (key: string): boolean => isLookKey(key) && !SCENE_STORE_KEYS.has(key) && (ONE_SCENE_KEYS.get(key) ?? s.scene) === s.scene;
+  return new Map(Object.entries(s.storage).filter(([key, text]) => drawn(key) && text !== "{}"));
 }
 
 interface DrawnEntry {

@@ -48,6 +48,8 @@ const CLASSIFIED: Record<string, boolean> = {
   "vibe.overlay": true,
   "vibe.overlayLogo": true,
   "vibe.overlayLogoLocal": false,
+  "vibe.photos": false, // the visitor's own photos (render/userPhotos.ts): the pictures stay in this browser
+  "vibe.photoUp": false, // which of them is up
   // The Set card's pads and Autopilot dials: a shelf, but one a paired phone must get.
   "vibe.set": true,
   // Cut or Fade between scenes (render/sceneTransition.ts): a TV switches the same way.

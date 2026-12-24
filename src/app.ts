@@ -300,6 +300,7 @@ import { createDeviceMenu, isTypingTarget, type DeviceMenu } from "./ui/deviceMe
 import { browserMidiEnv, createMidiController } from "./ui/midiInput.ts";
 import { createRoomView, rejectText, type RoomInvite, type RoomView } from "./ui/roomView.ts";
 import { createGallery, type Gallery, type GallerySceneEntry } from "./ui/gallery.ts";
+import { lateModule } from "./lateModule.ts";
 import { navigate, onRouteChange, seedHistory, currentRoute, type Route } from "./router.ts";
 import { createImmersiveMode, type ImmersiveMode } from "./ui/fullscreen.ts";
 import { createScenePicker, type ScenePickEntry, type ScenePicker } from "./ui/scenePicker.ts";
@@ -1185,6 +1186,7 @@ function applyScene(next: Scene, arrival: SceneTransition | null = getSceneTrans
   if (previewActive) applyRenderQuality();
   if (!mountOrBail(next, prev, inViz ? arrival : null, unattended)) return false;
   updateSceneVersionLabel(next);
+  invitePhotos();
   if (!quietScreen() && !unattended) showHud(`scene: ${scene.name}`);
   activeConn()?.sendHello(scene.id, palette.id);
   if (inViz) navigate({ kind: "viz", sceneId: scene.id }, "replace");
@@ -1932,17 +1934,18 @@ let songs: SongPlayer | null = null;
 
 const songBar = createSongBar({
   player: () => (capture?.kind === "file" ? songs : null),
-  onFiles: playSongs,
+  onFiles: takeFiles,
   onStop: () => stopOwnCapture(),
 });
 
-/** Files dropped or picked. */
-function playSongs(files: File[]): void {
+/** Files dropped, pasted or picked. Songs first: a browser starts sound only while it still counts the drop as a press. */
+function takeFiles(files: File[]): void {
   const found = files.filter(isSongFile);
-  if (found.length === 0) {
-    if (files.length > 0) deviceMenu?.say("Not a song file: mp3, m4a, wav, flac and ogg play here");
-    return;
-  }
+  if (found.length > 0) playSongs(found);
+  if (found.length < files.length) void hangPhotos(files.filter((file) => !found.includes(file)));
+}
+
+function playSongs(found: File[]): void {
   if (!ownInput() || syntheticFeed) {
     deviceMenu?.say("This screen listens through another device: drop the song there");
     return;
@@ -1965,6 +1968,31 @@ function playSongs(files: File[]): void {
     console.error(err);
     deviceMenu?.say("The browser opened no sound for the song. Reload the page and try again");
   }
+}
+
+// ---- the visitor's own photos: how they get in is ui/photoDesk.ts, the scene that shows them scenes/photo ----
+
+const PHOTO_SCENE = "photo";
+const photoDesk = lateModule("Your own photos", () => import("./ui/photoDesk.ts"));
+
+async function hangPhotos(files: File[]): Promise<void> {
+  await photoDesk.load();
+  const taken = await photoDesk.now()?.addPhotos(files);
+  if (!taken) return;
+  if (taken.refused.length > 0) deviceMenu?.say(`Neither a song nor a photo this browser can open: ${taken.refused.join(", ")}`);
+  const next = getScene(PHOTO_SCENE);
+  if (taken.added === 0 || !next) return;
+  if (inViz) pickSceneFromList(PHOTO_SCENE);
+  else navigate({ kind: "viz", sceneId: PHOTO_SCENE }, "push");
+}
+
+let photosInvited = false;
+/** Called whenever another scene, or none, is on this page. */
+function invitePhotos(): void {
+  const on = inViz && scene.id === PHOTO_SCENE;
+  if (!on && !photosInvited) return;
+  photosInvited = on;
+  void photoDesk.load().then(() => photoDesk.now()?.invitePhotos(photosInvited, takeFiles));
 }
 
 /** As with any other source, what was live goes on until the new one can be heard. */
@@ -2783,6 +2811,8 @@ async function enterViz(next: Scene): Promise<void> {
   if (previewActive) applyRenderQuality();
   if (!mountOrBail(next, prev, fromScene ? getSceneTransition() : null)) return;
   updateSceneVersionLabel(next);
+  invitePhotos();
+  if (fromScene) deviceMenu?.sceneChanged();
 
   if (!quietScreen()) {
     const walk = import.meta.env.DEV && next.freeLook && !isController ? "\nclick the picture to walk" : "";
@@ -2822,6 +2852,7 @@ function exitToGallery(): void {
   scenePicker?.close();
   sceneVersion.style.display = "none";
   sceneTag.style.display = "none";
+  invitePhotos();
   outputControls?.setVisible(false);
   effectControls?.setVisible(false);
   recordControls?.setVisible(false); // ends a take, saving it

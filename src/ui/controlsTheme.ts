@@ -1344,6 +1344,27 @@ body.vc-keys-reveal [data-keycap]::after {
 .vc-exp-pill[aria-pressed="true"] { color: ${SCENE_VIOLET}; border-color: ${SCENE_VIOLET}; }
 .vc-exp-hyp { margin: 6px 0 0; width: 100%; color: rgba(255, 255, 255, 0.4); font-size: 11.5px; }
 
+/* The visitor's photos (widgets/photos.ts): square tiles, the first one adds. */
+.vc-photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(46px, 1fr)); gap: 6px; max-height: 208px; overflow-y: auto; padding: 2px; }
+.vc-photo {
+  display: block; width: 100%; aspect-ratio: 1; padding: 0; border: 0; border-radius: 4px; cursor: pointer;
+  background: rgba(255, 255, 255, 0.08) center / cover; color: rgba(255, 255, 255, 0.7); font: 400 20px/1 ${FONT_LABEL};
+}
+.vc-photo:hover, .vc-photo:focus-visible { outline: 1px solid rgba(255, 255, 255, 0.5); }
+.vc-photo[aria-pressed="true"] { outline: 2px solid ${SCENE_VIOLET}; }
+.vc-photo-add { border: 1px dashed rgba(255, 255, 255, 0.35); background: none; }
+.vc-photo-add:hover { color: #fff; border-color: #fff; outline: none; }
+.vc-photo-add:disabled { opacity: 0.35; cursor: default; }
+.vc-photos + .vc-exp-hyp { margin-bottom: 12px; }
+.vc-photo-cell { position: relative; }
+.vc-photo-away {
+  position: absolute; right: 0; top: 0; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 0 4px 0 4px;
+  background: rgba(0, 0, 0, 0.72); color: #fff; font: 400 14px/1 ${FONT_LABEL}; cursor: pointer; opacity: 0; pointer-events: none;
+}
+.vc-photo-cell:hover .vc-photo-away, .vc-photo-away:focus-visible { opacity: 1; pointer-events: auto; }
+/* No hover on a touch screen: there the photo that is up has its × showing. */
+@media (hover: none) { .vc-photo[aria-pressed="true"] + .vc-photo-away { opacity: 1; pointer-events: auto; } }
+
 /* Mode ladder (modeLadder.ts). --vc-ladder-name is the plate's longest figure name, in ch. */
 .vc-ladder-list { position: relative; display: grid; gap: 1px; max-height: 340px; overflow-y: auto; overscroll-behavior: contain; padding-right: 2px; }
 .vc-ladder-row {

@@ -10,7 +10,7 @@ import {
   type SceneSetting,
 } from "../render/sceneSettings.ts";
 import type { SceneLook } from "../render/sceneLooks.ts";
-import type { Scene } from "../render/scene.ts";
+import type { PanelSection, Scene } from "../render/scene.ts";
 import { createLooksCard } from "./looksCard.ts";
 import { createMidiCard } from "./midiCard.ts";
 import type { MidiController } from "./midiInput.ts";
@@ -18,11 +18,10 @@ import { MASTER_EXPANSION_TARGET, MASTER_SCALE_TARGET, sceneTargetId } from "./m
 import { createSetCard, type SetCardDeps } from "./setCard.ts";
 import { createOverlayCard, type OverlayCardDeps } from "./overlayCard.ts";
 import { routeWheelByHalves } from "./wheelHalves.ts";
-// Side-effect import: registers every built-in widget (registerWidget) so a
-// scene's Scene.panel sections resolve — see widgets/registry.ts's header
-// for the panel/widget split this file is the one place that renders.
-import "./widgets/index.ts";
-import { getWidget, type LinkedSetting, type WidgetCtx } from "./widgets/registry.ts";
+// widgets/registry.ts's header has the panel/widget split this file is the one
+// place that renders; the widgets themselves come late (lateWidgets below).
+import { lateModule } from "../lateModule.ts";
+import { getWidget, type LinkedSetting, type WidgetBuild, type WidgetCtx } from "./widgets/registry.ts";
 import { formatMixedSummary } from "./widgets/itemSelection.ts";
 import { levelOf, SIGNALS, type SignalId, type SignalSpec } from "../render/signals.ts";
 import { takeSettingMarks } from "../render/settingMarks.ts";
@@ -1939,6 +1938,8 @@ const formatGain = (value: number) => value.toFixed(1);
 const formatSetting = (value: number) => value.toFixed(2);
 
 // ---- the panel -----------------------------------------------------------
+
+const lateWidgets = lateModule("The scenes' own panel cards", () => import("./widgets/index.ts"));
 
 export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
   ensureControlsStyles();
@@ -6072,7 +6073,11 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
     };
   }
 
+  /** Counts the Scene card's rebuilds, so a section that waited knows whether its card is still the one on screen. */
+  let sceneRender = 0;
+
   function renderSceneSettings(): void {
+    const render = ++sceneRender;
     const sceneId = deps.currentSceneId();
     renderedSceneId = sceneId;
     const all = deps.getSceneSettings(sceneId);
@@ -6122,21 +6127,56 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
     );
     // Plain settings a section renders itself (PanelSection.settings) are skipped too.
     const claimedKeys = new Set(panelSections.flatMap((s) => s.settings ?? []));
+    // Sections whose widget isn't here yet (lateWidgets), filled in place when
+    // it comes: rebuilding the card would take a slider out of someone's hand.
+    const waiting: (() => void)[] = [];
     for (const section of panelSections) {
-      const build = getWidget(section.widget);
-      // tests/sceneKeys.test.ts checks widget ids are registered; a missing
-      // one renders nothing rather than throwing in a live panel.
-      if (!build) continue;
       const host = document.createElement("div");
-      if (!section.card) {
+      const place = (): void => {
         hasGroups = true;
         const heading = groupHeading(section.title, first);
         markBlock(heading);
         sceneRows.appendChild(heading);
         first = false;
         sceneRows.appendChild(host);
-      }
+      };
+      if (!section.card) place();
+      const fill = (): void => {
+        const build = getWidget(section.widget);
+        if (build) buildSection(section, host, build);
+        else {
+          if (section.card) place();
+          plainSection(section, host);
+        }
+      };
+      if (getWidget(section.widget)) fill();
+      else waiting.push(fill);
+    }
+    if (waiting.length > 0) {
+      void lateWidgets.load().then(() => {
+        if (render !== sceneRender) return;
+        for (const fill of waiting) fill();
+        finishRows();
+      });
+    }
 
+    /** The settings of a section whose widget never came: ordinary rows, so
+     *  none is out of reach. Every item's settings have the same names, so
+     *  each item gets a heading. */
+    function plainSection(section: PanelSection, host: HTMLElement): void {
+      const own = specs.filter((s) => (s.item ? s.item.family === section.items : section.settings?.includes(s.key)));
+      const itemOf = (s: SceneSetting): number => s.item?.index ?? -1;
+      let item = -1;
+      for (const spec of own.sort((a, b) => itemOf(a) - itemOf(b))) {
+        if (itemOf(spec) !== item) {
+          item = itemOf(spec);
+          host.appendChild(groupHeading(`${section.title} ${item + 1}`, false));
+        } else host.appendChild(spacer());
+        appendSettingRow(host, sceneId, spec, specs);
+      }
+    }
+
+    function buildSection(section: PanelSection, host: HTMLElement, build: WidgetBuild): void {
       const tickFns: (() => void)[] = [];
       const ctx: WidgetCtx = {
         sceneId,
@@ -6232,7 +6272,6 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
     // goes ungrouped.
     if (specs.length > 0 && !hasGroups) markBlock(sceneCard.title);
     else unmarkBlock(sceneCard.title);
-    renumberBlocks();
 
     // A preview never survives a rebuild (its row may be gone, e.g. after a
     // variant switch). A pin survives if its (sceneId, key) is found in the new
@@ -6253,9 +6292,15 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
     // A jack click with nothing pinned reaches for lastPreview: drop it on a
     // scene switch so a click can't pin a setting on the scene just left.
     if (lastPreview && lastPreview.sceneId !== sceneId) lastPreview = null;
+    finishRows();
+  }
+
+  /** What new rows in the Scene card need once they are in place. */
+  function finishRows(): void {
+    renumberBlocks();
     refreshPatchHighlight();
     paintDriveSoloDim();
-    // Rows were just rebuilt unmarked: re-hide around the solo.
+    // New rows come unmarked: re-hide around the solo.
     if (soloOn) applySolo();
   }
 
