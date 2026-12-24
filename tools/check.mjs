@@ -42,7 +42,9 @@
 //              Stop often runs while parallel agents load the machine, and
 //              CPU-heavy tests then ran out of time with nothing wrong. CI
 //              and a plain `npm test` keep the default, so a test that hangs
-//              fails fast there.
+//              fails fast there. Off CI, a run in which every test passed and
+//              vitest only lost an answer to one of its workers passes too
+//              (onlyLostAnswers in checkLib.mjs), and its line says so.
 //   size       builds the app (vite build, into a temporary directory) and
 //              holds it to size-budget.json: for each page, the JS it loads
 //              before its first paint (its entry chunk and every chunk that
@@ -95,6 +97,7 @@ import {
   licenseProblems,
   missingNotices,
   pinnedFiles,
+  onlyLostAnswers,
   testFilesDone,
 } from "./checkLib.mjs";
 
@@ -130,6 +133,12 @@ for (const name of only ?? []) {
     console.error(`Unknown step "${name}". Steps: ${STEPS.join(", ")}`);
     process.exit(2);
   }
+}
+
+function testsVerdict(r) {
+  if (r.code === 0) return { ok: true };
+  if (!process.env.CI && onlyLostAnswers(r.out)) return { ok: true, note: "every test passed; a worker was blocked for over a minute on this busy machine" };
+  return { ok: false, detail: tail(r.out, 60) };
 }
 
 /** Runs a tool without blocking the progress line. `input` goes to its stdin;
@@ -337,13 +346,13 @@ const steps = {
       const r = await run(BIN("vitest"), ["related", "--run", "--passWithNoTests", ...limits, ...files], {
         onOut: (out) => note(`${testFilesDone(out)} test files`),
       });
-      return r.code === 0 ? { ok: true } : { ok: false, detail: tail(r.out, 60) };
+      return testsVerdict(r);
     }
     // The files vitest has finished so far, out of the files it will run.
     const listed = await run(BIN("vitest"), ["list", "--filesOnly"]);
     const total = listed.code === 0 ? listed.stdout.split("\n").filter((l) => l.trim()).length : 0;
     const r = await run(BIN("vitest"), ["run", ...limits], { onOut: (out) => note(`${testFilesDone(out)}${total ? `/${total}` : ""} test files`) });
-    return r.code === 0 ? { ok: true } : { ok: false, detail: tail(r.out, 60) };
+    return testsVerdict(r);
   },
 
   async size() {

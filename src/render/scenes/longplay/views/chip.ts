@@ -12,15 +12,15 @@
 // full corridor rarely; zooms in +1.6 log-scale/s; brightness and colour
 // jump at phrase starts (z +1.51, +1.06) and don't flash on onsets
 // (FLASH_W small); 118 hard cuts in 40 s, median hold 67 ms, and many
-// frames black — the shared Flicker, which here blinks every layer and
-// blacks out the whole picture (layer 2). The measured −97°/s rotation is
+// frames black — the shared Flicker, which here dips every layer and
+// the whole picture (layer 2). Ours keeps a dim corridor round the cool chip. The measured −97°/s rotation is
 // the 4-fold picture aliasing, not a turn: every frame of it is square to
 // the screen. With no tempo held the phrase count stalls, so the heat
 // cycles on its own every K_CYCLE_SEC. Layers: 0 core, 1 die outlines +
 // pins + bracket, 2 the whole picture, 3 walls, struts and posts.
 
 export const CHIP_GLSL = `
-const float FLASH_W = 0.2;
+const float FLASH_W = 0.35;
 const float STROBE_W = 0.6;
 const vec3 K_RED = vec3(1.0, 0.06, 0.04);
 const vec3 K_ORANGE = vec3(1.0, 0.55, 0.12);
@@ -31,7 +31,7 @@ const vec3 K_CYAN = vec3(0.20, 0.95, 1.0);
 const float K_ZOOM = 1.6;       // log-scale per second, measured
 const float K_RING = 0.32;      // log-depth between the corridor's ribs
 const float K_CORE_HOT = 0.30;  // the core's half-size up close
-const float K_CORE_COOL = 0.13; // and pulled back
+const float K_CORE_COOL = 0.20; // and pulled back
 const float K_HOT_SEC = 1.2;    // how long a phrase start's heat holds
 const float K_CYCLE_SEC = 7.5;  // one phrase at the reference's 129 bpm
 
@@ -43,6 +43,7 @@ vec3 viewColor(vec2 p) {
   float hot = 1.0 - smoothstep(K_HOT_SEC, K_HOT_SEC + 0.5, age);
   // the cool chip is warm most phrases, blue and cyan on some
   float blue = step(0.65, hash11(uPhraseN * 1.37 + 0.5));
+  float lit = max(hot, 0.28);   // the corridor's floor of light round the cool chip
   vec3 coolHi = mix(K_WHITE, K_CYAN, blue);
   vec3 coolLo = mix(K_RED, K_BLUE, blue);
   float core = mix(K_CORE_COOL, K_CORE_HOT, hot);
@@ -58,7 +59,9 @@ vec3 viewColor(vec2 p) {
              * (1.0 - smoothstep(0.25, 0.32, length(fract(cq * 5.0) - 0.5)));
   vec3 coolCore = mix(K_RED * 0.45 + mix(K_ORANGE, K_WHITE, 0.5) * (1.0 - smoothstep(0.2, 0.5, length(cq))) * 1.6,
                        K_BLUE * 0.35 + mix(K_CYAN, vec3(0.3, 1.0, 0.6), hash21(floor(cq * 5.0))) * dots * 0.8, blue);
-  vec3 coreC = mix(coolCore, K_WHITE * 2.2, hot);
+  // dipped, a white core would be a flat grey square: it cools to red instead
+  vec3 hotCore = mix(K_RED * 1.6, K_WHITE * 2.2, smoothstep(0.25, 1.0, layerOn(0) * layerOn(2)));
+  vec3 coreC = mix(coolCore, hotCore, hot);
   vec3 halo = mix(coolLo, K_WHITE, hot) * glow(r - core, mix(6.0, 30.0, hot)) * (0.25 + 0.35 * hot) * uGlow;
   c += (coreC * inCore + halo * (1.0 - inCore)) * layerOn(0);
 
@@ -116,7 +119,8 @@ vec3 viewColor(vec2 p) {
   float fz = fract(z / K_RING);
   float dRib = min(fz, 1.0 - fz) * K_RING / max(fwidth(z), 1e-4) * px;  // pixels → half-heights
   wallC += K_RED * stroke(dRib, 3.0) * 0.8;
-  c += wallC * wallZone * hot * layerOn(3);
+  wallC = mix(wallC, coolLo * dot(wallC, vec3(0.5)), 0.6 * (1.0 - hot));
+  c += wallC * wallZone * lit * layerOn(3);
 
   // 3: struts in the corners and pink dashes down the walls
   float diag = (ap.x - ap.y) * 0.7071;
@@ -125,8 +129,8 @@ vec3 viewColor(vec2 p) {
   float strut = stroke(abs(diag) - beamW, 3.0) + 0.3 * glow(abs(diag) - beamW, 8.0) * uGlow;
   float dash = stroke((fract(along * 3.5) - 0.5) / 3.5 * r, 2.0) * step(0.5, fract(zz * 0.5 + 0.25));
   vec3 struts = K_WHITE * strut * 0.9 + K_PINK * dash * 0.8;
-  c *= 1.0 - beam * wallZone * hot * layerOn(3);
-  c += struts * wallZone * hot * layerOn(3);
+  c *= 1.0 - beam * wallZone * lit * layerOn(3);
+  c += struts * wallZone * lit * layerOn(3);
 
   // 3: posts either side of the chip, red with yellow tips
   float postA = stroke(ap.x - core * 4.6, 6.0) * step(-core * 3.2, p.y) * step(p.y, core * 1.8);
@@ -134,7 +138,7 @@ vec3 viewColor(vec2 p) {
   vec3 postC = mix(K_RED, vec3(1.0, 0.9, 0.5), smoothstep(-core, core * 3.0, p.y));
   c += postC * (postA + postB) * 1.8 * layerOn(3);
 
-  // 2: the whole picture blacks out for a hold now and then
+  // 2: the whole picture dips dark for a hold now and then
   return c * layerOn(2) * (0.9 + 0.5 * uPhrase);
 }
 `;

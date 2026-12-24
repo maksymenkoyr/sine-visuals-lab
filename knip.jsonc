@@ -39,6 +39,10 @@
     // Loaded by a page that perf.mjs or gpu-bench.mjs opens in the dev server.
     "tools/gpu-bench/bench.ts",
     "tools/perf/scenes.ts",
+    // Bundled for the page scene-check.mjs opens, and the step that hears its songs.
+    "tools/scene-check/app.ts",
+    "tools/scene-check/feeds.ts",
+    "tools/scene-check/shell.mjs",
     // The promo engine: promo.mjs spawns capture, cards and deliver, cards.mjs
     // imports a card by name, and capture.mjs imports a shot named in takes.json.
     "tools/promo/build-clean.mjs",

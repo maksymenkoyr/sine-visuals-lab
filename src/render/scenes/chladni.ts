@@ -19,6 +19,7 @@ import {
 } from "./chladni.card.ts";
 import { grainTextureSide, REFERENCE_GRAINS } from "./grainTexture.ts";
 import {
+  FREEZE_REF,
   HOP_RATE,
   LIFT_THRESHOLD,
   PULL_BIAS,
@@ -37,11 +38,12 @@ import {
   type PlateMode,
 } from "./chladniPlates.ts";
 
-import { GRIT_CHALK, GRIT_RAMP_LO, GRIT_RAMP_SPAN, OVER_WHITE, powderInk } from "./chladniPowder.ts";
+import { GRAIN_BRIGHT, GRIT_CHALK, GRIT_RAMP_LO, GRIT_RAMP_SPAN, OVER_WHITE, powderInk } from "./chladniPowder.ts";
 import {
   ZOOM_LAYERS,
   ZOOM_SAND_MARGIN,
   zoomFinestScale,
+  zoomMeanScale,
   zoomLayers,
   zoomPhaseStep,
   zoomRespawnShare,
@@ -127,8 +129,8 @@ export { MAX_ORDER, MODE_TABLE, buildModeTable, type PlateMode } from "./chladni
 // resonant frequency f1 * (n^2 + m^2) / FUNDAMENTAL_ORDER on the square, f1
 // times its table ratio on the other plates (Pattern complexity sets f1 —
 // physically the plate's size), is excited by the band energy under a
-// resonance window at that frequency (Resonance sets the window's
-// sharpness), and rings with a fast attack and a Ring-controlled release.
+// resonance window at that frequency (RESONANCE sets the window's
+// sharpness), and rings with a fast attack and a slower release (RING).
 // One departure from a real plate: the excitation is that band energy less
 // most of its own running average, because music is always loudest in the
 // bass (and a room mic adds a floor of its own), and a plate that answered
@@ -200,23 +202,22 @@ export { MAX_ORDER, MODE_TABLE, buildModeTable, type PlateMode } from "./chladni
 // Powder colour shows that sorting. Grains lighter than POWDER_SPLIT (the
 // weight where, on a CPU port of the sim, grains stop ending up on the lines
 // and start heaping between them) are drawn in a second colour, with a soft
-// edge POWDER_EDGE wide so a mixed bed reads as two materials. The colour is
+// edge POWDER_EDGE wide so a mixed bed reads as two materials; so is the
+// bed's lightest third (LIGHT_THIRD), so the dial shows on any bed and Size
+// mix up is what makes the plate pull the two apart. The colour is
 // one per palette, picked in chladniPowder.ts to stand apart from every colour
-// grit takes. At 0 the grain colour is exactly what it was; the default bed
-// has almost no grains that light, so the dial shows only on a light, mixed
-// bed (the setting's description says how to get one). Powder is scaled
-// back so the bed's brightest shade just fits, so past that point Grain
-// brightness stops brightening it (only Flash and a toss push it past full
-// scale, briefly). The colour is drawing only: the sim never reads it.
+// grit takes. Powder is scaled back so the bed's brightest shade just fits;
+// only Flash and a toss push it past full scale, briefly. The colour is drawing only: the sim never reads it.
 //
-// Grain brightness runs a grain's colour well past full scale (the bed is
-// sparse, so each grain is lit about twice over at the default). A colour
+// GRAIN_BRIGHT runs a grain's colour past full scale (the bed is sparse), and
+// Flash well past it. A colour
 // past full scale is scaled back to it, hue kept, and lifted toward white by
 // only OVER_WHITE of the overshoot (keepHue): clipped channel by channel, the
 // bright half of most palettes' ramps came out cream or white, so the sand
 // barely showed the palette.
 //
-// More sand colour, all of it off (or the plate as it was) by default.
+// More sand colour. By default thrown sand goes to the second colour and the
+// rest is off.
 // Thrown colour and Thrown to (THROWN_TO) say how far a thrown grain's colour
 // moves and where: up the ramp toward white, as it always did, to the second
 // colour, through the palette's inks, or dark. The others follow a curve
@@ -232,14 +233,26 @@ export { MAX_ORDER, MODE_TABLE, buildModeTable, type PlateMode } from "./chladni
 // stateless. Embers and Beat waves need each grain to remember something,
 // and the positions have no spare bits, so the sim writes a second RGBA8
 // texture beside them (MEMORY_GLSL), ping-ponged through the same
-// framebuffers: a heat that hops raise and rest lets fall over Ember fade,
+// framebuffers: a heat that hops raise and rest lets fall over EMBER_FADE_SEC,
 // and the ink the last beat wave dyed it (advanceWave: each fired edge of the
 // jack runs a ring out from the centre, dyeing what it passes). Embers draws
 // a hot grain at its own hue's full strength, never clipped to white, with a
 // halo on a share of the grains, and a cold one nearly dark.
 //
-// The toss. Sand on a nodal line never hops, so no kick can disturb a formed
-// figure; at a drop (the Toss jack's edge, the app's Drop signal by default)
+// The light. The metal shows as two long lamps mirrored in it, one in the sand's
+// hue greyed toward steel and one in the second colour, circling slowly
+// (lamps). The figure bends the metal, so its slope bends the strips, more the
+// harder the plate is driven. The sand's own light follows the drive too
+// (plateLit): a still plate is dim, with the same lamps passing over its sand,
+// and a loud one is fully lit. A beat's flash lifts the metal mostly under the
+// lamps, so the rest of the plate stays black. One slider, Plate light, sets
+// the mirrored strips and the lamps on resting sand.
+//
+// The kick jolts the whole plate, still lines included (plateAccel), which is
+// what lets it throw a formed figure off its lines: the plate's own motion is
+// nothing there. The sand is back on them before the next beat.
+//
+// The toss. A kick only fluffs a formed figure; at a drop (the Toss jack's edge, the app's Drop signal by default)
 // the whole bed is thrown up instead, lands scattered, and the next figure
 // grows out of an even spread. It doesn't rebuild faster than the plain
 // drift; it changes how the change looks. nextToss starts one, at most once
@@ -262,10 +275,11 @@ export { MAX_ORDER, MODE_TABLE, buildModeTable, type PlateMode } from "./chladni
 // foldIntoPlate, before any fallback). The point pass draws it along
 // the arc between the two: sideways on the square of the flight's progress,
 // so the bed lifts off as one shape and spreads on the way down; up the
-// screen on a parabola; bigger and brighter the higher it is. Grit in the
-// air runs up the palette's ramp; a powder grain keeps its powder colour,
-// lifted only POWDER_THROWN_LIFT of the way to white, so the two stay apart
-// in flight.
+// screen on a parabola; bigger and brighter the higher it is. With Thrown to:
+// Toward white, grit in the air runs up the palette's ramp and a powder grain
+// keeps its powder colour, lifted only POWDER_THROWN_LIFT of the way to white,
+// so the two stay apart in flight; with Second colour the whole bed flies in
+// that one colour.
 //
 // Grains never interact — the sim has no notion of a grain's radius, so
 // nothing stops two from occupying the same spot. Rendered at a fixed count,
@@ -279,7 +293,7 @@ export { MAX_ORDER, MODE_TABLE, buildModeTable, type PlateMode } from "./chladni
 // Sand amount is the user-facing half of that same budget, and it is real
 // sand, not just visibility: the grain pool is SAND_AMOUNT_MAX times the
 // quality tier's count, and the sim steps only the texture rows the drawn
-// prefix occupies. 0 leaves the plate bare; above 1 there is genuinely more
+// prefix occupies. Above 1 there is genuinely more
 // sand on the plate, and the coverage cap grows with the amount so the extra
 // sand piles onto the figure rather than being clipped back to the 1× bed.
 // Grains past the prefix sit where they were left, so raising the amount
@@ -318,10 +332,10 @@ export function bandPosition(hz: number): number {
 export interface PlateResponseInputs {
   /** Pattern complexity setting, [0,1] — sets the fundamental, see above. */
   complexity: number;
-  /** Resonance setting, [0,1]: 0 = damped plate (wide window, neighbours
+  /** RESONANCE, [0,1]: 0 = damped plate (wide window, neighbours
    *  blur together), 1 = high Q (one mode wins cleanly). */
   resonance: number;
-  /** Ring setting, [0,1]: how long a mode keeps ringing after its tone stops. */
+  /** RING, [0,1]: how long a mode keeps ringing after its tone stops. */
   ring: number;
   /** Figure hold setting, [0,1]: how much stronger a new mode must ring to
    *  take the plate — see holdMargin. Omitted = 0, the plain model. */
@@ -348,14 +362,14 @@ export interface ActiveMode extends PlateMode {
  *  the rest carry a negligible share. */
 export const ACTIVE_MODES = 4;
 
-/** Resonance window width in band units across the Resonance slider. */
+/** Resonance window width in band units across the resonance input. */
 const WINDOW_BANDS_DAMPED = 1.6;
 const WINDOW_BANDS_SHARP = 0.35;
-/** Response-sharpening exponent across the Resonance slider — a high-Q
+/** Response-sharpening exponent across the resonance input — a high-Q
  *  plate's dominant mode wins by a wide margin. */
 const SHARPEN_DAMPED = 1;
 const SHARPEN_SHARP = 4;
-/** Ring slider -> release seconds; attack is a fixed fraction of it. */
+/** The ring input -> release seconds; attack is a fixed fraction of it. */
 const RING_SEC_MIN = 0.1;
 const RING_SEC_MAX = 1.5;
 const ATTACK_FRACTION = 0.15;
@@ -490,6 +504,12 @@ export function grainGain(count: number): number {
   return Math.max(0.5, Math.min(6, Math.sqrt(REFERENCE_GRAINS / Math.max(1, count))));
 }
 
+/** How sharply the plate picks one figure and how long a figure rings on
+ *  (PlateResponseInputs has both scales). Figure hold is the dial for how
+ *  firmly a figure stays; these two barely showed beside it. */
+const RESONANCE = 0.6;
+const RING = 0.4;
+
 /** The bed may cover at most this fraction of the plate at Sand amount 1
  *  (the cap scales with the amount above that). Past it, every
  *  pixel is the topmost grain and both the sand and the figure stop
@@ -511,6 +531,10 @@ const GRAIN_HEAVY = 0.6;
  *  (docs/scenes/chladni.md, Measurements). */
 export const POWDER_SPLIT = 0.45;
 export const POWDER_EDGE = 0.05;
+/** The bed's lightest third counts as powder whatever its weight (a grain's
+ *  weight rises with its fixed draw, so the draw says which third): the
+ *  default bed has almost no grain under POWDER_SPLIT. */
+export const LIGHT_THIRD = 0.33;
 /** A thrown powder grain runs this far toward white, as thrown grit runs up
  *  to the ramp's bright end. */
 const POWDER_THROWN_LIFT = 0.2;
@@ -532,15 +556,18 @@ const SIDE_EDGE = 0.04;
 /** Two sides on the plate's glow: the second colour scaled to sit near the
  *  ramp's middle, where the glow's own colour sits. */
 const SIDE_GLOW_INK = 0.6;
-/** Embers: the heat a fully thrown grain gains per second (heat runs 0..1);
- *  Ember fade sets how fast rest cools it. */
-export const EMBER_HEAT_RATE = 4;
+/** Embers: the heat a fully thrown grain gains per second (heat runs 0..1),
+ *  and how fast rest cools it. Steady hopping settles at the two multiplied
+ *  times the hop: well above 2 and an eighth of a throw already saturates, so
+ *  every line glowed evenly and nothing went dark. */
+const EMBER_HEAT_RATE = 1.15;
+const EMBER_FADE_SEC = 1.5;
+/** Embers: the heat a grain starts to glow at and the heat it glows fully at.
+ *  Sand jolted on its line by each kick stays under the first. */
+const EMBER_GLOW_FROM = 0.12;
+const EMBER_GLOW_FULL = 0.7;
 /** Embers at 1: a cold grain keeps this share of its brightness. */
 const EMBER_COLD = 0.05;
-/** Embers: how a grain's heat turns into glow — a square root, so sand
- *  rattling on a line under loud music still glows faintly instead of
- *  reading as cold as sand in silence. */
-const EMBER_GLOW_POWER = 0.5;
 /** One grain in EMBER_HALO_ONE_IN (times the Sand amount above 1, as the
  *  Glow's glints) carries the ember halo, for the fill-rate reason the
  *  Glow's glints give. */
@@ -582,9 +609,9 @@ export const WAVE_REACH = 1.5;
  *  flashes stand out), and how often a thrown grain tumbles to a new angle
  *  (per second), from a hop of TUMBLE_MOTION up. */
 const GLINT_POWER = 48;
-const GLITTER_GAIN = 2.4;
+const GLITTER_GAIN = 3.2;
 const GLITTER_GROW = 1.5;
-const GLITTER_DIM = 0.55;
+const GLITTER_DIM = 0.8;
 const TUMBLE_HZ = 10;
 const TUMBLE_MOTION = 0.08;
 
@@ -605,11 +632,18 @@ export function advanceWave(last: WaveState, now: number, fired: boolean): { wav
   return { wave, radius: wave.count > 0 && now >= wave.at && radius <= WAVE_REACH ? radius : -1 };
 }
 
-/** How much a grain of weight `w` is drawn in the powder colour at Powder
- *  colour 1. Mirrors powderShare in CHLADNI_GLSL. */
-export function powderShare(w: number): number {
-  const t = Math.max(0, Math.min(1, (w - (POWDER_SPLIT - POWDER_EDGE)) / (2 * POWDER_EDGE)));
-  return 1 - t * t * (3 - 2 * t);
+/** How much a grain of weight `w`, whose fixed per-grain draw is `u`, is
+ *  drawn in the powder colour at Powder colour 1. Mirrors powderShare in
+ *  CHLADNI_GLSL. */
+export function powderShare(w: number, u: number): number {
+  const below = (x: number, lo: number, hi: number): number => {
+    const t = Math.max(0, Math.min(1, (x - lo) / (hi - lo)));
+    return 1 - t * t * (3 - 2 * t);
+  };
+  return Math.max(
+    below(w, POWDER_SPLIT - POWDER_EDGE, POWDER_SPLIT + POWDER_EDGE),
+    below(u, LIGHT_THIRD - POWDER_EDGE, LIGHT_THIRD + POWDER_EDGE),
+  );
 }
 
 /** One grain's weight in [0,1] (0 = fine powder, 1 = heavy grit), from its
@@ -692,12 +726,14 @@ const TOSS_LIFT = 0.6;
 const TOSS_SPREAD = 0.8;
 /** How much bigger a grain is drawn at the top of a full toss's arc (divided
  *  by the Sand amount above 1, as TOSS_BRIGHT is). */
-const TOSS_GROW = 0.6;
+const TOSS_GROW = 0.3;
 /** How much brighter a grain is drawn at the top of a full toss's arc. */
-const TOSS_BRIGHT = 0.5;
+const TOSS_BRIGHT = 0.15;
 /** The arc height (relative to a full toss's mean peak) at which a grain in
- *  the air is drawn at the palette ramp's brightest end, as a thrown grain. */
-const TOSS_WHITE_RISE = 0.5;
+ *  the air is drawn as fully thrown. Above 1, or Thrown to: Toward white would
+ *  whiten the whole screen. The other targets are there by THROWN_REACH of it,
+ *  so the bed flies in their colour. */
+const TOSS_WHITE_RISE = 1.6;
 /** The ages the shaders get while no toss is in the air: past every
  *  flight, so no grain reads as airborne or landing. */
 export const TOSS_IDLE_AGE = 1e4;
@@ -999,8 +1035,9 @@ float grainLightness(float w) {
   return 1.0 - smoothstep(0.0, ${GRAIN_HEAVY.toFixed(2)}, w);
 }
 // How much a grain is drawn as powder at full Powder colour. Mirrors powderShare.
-float powderShare(float w) {
-  return 1.0 - smoothstep(${(POWDER_SPLIT - POWDER_EDGE).toFixed(2)}, ${(POWDER_SPLIT + POWDER_EDGE).toFixed(2)}, w);
+float powderShare(float w, float u) {
+  return max(1.0 - smoothstep(${(POWDER_SPLIT - POWDER_EDGE).toFixed(2)}, ${(POWDER_SPLIT + POWDER_EDGE).toFixed(2)}, w),
+             1.0 - smoothstep(${(LIGHT_THIRD - POWDER_EDGE).toFixed(2)}, ${(LIGHT_THIRD + POWDER_EDGE).toFixed(2)}, u));
 }
 `;
 
@@ -1021,6 +1058,13 @@ const STREAM_RATE = 0.3;
 // A grain hopping this far (grainHopScale x grainBounce) is drawn at the
 // palette ramp's brightest end: an antinode under a loud drive or a kick.
 const MOTION_FULL = 1.0;
+// plateLit: a bed at rest is dim, so silence is the darkest the scene gets and
+// a kick lights the sand it throws.
+const STILL_LIGHT = 0.3;
+const LIT_DRIVE = 2.2;
+// plateAccel: how hard a full kick jolts the still lines. Higher and the lines
+// don't close again before the next one.
+const KICK_JOLT = 0.42;
 // Glow (see POINT_VERT / POINT_FRAG): hats make the sand glint. One
 // grain in GLINT_ONE_IN (times the Sand amount above 1, so piling on sand
 // doesn't pile on bloom) carries a halo of HALO_PX pixels (at 720p) — a
@@ -1032,6 +1076,35 @@ const HALO_PX = 10.0;
 const GLINT_ONE_IN = 8;
 // Bloom a fully glowing line reaches, summed over its glinting grains.
 const HALO_GAIN = 11.0;
+
+// Plate light: two long lamps circling over the plate, mirrored in the metal the
+// figure bends (BG_FRAG) and falling on the resting sand (POINT_VERT). The
+// mirrored strips are narrow so the metal between them stays black: shading
+// the whole relief read as fog. SHEEN_GAIN keeps them under the sand, the
+// brightest thing on screen, and STEEL_GREY apart from it in hue.
+const LAMP_SEC = 40;
+const LAMP_OFFSET = 0.22;
+const LAMP_WIDTH = 0.055;
+const SAND_LAMP_WIDTH = 0.16;
+const SAND_LAMP_GAIN = 2.5;
+const METAL_BEND = 0.45;
+const BEND_STILL = 0.4;
+const STEEL_GREY = 0.6;
+const SHEEN_GAIN = 0.6;
+const COUNTER_LAMP = 0.5;
+/** Plate light at which the beat's flash lights the whole lamp strips: below it
+ *  they fade out with the lamps, so at 0 no strip shows. */
+const FLASH_LAMPS_FULL = 0.25;
+const BRUSH_LEN = 60;
+const LAMP_GLSL = `
+// x the lamp, y the fainter one across from it, at a point measured from the
+// middle of the screen in screen heights.
+vec2 lamps(vec2 at, float width) {
+  float turn = 0.6 + uTime * ${glslFloat((2 * Math.PI) / LAMP_SEC)};
+  vec2 off = (dot(at, vec2(cos(turn), sin(turn))) - ${glslFloat(LAMP_OFFSET)} * vec2(1.0, -1.0)) / width;
+  return exp(-off * off);
+}
+`;
 
 // How hard the music drives the plate, and how far a grain of weight w hops
 // on it — shared by the sim, which moves the grain by it, and the point pass,
@@ -1046,6 +1119,21 @@ ${ZONE_DRIVE_GLSL}
 float plateDrive() {
   float shake = pow(uShake, 1.5) * 2.0;
   return zoneDrive(shake * (0.25 + 2.4 * shakeDrive(uEnergy)) + uKick * kickDrive(uKickPulse) * 1.5);
+}
+// How much of its light the sand gets: STILL_LIGHT on a still plate, plus the
+// lamp passing over it (0..1), all of it from LIT_DRIVE up. Never more than all
+// of it, or a kick would darken the sand under a lamp. On the drive, so the
+// wires that shake the plate light it.
+float plateLit(float lamp) {
+  return mix(min(${glslFloat(STILL_LIGHT)} + lamp, 1.0), 1.0, smoothstep(${glslFloat(FREEZE_REF)}, ${glslFloat(LIT_DRIVE)}, plateDrive()));
+}
+// The plate's local acceleration at |f|/2 = a. A kick also jolts the whole
+// plate, the still lines too, so it throws a formed figure off its lines; below
+// the freeze edge nothing does.
+float plateAccel(float a) {
+  float drive = plateDrive();
+  float jolt = ${glslFloat(KICK_JOLT)} * uKick * kickDrive(uKickPulse) * smoothstep(${glslFloat(FREEZE_REF)}, 1.0, drive);
+  return a * drive + jolt;
 }
 // Weight (see file header): air drag cuts a light grain's hop short, and fine
 // powder clings, so it needs a harder plate to lift.
@@ -1160,7 +1248,7 @@ uniform sampler2D uPosTex;
 uniform float uSimDt;
 uniform float uSeed;
 uniform float uMaxOrder; // highest m among the active modes (times the finest zoom layer's scale), for the step cap
-// Embers: this frame's cooling factor, exp(-dt / Ember fade).
+// Embers: this frame's cooling factor, exp(-dt / EMBER_FADE_SEC).
 uniform float uEmberCool;
 // Beat waves (advanceWave): the wave in play's id mod 256 (-1 for none), how
 // far it has run from the centre (plate units), and its ink index.
@@ -1265,7 +1353,7 @@ void main() {
   float lift = grainLift(w);
   float pullScale = w / ${WEIGHT_REF.toFixed(2)};
 
-  float accel = a * drive;
+  float accel = plateAccel(a);
   float bounce = grainBounce(accel, lift);
 
   // Random bounce. sqrt(dt) so the random walk diffuses at the same rate at
@@ -1332,6 +1420,15 @@ ${DRIVE_UNIFORMS_GLSL}
 ${ROOM_UV_GLSL}
 ${CHLADNI_GLSL}
 uniform vec3 uPowderInk; // powderInk(palette), chladniPowder.ts: Two sides' second colour
+uniform float uCells; // the active figures' cells across, by their weights
+${GRAIN_MOTION_GLSL}
+${LAMP_GLSL}
+// Brushed metal: scratches one pixel high and up to BRUSH_LEN long, 0..1.
+float brushed(vec2 px) {
+  float row = floor(px.y);
+  float at = px.x / ${glslFloat(BRUSH_LEN)} + 7.0 * hash21(vec2(row, 1.7));
+  return hash21(vec2(floor(at), row));
+}
 
 void main() {
   vec2 uv = roomUv(vUv);
@@ -1346,7 +1443,8 @@ void main() {
   float inside = 1.0 - smoothstep(1.0 - aa, 1.0 + aa, border);
 #endif
 
-  float f = field(p);
+  vec3 fg = fieldWithGrad(p);
+  float f = fg.x;
   float a = abs(f) * 0.5;
   vec3 plate = vec3(0.030, 0.031, 0.036);
   // The middle of the room palette's ramp: bright enough to read on the
@@ -1356,7 +1454,20 @@ void main() {
   // colour marks glow in that colour, so the plate shows the checkerboard the
   // sand is sorted by. Scaled down to sit near the ramp's middle.
   if (uTwoSides > 0.0) glowHue = mix(glowHue, uPowderInk * ${glslFloat(SIDE_GLOW_INK)}, uTwoSides * smoothstep(-0.12, 0.12, f));
-  vec3 glow = glowHue * a * a * uFieldGlow * 0.75 * (0.3 + fieldGlowDrive(uEnergy));
+  vec3 glow = glowHue * a * a * uFieldGlow * 0.45 * (0.3 + fieldGlowDrive(uEnergy));
+  // The slope as it lies on screen, squashed so a coarse figure and a fine one
+  // bend the light alike.
+  vec2 slope = fg.yz * vec2(ph.y * uResolution.y / (ph.x * uResolution.x), 1.0);
+  slope /= 14.0 + length(slope);
+  // Less bend on a finer figure, or the strips curl up into loops that read as
+  // a second figure; more the harder the plate is driven, so a kick whips them.
+  float bend = ${glslFloat(METAL_BEND)} / uCells * (${glslFloat(BEND_STILL)} + plateDrive());
+  vec2 light = lamps((uv - 0.5) * vec2(uResolution.x / uResolution.y, 1.0) + slope * bend, ${glslFloat(LAMP_WIDTH)});
+  light *= 0.7 + 0.6 * brushed(gl_FragCoord.xy / max(1.0, uResolution.y / 1080.0));
+  vec3 steel = palRamp(0.45);
+  steel = mix(steel, vec3(dot(steel, vec3(0.299, 0.587, 0.114))) + 0.1, ${glslFloat(STEEL_GREY)});
+  glow += (steel * light.x + uPowderInk * ${glslFloat(COUNTER_LAMP)} * light.y)
+    * ${glslFloat(SHEEN_GAIN)} * uFieldGlow * (0.4 + 1.2 * fieldGlowDrive(uEnergy));
   // A faint rim along the plate's true outline, the same width in plate
   // units on every shape (one minus the gauge, times the apothem, is the
   // distance to the nearest edge). The stretched full-frame square has no
@@ -1369,9 +1480,11 @@ void main() {
   float rim = (1.0 - smoothstep(0.0, 0.012, (1.0 - border) * uOutline.z)) * rimOn;
   vec3 col = (plate + glow + rim * 0.10) * inside;
   // The plate is near black, so a gain alone barely shows: the flash also
-  // lifts it toward the palette's middle.
+  // lifts it toward the palette's middle, most where the lamps already lie, so
+  // the dark stays dark.
   float flash = uBeatFlash * beatFlashDrive(uBeatPulse);
-  col = col * (1.0 + flash) + palRamp(0.5) * 0.12 * flash * inside;
+  float lampsOn = min(uFieldGlow / ${glslFloat(FLASH_LAMPS_FULL)}, 1.0);
+  col = col * (1.0 + flash) + palRamp(0.5) * flash * inside * (0.04 + 0.2 * lampsOn * (light.x + light.y));
   outColor = vec4(col, 1.0);
 }
 `;
@@ -1393,6 +1506,7 @@ ${CHLADNI_GLSL}
 ${GRAIN_MOTION_GLSL}
 ${TOSS_GLSL}
 ${MEMORY_GLSL}
+${LAMP_GLSL}
 
 // A colour lit as Powder colour is: times the grain's brightness, but scaled
 // back so the bed's brightest shade just fits, so it keeps its hue instead of
@@ -1469,7 +1583,7 @@ void main() {
   vec2 dev = (room - uViewport.xy) / uViewport.zw;
   gl_Position = vec4(dev * 2.0 - 1.0, 0.0, 1.0);
   // No two grains of sand are alike: a fixed per-grain size (its weight —
-  // grainWeight reads .x of this same hash) and shade so a pile reads as
+  // grainWeight and powderShare read .x of this same hash) and shade so a pile reads as
   // grains rather than a smooth blob.
   vec2 jitter = hash22(vec2(texel) * 0.731 + 3.17);
   float w = grainWeight(vec2(texel));
@@ -1477,7 +1591,7 @@ void main() {
   // grain lies by (Two sides), its size how hard the plate moves there.
   float fHere = field(GRAIN_TO_PLATE(p));
   // How far this grain is being thrown right now — see GRAIN_MOTION_GLSL.
-  vMotion = clamp(grainHopScale(w) * grainBounce(abs(fHere) * 0.5 * plateDrive(), grainLift(w)) / ${MOTION_FULL.toFixed(2)}, 0.0, 1.0);
+  vMotion = clamp(grainHopScale(w) * grainBounce(plateAccel(abs(fHere) * 0.5), grainLift(w)) / ${MOTION_FULL.toFixed(2)}, 0.0, 1.0);
   // A grain in the air runs up the ramp the higher it is, to its brightest
   // end by TOSS_WHITE_RISE.
   if (airborne) vMotion = max(vMotion, clamp(rise / ${glslFloat(TOSS_WHITE_RISE)}, 0.0, 1.0));
@@ -1546,19 +1660,23 @@ void main() {
   vec3 col = palRamp(${GRIT_RAMP_LO.toFixed(2)} + ${GRIT_RAMP_SPAN.toFixed(2)} * rampMotion);
   // Settled sand is chalkier than the palette; thrown grains keep its full hue.
   col = mix(col, vec3(dot(col, vec3(0.299, 0.587, 0.114))), ${GRIT_CHALK.toFixed(2)} * (1.0 - rampMotion));
-  // The bed's brightness (Grain brightness on this quality tier), then this
+  // The bed's brightness (GRAIN_BRIGHT on this quality tier), then this
   // grain's shade, the beat's flash and the toss's lift on top.
-  float brightBase = (0.8 + 1.7 * uGrainGlow) * uGrainGain;
-  float bright = brightBase * vShade * (1.0 + uBeatFlash * beatFlashDrive(uBeatPulse) * 2.0)
+  float brightBase = ${glslFloat(GRAIN_BRIGHT)} * uGrainGain;
+  vec2 sandLamps = lamps((room - 0.5) * vec2(uResolution.x / uResolution.y, 1.0), ${glslFloat(SAND_LAMP_WIDTH)});
+  float lampOnSand = sandLamps.x + ${glslFloat(COUNTER_LAMP)} * sandLamps.y;
+  // On a tier with few grains uGrainGain keeps even dimmed sand at full scale,
+  // so plateLit hardly shows there. Left so: their thin bed is darker than a
+  // full one at rest already, and dimming it too leaves an empty screen.
+  float bright = brightBase * vShade * plateLit(min(lampOnSand * uFieldGlow * ${glslFloat(SAND_LAMP_GAIN)}, 1.0)) * (1.0 + uBeatFlash * beatFlashDrive(uBeatPulse) * 2.0)
     * (1.0 + ${glslFloat(TOSS_BRIGHT)} * riseGrow);
   // Powder colour: the light grains, which the air heaps between the lines,
   // in the palette's second sand colour (chladniPowder.ts), running toward
   // white when thrown. Powder is scaled back so that the bed's brightest
-  // shade sits just in range, so it keeps its shades apart at any Grain
-  // brightness, and only a flash or a throw pushes it past full scale,
+  // shade sits just in range, so it keeps its shades apart, and only a flash or a throw pushes it past full scale,
   // briefly, as grit. At 0 both mixes take nothing from the powder: the
   // grit colour, unchanged.
-  float powder = uPowderColour * powderShare(w);
+  float powder = uPowderColour * powderShare(w, jitter.x);
   vec3 dust = mix(uPowderInk, vec3(1.0), ${POWDER_THROWN_LIFT.toFixed(2)} * rampMotion);
   float dustTop = max(dust.r, max(dust.g, dust.b)) * brightBase * ${glslFloat(SHADE_LO + SHADE_SPAN)};
   vec3 dustLit = dust * bright / max(1.0, dustTop);
@@ -1599,11 +1717,15 @@ void main() {
 
   // Embers: whatever colour the grain has by now, at full strength while hot
   // (its hue with the brightest channel pinned at 1, as a neon tube: never
-  // clipped toward white) and nearly dark once rested.
+  // clipped toward white, so taken before keepHue pales it) and nearly dark
+  // once rested.
   vec3 neon = vCol / max(max(vCol.r, max(vCol.g, vCol.b)), 1e-4);
+  // Before Embers and Glitter dim it: on a colour still past full scale the
+  // first half of either slider would change nothing.
+  vCol = keepHue(vCol);
   if (uEmbers > 0.0) {
     vec3 hot = neon * min(max(vCol.r, max(vCol.g, vCol.b)), 1.0);
-    vCol = mix(vCol, mix(vCol * ${glslFloat(EMBER_COLD)}, hot, pow(heat, ${glslFloat(EMBER_GLOW_POWER)})), uEmbers);
+    vCol = mix(vCol, mix(vCol * ${glslFloat(EMBER_COLD)}, hot, smoothstep(${glslFloat(EMBER_GLOW_FROM)}, ${glslFloat(EMBER_GLOW_FULL)}, heat)), uEmbers);
   }
 
   // Glitter: the rest of the sand dims so the flashes stand out, and a
@@ -2030,8 +2152,8 @@ function createChladniScene(): Scene {
 
       const modes = response!.advance(dt, frame.bands, {
         complexity: resolveSceneSetting(ID, settingFor("complexity")),
-        resonance: resolveSceneSetting(ID, settingFor("resonance")),
-        ring: resolveSceneSetting(ID, settingFor("ring")),
+        resonance: RESONANCE,
+        ring: RING,
         figureHold: resolveSceneSetting(ID, settingFor("figureHold")),
         newness: resolveSceneSetting(ID, settingFor("newness")),
         lock: Math.round(resolveSceneSetting(ID, settingFor("lockFigure"))) - 1,
@@ -2121,7 +2243,7 @@ function createChladniScene(): Scene {
       simProg.setF("uSeed", Math.random() * 100);
       setToss(simProg);
       setWave(simProg);
-      simProg.setF("uEmberCool", Math.exp(-dt / Math.max(1e-3, resolveSceneSetting(ID, settingFor("emberFade")))));
+      simProg.setF("uEmberCool", Math.exp(-dt / EMBER_FADE_SEC));
       gl.activeTexture(gl.TEXTURE2);
       gl.bindTexture(gl.TEXTURE_2D, memTex[read]);
       gl.activeTexture(gl.TEXTURE0);
@@ -2144,6 +2266,9 @@ function createChladniScene(): Scene {
       if (zoomOn) setZoom(bgProg, layers);
       powderBuf.set(powderInk(palette));
       bgProg.setV3v("uPowderInk", powderBuf);
+      let cells = 0;
+      for (const mode of modes) cells += mode.weight * mode.cells;
+      bgProg.setF("uCells", Math.max(1, cells * (zoomOn ? zoomMeanScale(layers) : 1)));
       drawFullscreenQuad(gl, quadVao);
 
       // Sand: one point per grain, up to drawnGrainCount — see file header

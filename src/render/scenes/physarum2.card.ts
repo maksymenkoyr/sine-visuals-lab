@@ -13,8 +13,6 @@ import {
   SENSOR_DIST_MAX,
   SENSOR_DIST_MIN,
   STRAINS,
-  STRIDE_MAX,
-  STRIDE_MIN,
   TURN_DEG_MAX,
 } from "./physarum2Strains.ts";
 
@@ -26,22 +24,6 @@ export const gallery = { stage: "released", added: "2026-09-27" } as const;
  *  attraction table's shape) is keyed to this rather than a repeated
  *  literal. */
 export const SPECIES_COUNT = STRAINS.length;
-
-// --- "Spread"'s linear map onto the reseed/inject disc's radius (unit-
-// square units) — see physarum2.ts's header for why this scene clusters a reseed
-// instead of scattering it field-wide like physarum.ts's own beat seeding.
-// Replaces the old fixed SEED_CLUSTER_RADIUS so the pipette (Phase 3) and
-// the automatic beat reseed can share one live control. ---
-export const SEED_SPREAD_MIN = 0.02;
-export const SEED_SPREAD_MAX = 0.3;
-/** The old fixed disc radius, before "seedSpread" existed — kept only to
- *  derive that setting's default (radiusToSeedSpreadSlider), so the shipped
- *  radius is unchanged. */
-const LEGACY_SEED_CLUSTER_RADIUS = 0.12;
-
-export function radiusToSeedSpreadSlider(r: number): number {
-  return (r - SEED_SPREAD_MIN) / (SEED_SPREAD_MAX - SEED_SPREAD_MIN);
-}
 
 /** The `switching` setting's default. The rule it scales (SWITCH_MAX and the
  *  rest) is documented in physarum2.ts, under "Headcount". */
@@ -55,32 +37,28 @@ export function degToTurnSlider(deg: number): number {
   return deg / TURN_DEG_MAX;
 }
 
-export function distToStrideSlider(d: number): number {
-  return (d - STRIDE_MIN) / (STRIDE_MAX - STRIDE_MIN);
-}
-
 /** This scene's motion before per-strain sliders existed — kept only to
- *  derive the Sensor range/Turn angle/Speed settings' defaults below (via
- *  distToSensorSlider/degToTurnSlider/distToStrideSlider), so the shipped
+ *  derive the Sensor range/Turn angle settings' defaults below (via
+ *  distToSensorSlider/degToTurnSlider), so the shipped
  *  default motion is the same as it always was
  *  (tests/physarum2.test.ts's own round-trip check). Not itself a source of
  *  truth for anything at render time. */
-const LEGACY_MOTION: readonly { sensorDist: number; turnDeg: number; strideDist: number }[] = [
-  { sensorDist: 30, turnDeg: 40, strideDist: 1.4 },
-  { sensorDist: 12, turnDeg: 35, strideDist: 0.9 },
-  { sensorDist: 45, turnDeg: 100, strideDist: 1.8 },
-  { sensorDist: 5, turnDeg: 20, strideDist: 0.45 },
+const LEGACY_MOTION: readonly { sensorDist: number; turnDeg: number }[] = [
+  { sensorDist: 30, turnDeg: 40 },
+  { sensorDist: 12, turnDeg: 35 },
+  { sensorDist: 45, turnDeg: 100 },
+  { sensorDist: 5, turnDeg: 20 },
 ];
 
 // Per-item gain (SceneSetting.drive.gain) for the Sensor range/Turn
-// angle/Speed and Stain jacks' own per-strain band default: tames a
+// angle and Stain jacks' own per-strain band default: tames a
 // sustained band level (anim.low/mid/high/energy can sit near 1 through a
 // whole loud passage) before it reaches pushToward1/the stain shift in physarum2Strains.ts,
 // so the default reads as a nudge rather than pinning every strain toward 1
 // (or rotating a strain off its own identity colour) for as long as the
 // band stays loud. Tuned from side-by-side frames against the pre-jack look —
 // the scene's record has the rejected values and what they did.
-export const MOTION_JACK_GAIN = 0.15; // Sensor range/Turn angle/Speed
+export const MOTION_JACK_GAIN = 0.15; // Sensor range/Turn angle/Sensor angle/Trail life
 export const STAIN_JACK_GAIN = 0.2; // Stain
 
 /** The `level` setting's default. */
@@ -97,42 +75,24 @@ function cssColor([r, g, b]: readonly [number, number, number]): string {
 // Settings: per-strain items (sceneItems.ts) + the remaining global rows.
 // ---------------------------------------------------------------------
 
-const BAND_LABELS = ["low", "mid", "high", "overall"] as const;
-/** Each strain's own band, in strain order — reused for the Sensor
- *  range/Turn angle/Speed/Stain jacks' own default below (a strain's own
- *  band drives its own motion the same as it already drives its own
- *  Nutrient) and for Nutrient's own `sceneSources` (its Scene composite is
- *  honestly this same per-strain band). */
+/** Each strain's own band, in strain order: the default wire of every
+ *  per-strain jack except Excitability. */
 export const STRAIN_BAND_SIGNALS = ["anim.low", "anim.mid", "anim.high", "anim.energy"] as const;
-
-export const nutrientSettings = defineItems("strain", SPECIES_COUNT, {
-  key: "nutrient",
-  label: "Nutrient",
-  description: "How much trail this strain lays down",
-  group: "Form",
-  min: 0,
-  max: 1,
-  step: 0.05,
-  default: 0.6, // the old shared "Band feed" default
-  drive: {
-    default: "scene",
-    sceneLabel: (k) => `Scene: ${BAND_LABELS[k]} level`,
-    sceneSources: (k) => [STRAIN_BAND_SIGNALS[k]!],
-  },
-});
 
 export const exciteSettings = defineItems("strain", SPECIES_COUNT, {
   key: "excite",
   label: "Excitability",
-  description: "How hard a hit lengthens this strain's step, throwing new branches",
+  description: "On a hit this strain leaps ahead and lays a thicker, brighter line",
   group: "Form",
   min: 0,
   max: 1,
   step: 0.01,
-  default: 0.1, // the old shared "Surge" default
-  // uBeatPulse directly, same as the old shared Surge setting — a plain
-  // Beat default, but each strain's own patch can pick any source.
-  drive: { default: "feature.onset" },
+  // The first strain leads: it joins into one bold net over the fine maze. All
+  // four this high would fill the black.
+  default: (k) => (k === 0 ? 0.55 : 0.3),
+  // Kick, not any hit: hats fill the gaps between kicks, and a net that swells
+  // on those too never looks like it was hit.
+  drive: { default: "anim.kickOnset" },
 });
 
 export const sensorSettings = defineItems("strain", SPECIES_COUNT, {
@@ -144,9 +104,8 @@ export const sensorSettings = defineItems("strain", SPECIES_COUNT, {
   max: 1,
   step: 0.02,
   default: (k) => distToSensorSlider(LEGACY_MOTION[k]!.sensorDist),
-  // This strain's own band by default (STRAIN_BAND_SIGNALS, same signal as
-  // its own Nutrient) — a loud band nudges the range out a little further;
-  // pushToward1 is identity at drive 0, so an unplugged jack (or every
+  // This strain's own band by default (STRAIN_BAND_SIGNALS) — a loud band
+  // nudges the range out a little further; pushToward1 is identity at drive 0, so an unplugged jack (or every
   // source muted) leaves the slider's own range exactly where it sits.
   drive: { default: (k) => STRAIN_BAND_SIGNALS[k]!, gain: MOTION_JACK_GAIN },
 });
@@ -162,20 +121,6 @@ export const turnSettings = defineItems("strain", SPECIES_COUNT, {
   default: (k) => degToTurnSlider(LEGACY_MOTION[k]!.turnDeg),
   // This strain's own band by default — a loud band nudges the turn a
   // little sharper; identity at drive 0, same reasoning as Sensor range.
-  drive: { default: (k) => STRAIN_BAND_SIGNALS[k]!, gain: MOTION_JACK_GAIN },
-});
-
-export const strideSettings = defineItems("strain", SPECIES_COUNT, {
-  key: "stride",
-  label: "Speed",
-  description: "How far this strain moves each step, on top of the global Crawl speed",
-  group: "Form",
-  min: 0,
-  max: 1,
-  step: 0.02,
-  default: (k) => distToStrideSlider(LEGACY_MOTION[k]!.strideDist),
-  // This strain's own band by default — a loud band nudges the speed a
-  // little further; identity at drive 0, same reasoning as Sensor range.
   drive: { default: (k) => STRAIN_BAND_SIGNALS[k]!, gain: MOTION_JACK_GAIN },
 });
 
@@ -219,7 +164,7 @@ export const lifeSettings = defineItems("strain", SPECIES_COUNT, {
   min: 0,
   max: 1,
   step: 0.02,
-  default: LIFE_DEFAULT, // the shared Trail decay, unchanged
+  default: LIFE_DEFAULT, // the shared Fade speed, unchanged
   drive: { default: (k) => STRAIN_BAND_SIGNALS[k]!, gain: MOTION_JACK_GAIN },
 });
 
@@ -253,11 +198,9 @@ export const touchSettings = defineItemPairs("strain", SPECIES_COUNT, {
 });
 
 const STRAIN_ITEM_SETTINGS: readonly SceneSetting[] = [
-  ...nutrientSettings,
   ...exciteSettings,
   ...sensorSettings,
   ...turnSettings,
-  ...strideSettings,
   ...stainSettings,
   ...angleSettings,
   ...lifeSettings,
@@ -269,53 +212,56 @@ const GLOBAL_SETTINGS: SceneSetting[] = [
   // --- Form ---
   {
     key: "scale",
-    label: "Network scale",
-    description: "Sensor distance and step length together — how coarse or fine every strain's network grows",
+    label: "Line scale",
+    description: "Fine threads to broad ribbons, for every strain at once",
     group: "Form",
-    min: 0,
-    max: 1,
+    // Below 0.2 the net breaks into dots.
+    min: 0.2,
+    max: 1.5,
     step: 0.05,
-    default: 0.5,
+    default: 0.65,
     // A busy mix reads better on a finer network — physarum.ts's own scale.
     auto: { density: -0.25 },
   },
   {
-    key: "decay",
-    label: "Trail decay",
-    description: "How fast an unused route evaporates for every strain at once",
-    group: "Form",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.3,
-    auto: { density: 0.2, tempo: 0.15 },
-  },
-  {
     key: "rivalry",
     label: "Cross-smell",
-    description: "How strongly each strain reacts to the others' trails, whichever way its Smell pads point — 0 ignores them, 1 doubles them",
+    description: "0 lets the nets pass through each other; full keeps each strain to its own ground, as the Smell pads say",
     group: "Form",
     min: 0,
-    max: 1,
+    max: 0.5,
     step: 0.05,
     default: 0.5,
-    auto: { dynamics: 0.15 },
   },
   {
     key: "wander",
     label: "Wander",
     description:
-      "How often an agent picks its turn by chance — weighted toward whichever way smells stronger — instead of always taking the strongest; more grows looser, softer networks",
+      "How often an agent picks its turn by chance instead of always taking the strongest smell: more keeps the net forking and curling, less lets it comb into long straight roads. Takes about half a minute to show fully",
     group: "Form",
     min: 0,
     max: 1,
     step: 0.05,
-    // 0 is the old rule exactly: SIM_FRAG's weighted branch is never taken.
-    default: 0,
+    // At 0 the net combs into parallel diagonals within half a minute.
+    default: 0.7,
+    advanced: true,
+  },
+  {
+    key: "decay",
+    label: "Fade speed",
+    description: "How fast an unused route evaporates for every strain at once",
+    group: "Form",
+    // Below 0.1 the dish washes out white.
+    min: 0.1,
+    max: 1,
+    step: 0.05,
+    default: 0.3,
+    auto: { density: 0.2, tempo: 0.15 },
+    advanced: true,
   },
   {
     key: "startInk",
-    label: "Start ink",
+    label: "Start ink (fresh dish)",
     description:
       "How much random ink a fresh dish starts with, so the networks condense out of it at once instead of growing from black — used when the scene opens and on Fresh dish",
     group: "Form",
@@ -323,6 +269,7 @@ const GLOBAL_SETTINGS: SceneSetting[] = [
     max: 1,
     step: 0.05,
     default: START_INK_DEFAULT,
+    advanced: true,
   },
   // --- Motion ---
   {
@@ -334,13 +281,15 @@ const GLOBAL_SETTINGS: SceneSetting[] = [
     min: 0,
     max: 1,
     step: 0.05,
-    default: 0.5,
+    // Low on purpose: the pump can only show above a base that leaves it room
+    // under STEP_RATE_CAP (physarum2.ts).
+    default: 0.2,
     auto: { tempo: 0.3, pulse: 0.15 },
   },
   {
     key: "speedBoost",
     label: "Speed boost",
-    description: "The sim runs faster the louder the music is right now, and drops straight back to Crawl speed when it quietens",
+    description: "Extra crawl speed that rises and falls with its signal: a swing on every beat to start",
     group: "Motion",
     family: "Crawl speed",
     min: 0,
@@ -348,57 +297,44 @@ const GLOBAL_SETTINGS: SceneSetting[] = [
     step: 0.05,
     default: 0.5,
     auto: { dynamics: 0.3, density: -0.15 },
-    // Loudness by default; an unplugged jack adds nothing (rest 0), since
-    // this only ever adds on top of Crawl speed.
-    drive: { default: "anim.energy" },
+    // An unplugged jack adds nothing (rest 0): this only ever adds on top of
+    // Crawl speed.
+    drive: { default: "anim.beatWave" },
   },
   {
     key: "speedPump",
     label: "Speed pump",
-    description: "Each push accelerates the crawl like a gas pedal; the extra speed then coasts back down to Crawl speed",
+    description: "Each kick shoves the crawl forward; it coasts back to Crawl speed before the next one",
     group: "Motion",
     family: "Crawl speed",
     min: 0,
     max: 1,
     step: 0.05,
-    default: 0.35,
+    default: 0.7,
     // Only reads as a pump on music with real hits to push against.
     auto: { pulse: 0.35, attack: 0.2 },
-    // A kick is the natural pedal to push against; rewire it in the picker.
     drive: { default: "anim.kickOnset" },
   },
   {
     key: "seed",
-    label: "Dose",
-    description: "Share of agents relocated into a fresh cluster — by a beat, or by the pipette in the Strains panel above",
+    label: "Dose: share that jumps",
+    description:
+      "How much of one strain jumps to a single new spot on each clear kick; strains take turns. More makes a wider bloom. The pipette uses it too",
     group: "Motion",
-    // A finer step than this scene's usual 0.05: the reseed disc's area is
-    // only a few percent of the trail map ("Spread", below), so this setting
-    // is far more sensitive per unit than physarum.ts's own field-wide seed.
-    step: 0.01,
     min: 0,
     max: 1,
-    // Reseeded agents concentrate into one small disc rather than scattering
-    // field-wide the way physarum.ts's own reseed does, so a much smaller
-    // share already reads as a strong burst — this default is deliberately
-    // far below physarum.ts's own 0.3 (measured against screenshots: 0.15
-    // packed the disc dense enough to saturate solid white, and 0.03 in a
-    // radius-0.06 disc still read as a white blob).
-    default: 0.01,
+    step: 0.01,
+    default: 0.2,
     auto: { attack: 0.25, dynamics: 0.15 },
-    // The trigger is a *climb* in the decaying beat pulse that stands out from
-    // the everyday ones (standout.ts's StandoutTrigger, the same filter
-    // Caustics' Beat ripple uses), so a busy passage reseeds only on its
-    // clear hits instead of on every tick. Scene-handled threshold: the scene
-    // owns the idea (drive.threshold, read back with drives.threshold), so the
-    // engine's own generic gate stays out of it. command("inject") (the
-    // pipette, Phase 3) reads this setting's plain stored amount too, with no
-    // drive involved — the drive only ever gates the *automatic* trigger,
-    // never the pipette's own one-shot command. See physarum2.ts's header.
+    // The trigger is a *climb* in the decaying hit envelope that stands out
+    // from the everyday ones (standout.ts's StandoutTrigger, the same filter
+    // Caustics' Beat ripple uses), so a busy passage starts a colony only on
+    // its clear hits. Scene-handled threshold: the scene owns the idea
+    // (drive.threshold, read back with drives.threshold), so the engine's own
+    // generic gate stays out of it. The pipette (command("inject")) reads this
+    // setting's stored amount, with no drive involved.
     drive: {
-      default: "scene",
-      sceneLabel: "Scene: a beat hit that stands out",
-      sceneSources: ["feature.onset"],
+      default: "anim.kickOnset",
       // Flat or Sized (the Reaction row): Sized moves a share of agents
       // as big as the hit stood out, Dose times its size.
       hit: { ownDetector: true },
@@ -421,51 +357,31 @@ const GLOBAL_SETTINGS: SceneSetting[] = [
     default: SWITCHING_DEFAULT,
   },
   {
-    key: "seedSpread",
-    label: "Spread",
-    description: "Radius of the disc a beat's reseed, or the pipette's injection, lands agents in",
+    key: "travel",
+    label: "Slow change",
+    description:
+      "How far the net travels by itself over about a minute: from a knotted maze to long roads, from fine threads to broad ribbons, from one lit place to two. 0 keeps it as set",
     group: "Motion",
     min: 0,
     max: 1,
-    step: 0.02,
-    // Reproduces the scene's old fixed disc radius (LEGACY_SEED_CLUSTER_RADIUS)
-    // so the shipped look is unchanged.
-    default: radiusToSeedSpreadSlider(LEGACY_SEED_CLUSTER_RADIUS),
-  },
-  {
-    key: "seedFrom",
-    label: "Auto-inject from",
-    description: "Which strains the automatic beat trigger may move agents from — it never converts species (only the pipette does)",
-    group: "Motion",
-    type: "enum",
-    options: ["All strains", ...STRAINS.map((s) => s.code)],
-    min: 0,
-    max: SPECIES_COUNT,
-    step: 1,
-    default: 0,
+    step: 0.05,
+    default: 0.9,
+    // Only leans on the path: Section sits near its top until a break.
+    drive: { default: "anim.sectionIntensity" },
   },
   // --- Look ---
   {
     key: "glow",
-    label: "Exposure",
-    description: "Brightness of the four networks before the gamma curve",
+    label: "Brightness",
+    description: "How bright the lines are, and how much they dim when the music is quiet",
     group: "Look",
-    min: 0,
-    max: 1,
+    // Under 0.1 the net is murky, over 0.8 the crossings burn white.
+    min: 0.1,
+    max: 0.8,
     step: 0.05,
-    default: 0.5,
+    default: 0.35,
     auto: { loudness: 0.2 },
-  },
-  {
-    key: "level",
-    label: "Auto level",
-    description:
-      "Brings every strain's brightest roads to the same brightness, so a sparse or short-lived strain isn't drowned out by a dense one — 0 lights them all by Exposure alone",
-    group: "Look",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: LEVEL_DEFAULT,
+    drive: { default: "anim.energy" },
   },
   {
     key: "synergy",
@@ -477,6 +393,18 @@ const GLOBAL_SETTINGS: SceneSetting[] = [
     max: 1,
     step: 0.05,
     default: 0,
+  },
+  {
+    key: "level",
+    label: "Auto level",
+    description:
+      "Brings every strain's brightest roads to the same brightness, so a sparse or short-lived strain isn't drowned out by a dense one — 0 lights them all by Brightness alone",
+    group: "Look",
+    min: 0,
+    max: 1,
+    step: 0.05,
+    default: LEVEL_DEFAULT,
+    advanced: true,
   },
   {
     key: "paletteMix",
@@ -493,14 +421,13 @@ const GLOBAL_SETTINGS: SceneSetting[] = [
   {
     key: "flash",
     label: "Beat flash",
-    description: "Brightness punch on each beat",
+    description: "Each hit lights the lines and sends a ring of light running through them",
     group: "Post",
     min: 0,
     max: 1,
     step: 0.05,
-    default: 0.25,
+    default: 0.6,
     auto: { attack: 0.3, pulse: 0.2, density: -0.15 },
-    // uBeatPulse directly (COMPOSITE_FRAG) — a plain Beat default.
     drive: { default: "feature.onset" },
   },
 ];
@@ -516,7 +443,7 @@ export const SETTINGS: SceneSetting[] = composeSettings(STRAIN_ITEM_SETTINGS, GL
 // ---------------------------------------------------------------------
 
 /** The per-strain params a motion preset (and the console's Random) sets. */
-export const MOTION_PARAMS = ["sensor", "angle", "turn", "stride"] as const;
+export const MOTION_PARAMS = ["sensor", "angle", "turn"] as const;
 
 export interface MotionPreset {
   name: string;
@@ -533,7 +460,6 @@ export const MOTION_PRESETS: readonly MotionPreset[] = [
       sensor: LEGACY_MOTION.map((m) => distToSensorSlider(m.sensorDist)),
       angle: STRAINS.map((s) => Math.round(s.sensorAngleRad / DEG)),
       turn: LEGACY_MOTION.map((m) => degToTurnSlider(m.turnDeg)),
-      stride: LEGACY_MOTION.map((m) => distToStrideSlider(m.strideDist)),
     },
   },
   {
@@ -543,7 +469,6 @@ export const MOTION_PRESETS: readonly MotionPreset[] = [
       sensor: [0.8, 0.16, 0.98, 0.38],
       angle: [17, 62, 84, 61],
       turn: [0.56, 0.4, 0.3, 0.94],
-      stride: [0.12, 0.94, 0.22, 0.46],
     },
   },
   {
@@ -553,7 +478,6 @@ export const MOTION_PRESETS: readonly MotionPreset[] = [
       sensor: [0.38, 0.96, 0.52, 0.28],
       angle: [98, 15, 95, 107],
       turn: [0.56, 0.12, 0.68, 0.1],
-      stride: [0.92, 0.64, 0.1, 0.04],
     },
   },
   {
@@ -563,7 +487,6 @@ export const MOTION_PRESETS: readonly MotionPreset[] = [
       sensor: [0.44, 0.18, 0.66, 0.44],
       angle: [17, 11, 64, 114],
       turn: [0.5, 0.06, 0.3, 0.6],
-      stride: [0.92, 0.32, 1, 0.38],
     },
   },
   {
@@ -573,7 +496,6 @@ export const MOTION_PRESETS: readonly MotionPreset[] = [
       sensor: [0.7, 0.72, 0.54, 0.84],
       angle: [79, 6, 82, 35],
       turn: [0.22, 0.9, 0.26, 0.02],
-      stride: [0.06, 0.48, 0.68, 0.2],
     },
   },
   {
@@ -583,7 +505,6 @@ export const MOTION_PRESETS: readonly MotionPreset[] = [
       sensor: [0.02, 0.68, 0.46, 0.2],
       angle: [19, 30, 85, 119],
       turn: [0.02, 0.2, 0.28, 0.56],
-      stride: [0.22, 0.62, 0.26, 0.72],
     },
   },
 ];
@@ -618,7 +539,7 @@ const PANEL: readonly PanelSection[] = [
       // src/ui/widgets/strainConsole.ts. The order is the row order.
       console: {
         title: "Strain settings",
-        params: ["nutrient", "excite", "sensor", "angle", "turn", "stride", "life", "stain"],
+        params: ["excite", "sensor", "angle", "turn", "life", "stain"],
         formats: { angle: "degrees", stain: "turns" },
         // A Stain is a hue shift over the strain's own base colour, so each
         // lane's rail and the Synergy wheel need the base hue (turns).
@@ -649,9 +570,10 @@ const PANEL: readonly PanelSection[] = [
 export const card: SceneCard = {
   id: "physarum2",
   name: "Physarum 2",
-  energy: 0.75,
+  energy: 0.25,
   settings: SETTINGS,
   panel: PANEL,
+  finish: 0.4,
 };
 
 export const loadBody = (): Promise<Scene> => import("./physarum2.ts").then((m) => m.physarum2Scene);
