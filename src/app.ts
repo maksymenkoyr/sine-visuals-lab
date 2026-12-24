@@ -30,7 +30,8 @@ import { createInputHealthTap, type InputHealthTap } from "./audio/inputHealthTa
 import { createInputHealth, mainsHumHz, type InputHealthReading, type InputMeasure } from "./audio/inputHealth.ts";
 import { FeatureExtractor } from "./audio/features.ts";
 import { createEngineSource, type EngineSource } from "./audio/engineSource.ts";
-import { NUM_BANDS, type CaptureHandle, type CaptureSourceKind, type FeatureFrame } from "./audio/types.ts";
+import { NUM_BANDS, type CaptureHandle, type FeatureFrame } from "./audio/types.ts";
+import { isSongFile, openSongs, type SongPlayer } from "./audio/fileSource.ts";
 import {
   getAudioSourceChoice as getStoredAudioSource,
   setAudioSourceChoice,
@@ -55,7 +56,7 @@ import {
 } from "./render/quality.ts";
 import { RENDER_FPS_CAP, RENDER_FPS_CAP_FLOOR, createRenderGate, shouldRenderFrame, targetFrameIntervalMs } from "./render/framePace.ts";
 import { createFpsMeter } from "./render/fpsMeter.ts";
-import { getScene, listScenes, FULL_VIEWPORT, type Scene, type Viewport } from "./render/scene.ts";
+import { getScene, listScenes, FULL_VIEWPORT, SCENE_ENERGY_DEFAULT, type Scene, type Viewport } from "./render/scene.ts";
 import { createSceneHost, type SceneHost } from "./render/sceneHost.ts";
 import { sceneReady } from "./render/lazyScene.ts";
 import { getPalette, paletteRampHex, PALETTES, type Palette } from "./render/palette.ts";
@@ -104,7 +105,13 @@ import { createSyntheticFeed, type SyntheticFeed } from "./audio/synthetic.ts";
 import { createQualityGovernor, type QualityGovernor } from "./render/governor.ts";
 import { createCompositor, type Compositor, type RenderOutcome } from "./render/compositor.ts";
 import { createSceneGuard } from "./render/sceneGuard.ts";
-import { crossfadeOptions, getSceneTransition } from "./render/sceneTransition.ts";
+import {
+  crossfadeOptions,
+  getSceneTransition,
+  songTransition,
+  transitionLengthMs,
+  type SceneTransition,
+} from "./render/sceneTransition.ts";
 import { createResourceMeter, type ResourceMeter } from "./render/resourceMeter.ts";
 import { createFrameMisses } from "./render/frameMisses.ts";
 import { createOverlayLayer, type OverlayLayer } from "./render/overlayLayer.ts";
@@ -192,6 +199,10 @@ import {
   skipAutopilotPick,
   stepAutopilot,
 } from "./render/setAutopilot.ts";
+import { createMatch, peekMatch, stepMatch, type MatchMove, type MatchScene, type MatchState } from "./render/matchAutopilot.ts";
+import { songAheadText, songChangeText } from "./ui/songAheadText.ts";
+import { createSongBar } from "./ui/songBar.ts";
+import { createSongChange, type SongChange } from "./audio/songChange.ts";
 import { cancelLaunch, getLaunchOn, launchBeat, queueLaunch, takeDue, type QueuedLaunch } from "./render/launchQueue.ts";
 import { NO_EFFECTS } from "./render/heldEffects.ts";
 import { blendValues } from "./render/lookMap.ts";
@@ -285,7 +296,7 @@ import { ROSTER_WAIT_MS, hasNewRenderer, rendererIds, waitForRoster } from "./ne
 import { newKey } from "./net/pairing.ts";
 import { createJoinScreen, type AddScreenOutcome } from "./ui/joinScreen.ts";
 import { reportSceneRunning } from "./net/usage.ts";
-import { createDeviceMenu, isTypingTarget, type AudioSource, type DeviceMenu } from "./ui/deviceMenu.ts";
+import { createDeviceMenu, isTypingTarget, type DeviceMenu } from "./ui/deviceMenu.ts";
 import { browserMidiEnv, createMidiController } from "./ui/midiInput.ts";
 import { createRoomView, rejectText, type RoomInvite, type RoomView } from "./ui/roomView.ts";
 import { createGallery, type Gallery, type GallerySceneEntry } from "./ui/gallery.ts";
@@ -350,6 +361,7 @@ const audioPromptLabel = document.getElementById("audioPromptLabel") as HTMLSpan
 const audioPromptMicBtn = document.getElementById("audioPromptMicBtn") as HTMLButtonElement;
 const audioPromptMicLabel = document.getElementById("audioPromptMicLabel") as HTMLSpanElement;
 const audioPromptDisplayBtn = document.getElementById("audioPromptDisplayBtn") as HTMLButtonElement;
+const audioPromptSongBtn = document.getElementById("audioPromptSongBtn") as HTMLButtonElement;
 const audioPromptGuide = document.getElementById("audioPromptGuide") as HTMLParagraphElement;
 
 /** No new frame in this long -> the host is gone even if our own socket to the relay is still open. */
@@ -581,6 +593,8 @@ let lastAnim: AnimFrame | null = null;
 
 let outputBridge: OutputBridge | null = null;
 let roomBridge: RoomBridge | null = null;
+/** The pop-out and the room's Main as one output; what the bar drives. */
+let allOutputs: OutputBridge | null = null;
 let outputControls: OutputControls | null = null;
 /** The Set card's two markers: the pad loaded in this preview and the pad Play
  *  last sent. Ids, not indices, so adding or deleting a pad can't move them. Read
@@ -589,6 +603,13 @@ let setPreviewPadId: string | null = null;
 let setLivePadId: string | null = null;
 let setPopOutWasOpen = false;
 const setAutopilotState = createAutopilot();
+/** Autopilot playing scenes with the song; null while it isn't. */
+let matchState: MatchState | null = null;
+const songChange = createSongChange();
+/** What songChange heard since stepSongAutopilot last looked. */
+let heardChange: SongChange | null = null;
+/** Scenes that would not start here: Autopilot leaves them out. */
+const wontStart = new Set<string>();
 /** Pad launches the desk has queued for a launch line (launchQueue.ts), run by the tick. */
 let launchQueue: QueuedLaunch[] = [];
 let launchQueueTempo = false;
@@ -825,15 +846,16 @@ function applyDesk(): void {
             return peekAutopilot(
               setAutopilotState,
               { timeSec: performance.now() / 1000, beats: lastAnim?.metronomeBeats ?? 0, tempo: lastAnim?.metronomeOn ?? false },
-              getAutopilot(),
+              padAutopilot(),
               listPads().map((p) => p.id),
             );
           },
+          songLine: songAutopilotLine,
           tap: deskTapPad,
           addPad: addPadFromScreen,
           autopilot: getAutopilot,
           setAutopilot: setDeskAutopilot,
-          skipPick: () => skipAutopilotPick(setAutopilotState, getAutopilot(), listPads().map((p) => p.id)),
+          skipPick: () => skipAutopilotPick(setAutopilotState, padAutopilot(), listPads().map((p) => p.id)),
           load: (id) => firePad(id),
         },
         orchestrate: {
@@ -857,7 +879,7 @@ function applyDesk(): void {
           },
         },
         sidecar: {
-          liveName: () => listPads().find((p) => p.id === setLivePadId)?.name ?? scene.name,
+          liveName: () => listPads().find((p) => p.id === setLivePadId)?.name ?? sceneOnShow().name,
           prev: () => stepDeskPad(-1),
           next: () => stepDeskPad(1),
           holdEffect: (id, on) => effectControls?.hold(id, on),
@@ -1089,10 +1111,10 @@ function updateSceneVersionLabel(next: Scene): void {
 
 /** Mounts `next`; if its init() throws (a shader this GPU won't compile, a
  *  missing float target), says so and goes back to the gallery, or to `prev`
- *  when there is none. Returns whether `next` runs; on false `scene` has been
- *  restored, so callers must stop. `crossfade` blends from `prev`, which then
- *  stays mounted. */
-function mountOrBail(next: Scene, prev: Scene, crossfade = false): boolean {
+ *  when there is none or nobody is there to leave it again (`unattended`).
+ *  Returns whether `next` runs; on false `scene` has been restored, so callers
+ *  must stop. With `arrival` it blends from `prev`, which then stays mounted. */
+function mountOrBail(next: Scene, prev: Scene, arrival: SceneTransition | null = null, unattended = false): boolean {
   const host = mainHost!;
   const codeArrived = sceneReady(next);
   // Mounting compiles shaders: the gap across it is not frames coming late.
@@ -1101,17 +1123,17 @@ function mountOrBail(next: Scene, prev: Scene, crossfade = false): boolean {
   // The old scene stays mounted under the new one until the blend is done
   // (render/crossfade.ts, sceneTransition.ts). The floor preset always cuts: two
   // scenes at once are too much for it.
-  const fade = crossfade && prev !== next && host.isMounted(prev);
+  const fade = arrival !== null && prev !== next && host.isMounted(prev);
   if (!fade) host.unmountAll();
   try {
     host.mount(next);
     if (!codeArrived) sceneBeforePending.set(next, prev);
-    if (fade) compositor?.begin(prev, crossfadeOptions(getSceneTransition(), quality.preset === "floor"));
+    if (fade) compositor?.begin(prev, crossfadeOptions(arrival, quality.preset === "floor"));
     return true;
   } catch (err) {
     console.error(`"${next.name}" failed to start:`, err);
   }
-  bailFromScene(next, prev);
+  bailFromScene(next, prev, unattended);
   return false;
 }
 
@@ -1120,11 +1142,13 @@ function mountOrBail(next: Scene, prev: Scene, crossfade = false): boolean {
 const sceneBeforePending = new Map<Scene, Scene>();
 
 /** `next` can't run: says so, and goes back to the gallery, or to `prev` when
- *  there is none. */
-function bailFromScene(next: Scene, prev: Scene): void {
+ *  there is none or nobody is there (mountOrBail). */
+function bailFromScene(next: Scene, prev: Scene, unattended = false): void {
   showHud(`${next.name} can't run on this device`, true);
   scene = prev;
-  if (!bypassGallery) {
+  // Following Main it goes on naming the room's scene (net/controllerLook.ts); Autopilot's pick was only ours.
+  if (unattended) controllerLook?.noteScene(prev.id);
+  if (!bypassGallery && !unattended) {
     navigate({ kind: "gallery" }, "replace");
   } else if (prev !== next) {
     try {
@@ -1145,28 +1169,33 @@ function onLateSceneMountError(failed: Scene, err: unknown): void {
   bailFromScene(failed, prev);
 }
 
-/** Local picks and remote commands take this one path, so the roster reflects reality. */
-function applyScene(next: Scene, cut = false): void {
+/** Local picks and remote commands take this one path, so the roster reflects
+ *  reality. `arrival` is how it comes in while a scene is showing, null to
+ *  switch at once. `unattended` is Autopilot with the song: it words its own
+ *  message, and a scene that won't start puts `prev` back. Returns whether
+ *  `next` is on. */
+function applyScene(next: Scene, arrival: SceneTransition | null = getSceneTransition(), unattended = false): boolean {
   sceneGuard.forgive(next.id);
-  if (!mainHost) return;
+  if (!mainHost) return false;
   const prev = scene;
   scene = next;
   controllerLook?.noteScene(next.id);
   // Before the mount, which sizes geometry from `quality`: the new scene's
   // minQuality may differ while previewing.
   if (previewActive) applyRenderQuality();
-  if (!mountOrBail(next, prev, inViz && !cut)) return;
+  if (!mountOrBail(next, prev, inViz ? arrival : null, unattended)) return false;
   updateSceneVersionLabel(next);
-  if (!quietScreen()) showHud(`scene: ${scene.name}`);
+  if (!quietScreen() && !unattended) showHud(`scene: ${scene.name}`);
   activeConn()?.sendHello(scene.id, palette.id);
   if (inViz) navigate({ kind: "viz", sceneId: scene.id }, "replace");
+  return true;
 }
 
 /** A scene that throws while drawing is cut to the one before it (or Spectrum)
  *  here, through the normal scene change, so a room's TVs follow it. */
 const sceneGuard = createSceneGuard({
   switchTo: (next) => {
-    applyScene(next, true);
+    applyScene(next, null);
     return scene === next;
   },
   dropOutgoing: () => compositor?.cancel(),
@@ -1206,8 +1235,11 @@ function currentPadId(): string | null {
   return pad && pad.look.sceneId === scene.id ? pad.id : null;
 }
 
+/** On the laptop that hears the music. In a keyed room that is the one that
+ *  started it: the others follow Main, and two would take turns at it. */
 function setAutopilotRuns(): boolean {
-  return !isController && ownInput();
+  const conn = activeConn();
+  return !isController && ownInput() && (!conn?.keyed || conn === hostConn);
 }
 
 /** Loads a pad's clip: look, palette, then scene (the order startMainPlay uses,
@@ -1247,12 +1279,18 @@ function addPadFromScreen(): string | null {
 
 const NO_PADS: readonly string[] = [];
 
+/** The dials as the pads' Autopilot sees them: off while it plays scenes. */
+function padAutopilot(): AutopilotConfig {
+  const config = getAutopilot();
+  return config.plays === "pads" ? config : { ...config, on: false };
+}
+
 function stepSetAutopilot(anim: AnimFrame, nowMs: number): void {
   if (!inViz || !setAutopilotRuns()) {
     setAutopilotState.counting = null; // counts only while it can fire
     return;
   }
-  const config = getAutopilot();
+  const config = padAutopilot();
   const id = stepAutopilot(
     setAutopilotState,
     { timeSec: nowMs / 1000, beats: anim.metronomeBeats, tempo: anim.metronomeOn },
@@ -1260,6 +1298,92 @@ function stepSetAutopilot(anim: AnimFrame, nowMs: number): void {
     config.on ? listPads().map((p) => p.id) : NO_PADS,
   );
   if (id) firePad(id, true);
+}
+
+// ---- Autopilot with the song: rules in render/matchAutopilot.ts ----
+
+const matchScene = (s: Scene): MatchScene => ({ id: s.id, energy: s.energy ?? SCENE_ENERGY_DEFAULT });
+
+/** What it may pick here. Only scenes whose code has arrived, so a change never waits. */
+function matchPool(): MatchScene[] {
+  const { unfinished } = getAutopilot();
+  return availableScenes()
+    .filter((s) => {
+      const stage = sceneStage(s.id);
+      if (stage !== "released" && !(unfinished && stage === "development")) return false;
+      return sceneReady(s) && !sceneGuard.hasFailed(s.id) && !wontStart.has(s.id);
+    })
+    .map(matchScene);
+}
+
+/** What the audience sees: the outputs' scene, or this window's with none. */
+function sceneOnShow(): Scene {
+  const program = allOutputs?.program();
+  return (program ? getScene(program.scene) : undefined) ?? scene;
+}
+
+function stepSongAutopilot(anim: AnimFrame, nowMs: number): void {
+  const change = heardChange;
+  heardChange = null;
+  const config = getAutopilot();
+  if (!inViz || !setAutopilotRuns() || !config.on || config.plays !== "scenes") {
+    matchState = null;
+    return;
+  }
+  if (allOutputs?.status().cue) return;
+  matchState ??= createMatch();
+  stepMatch(
+    matchState,
+    {
+      timeSec: nowMs / 1000,
+      beats: anim.metronomeBeats,
+      tempo: anim.metronomeOn,
+      // `anim` stays at its last reading once the input stops.
+      playing: lastVis !== null && anim.song.playing >= 0.5,
+      fullness: songChange.fullness,
+      change,
+    },
+    matchPool,
+    matchScene(sceneOnShow()),
+    playWithSong,
+  );
+  if (matchState.quiet) songChange.reset();
+}
+
+/** Shows Autopilot's pick on every output, and here unless this window holds
+ *  another look than they do: then someone is lining that up. False when it
+ *  won't start here. */
+function playWithSong(move: MatchMove): boolean {
+  const next = getScene(move.sceneId);
+  if (!next) return false;
+  const transition = songTransition(move.why, getSceneTransition());
+  const program = allOutputs?.program() ?? null;
+  const here = program === null || program.same;
+  if (here) {
+    if (!applyScene(next, transition, true)) {
+      wontStart.add(next.id);
+      return false;
+    }
+    deviceMenu?.sceneChanged();
+  }
+  if (program) {
+    const lengthMs = transitionLengthMs(transition, lastAnim?.metronomeOn ? lastAnim.metronomeBpm : 0);
+    allOutputs?.goScene(next.id, lengthMs, here);
+    setLivePadId = null;
+    // Alone in its room the laptop's program is Main without a Play (playMainWhileAlone).
+    if (ownsRoom() && roomBridge && !roomBridge.status().open) mainPlay?.playScene(next.id, lengthMs, here);
+  }
+  // Over a show nobody is steering the message would only be in the way.
+  if (!document.body.classList.contains("chrome-idle")) showHud(songChangeText(next.name, move.why));
+  return true;
+}
+
+/** What the Set card and the desk say comes next; null while it isn't playing scenes here. */
+function songAutopilotLine(): string | null {
+  if (!matchState) return null;
+  if (matchState.quiet) return "Waiting for music.";
+  const ahead = peekMatch(matchState, songChange.fullness, matchPool(), matchScene(sceneOnShow()));
+  return ahead ? songAheadText(ahead, (id) => getScene(id)?.name ?? id) : "No other scene to change to here.";
 }
 
 /** The latest picture reading, or null once sampling has gapped past
@@ -1374,8 +1498,7 @@ function resolveInitialSource(): AudioSourceChoice {
  *  swapAudioSource attaches before persisting, so the pref would flash the old
  *  choice for a tick. */
 function currentSourceState(): SourceState {
-  const liveChoice: AudioSourceChoice | null =
-    bandAnalyser && capture ? (capture.kind === "display" ? "display" : "mic") : null;
+  const liveChoice = bandAnalyser && capture ? capture.kind : null;
   return resolveSourceState({ liveChoice, preferredChoice: resolveInitialSource() });
 }
 
@@ -1516,10 +1639,6 @@ function stopOwnCapture(): void {
   onCaptureEnded(capture, false);
 }
 
-function captureAudioSource(kind: CaptureSourceKind): AudioSource {
-  return kind;
-}
-
 /** Builds the analysers off a fresh capture and listens for its track ending
  *  externally (Chrome's "Stop sharing", a revoked permission) instead of freezing
  *  at zero. Also where a swap re-attaches, so it resets inputHealth: readings must
@@ -1536,6 +1655,9 @@ function attachCapture(handle: CaptureHandle): void {
   // blow the visuals out for its ~1.25s re-adaptation on the big level jump of a
   // mic-to-screen swap.
   extractor = new FeatureExtractor();
+  // The same jump would be heard as a drop.
+  songChange.reset();
+  heardChange = null;
   bandAnalyser = createBandAnalyser(handle.context, handle.sourceNode);
   stemGate = createStemGate(createStemSplitter(bandAnalyser.binsDb.length, bandAnalyser.binHz));
   waveformAnalyser = createWaveformAnalyser(handle.context, handle.sourceNode);
@@ -1570,7 +1692,8 @@ function attachCapture(handle: CaptureHandle): void {
 function reportUsage(): void {
   if (!inViz) return;
   if (!ownInput()) reportSceneRunning(scene.id, "remote");
-  else if (capture) reportSceneRunning(scene.id, captureAudioSource(capture.kind) === "display" ? "display" : "mic");
+  // PRIVACY.md names every source that is counted, and a song file isn't one of them.
+  else if (capture && capture.kind !== "file") reportSceneRunning(scene.id, capture.kind);
 }
 
 /** The live capture's track ended on its own (Chrome's "Stop sharing", a revoked
@@ -1637,11 +1760,17 @@ function ensureAudio(explicit?: AudioSourceChoice): Promise<void> {
       audioPromise = null;
       return;
     }
+    // A song was dropped meanwhile, and it is the later choice.
+    if (capture) {
+      handle.stop();
+      return;
+    }
     attachCapture(handle);
     captureFailed = false;
   })();
   audioPromise = attempt.catch((err) => {
     console.error(err);
+    if (capture) return;
     captureFailed = true;
     audioPromise = null;
     gallery?.setError(captureErrorMessage(choice, err));
@@ -1772,14 +1901,15 @@ function swapAudioSource(next: AudioSourceChoice, restart = false): Promise<void
   // A restart queues behind a swap in flight rather than dropping: a second
   // device picked mid-swap is the one that has to end up live.
   if (swapPromise) return restart ? swapPromise.then(() => swapAudioSource(next, true)) : swapPromise;
-  const previous = capture;
   const attempt = (async () => {
     const handle = await startCapture(next);
     if (!ownInput()) {
       handle.stop(); // switched to a feed's frames while the picker was open
       return;
     }
-    previous?.stop();
+    // What is live now, and a song dropped while the picker was open: this is the later choice.
+    capture?.stop();
+    songs?.stop();
     attachCapture(handle); // also repaints the stop button, so its label names the new source
     setAudioSourceChoice(next);
     captureFailed = false;
@@ -1793,6 +1923,66 @@ function swapAudioSource(next: AudioSourceChoice, restart = false): Promise<void
       swapPromise = null;
     });
   return swapPromise;
+}
+
+// ---- a song file as the source: the player is audio/fileSource.ts, what is seen of it ui/songBar.ts ----
+
+/** There from the drop on, so a second one joins it; the source only once it can be heard. */
+let songs: SongPlayer | null = null;
+
+const songBar = createSongBar({
+  player: () => (capture?.kind === "file" ? songs : null),
+  onFiles: playSongs,
+  onStop: () => stopOwnCapture(),
+});
+
+/** Files dropped or picked. */
+function playSongs(files: File[]): void {
+  const found = files.filter(isSongFile);
+  if (found.length === 0) {
+    if (files.length > 0) deviceMenu?.say("Not a song file: mp3, m4a, wav, flac and ogg play here");
+    return;
+  }
+  if (!ownInput() || syntheticFeed) {
+    deviceMenu?.say("This screen listens through another device: drop the song there");
+    return;
+  }
+  if (songs) {
+    songs.add(found);
+    return;
+  }
+  try {
+    songs = openSongs(found, {
+      onJump: hearSong,
+      onChange: () => songBar.refresh(),
+      onUnplayable: (name) => deviceMenu?.say(`This browser can't play ${name}`),
+      onClose: () => {
+        songs = null;
+        songBar.refresh();
+      },
+    });
+  } catch (err) {
+    console.error(err);
+    deviceMenu?.say("The browser opened no sound for the song. Reload the page and try again");
+  }
+}
+
+/** As with any other source, what was live goes on until the new one can be heard. */
+function hearSong(): void {
+  if (!songs) return;
+  if (!ownInput()) {
+    songs.stop(); // switched to a feed's frames meanwhile
+    return;
+  }
+  if (capture?.kind === "file") engineSource?.dispose();
+  else capture?.stop();
+  attachCapture(songs.listen());
+  // Implicit starts (a tile tapped, a screen joining) leave a live source alone.
+  audioPromise = Promise.resolve();
+  captureFailed = false;
+  stoppedByUser = false;
+  updateMicPrompt();
+  songBar.refresh();
 }
 
 /** Same words as the Source row's kind tag (INPUT_KIND_TEXT). No stored choice
@@ -1824,7 +2014,8 @@ function updateStopBtn(): void {
   // what's listening. No label yet (before a track's label settles) reads as "MIC".
   const label = liveInputLabel();
   const kind = label ? inputKind(label) : "mic";
-  stopBtn.textContent = capture?.kind === "display" ? "STOP SHARE" : `STOP ${INPUT_KIND_TEXT[kind].tag}`;
+  stopBtn.textContent =
+    capture?.kind === "display" ? "STOP SHARE" : capture?.kind === "file" ? "STOP SONG" : `STOP ${INPUT_KIND_TEXT[kind].tag}`;
 }
 
 function updateMicPrompt(): void {
@@ -1893,13 +2084,15 @@ function wireDeviceMenu(): void {
     // The column head's audio-source status. A page that follows another device
     // has no local analyser.
     getAudioStatus: () => ({
-      source: !ownInput() ? "remote" : syntheticFeed ? "synthetic" : capture ? captureAudioSource(capture.kind) : "none",
+      source: !ownInput() ? "remote" : syntheticFeed ? "synthetic" : (capture?.kind ?? "none"),
       sampleRate: capture?.context.sampleRate ?? null,
     }),
     // The Input card's Source row; null (row hidden) when following or on the
     // synthetic feed (see DeviceMenuDeps.getSourceState).
     getSourceState: () => (!ownInput() || syntheticFeed ? null : currentSourceState()),
     onStopAudio: () => stopOwnCapture(),
+    onSongPick: () => songBar.pick(),
+    getSong: () => songs?.state() ?? null,
     // With no capture yet the chip tap IS the explicit gesture: start fresh,
     // since swapAudioSource bails with nothing to swap out of. Stay synchronous
     // up to ensureAudio so a display choice keeps the tap's transient activation.
@@ -1981,6 +2174,7 @@ function wireDeviceMenu(): void {
         restartAutopilot(setAutopilotState, currentPadId() ?? setAutopilotState.cursor);
       },
       autopilotRuns: setAutopilotRuns,
+      songLine: songAutopilotLine,
       everyChoices: AUTOPILOT_EVERY_BARS,
       minPads: AUTOPILOT_MIN_PADS,
       maxPads: SET_MAX_PADS,
@@ -2587,7 +2781,7 @@ async function enterViz(next: Scene): Promise<void> {
   // Before the mount (see applyScene); previewActive turns on at the next tick,
   // which remounts if needed.
   if (previewActive) applyRenderQuality();
-  if (!mountOrBail(next, prev, fromScene)) return;
+  if (!mountOrBail(next, prev, fromScene ? getSceneTransition() : null)) return;
   updateSceneVersionLabel(next);
 
   if (!quietScreen()) {
@@ -2967,9 +3161,9 @@ async function boot(): Promise<void> {
     recordControls = createRecordControls(() => clipRecorder!, { recBtn, aspectBtn: recAspectBtn });
     recordControls.setVisible(inViz);
   }
-  const controlsBridge = outputBridge && roomBridge ? combineBridges([outputBridge, roomBridge]) : (outputBridge ?? roomBridge);
-  if (controlsBridge) {
-    outputControls = createOutputControls(controlsBridge, {
+  allOutputs = outputBridge && roomBridge ? combineBridges([outputBridge, roomBridge]) : (outputBridge ?? roomBridge);
+  if (allOutputs) {
+    outputControls = createOutputControls(allOutputs, {
       popBtn: outBtn,
       cueBtn,
       goBtn,
@@ -3131,6 +3325,7 @@ async function boot(): Promise<void> {
   refreshAudioPromptButtons(); // support never changes mid-session, so this runs once
   audioPromptMicBtn.addEventListener("click", () => void ensureAudio("mic"));
   audioPromptDisplayBtn.addEventListener("click", () => void ensureAudio("display"));
+  audioPromptSongBtn.addEventListener("click", () => songBar.pick());
 
   micPermission = await micPermissionReady;
   scenePicker = createScenePicker({
@@ -3157,6 +3352,7 @@ async function boot(): Promise<void> {
       canCaptureDisplay: () => displayCaptureSupported(),
       sourceState: () => currentSourceState(),
       micLabel: () => inputChoiceLabel(),
+      onSongPick: () => songBar.pick(),
       onSourceChoice: (next) => {
         // The live source tapped again disconnects it (stopOwnCapture).
         const state = currentSourceState();
@@ -3354,6 +3550,8 @@ function readLocalCapture(
   lastDeepMono = measureAnalyser ? measureAnalyser.read() : null;
   const gate = captureIsMic ? resolveSilenceGate() : SILENCE_GATE_OFF;
   const f = extractor.update(dbBands, now, resolveAutoGain(), rateScale);
+  // Heard whether or not Autopilot is on, so switching it on needs no run-up.
+  heardChange = songChange.update(dbBands, extractor.dtSec, lastAnim?.metronomeOn ? 60 / lastAnim.metronomeBpm : 0) ?? heardChange;
   const engine = engineSource ? engineSource.read(now) : null;
   f.engine = engine;
   f.song = engineSource ? engineSource.song : null;
@@ -3514,7 +3712,10 @@ function tick(): void {
 
   // Autopilot off last tick's clock, before this tick's frame: a pad it fires
   // switches scene here, so nothing below is computed for the scene it just left.
-  if (lastAnim) stepSetAutopilot(lastAnim, nowRafMs);
+  if (lastAnim) {
+    stepSetAutopilot(lastAnim, nowRafMs);
+    stepSongAutopilot(lastAnim, nowRafMs);
+  }
   // A launch is a beat count on one clock; the metronome starting or stopping
   // switches clocks, and a count from the other one would land at random.
   const launchClockTempo = lastAnim?.metronomeOn ?? false;

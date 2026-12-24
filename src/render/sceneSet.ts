@@ -1,6 +1,7 @@
 import { LOOK_LIMITS } from "../../server/lookDoc.ts";
 import { registerSyncedStore } from "../net/syncedStores.ts";
 import type { SceneSetting } from "./sceneSettings.ts";
+import { AUTOPILOT_MIN_PADS } from "./setAutopilot.ts";
 import { captureLook, decodeLook, encodeLook, type SceneLook } from "./sceneLooks.ts";
 
 /**
@@ -37,8 +38,12 @@ import { captureLook, decodeLook, encodeLook, type SceneLook } from "./sceneLook
  * the room refuse the whole look. Adding past either is refused with a
  * reason; the card says it in words.
  *
- * The Autopilot dials live in the same document: `autopilot.everyBars` is one
- * of AUTOPILOT_EVERY_BARS (setAutopilot.ts runs them).
+ * The Autopilot dials live in the same document. It plays either the pads, one
+ * every `autopilot.everyBars` bars (setAutopilot.ts), or scenes, changed with
+ * the song and needing no pads (matchAutopilot.ts). Until someone turns a dial,
+ * a Set with enough pads for Autopilot plays them, as it did before there was
+ * a choice, and any other plays scenes; turning one keeps what the card then
+ * showed, so a pad added during a set never switches what is playing.
  */
 
 /** Most pads a Set holds — one per digit key, 1 to 9. */
@@ -55,11 +60,18 @@ export const AUTOPILOT_EVERY_DEFAULT = 16;
 export type AutopilotOrder = "inOrder" | "shuffle";
 export const AUTOPILOT_ORDERS: readonly AutopilotOrder[] = ["inOrder", "shuffle"];
 
+export type AutopilotPlays = "scenes" | "pads";
+export const AUTOPILOT_PLAYS: readonly AutopilotPlays[] = ["scenes", "pads"];
+
 export interface AutopilotConfig {
   on: boolean;
-  /** One of AUTOPILOT_EVERY_BARS. */
+  plays: AutopilotPlays;
+  /** Pads: one of AUTOPILOT_EVERY_BARS. */
   everyBars: number;
+  /** Pads: the walk. */
   order: AutopilotOrder;
+  /** Scenes: the ones still in development play too. */
+  unfinished: boolean;
 }
 
 export interface SetPad {
@@ -78,10 +90,17 @@ export interface SetDoc {
   pads: SetPad[];
   /** The next pad number: ids are `p<number>` and are never handed out twice. */
   next: number;
-  autopilot: AutopilotConfig;
+  /** `plays` is null until someone turns a dial (autopilotOf). */
+  autopilot: Omit<AutopilotConfig, "plays"> & { plays: AutopilotPlays | null };
 }
 
-const AUTOPILOT_DEFAULT: AutopilotConfig = { on: false, everyBars: AUTOPILOT_EVERY_DEFAULT, order: "inOrder" };
+const AUTOPILOT_DEFAULT: SetDoc["autopilot"] = {
+  on: false,
+  plays: null,
+  everyBars: AUTOPILOT_EVERY_DEFAULT,
+  order: "inOrder",
+  unfinished: false,
+};
 
 export function emptySet(): SetDoc {
   return { pads: [], next: 1, autopilot: { ...AUTOPILOT_DEFAULT } };
@@ -138,16 +157,21 @@ export function removePad(doc: SetDoc, id: string): SetDoc {
   return { ...doc, pads: doc.pads.filter((p) => p.id !== id) };
 }
 
-export function withAutopilot(doc: SetDoc, change: Partial<AutopilotConfig>): SetDoc {
-  const autopilot = sanitizeAutopilot({ ...doc.autopilot, ...change });
-  return { ...doc, autopilot };
+/** The dials as they stand, what it plays settled by the pads while nobody has. */
+export function autopilotOf(doc: SetDoc): AutopilotConfig {
+  return { ...doc.autopilot, plays: doc.autopilot.plays ?? (doc.pads.length >= AUTOPILOT_MIN_PADS ? "pads" : "scenes") };
 }
 
-function sanitizeAutopilot(raw: unknown): AutopilotConfig {
+export function withAutopilot(doc: SetDoc, change: Partial<AutopilotConfig>): SetDoc {
+  return { ...doc, autopilot: sanitizeAutopilot({ ...autopilotOf(doc), ...change }) };
+}
+
+function sanitizeAutopilot(raw: unknown): SetDoc["autopilot"] {
   const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   const every = typeof r.everyBars === "number" && AUTOPILOT_EVERY_BARS.includes(r.everyBars) ? r.everyBars : AUTOPILOT_EVERY_DEFAULT;
   const order = AUTOPILOT_ORDERS.includes(r.order as AutopilotOrder) ? (r.order as AutopilotOrder) : AUTOPILOT_DEFAULT.order;
-  return { on: r.on === true, everyBars: every, order };
+  const plays = AUTOPILOT_PLAYS.includes(r.plays as AutopilotPlays) ? (r.plays as AutopilotPlays) : AUTOPILOT_DEFAULT.plays;
+  return { on: r.on === true, plays, everyBars: every, order, unfinished: r.unfinished === true };
 }
 
 const STORE_VERSION = 1;
@@ -259,7 +283,7 @@ export function removeStoredPad(id: string): void {
 }
 
 export function getAutopilot(): AutopilotConfig {
-  return cache.autopilot;
+  return autopilotOf(cache);
 }
 
 export function setAutopilot(change: Partial<AutopilotConfig>): void {

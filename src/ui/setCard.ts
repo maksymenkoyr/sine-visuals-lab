@@ -1,13 +1,14 @@
-import type { AutopilotConfig, AutopilotOrder, SetPad } from "../render/sceneSet.ts";
+import type { AutopilotConfig, AutopilotOrder, AutopilotPlays, SetPad } from "../render/sceneSet.ts";
 import { FONT_LABEL, FONT_MONO, LIVE_DOT, SCENE_VIOLET } from "./controlsTheme.ts";
 import { chipBtnLitStyle, chipBtnStyle, createCard, createChipButton, spacer } from "./controlsKit.ts";
 import { bindHint, hideTooltip } from "./tooltip.ts";
 
 /**
- * The Set card — pads of saved looks from any scene, fired live, with an
- * Autopilot row that fires them on its own (src/render/sceneSet.ts owns the
- * model and the store, src/render/setAutopilot.ts the timing; app.ts wires
- * both and the 1-9 keys that fire pads 1-9).
+ * The Set card — pads of saved looks from any scene, fired live, and
+ * Autopilot, which plays by itself: scenes, changed with the song, or these
+ * pads (src/render/sceneSet.ts owns the model and the store,
+ * src/render/matchAutopilot.ts and src/render/setAutopilot.ts the timing;
+ * app.ts wires them and the 1-9 keys that fire pads 1-9).
  *
  * "+ Add" captures what is on screen now as a new pad. A pad's label is
  * "<scene name> · <its own name>"; a click fires it, a double-click on the
@@ -21,11 +22,12 @@ import { bindHint, hideTooltip } from "./tooltip.ts";
  * green) on the pad that is live on the output. With no output window open
  * this window is the output, so the one pad shows the filled dot alone.
  *
- * Autopilot: Off/On, "Every" N bars (the choices come from the host, not from
- * here) and the order. It needs at least `minPads` pads and says so in words
- * when it has fewer. On a phone controller it doesn't run at all — only the
- * laptop that hears the music does — so the row there is a one-line note
- * (`autopilotRuns` false).
+ * Autopilot: Off/On and what it plays. For scenes, which ones it takes them
+ * from and a line that says what comes next (`songLine`), updated in place.
+ * For pads, "Every" N bars (the choices come from the host, not from here) and
+ * the order; that needs at least `minPads` pads and says so in words when it
+ * has fewer. On a phone, or a laptop in someone else's room, it doesn't run at
+ * all, so the row there is a one-line note (`autopilotRuns` false).
  *
  * Fully dependency-injected like every other card here — no store import.
  * `refresh()` is cheap to call every panel tick: it rebuilds the DOM only when
@@ -52,8 +54,10 @@ export interface SetCardDeps {
   outputOpen: () => boolean;
   autopilot: () => AutopilotConfig;
   onAutopilotChange: (change: Partial<AutopilotConfig>) => void;
-  /** False on a device that doesn't run Autopilot (a phone controller). */
+  /** False on a device that doesn't run Autopilot (see the header). */
   autopilotRuns: () => boolean;
+  /** What comes next while Autopilot plays scenes; null while it doesn't. */
+  songLine: () => string | null;
   everyChoices: readonly number[];
   minPads: number;
   maxPads: number;
@@ -69,6 +73,19 @@ const ORDER_LABELS: ReadonlyArray<readonly [AutopilotOrder, string]> = [
   ["inOrder", "In order"],
   ["shuffle", "Shuffle"],
 ];
+
+const PLAYS_LABELS: ReadonlyArray<readonly [AutopilotPlays, string]> = [
+  ["scenes", "Scenes"],
+  ["pads", "Pads"],
+];
+
+const FROM_LABELS: ReadonlyArray<readonly [boolean, string]> = [
+  [false, "Released"],
+  [true, "+ In development"],
+];
+
+/** What playing scenes means, while Autopilot is off and there is no next one to name. */
+const SCENES_NOTE = "Changes the scene when the song changes: at once on a drop, slowly into a breakdown.";
 
 const PREVIEW_ORANGE = "#ff9f1c";
 
@@ -123,6 +140,8 @@ export function createSetCard(deps: SetCardDeps): SetCard {
   const autopilotHost = document.createElement("div");
   const noteEl = document.createElement("div");
   noteEl.style.cssText = noteStyle;
+  const songLineEl = document.createElement("div");
+  songLineEl.style.cssText = noteStyle;
   card.body.append(list, legend, noteEl, spacer(), autopilotHost);
 
   /** The last thing worth saying in words (a refused Add). */
@@ -198,13 +217,12 @@ export function createSetCard(deps: SetCardDeps): SetCard {
     autopilotHost.innerHTML = "";
     if (!deps.autopilotRuns()) {
       const msg = document.createElement("div");
-      msg.textContent = "Autopilot runs on the laptop that hears the music.";
+      msg.textContent = "Autopilot runs on the laptop that started the room, while it hears the music itself.";
       msg.style.cssText = noteStyle;
       autopilotHost.appendChild(msg);
       return;
     }
     const cfg = deps.autopilot();
-    const enough = pads >= deps.minPads;
     autopilotHost.appendChild(
       chipGroup<boolean>(
         "Autopilot",
@@ -217,6 +235,12 @@ export function createSetCard(deps: SetCardDeps): SetCard {
         (on) => deps.onAutopilotChange({ on }),
       ),
     );
+    autopilotHost.appendChild(chipGroup<AutopilotPlays>("Plays", PLAYS_LABELS, cfg.plays, true, (plays) => deps.onAutopilotChange({ plays })));
+    if (cfg.plays === "scenes") {
+      autopilotHost.appendChild(chipGroup<boolean>("From", FROM_LABELS, cfg.unfinished, true, (unfinished) => deps.onAutopilotChange({ unfinished })));
+      autopilotHost.appendChild(songLineEl);
+      return;
+    }
     autopilotHost.appendChild(
       chipGroup<number>(
         "Every",
@@ -228,7 +252,7 @@ export function createSetCard(deps: SetCardDeps): SetCard {
       ),
     );
     autopilotHost.appendChild(chipGroup<AutopilotOrder>("Order", ORDER_LABELS, cfg.order, true, (order) => deps.onAutopilotChange({ order })));
-    if (!enough) {
+    if (pads < deps.minPads) {
       const msg = document.createElement("div");
       msg.textContent = `Autopilot needs at least ${deps.minPads} pads.`;
       msg.style.cssText = noteStyle;
@@ -303,6 +327,8 @@ export function createSetCard(deps: SetCardDeps): SetCard {
   }
 
   function refresh(force = false): void {
+    const line = deps.songLine() ?? SCENES_NOTE;
+    if (songLineEl.textContent !== line) songLineEl.textContent = line;
     if (renaming) return;
     const pads = deps.pads();
     const split = deps.outputOpen();

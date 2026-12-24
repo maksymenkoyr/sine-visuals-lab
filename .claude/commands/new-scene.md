@@ -28,7 +28,9 @@ Walk `docs/adding-a-scene.md` end to end for a new scene `$1`:
    starts In development unless the user says otherwise. Don't edit
    `src/render/scenes/index.ts`: it finds the scene on its own.
 4. Set `minQuality` on the card if the scene should degrade or disable below
-   some hardware quality preset (`src/render/quality.ts`).
+   some hardware quality preset (`src/render/quality.ts`). Set `energy` there
+   too: Autopilot picks scenes by it (`docs/adding-a-scene.md` says how to find
+   the number).
 5. **Check the invariant before calling it done** — see `docs/adding-a-scene.md`
    for the full statement: every setting with an `auto` weight table must
    reproduce its plain `default` when all dials sit at `NEUTRAL`

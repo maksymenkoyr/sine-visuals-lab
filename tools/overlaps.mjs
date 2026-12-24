@@ -5,11 +5,11 @@
 //
 //   npm run overlaps -- [--only 390x664,1024x768] [--shots <folder>]
 //
-// It looks as six visitors, because each has something of its own to fit: one who hasn't picked a
-// sound source (the card that asks for it), one with music on, a phone paired as a remote (PLAY and
-// the room badge), the room's owner, the owner with a pop-out (CUE beside PLAY), and a screen that
-// only shows the room. The names and the badge are at their longest, and the panel is looked at with
-// its Power card folded and unfolded where that stands in a column of its own.
+// It looks as several visitors, because each has something of its own to fit: one who hasn't picked a
+// sound source (the card that asks for it), one who plays song files (their bar), a phone paired as a
+// remote (PLAY and the room badge), the room's owner, the owner with a pop-out (CUE beside PLAY) and
+// songs, and a screen that only shows the room. The names and the badge are at their longest, and the
+// panel is looked at with its Power card folded and unfolded where that stands in a column of its own.
 //
 // It starts the app and, unless one runs already, the pairing Worker, on this machine only, and stops
 // both. The Worker gets an empty site and forgets its rooms.
@@ -47,7 +47,7 @@ function findOverlaps() {
     ? ".vc-root.vc-open"
     : ".vc-root.vc-open .vc-power-col, .vc-root.vc-open .vc-spectrum-col, .vc-root.vc-open .vc-controls-col";
   const CHROME =
-    "#sceneNav > *, #sceneTag, #roomCode, .outKey, #outState, #takeBtn, #deskBtn, .fxKey, #recRow > *, #fsBtn, #menuBtn, #audioPrompt, .vc-power-square";
+    "#sceneNav > *, #sceneTag, #roomCode, .outKey, #outState, #takeBtn, #deskBtn, .fxKey, #songBar, #recRow > *, #fsBtn, #menuBtn, #audioPrompt, .vc-power-square";
   const seen = (selector, panel) =>
     [...document.querySelectorAll(selector)]
       .filter((el) => el.checkVisibility({ checkVisibilityCSS: true }))
@@ -74,6 +74,10 @@ let faults = 0;
 
 async function measure(page, where) {
   await sleep(150);
+  // A card that is still unfolding covers less than it will.
+  await page.evaluate(() =>
+    Promise.allSettled(document.getAnimations().filter((a) => a.effect.getComputedTiming().endTime < 5000).map((a) => a.finished)),
+  );
   const found = await page.evaluate(findOverlaps);
   faults += found.length;
   for (const line of found) console.log(`${where}: ${line}`);
@@ -114,6 +118,33 @@ async function everySize(page, who) {
 
 const isSmall = ([width, height]) => Math.min(width, height) < 800;
 
+/** Ten silent minutes, longer than any look here takes: two of them keep the "next" button in the bar. */
+function silentSong() {
+  const rate = 8000;
+  const samples = Buffer.alloc(rate * 600, 128);
+  const head = Buffer.alloc(44);
+  head.write("RIFF", 0);
+  head.writeUInt32LE(36 + samples.length, 4);
+  head.write("WAVEfmt ", 8);
+  head.writeUInt32LE(16, 16);
+  head.writeUInt16LE(1, 20); // PCM
+  head.writeUInt16LE(1, 22); // one channel
+  head.writeUInt32LE(rate, 24);
+  head.writeUInt32LE(rate, 28);
+  head.writeUInt16LE(1, 32);
+  head.writeUInt16LE(8, 34); // bits
+  head.write("data", 36);
+  head.writeUInt32LE(samples.length, 40);
+  return Buffer.concat([head, samples]);
+}
+const song = { name: "Somebody and Somebody Else - The Longest Song of the Night (Extended Mix).wav", mimeType: "audio/wav", buffer: silentSong() };
+
+async function playSongs(page) {
+  await page.locator("input[type=file][accept^='audio']").setInputFiles([song, song]);
+  await page.locator("#songBar").waitFor();
+  await page.locator("#audioPrompt").waitFor({ state: "hidden" });
+}
+
 async function alone(browser, origin, size) {
   const [width, height] = size;
   const context = await browser.newContext({
@@ -127,10 +158,8 @@ async function alone(browser, origin, size) {
   await page.locator("#audioPrompt").waitFor();
   await sleep(SETTLE_MS);
   await look(page, "no source yet", size);
-  await page.goto(`${origin}/?audio=synthetic#/v/${SCENE}`);
-  await page.locator("#menuBtn").waitFor();
-  await sleep(SETTLE_MS);
-  await look(page, "music on", size);
+  await playSongs(page);
+  await look(page, "songs playing", size);
   await context.close();
 }
 
@@ -199,6 +228,7 @@ async function inARoom(browser, origin) {
   await laptop.locator("#outBtn").click();
   await popOut;
   await laptop.getByRole("button", { name: "CLASSIC" }).click();
+  await playSongs(laptop);
   await pressPalette(laptop, 5);
   await Promise.all([everySize(phone, "a remote after someone else played"), everySize(laptop, "the owner with a pop-out")]);
 }
@@ -228,6 +258,9 @@ async function startWorker() {
 }
 
 process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0"; // the Worker's own certificate
+// The build's label at its longest: a dev server's own is shorter than what visitors get.
+process.env.SVL_CHANNEL = "insider";
+process.env.SVL_VERSION = "0.12.345";
 if (shots && !existsSync(shots)) mkdirSync(shots, { recursive: true });
 const stopWorker = await startWorker();
 const server = await createServer({ root: ROOT, logLevel: "silent", server: { port: 5291 } });
