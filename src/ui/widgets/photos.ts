@@ -64,13 +64,12 @@ function buildPhotos(container: HTMLElement, _section: PanelSection, ctx: Widget
   container.append(grid, says);
 
   let trouble = "";
-  const add = button("vc-photo vc-photo-add", "Add photos", () =>
-    pickPhotos(async (files) => {
-      const { refused } = await addPhotos(files);
-      trouble = refused.length > 0 ? `This browser can't open ${refused.join(", ")}. ` : "";
-      paint();
-    }),
-  );
+  const takeIn = async (files: File[]): Promise<void> => {
+    const { refused } = await addPhotos(files);
+    trouble = refused.length > 0 ? `This browser can't open ${refused.join(", ")}. ` : "";
+    paint();
+  };
+  const add = button("vc-photo vc-photo-add", "Add photos", () => pickPhotos((files) => void takeIn(files)));
   add.textContent = "+";
 
   let painted: unknown = null;

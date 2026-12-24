@@ -18,7 +18,7 @@ uniform vec2 uWholeOf;    // 1 where the photo is shown whole: now, before
 uniform float uArrived;   // 0 the photo before, 1 this one
 uniform vec4 uEye;        // turn, tilt, distance, height of the bulge
 uniform float uReach;     // the distance at which a sheet has its own size
-uniform vec3 uHit;        // light, colour split, push of a change
+uniform vec2 uHit;        // light, colour split
 
 const float SPREAD = 2.39996;
 

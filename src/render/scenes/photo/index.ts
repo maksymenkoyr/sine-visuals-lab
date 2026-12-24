@@ -127,7 +127,7 @@ const drawn = createFullscreenScene(card.id, card.name, PHOTO_FRAG, {
     prog.setV4("uSheetFrom", ...before.sheet);
     prog.setV2("uWholeOf", now.whole ? 1 : 0, before.whole ? 1 : 0);
     prog.setF("uArrived", arrived);
-    prog.setV3v("uHit", [light * 0.5, split * 0.05, 0]);
+    prog.setV2("uHit", light * 0.5, split * 0.05);
     [shown.picture, shown.relief, (from ?? shown).picture, (from ?? shown).relief].forEach((texture, unit) => {
       gl.activeTexture(gl.TEXTURE0 + unit);
       gl.bindTexture(gl.TEXTURE_2D, texture);
