@@ -109,7 +109,14 @@ sweep past a place make it flash: with every setting at its highest it reaches
 
 ## Materials
 
-Nothing outside this repo: the lake is drawn by `postcard.ts`.
+Nothing outside this repo: the lake is drawn by `postcard.ts`. In `photo/scripts/`:
+
+- `try.mjs`: the clip and the camera in a page, the pop-out and a second tab,
+  in Chromium or Firefox. Run it after any change to `userPhotos.ts`,
+  `livePicture.ts` or `photoDesk.ts`.
+- `upload-cost.mjs`: what a frame of a clip costs on the main thread. Reading one
+  back is what makes the depth of a moving picture a fixed relief.
+- `camera-cost.mjs`: the same for a camera at three sizes.
 
 ## Resume here
 
