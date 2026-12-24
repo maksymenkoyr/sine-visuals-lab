@@ -7,6 +7,11 @@
 //   node tools/scene-smoke.mjs [--dist dist] [--only id,id] [--drafts] [--list]
 //                              [--software] [--port N] [--ms N]
 //
+// Then it opens FILTER_SCENE once more and picks every picture filter from the
+// panel, one after the other, and holds each to the same (`--only filters` for
+// this alone). A filter that isn't drawn leaves the plain scene, which looks
+// fine, so every pick also has to draw with a shader the page hasn't used yet.
+//
 // It drives dist/, not the dev server: only the production build runs the GLSL
 // strip plugin and the es2017 target, and that is what ships. The cost is that
 // `window.__viz` (dev only, src/tuning/debug.ts) and `preserveDrawingBuffer`
@@ -31,6 +36,9 @@ import { chromium } from "playwright";
 import { createServer, preview } from "vite";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+
+/** One of the cheapest scenes to draw without a GPU, and never dark. */
+const FILTER_SCENE = "sweep";
 
 // Measured on a GitHub runner (2026-10-24): Tangle, Sky and Physarum 2 took
 // 29–33 s each on software WebGL. The cap is only spent on a failing scene,
@@ -112,7 +120,16 @@ function isAllowed(msg) {
   return ALLOWED_CONSOLE.some((a) => url.startsWith(a.urlPrefix) && a.text.test(msg.text()));
 }
 
-async function smokeScene(browser, helper, origin, scene) {
+/** Runs in the page: clicks tile `n` of the panel's filters, and says whether there is one. */
+function pickFilter(n) {
+  if (!document.querySelector(".vc-tiles")?.checkVisibility()) document.getElementById("menuBtn").click();
+  const tile = document.querySelectorAll(".vc-tiles > button")[n];
+  window.__smokeNewShader = false;
+  tile?.click();
+  return tile !== undefined;
+}
+
+async function smokeScene(browser, helper, origin, scene, { filters = false } = {}) {
   const context = await browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: 1 });
   try {
     await context.addInitScript(() => {
@@ -123,11 +140,18 @@ async function smokeScene(browser, helper, origin, scene) {
           window.__smokeFrames++;
           cb(t);
         });
+      const used = new WeakSet();
+      const useProgram = WebGL2RenderingContext.prototype.useProgram;
+      WebGL2RenderingContext.prototype.useProgram = function (program) {
+        if (program && !used.has(program)) window.__smokeNewShader = true;
+        if (program) used.add(program);
+        return useProgram.call(this, program);
+      };
     });
     const page = await context.newPage();
     const problems = [];
     page.on("console", (msg) => {
-      if ((msg.type() === "error" || /Shader compile error/.test(msg.text())) && !isAllowed(msg)) {
+      if ((msg.type() === "error" || /Shader compile error|^Compositor: |^Filters could not be loaded/.test(msg.text())) && !isAllowed(msg)) {
         problems.push(`console ${msg.type()}: ${clip(msg.text())}`);
       }
     });
@@ -155,7 +179,8 @@ async function smokeScene(browser, helper, origin, scene) {
       }, png.toString("base64")).then((spread) => spread.every((s) => s <= MAX_BLANK_SPREAD));
     };
 
-    const started = Date.now();
+    const opened = Date.now();
+    let since = opened;
     await page.goto(`${origin}/?audio=synthetic&bpm=120#/v/${scene.id}`, { waitUntil: "load" });
     await page.addStyleTag({
       content:
@@ -165,20 +190,29 @@ async function smokeScene(browser, helper, origin, scene) {
     let seenAt = 0;
     let seenFrames = 0;
     let lastBlankCheck = 0;
-    let state = { hash: "", tag: "", frames: 0 };
+    let state = { hash: "", tag: "", frames: 0, newShader: false };
     let blankChecks = 0;
-    while (Date.now() - started < capMs) {
+    // The tile picked last. The first, 0, is the plain scene: with it the panel
+    // opens, and what that draws with must not pass for a filter.
+    let picked = -1;
+    while (Date.now() - since < capMs) {
       state = await page.evaluate(() => ({
         hash: location.hash,
         tag: document.getElementById("sceneTag")?.textContent ?? "",
         frames: window.__smokeFrames,
+        newShader: window.__smokeNewShader,
       }));
       if (problems.length) return { ok: false, reason: problems[0], retry: false };
       if (state.hash !== `#/v/${scene.id}`) {
         return { ok: false, reason: `left the scene (hash is ${state.hash || "empty"})`, retry: false };
       }
       const now = Date.now();
-      if (!seenAt && state.tag === scene.name && now - lastBlankCheck >= BLANK_CHECK_MS) {
+      if (!seenAt && picked > 0) {
+        if (state.newShader) {
+          seenAt = now;
+          seenFrames = state.frames;
+        }
+      } else if (!seenAt && state.tag === scene.name && now - lastBlankCheck >= BLANK_CHECK_MS) {
         lastBlankCheck = now;
         blankChecks++;
         if (!(await frameIsBlank())) {
@@ -188,17 +222,28 @@ async function smokeScene(browser, helper, origin, scene) {
       }
       if (seenAt && Date.now() - seenAt >= SETTLE_MS && state.frames - seenFrames >= SETTLE_FRAMES) {
         if (problems.length) return { ok: false, reason: problems[0], retry: false };
-        return { ok: true, seconds: (Date.now() - started) / 1000, frames: state.frames };
+        // Only now: right after the pick a screenshot can still show the picture before it.
+        if (picked > 0 && (await frameIsBlank())) return { ok: false, reason: `filter ${picked}: blank frame`, retry: true };
+        if (filters && (await page.evaluate(pickFilter, picked + 1))) {
+          picked++;
+          since = Date.now();
+          seenAt = 0;
+          continue;
+        }
+        if (filters && picked < 1) return { ok: false, reason: "the panel has no filter tiles", retry: false };
+        return { ok: true, seconds: (Date.now() - opened) / 1000, frames: state.frames };
       }
       await page.waitForTimeout(POLL_MS);
     }
     if (problems.length) return { ok: false, reason: problems[0], retry: false };
-    const cause = !seenAt
-      ? state.tag === scene.name
-        ? `blank frame (uniform, ${blankChecks} checks), frames=${state.frames}`
-        : `timed out after ${capMs} ms before the scene started (tag "${state.tag}", frames=${state.frames})`
-      : `timed out after ${capMs} ms waiting for ${SETTLE_FRAMES} frames (frames=${state.frames - seenFrames})`;
-    return { ok: false, reason: cause, retry: true };
+    const cause = seenAt
+      ? `timed out after ${capMs} ms waiting for ${SETTLE_FRAMES} frames (frames=${state.frames - seenFrames})`
+      : picked > 0
+        ? `not drawn within ${capMs} ms of its click`
+        : state.tag === scene.name
+          ? `blank frame (uniform, ${blankChecks} checks), frames=${state.frames}`
+          : `timed out after ${capMs} ms before the scene started (tag "${state.tag}", frames=${state.frames})`;
+    return { ok: false, reason: picked > 0 ? `filter ${picked}: ${cause}` : cause, retry: true };
   } catch (err) {
     const text = clip(String(err?.message ?? err));
     // A frame so slow that Playwright's screenshot times out.
@@ -209,13 +254,16 @@ async function smokeScene(browser, helper, origin, scene) {
 }
 
 async function main() {
-  let scenes = await freeScenes({ drafts: has("--drafts") });
-  if (only.length) scenes = scenes.filter((s) => only.includes(s.id));
+  const every = await freeScenes({ drafts: has("--drafts") });
+  const wanted = (id) => only.length === 0 || only.includes(id);
+  const scenes = every.filter((s) => wanted(s.id));
   if (has("--list")) {
     for (const s of scenes) console.log(s.id);
     return 0;
   }
-  if (scenes.length === 0) {
+  const runs = scenes.map((scene) => ({ name: scene.id, scene, filters: false }));
+  if (wanted("filters")) runs.push({ name: "filters", scene: every.find((s) => s.id === FILTER_SCENE), filters: true });
+  if (runs.length === 0) {
     console.error("no scenes to test");
     return 1;
   }
@@ -237,17 +285,17 @@ async function main() {
     await helper.goto("about:blank");
 
     let failed = 0;
-    for (const scene of scenes) {
-      let r = await smokeScene(browser, helper, origin, scene);
-      if (!r.ok && r.retry) r = await smokeScene(browser, helper, origin, scene);
-      if (r.ok) console.log(`ok   ${scene.id} ${r.seconds.toFixed(1)}s frames=${r.frames}`);
+    for (const { name, scene, filters } of runs) {
+      let r = await smokeScene(browser, helper, origin, scene, { filters });
+      if (!r.ok && r.retry) r = await smokeScene(browser, helper, origin, scene, { filters });
+      if (r.ok) console.log(`ok   ${name} ${r.seconds.toFixed(1)}s frames=${r.frames}`);
       else {
         failed++;
-        console.log(`FAIL ${scene.id}: ${r.reason}`);
+        console.log(`FAIL ${name}: ${r.reason}`);
       }
     }
     const elapsed = ((Date.now() - t0) / 1000).toFixed(1);
-    console.log(`${scenes.length - failed}/${scenes.length} scenes passed in ${elapsed}s`);
+    console.log(`${runs.length - failed}/${runs.length} passed in ${elapsed}s`);
     return failed ? 1 : 0;
   } finally {
     await browser?.close();
