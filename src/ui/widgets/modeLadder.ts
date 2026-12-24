@@ -12,7 +12,7 @@ import { watchOnScreen } from "../onScreen.ts";
  * amplitude in createPlateResponse, on a scale that never moves (RING_FLOOR
  * to RING_FULL: on broadband music every figure rings a little, and from 0
  * the bars would all read alike). The plate
- * sharpens those rings by Resonance before it blends the strongest few, so
+ * sharpens those rings by RESONANCE before it blends the strongest few, so
  * the shares of the figures it draws (marked, the lead brightest) are much
  * steeper than the bars; and with Figure hold up, a challenger can ring
  * harder than the lead without taking the plate yet. The line under the list

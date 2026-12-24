@@ -6,13 +6,14 @@ fan of echo lines that peel off, bend, pinch to points and fade. A 3D or 4D
 wireframe figure instead leaves its echoes in its own space, and each dimension
 it adds, adds a direction they multiply in: a 3D figure's fill a grid of copies,
 across the screen and back into depth; a 4D figure's fill a block, through the
-fourth dimension too; all seen in perspective from a slowly swinging camera. The
-music swings its size once a bar, pops it outward on kicks (a ripple that runs
-down the fan) and spreads the echoes further apart as the mids get louder. A
-kick also sends a bright ring down the fan (Shockwave), Mirror folds a
-flat shape's flow into a kaleidoscope, and Age tint colours each echo by how
-far down the fan it is.
-In development, on main.
+fourth dimension too; all seen in perspective from a slowly swinging camera. It
+opens on a tesseract whose trail crosses the wide side of the screen: the figure
+now thick and glowing, its echoes thinner, dimmer and further along the palette.
+The music pops it outward on kicks (a ripple that runs down the fan) and spreads
+the echoes further apart as the mids get louder. A kick also sends a bright ring
+down the fan (Shockwave), Mirror folds the echoes into a kaleidoscope, and Age
+tint colours each echo by how far down the fan it is.
+Released.
 
 ## Where the code is
 
@@ -25,28 +26,32 @@ In development, on main.
   drives into the step pass's uniforms. The header explains why this is a
   feedback loop and not a drawn stack of copies.
 - `src/render/scenes/echoes/glsl.ts` — `buildStepFrag` (one generation of the
-  loop: sample one step back along the flow — `mirroredFlow`, which is
-  `flowField` unless Mirror folds it — fade by `uFadeStep`, screen the crisp
+  loop: sample one step back along the flow — `turnedFlow`, which turns
+  `mirroredFlow` with the outline, itself `flowField` unless Mirror folds it — fade by `uFadeStep`, screen the crisp
   outline from `outlineDist` on top) and `buildDisplayFrag` (the two channels
-  to colour: `LINE_RGB` on black, or the room palette's ramp by freshness
-  with Colours raised; Age tint and the Shockwave rings both read a pixel's
+  to colour: Colours takes the newest line from `LINE_RGB` to `NEW_AT` on the
+  room palette's ramp, Age tint takes echoes on to `OLD_AT`; Age tint and the Shockwave rings both read a pixel's
   place in the fan from its freshness). Its header owns the R/G channel
   meaning and why the fade is linear.
 - `src/render/scenes/echoes/solids.ts` — the 3D and 4D figures in `SOLIDS`
   (vertices only; edges are derived as nearest pairs), `trailEchoes` (how many
-  copies along each direction, from the Echoes setting) and `buildTrail`,
+  copies along the row and along each deeper direction, from the Echoes
+  setting), `rowCourse`, `rowRoom` and `rowFront` (which way the row runs, how far
+  it may spread and how near its figure stands), `poppedRadius` and `heldReading`
+  (what a kick or a strong wire may do), `keepWedge` (the part Mirror repeats) and `buildTrail`,
   which multiplies a figure's echoes along its directions in its own space and
   projects them to 2D segments carrying each end's magnification. Its header
   owns the turning, the trail, the flow and the projection. `index.ts` maps the Shape
   chips (`SHAPES`) to flat corner counts or figures, keeps the figure's
   recent turn and size for the trail, and draws the segments with glsl.ts's
   `SEGMENT_VERT`/`SEGMENT_FRAG` as instanced quads instead of the step pass.
-- Shared systems: drives (Flow, Breathe, Kick, and Shockwave as a hit
+- Shared systems: drives (Flow, Kick, and Shockwave as a hit
   driver), `noiseHash.ts`
   (`NOISE_HASH_GLSL` for the field, `wrapFlow` for the drift phase).
 - Tests: `tests/echoesSolids.test.ts` (each figure's vertex and edge counts,
   equal edges, projected size, that copies multiply along each direction, that
-  they really recede, and that the row across the screen stays level); the
+  they really recede, that the row across the screen stays level, and that a kick
+  shows and keeps the figure in the frame); the
   cross-scene tests (`tests/drives.test.ts`,
   `tests/settingGroups.test.ts`, …) cover the rest through `listScenes()`.
 
@@ -74,8 +79,8 @@ In development, on main.
 
 | What | Reference | Ours |
 |---|---|---|
-| Clean circle radius (20.2 s, `scripts/circle_fit.py`) | 94 px on the 400 px crop | Size default (circumradius, half-heights) |
-| Stroke (`scripts/measure_lines.py`, 4 regime frames) | 2 px run median = 0.021 of the radius | `STROKE_HALF_HH` ×2 ≈ 0.023 of the default radius |
+| Clean circle radius (20.2 s, `scripts/circle_fit.py`) | 94 px on the 400 px crop | 0.35 until 2026-12-22 (circumradius, half-heights), 0.6 since |
+| Stroke (`scripts/measure_lines.py`, 4 regime frames) | 2 px run median = 0.021 of the radius | 0.023 of the radius until 2026-12-22; since then thicker when new and thinning with age |
 | Echo gap between neighbouring lines | median 10.5–14 px (p25 5–9, p75 18–27) ≈ 0.12 of the radius | judged by eye on `compare.png`, see Decisions |
 | Line colour (bright pixels minus the local wall) | rgb (1.00, 0.94–0.97, 0.83–0.86) | `LINE_RGB` |
 | Hard cuts | none in 59 s; 28 fades of 1–4 frames | none |
@@ -309,29 +314,115 @@ their 2026-10-06 ask for a trail in dim − 1 directions, left open until now:
   | Cube | 2.98 / 4.51 → 5.56 / 8.86 | 0.81 / 1.20 → 1.01 / 1.44 | 3.8× → 6.2× |
   | Tesseract | 1.99 / 3.04 → 5.74 / 8.11 | 0.58 / 0.89 → 0.65 / 0.84 | 3.4× → 9.6× |
 
+2026-12-22 (#906) — the owner, about all their scenes: "even thos i 'release' they are
+quite unfinished. some controls are unneded. some have bad range either to narrow
+or to wide and default setup is behind"; "delete useles controls". The bar is a
+finished scene in commercial VJ software (`docs/scene-factory.md`):
+
+- **The opening is a tesseract at Size 0.6** in the room palette with Finish on,
+  not a small white circle. Two blind judges had preferred it.
+- **The trail has a front.** The figure now is thick and bright, and an echo gets
+  thinner and dimmer with age. A flat shape's line is now a ridge across its
+  width, so the loop's even fade thins it by itself and Echoes is still exactly
+  its life. Echoes merge by the brighter one, not by screen, which had filled
+  stalls with flat light.
+- **The row gets the copies, not the depth.** At even counts per direction a 4D
+  trail was a knot in mid-frame. `ECHOES_RUN` gives the row across the screen
+  more and each deeper direction fewer, and the deeper ones dim faster. Every
+  direction still multiplies.
+- **The row uses the wide side.** It runs along the frame's longer side, stops
+  spreading before the resting figure would leave the frame (`rowRoom`), and its
+  slope swings with Spin, so half a minute later the layout is another one.
+- **Shockwave is light.** It used to dim the rest of the trail as much as it lit
+  its ring, so a kick added no light. Now it only adds: the row's echo brightens
+  and thickens as the ring passes. Copies nested behind the row stay out of it,
+  or a ring lit the whole middle at once.
+- **Mirror works on 3D and 4D figures.** One wedge of the finished trail, the one
+  at the figure now, is drawn again for each arm. Segments outside it are dropped
+  first, so the arms cost little.
+- **Spin works on every shape**: the flow turns with the outline, so a circle's
+  fan and Mirror's arms swing round.
+- **Colours and Age tint have a job each**: the newest line and the ground, and
+  how far echoes move along the palette. Age tint's fixed olive-and-rust cycle is
+  gone. Both at 0 is still the measured warm white on black.
+- **Echoes, Size and Detail lost the ends that emptied or broke the picture.**
+  The Echoes slider maps to each figure's own range and its last copy fades in, so
+  no step is wasted. An old saved look may open as a different picture.
+- **Polygons reach a little further than Size** (`cornerReach`): a triangle
+  covered far less of the frame than a circle at the same Size.
+- **On an upright phone Size counts from the frame's width**, its shorter side, or
+  the shape would run off both sides on a kick.
+- **Breathe deleted.** It could hardly be seen, followed the bar wave even when
+  the tempo was wrong, and weakened the answer to a kick. Detail and Drift moved
+  behind advanced.
+- **Kick's default went up**, from 0.15 to 0.4. At 0.3 a kick added 14%
+  movement, at 0.4 24%, and the check wants 20%.
+- Fast check, before and after:
+
+  | Scene | Frame used | Song against silence | After a kick | Lightness | Flashes/s | Verdict |
+  |---|---|---|---|---|---|---|
+  | before | 18% | 9.0x | +11% | 1% | 0 | uses 18% of the frame, wants 60%; a kick adds 11% movement, wants 20%; black for 8.0 s |
+  | after | 60% | 5.8x | +25% | 22% | 0 | pass |
+
+- Real song against silence (`tools/tune-real.mjs echoes`, a 121 bpm song from 8 s
+  for 20 s, default settings): change median 9.52 / p95 13.79 on the song, 2.17
+  / 2.73 in silence, 5.0×; before, 1.93 / 3.09 and 0.37 / 0.60, 5.2×. No hits in
+  silence.
+- `scripts/reaction.mjs` travel, all wires, Size 0.6, that song: Circle 58.9 →
+  57.6, Cube 37.7 → 42.1, Tesseract 28.7 → 34.6. The three are closer than
+  before, but at this Size a circle still moves most; no gain was added for it.
+- Building the trail on the main thread, median of 300 frames on a busy machine,
+  before → after: Tesseract 1.0–1.6 → 1.1–1.8 ms at the default Echoes, 25–28 →
+  11–16 ms at the slider's top; 24-cell 2.4–2.9 → 0.7–0.9 ms at the default.
+- `tools/gpu-bench.mjs` at 1920×1080, two rounds: Tesseract 4.5 and 5.8 ms → 6.3
+  and 5.2 ms; Circle 5.7 and 5.2 → 2.8 and 4.6 ms. The rounds differ more than
+  the versions. Mirror 8 with Echoes 24, the worst case, 15 and 22 ms.
+- **Tried and taken out:** the same count of copies along every direction (the
+  knot); a ring that lifts every copy to full; the newest line at the palette's
+  very end, where most palettes are nearly white and Colours changed nothing
+  past a third; the ground rising with the square of Colours, which bunched the
+  slider's change near its end.
+- 2026-12-23 (#906), two blind judges chose the new look (82% and 88% sure); a third
+  scored it 25 of 32 on the bar, against 15. Their one complaint: every ten
+  seconds it was much the same figure with a tail to the left. So the row now
+  turns like a compass needle seen from the side (`rowCourse`): it crosses the
+  frame from one end, becomes a tunnel in the middle with the figure now as its
+  mouth, and crosses again from the other end, once around in about a minute at
+  the default Spin. Tried and taken out: the figure circling the frame, which
+  cut it off at the top with an empty frame beside it. With Mirror on the row
+  stays across the frame, since its arms need a figure off the centre. Judged
+  again: both chose the new look, 80% and 92% sure, 25 of 32 against 18.
+- 2026-12-23 (#906), after a review: a kick now grows the figure as much in the tunnel as
+  across the frame, about 40% (it was 8%), so at rest the tunnel's mouth is smaller.
+  At the frame's edge the figure grows inward, and strong wires level off
+  (`heldReading`, `poppedRadius`). Flow goes down to 0 again, the Master's Scale
+  leaves Mirror alone, and a room's slices share one frame. Fast check unchanged.
+
 ## Tuning notes
 
-- The reference's bare-circle stretches (17–20 s) are Flow 0; its busy
-  square stretch (37–46 s) is about Shape Square, Flow 0.9, Echoes 14.
+- The reference's bare circle (17–20 s) is Flow 0; its busy square stretch (37–46 s) is about Shape Square, Flow 0.9,
+  Echoes 14, Colours 0 and Age tint 0.
 - Detail is the reference's `noise.scale`: right gives busier, smaller bends.
-- Echoes past about 20 starts filling the fan into a sheet; that's the
-  reference's 10–12 s look, but not a good resting state.
+- The palette sets how colourful the trail is: Age tint walks its ramp from
+  `NEW_AT` to `OLD_AT`, so look at more than one palette when moving those.
 - Judge it on real music: synthetic audio's mid level is low, so Flow reads
   short fans there.
-- The figures with many edges (the 24-cell, the icosahedron) fill into a
-  dense mass at the default Echoes; fewer echoes reads cleaner. At the setting's
-  top a Cube's grid becomes a full-screen woven sheet and a Tesseract's block a
-  tall tower of rows; `MAX_TRAIL_SEGMENTS` stops the densest figures earlier.
+- The 24-cell and the icosahedron stay the densest figures; Echoes at its left
+  end reads cleanest there.
 
 ## Known issues and next steps
 
-- Only checked on the reference clip and synthetic audio, not on a range of
-  real tracks. On the reference clip our tempo held ×1 only 17 % of the time,
-  so the bar-wave swing ran at the wrong tempo there.
+- Where the flow stalls on a flat shape, echoes can still pool into a soft
+  coloured patch; rare, and softer than the lines around it.
+- With Mirror at 8 and Echoes at the top a dense figure costs several times the
+  default (numbers in the 2026-12-22 entry); not measured on a phone.
 - The reference's dense sheet fills (10–12 s) are rare at the defaults.
 - In a room, each device runs its own loop: an echo that crosses a tile edge
   isn't carried to the neighbouring device (it's sampled as black), the same
-  limit Coil has.
+  limit Coil has. A figure's trail has no loop and is laid out in the whole room's
+  frame, so it crosses. But each device counts Spin and Drift from when it opened
+  the scene: devices that opened it at different times show the figure at another
+  turn and the row on another course, and the slices don't meet.
 - No `auto` weight tables yet.
 
 ## Materials
@@ -351,8 +442,11 @@ their 2026-10-06 ask for a trail in dim − 1 directions, left open until now:
 
 ## Resume here
 
+- `npm run scene-check -- echoes`, then look at `moments.jpg` and the strips; it
+  only draws the default shape, so look at Circle and Mirror separately.
 - `npm run dev`, then `/?audio=synthetic&bpm=112#/v/echoes`.
-- Compare at the same beats:
+- Compare with the reference at the same beats (Shape Circle, Size 0.35, Colours
+  and Age tint 0):
   `node tools/ref-shoot.mjs tools/.cache/refs/livecode-wall --scene echoes --port <port> --size 600x600`
   (square, like the crop). The crop is tighter than the projection: the
   reference's circle is about 0.47 crop half-heights, ours sits at Size.
