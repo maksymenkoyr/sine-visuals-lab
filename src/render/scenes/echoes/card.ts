@@ -4,7 +4,7 @@ import type { SceneSetting } from "../../sceneSettings.ts";
 import type { SolidId } from "./solids.ts";
 
 // This scene's gallery section and the day it was added (scenes/sceneModules.ts).
-export const gallery = { stage: "development", added: "2026-10-05" } as const;
+export const gallery = { stage: "released", added: "2026-10-05" } as const;
 
 /** What each Shape chip draws, in chip order: a flat outline by corner
  *  count (0 is a circle), or a 3D/4D figure from solids.ts. New entries go
@@ -38,7 +38,7 @@ export const SETTINGS: SceneSetting[] = [
     min: 0,
     max: SHAPES.length - 1,
     step: 1,
-    default: 0,
+    default: SHAPES.findIndex((s) => s.solid === "tesseract"),
     type: "enum",
     options: SHAPES.map((s) => s.name),
   },
@@ -46,30 +46,32 @@ export const SETTINGS: SceneSetting[] = [
     key: "mirror",
     label: "Mirror",
     description:
-      "Folds a flat shape's flow into this many mirrored arms, so the echoes fan out in a kaleidoscope — 0 leaves it free (3D and 4D shapes ignore it)",
+      "Folds the echoes into this many mirrored arms, like a kaleidoscope; 0 leaves them free",
     group: "Form",
     min: 0,
     max: 8,
     step: 1,
     default: 0,
+    // A count of arms: scaled, the Master would fold the picture another way.
+    masterScale: false,
   },
   {
     key: "size",
     label: "Size",
     description: "How big the outline is",
     group: "Form",
-    min: 0.1,
+    min: 0.3,
     max: 0.8,
     step: 0.01,
-    default: 0.35,
+    default: 0.6,
   },
   {
     key: "echoes",
     label: "Echoes",
     description: "How many echoes trail behind the outline before they're gone — right keeps more. A 3D or 4D shape keeps fewer along each direction, since they multiply",
     group: "Form",
-    min: 2,
-    max: 40,
+    min: 5,
+    max: 24,
     step: 1,
     default: 10,
   },
@@ -79,10 +81,11 @@ export const SETTINGS: SceneSetting[] = [
     label: "Detail",
     description: "How tight the flow's bends are — right makes smaller, busier swirls",
     group: "Form",
-    min: 0.3,
-    max: 3,
+    min: 0.4,
+    max: 1.8,
     step: 0.05,
     default: 1,
+    advanced: true,
   },
   // Motion
   {
@@ -100,23 +103,13 @@ export const SETTINGS: SceneSetting[] = [
   {
     key: "drift",
     label: "Drift",
-    description: "How fast the flow's pattern changes",
+    description: "How fast the bends in the echoes change; 0 holds them still",
     group: "Motion",
     min: 0,
     max: 1,
     step: 0.05,
-    default: 0.3,
-  },
-  {
-    key: "breathe",
-    label: "Breathe",
-    description: "How much the outline grows on the wave it's plugged into",
-    group: "Motion",
-    min: 0,
-    max: 0.6,
-    step: 0.02,
-    default: 0.2,
-    drive: { default: "anim.barWave" },
+    default: 0.5,
+    advanced: true,
   },
   {
     key: "kick",
@@ -126,7 +119,7 @@ export const SETTINGS: SceneSetting[] = [
     min: 0,
     max: 1,
     step: 0.05,
-    default: 0.15,
+    default: 0.4,
     drive: { default: "anim.kickOnset" },
   },
   {
@@ -137,13 +130,13 @@ export const SETTINGS: SceneSetting[] = [
     min: 0,
     max: 1,
     step: 0.05,
-    default: 0.5,
+    default: 0.7,
     drive: { default: "anim.kickOnset", hit: { reactionLabel: "ring" } },
   },
   {
     key: "spin",
     label: "Spin",
-    description: "How fast the outline turns, in degrees a second — 3D and 4D shapes tumble at this pace",
+    description: "How fast the shape and its echoes turn, in degrees a second; 3D and 4D shapes tumble at this pace",
     group: "Motion",
     min: 0,
     max: 60,
@@ -154,30 +147,31 @@ export const SETTINGS: SceneSetting[] = [
   {
     key: "colours",
     label: "Colours",
-    description: "How far the lines pull toward the app's own palette instead of the measured warm white on black",
+    description: "How far the newest line and the background take the palette's colours",
     group: "Look",
     min: 0,
     max: 1,
     step: 0.05,
-    default: 0,
+    default: 0.35,
   },
   {
     key: "ageTint",
     label: "Age tint",
-    description: "How far the echoes change colour as they get older — the newest keep the base colour",
+    description: "How far the echoes move through the palette as they get older",
     group: "Look",
     min: 0,
     max: 1,
     step: 0.05,
-    default: 0,
+    default: 0.7,
   },
 ];
 
 export const card: SceneCard = {
   id: "echoes",
   name: "Echoes",
-  energy: 0.05,
+  energy: 0.8,
   settings: SETTINGS,
+  finish: 0.7,
 };
 
 export const loadBody = (): Promise<Scene> => import("./index.ts").then((m) => m.echoesScene);

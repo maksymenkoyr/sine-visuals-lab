@@ -194,6 +194,27 @@ export function testFilesDone(output) {
   return (plain.match(/^\s*[✓❯×↓]\s+\S+\.test\.\w+/gm) ?? []).length;
 }
 
+/** Whether vitest failed a run in which every test passed. A test that computes
+ *  without a pause blocks its worker; on a starved machine that can last longer
+ *  than the minute vitest gives itself to answer a worker, which no option
+ *  changes. Vitest then reports the lost answer as an unhandled error. Any other
+ *  error, or a test that failed, makes this false; so does a test whose result
+ *  was in the lost answer, which vitest shows only as a total that doesn't add
+ *  up. */
+export function onlyLostAnswers(output) {
+  const plain = output.replace(/\x1b\[[0-9;]*m/g, "");
+  const summary = (label) => new RegExp(`^\\s*${label}\\s+(.*)$`, "m").exec(plain)?.[1] ?? "";
+  const errors = Number(/^(\d+) errors?$/.exec(summary("Errors"))?.[1] ?? 0);
+  const lost = (plain.match(/^Error: \[vitest-worker\]: Timeout calling "/gm) ?? []).length;
+  const allPassed = ["Test Files", "Tests"].every((label) => {
+    const line = summary(label);
+    const count = (kind) => Number(new RegExp(`(\\d+) ${kind}`).exec(line)?.[1] ?? 0);
+    const total = Number(/\((\d+)\)$/.exec(line.trim())?.[1] ?? -1);
+    return count("passed") > 0 && !/failed/.test(line) && count("passed") + count("skipped") + count("todo") === total;
+  });
+  return allPassed && errors > 0 && errors === lost;
+}
+
 // ---- Secrets: the lines a change adds ------------------------------------
 
 /** The lines a `git diff -U0` adds, with the file and new line number of

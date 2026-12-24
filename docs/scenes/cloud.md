@@ -1,9 +1,11 @@
 # Cosmic Cloud (`cloud`)
 
-Saturated blue cloud on near-black: soft blobs with fine curling threads
-through their edges, boiling in place, with no pan, zoom, spin or cut. With
-no music it keeps churning at its resting pace. Music speeds the churn, kicks
-light the whole cloud, and hits flash the threads. In development.
+A night storm lit from inside: blue cloud with fine curling threads, boiling in
+place with no pan, zoom, spin or cut, around one bright heart that wanders
+slowly. White-blue at the heart, then blue, violet and black. With no music it
+keeps churning, dimmer, at its resting pace. Loud music speeds the churn and
+swells the heart; each kick sends a wave of light from the heart out along the
+threads. Released.
 
 ## Where the code is
 
@@ -22,18 +24,24 @@ motion, both computed in JS so the shader never sees a growing coordinate
   don't lose contrast together. `BOIL_RATE` and `BOIL_OCTAVE_GROWTH` set the
   pace.
 
-The tone curve maps the cloud value in standard units (`CLOUD_SPREAD`) to blue
-alone, fitted to the reference's percentiles, with a soft shoulder near full
-brightness instead of a clip. `CLOUD_GAIN` is the cloud fbm's octave gain.
-The pure helpers (`churnOffsets`, `boilDepths`, `advanceChurn`,
-`advanceFlare`) are tested in `tests/cloud.test.ts`.
+Light: `heartAt` moves the heart on a slow path, on a phase of its own that
+follows the churn only up to `HEART_RATE_MAX`, and brightness falls off
+with the distance from it, bent by the outer warp so no disc shows. The body has
+a soft shoulder that ends short of white, which is left to the threads.
+`advanceWaves` keeps the light waves (a few slots, each with an age and a size)
+and `advanceHeart` the slow swell. The far haze is one more noise read, seen
+only through the holes near the heart.
+
+Colour: the cloud value in standard units (`CLOUD_SPREAD`) goes through a tone
+curve first fitted to the reference, then through `cloudRamp`: black, violet,
+blue, electric blue, ice. `CLOUD_GAIN` is the cloud fbm's octave gain. The pure
+helpers are tested in `tests/cloud.test.ts`.
 
 Settings: Form `scale`, `warp` (Curl), `filaments`; Motion `churn`, `surge`;
-Look `light` (Brightness), `glow`, `flare`, `colours`. Drives (drives.ts):
-`surge` ← All level (`frame.energy`), `glow` ← Kick (`uKickPulse`),
-`flare` ← Any hit, a hit driver (`drives.fired` + `hitSize`), decaying at
-`FLARE_DECAY_PER_SEC`. `colours` blends toward the room palette's ramp, the
-same pattern as Echoes.
+Look `light` (Brightness), `wave` (Light wave), `colours`. Drives (drives.ts):
+`surge` ← All level (`frame.energy`), `wave` ← Kick, a hit driver
+(`drives.fired` + `hitSize`). `colours` blends toward the room palette's ramp,
+thin cloud falling to the palette's ground so the darks stay.
 
 ## References
 
@@ -46,7 +54,8 @@ same pattern as Echoes.
 
 ## Measurements
 
-2026-10-21, reference 2:00–2:40 vs ours at rest (silence), frames at
+Before the light and the ramp of 2026-12-23, so history now: 2026-10-21,
+reference 2:00–2:40 vs ours at rest (silence), frames at
 640×360 (scripts in `cloud/scripts/`):
 
 | | reference | ours |
@@ -65,7 +74,7 @@ frames; not a palindrome, 0.72), the file's seam every 16 s. Its negative
 correlation at 3 s comes from that loop; ours doesn't loop. The scan's
 "dark frames 100 %" is a luma artefact: pure blue carries only ~7 % of luma.
 
-2026-10-21, `tools/tune-real.mjs cloud` (Levitating, then silence, 30 s from
+2026-10-21, `tools/tune-real.mjs cloud` (a 103 BPM song, then silence, 30 s from
 4 s; change = % of full scale per 100 ms):
 
 | source | change med | change p95 | hits/min | energy |
@@ -86,6 +95,17 @@ song, 20 s from 4 s:
 
 Song p95 / silence p95 = 2.7×.
 
+2026-12-23, after the scene factory round and its review, the same song, 20 s:
+
+| source | change med | change p95 | hits/min | kick/min | energy | fps |
+|---|---|---|---|---|---|---|
+| song | 5.39 | 11.76 | 342 | 93 | 0.65 | 120 |
+| silence | 1.73 | 2.26 | 0 | 0 | 0.00 | 120 |
+
+Song p95 / silence p95 = 5.2×. GPU per frame at 1920×1080 on an M1 Pro, old
+and new in turn (`tools/gpu-bench.mjs`): 4.6 against 4.9 ms and 4.2 against
+4.9 ms; a third pair (7.6 against 5.9 ms) was other load on the machine.
+
 ## Decisions and pivots
 
 - 2026-10-21: `/ref` showed a silent loop with no sync to measure, so
@@ -105,16 +125,61 @@ Song p95 / silence p95 = 2.7×.
 - 2026-10-21: on a real song, Glow on the bass *level* and a slow flare kept
   the whole picture lifted and clipped to flat blue. Glow now follows Bass hit
   pulses, the flare decays faster, and a soft shoulder replaces the clip.
+- 2026-12-23: the noise reads its lattice from a table instead of hashing it
+  (`src/render/noiseCells.ts`; the reason is in caustics.md, same date). At
+  3024x1890 on an M1 Pro, old and new in turn, median of six runs: 14.6 → 8.3 ms.
+  Frames 30, 75 and 140 at 1920x1080 differ in at most 4 pixels, by 1 of 255.
+
+- 2026-12-23 (#908), scene factory round. The scene was one pure blue at one
+  brightness from edge to edge. Blue stays the largest colour area, as in the
+  reference; light, violet and ice are added, so it no longer aims to match the
+  reference's colour numbers.
+  - Picture: the wandering heart; `cloudRamp`; a far violet haze behind the
+    holes; `finish` 0.3 (a thin halo, and grain that hides steps in the violet).
+  - Glow became Light wave: a hit used to lift the whole frame, which read as
+    "brighter". Flare is deleted and folded into it (its widening of the
+    threads lives on); at some 340 hits a minute it was nearly always on. A
+    saved Flare value is dropped, and so is a saved Glow with its wire: an old
+    look can open as a different picture.
+  - Surge also swells the heart, since its speed-up alone looked like Churn.
+  - Ranges: Cloud size 0.6–3 at 1.4 (was 0.4–2.5 at 1), Curl 0–3 (was 0–2),
+    Churn 0–2.5 at 0.8 (was 0–3 at 1), Surge 0–2.5 (was 0–3), Brightness
+    0.5–1.4 (was 0.3–1.6). Filaments keeps 0–2 and rests at 0.8, not 1. Auto
+    weights are rescaled to move the picture as far as before.
+  - Colours: thin cloud now falls to the palette's ground. Before, the upper
+    half of the slider filled every dark hole with a saturated colour.
+  - Tried and taken out: a ramp of smoothsteps (flat at each stop, so the cloud
+    looked like plates with contours); the wave at full strength on the heart (a
+    white sheet on each kick); a narrow wave (+9 % movement after a kick); a
+    brighter, redder haze (magenta, and it ate the blacks); Filaments ending at
+    1.5 (the threads no longer fill in, and the top is the best storm).
+  - `npm run scene-check`, before and after:
+
+| | Frame used | Song against silence | After a kick | Lightness | Energy | Flashes/s | Verdict |
+|---|---|---|---|---|---|---|---|
+| before | 97% | 2.4x | +24% | 31% | 0.63 | 0 | pass |
+| after | 98% | 3.8x | +22% | 36% | 0.74 | 1 | pass |
+
+  - After a review: Light wave has its own key (`wave`). Churn goes down to 0, so
+    the cloud can stand still. A strong Surge wire no longer races the heart and
+    drags the waves with it, and the churn has a ceiling (`CHURN_RATE_MAX`). Fast
+    hits no longer cut a visible wave off. The default picture stayed the same;
+    the scene check read 3.8x song against silence and +22% after a kick.
+  - Two blind judges, shown both versions unlabelled, chose the new look (93 %
+    and 97 % sure); a third scored it 25 of 32 on the bar, against 10, with no
+    point missing. What the old one did better: an even, calm blue that would sit
+    behind a performer without pulling the eye.
 
 ## Tuning notes
 
-- Judge the resting look in silence against the reference side by side
-  (`ref-shoot`), and re-measure with `cloud/scripts/measure.py`: matching
-  percentiles alone once hid the marbled structure.
-- Curl is the setting that moves the look most. Above ~1.5 it turns back
-  into marble.
-- Flare on a busy song fires several times per beat; the fast decay is
-  what keeps it reading as flashes.
+- Judge the look on `moments.jpg` and the full-size stills, over a song and in
+  silence. `cloud/scripts/measure.py` still tells whether the cloud's structure
+  matches the reference, but its colour numbers no longer apply.
+- Above about 1.5 Curl turns from cloud into marble, on purpose at that end.
+- The wave needs the body lift held back near the heart (`fall` in `lift`), or
+  the heart goes white on every kick.
+- Keep green in every lit stop of `cloudRamp`: pure display blue is the darkest
+  colour a projector has.
 
 ## Known issues and next steps
 
@@ -122,7 +187,12 @@ Song p95 / silence p95 = 2.7×.
   areas; ours is softer there.
 - Ours loses its likeness to itself a bit faster in the first half-second
   (0.77 vs 0.86), then matches by 2 s.
-- The reactions are unconfirmed guesses; the owner may want different ones.
+- A kick adds about as much movement as before by the scene check: the wave is
+  much plainer to the eye, but the song's faster churn is counted against it.
+- Churn and heart start from the same place on every page load, so each visit
+  opens on the same picture.
+- The look and the reactions are not confirmed by the owner. The scene has no
+  gallery picture yet (`npm run gallery-stills`).
 
 ## Materials
 
@@ -138,6 +208,8 @@ Song p95 / silence p95 = 2.7×.
 
 ## Resume here
 
+- Waiting for the owner's look at the 2026-12-23 round (heart, ramp, light wave,
+  haze). `npm run scene-check -- cloud` gives the pictures and numbers.
 - `npm run dev`, then `/#/v/cloud` (`/?audio=synthetic&bpm=120#/v/cloud` for
   a headless check).
 - Side by side: `node tools/ref-shoot.mjs tools/.cache/refs/bo8_Igv-Lyg
