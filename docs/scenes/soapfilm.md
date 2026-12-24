@@ -7,7 +7,7 @@ The bass stirs the film, a kick punches a pair of swirls into it, hi-hats set
 off glints on the folds, a held note slides the whole film through its colours,
 a loud part lifts the edge and a quiet one lets it sink, and a drop tears the
 film open before a fresh one comes down. In
-development, added 2026-12-23; not on main yet (issue #836).
+development, added 2026-12-23 (issue #836).
 
 ## Where the code is
 
