@@ -298,6 +298,8 @@ const quality = opt("--quality", "high");
 const settings = opt("--settings", null);
 const actionsFile = opt("--actions", null);
 const timeBase = opt("--time", actionsFile ? "wall" : "mic");
+// Power's square shows itself again inside a hidden panel (src/ui/controlsTheme.ts), so it goes by name.
+const NO_POWER = ".vc-power-col { display: none !important; }";
 const chrome = opt("--chrome", timeBase === "mic" && !actionsFile ? "none" : "all");
 const showToasts = args.includes("--show-toasts");
 // --folds '{"column:meters":true,"bands":true}': panel fold state (src/ui/panelFolds.ts)
@@ -413,7 +415,7 @@ async function take(dir) {
     if (scene && !(await page.evaluate(() => location.hash)).includes(scene)) console.log(`WARNING: not on scene ${scene}`);
     await apply();
     // The cursor overlay hangs off <html>, outside body.
-    if (chrome === "none") await page.addStyleTag({ content: "body > :not(canvas), #__cur { visibility: hidden !important; }" });
+    if (chrome === "none") await page.addStyleTag({ content: `body > :not(canvas), #__cur { visibility: hidden !important; } ${NO_POWER}` });
     else if (chrome === "panel") await page.evaluate(() => document.getElementById("menuBtn")?.click());
     // The panel's own shortcuts (`?` lists them): "m" hides the left column —
     // the way to fit the panel on a narrow (vertical or zoomed) frame.
@@ -421,7 +423,7 @@ async function take(dir) {
   } else {
     baseEpochMs = Date.now();
     await apply();
-    if (chrome === "none") await page.addStyleTag({ content: "body > :not(canvas) { visibility: hidden !important; }" });
+    if (chrome === "none") await page.addStyleTag({ content: `body > :not(canvas) { visibility: hidden !important; } ${NO_POWER}` });
   }
   const clock = () => (Date.now() - baseEpochMs) / 1000;
   const actionsDone = actionsFile
