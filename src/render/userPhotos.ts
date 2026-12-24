@@ -24,6 +24,7 @@
  */
 
 import { parseSyncedObject, registerSyncedStore } from "../net/syncedStores.ts";
+import { indexFirst } from "./clipIndex.ts";
 
 const LIST_KEY = "vibe.photos";
 const UP_KEY = "vibe.photoUp";
@@ -219,7 +220,7 @@ const pickedNow = (now: UserPhotos): number => Math.max(Date.now(), now.at + 1);
 export async function addUserPhoto(photo: { file: Blob; w: number; h: number; kind?: "clip" }, up = true): Promise<boolean> {
   const id = newId();
   inHand.set(id, photo.file);
-  const kept = await keep(id, photo.file);
+  const kept = await keep(id, photo.kind ? await indexFirst(photo.file) : photo.file);
   if (!kept) {
     drop(id);
     unkept.add(id);
