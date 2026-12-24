@@ -1,8 +1,9 @@
 # Sky (`sky`)
 
 Looking up at a soft early-evening sky: fluid-sim clouds ride one wind over a
-far, paler cloud layer, lit more from the sun's side the louder the song, while
-the beat plays through illusions of the viewer's own eye — streaks
+far, paler cloud layer. Bass swings the sun's light on them, each kick lights one
+from inside, and as a song goes on they gather low and spread again while the
+evening sinks to gold and climbs back. The beat also plays through illusions of the viewer's own eye — streaks
 of floaters a wandering brush stamps on each beat, a ring of light (pale,
 or split into a spectrum by Rainbow) that glints through them on each beat,
 Haidinger's brush turning over the centre of view and swelling on the beat,
@@ -23,8 +24,10 @@ its `gallery` record (`sky/card.ts`).
   drives it with. The file header walks through every part.
   - Clouds: `DRIFTER_SEEDS` sources sized by `drifterSigma`, placed by
     `driftCenter`, carried by the wind (`carriedX`, `flowPace`) and gated on
-    and off by `drifterPuff`, which Cloud cover opens; `smoothCloudLight` eases
-    the loudness on their light and pace; the far layer is `farDrift`,
+    and off by `drifterPuff`, which Cloud cover opens; `bankPlace` gathers them
+    low; `cloudLightSwing` turns the bass into light; `flashMayStart`, `pickFlash`
+    and `flashAt` are Cloud flash; `smoothCloudLight` eases the readings; the far
+    layer is `farDrift`,
     `farCloudFlow` and the shader's `farCloudAt`; the shader's `cloudBumpedAt` is the one cloud
     field that both the cloud pass and the floaters' keep-off check read.
   - Floater stamps: `stepBrush` (the wandering spawn point), 
@@ -39,7 +42,9 @@ its `gallery` record (`sky/card.ts`).
   - Blue-field sprites: `spriteSpeed`, `advanceSpritePhase`
     (`SPRITE_PERIOD_SEC`); in the shader `spritesAt` and `spriteArc`.
   - Gradient dither: the last step of `main`.
-  - Day cycle: `dayRatePerSec`, `advanceDayOffset`, `nightSpeedup`,
+  - The slow path: `pathBeats` counts a song's beats, `pathAt` turns them into a
+    there-and-back, one for the light and one for Cloud bank.
+  - Day cycle: `goldenShare`, `warmedPhase`, `dayRatePerSec`, `advanceDayOffset`, `nightSpeedup`,
     `sunElevation`; in the shader `dayWeights` and `dayMix` over the
     `DAY_KEY_E` keys.
   - Haidinger's brush: `advanceBrushPhase`; its beat swell `brushSwell`.
@@ -165,9 +170,10 @@ measurement scripts in the local bundle `tools/.cache/refs/sky-stills/`
   (+6.5 ms in the slow state with a 3×3 cell search); the 2×2 search and
   the reach cull brought that down to the numbers above.
 
-Calm on purpose: the clouds answer to how loud the song is, over about a
-second, never to the kick. The beat shows only in the eye's own illusions (a new
-patch of floaters, the ring of light through them, the bowtie's swell).
+The clouds answer the beat: bass swings the light on them and each kick lights
+one from inside, while the sky behind stays still. The eye's own illusions (a new
+patch of floaters, the ring of light through them, the bowtie's swell) come on
+the same beat. The scene was calm on purpose until 2026-12-23.
 
 ## Decisions and pivots
 
@@ -515,6 +521,79 @@ patch of floaters, the ring of light through them, the bowtie's swell).
     loudness is smoothed like Cloud light's, so the wind no longer surges on a
     kick. The evening pull starts from nothing at noon, the left edge lost its lit
     stripe before noon, and a resize runs the opening again.
+- 2026-12-23 (#925) — Second scene factory round. Blind agents had marked the first at
+  18.5 of 32: the same scattered clouds in new places, a steady light, and no hit
+  on any cloud. This round had two numbers to reach, Light swings 1.6x and Change
+  in 10 s 3.5.
+  - The scene line, before and after:
+
+    | Frame used | Song against silence | After a kick | Light swings | Change in 10 s | Lightness | Flashes/s |
+    |---|---|---|---|---|---|---|
+    | 86% | 2.7x | +7% | 1.0x | 2.1 | 64% | 0 |
+    | 82% | 11.2x | +49% | 1.5x | 5.0 | 55% | 2.5 |
+
+  - No longer calm on purpose. The line that said the clouds never answer the
+    kick is gone: Cloud flash and the bass take After a kick past the +20% every
+    other scene is held to.
+  - Cloud light reads Bass, not Level. A mastered song's loudness stays between
+    0.75 and 1, so a light on it stood still; bass runs through its whole range
+    inside a beat. The slider is now the light a silent sky rests at, and a song
+    swings it both ways (`cloudLightSwing`). The lit side carries the swing and
+    reaches deeper into a cloud as it brightens; the colour of the shade and the
+    sky hold, and the far layer swings along. Between two notes a cloud stays a
+    violet shape: it first sank to near black, and both blind judges, who chose the
+    new picture all the same, said that looked like flashing.
+  - Never more than three flashes a second. Clouds fill more than a quarter of the
+    frame, and with a kick every 0.3 s their light flashed four times. When two dips
+    came close together, `followBass` leaves the next one out and the clouds stay lit
+    through that note.
+  - Cloud flash (new): each kick lights one cloud from inside, never the same
+    twice running. It outlasts the bass's own fall, or it was lost among clouds
+    that were all bright.
+  - The slow path (new): the evening's light travels to gold and back in 100
+    beats, the clouds gather low and spread in 60 (Cloud bank, new), so the two
+    fall out of step. Time of day and Cloud bank got a Section wire that only
+    leans on it; unplugged, Time of day holds its light still. Silence nearly
+    stops both. Section stands near 1 for the first 40 s of a song and then sinks,
+    though it stays as loud; read as it was, it took the gold away for the rest of
+    the song (`goldenReach`; `--played 120` shows a scene that late).
+  - Darker evening and golden sky, so a lit cloud is a highlight: the owner asked
+    for a darker sky twice. Level alone went to slate and brown, so the evening
+    keeps its violet (`EVENING_CHROMA`) and a golden sky gets a plum top. The
+    approved evening keeps its hour but is dimmer than it was, and the top at gold
+    is darker than the "darkest it gets" of 2026-09-27: the owner should look at
+    both. Midday and the afterglow take half of it (`DAY_DIM`): at noon the light
+    then swings 1.4x and ten seconds change 4.5, against 1.3x and 4.0 without.
+  - Ranges: Floater sustain ends at 4 s instead of 8 (0.4 draws the old 0.35);
+    Day drift starts at a ten-minute day instead of half an hour; Flow speed
+    reaches 6 times the default pace instead of 4; Centre bowtie runs 0 to 1 and
+    shows at its default, with no sharp point in its middle; Light specks shows
+    from its low end, and its specks swell and brighten on the beat. Cloud cover's
+    low end fades slowly, and 0 keeps thin far cloud. Cloud cover's default rose
+    from 0.5 to 0.7, because the clouds carry the light.
+  - Light waves is now called Floater glint. It and Rainbow are advanced.
+  - Light specks fade out over dark sky (`SPRITE_DARK`), where they were stars,
+    and their default is lower.
+  - Tried and taken out: the flash at the plan's strength (changed 5%, lost among
+    the bright clouds);
+    a bank on a 48-beat cycle, which drew tall columns behind the falling clouds;
+    small far clouds standing at mid-frame in the bank, which grew out of the
+    large ones like thumbs; a far veil at 0.42, whose soft squares showed high in
+    the frame; the bowtie at the plan's strength, a coloured cross over the scene.
+  - The review: a flash from before a change of audio source no longer comes back;
+    Light specks turned up shows over a dark sky again, where at its default a few of
+    them would be stars; its largest specks are round, neither cut off nor cut in
+    half, and still have room to swell on the beat.
+  - Cloud flash keeps to three a second too. Each lights another cloud, so what
+    counts is how many start (`flashMayStart`). One lit cloud covered a third of a
+    phone's frame and under a tenth of a laptop's: wired off the beat at full, it came
+    to four a second there with the bass's own light. On a narrow frame it now lights
+    less (`FLASH_ASPECT`), and the count stays at three, 3.5 at one tempo.
+  - `tune-real.mjs` on a 121 BPM song, then silence: change median 3.81 and 0.18,
+    p95 15.33 and 0.24; 441 and 0 hits a minute.
+  - GPU at 1920x1080 on a busy machine, eight interleaved rounds of 200 frames:
+    median 11.7 ms before, 12.0 after, so about the same. The absolute figures are
+    three times a quiet machine's.
 
 ## Tuning notes
 
@@ -529,11 +608,19 @@ patch of floaters, the ring of light through them, the bowtie's swell).
 - Cloud size decides the look more than anything: past `DRIFTER_SIGMA_MAX`
   neighbours join into one blob, and under `DRIFTER_SIGMA_MIN` the push smears
   a puff into a comma.
+- Light swings comes from three things together: how dark the sky is
+  (`EVENING_LEVEL_HIGH`, `EVENING_LEVEL_LOW`), how far down the clouds go between
+  two notes (`CLOUD_DUSK`, `CLOUD_SHADE`), and how much of the frame is cloud.
+  Two bass-heavy songs already flash 2.5 times a second against a limit of 3, so
+  after changing any of them, or `followBass`, look at Flashes/s.
+- The path starts at the spread, violet end on every mount, so a check over the
+  first seconds never sees the bank or the gold; use `--stills 2,12,22,32`.
 - No `/tune sky` pass yet.
 - Sky colours and cloud shapes are tuned on the Sky tuning bench
   (Materials): the same sim and shader maths, six controls up front and
   the rest under More controls, looks saved to its `looks` collection. Its display shader is a hand
-  port, and since 2026-12-22 it is behind (sources, far layer, rim, relief),
+  port, and since 2026-12-22 it is behind (sources, far layer, rim, relief, and all of
+  the 2026-12-23 light),
   so after changing the sky or cloud passes in `buildDisplayFrag`,
   re-port them in `bench.html` and rebuild with `build_bench.mjs`.
 
@@ -561,13 +648,23 @@ patch of floaters, the ring of light through them, the bowtie's swell).
     reads `uFloaterDensity * floaterDensityDrive(1.0)` every frame for
     both streak size and the off-gate, so every live streak shrinks and
     vanishes between pulses rather than only the spawn following them.
-  - With a long Floater sustain, one stamp per beat outruns
+  - Faster than 120 BPM, the longest Floater sustain still outruns
     `MAX_WAVE_BURSTS`, and the oldest live streak is cut off mid-life.
 
 - Waiting for the owner: whether Gradient dither's slider goes, and whether the
   beat's light wave may also cross the clouds.
-- Light specks changes little below its default, and its wire (the surge on the
-  beat) barely shows: a speck is a few pixels.
+- Light specks' wire (the surge on the beat) still measures 0%: at the default
+  there are only a few, each a few pixels wide.
+- Rainbow and Floater glide measure as barely showing. Both only touch the small
+  floater patch, and the owner asked for both.
+- The gathered bank is large clouds joined into one or two masses. Small far ones
+  above them, which would give it depth, don't stand apart yet: they need a layer
+  of their own, since one fluid joins whatever comes close.
+- Clouds have no middle-sized structure inside; several tries are in the
+  2026-12-22 round.
+- For the owner to look at: how dark the golden sky's top gets, and whether the
+  swing of light on every bass note is too much for this scene (Cloud light's wire
+  strength turns it down).
 - `/tune sky`; `minQuality` is unset, and there's no floor-tier stress
   test.
 - Haidinger's brush turns at a fixed real-time rate, not tempo-locked (an
@@ -609,9 +706,9 @@ patch of floaters, the ring of light through them, the bowtie's swell).
 
 ## Resume here
 
-- Last round 2026-12-22 (Decisions): the open questions are in Known issues.
-  `node tools/scene-check.mjs sky --only scene` is the quick look; it draws two
-  seconds before measuring, which is the sky's opening.
+- Last round 2026-12-23, the second (Decisions): the open questions are in Known
+  issues. `node tools/scene-check.mjs sky --only scene` is the quick look; it
+  draws a second before measuring, which is the sky's opening.
 - `npm run dev`, then `/?audio=synthetic&bpm=120#/v/sky`. Use a mic or
   real audio source for Scene-default stamps (or wire Floaters to a Beat
   grid, per Tuning notes).

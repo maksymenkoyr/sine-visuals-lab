@@ -14,23 +14,37 @@ export const SETTINGS: SceneSetting[] = [
   {
     key: "cloudCover",
     label: "Cloud cover",
-    description: "How much of the sky is cloud: clear at 0, mostly covered at 1.",
+    description: "How much of the sky is cloud: only thin far ones at 0, mostly covered at 1.",
     group: "Form",
     min: 0,
     max: 1,
     step: 0.05,
-    default: 0.5,
+    default: 0.7,
     auto: { density: 0.3 },
     // A plain Section default — a chorus gathers a little more cloud than a
     // verse does; lifted on top of the slider (liftByDrive in render()), so
     // an unplugged jack leaves Cloud cover exactly where its slider sits.
     drive: { default: "anim.sectionIntensity" },
   },
+  {
+    key: "cloudBank",
+    label: "Cloud bank",
+    description:
+      "How far the clouds gather low over the horizon and spread again as a song goes on. At 0 they stay spread; big sections hold them up a little.",
+    group: "Form",
+    min: 0,
+    max: 1,
+    step: 0.05,
+    default: 0.9,
+    // The scene's own slow path does the travelling (render()); the jack only
+    // leans on it, since Section holds one value for most of a song.
+    drive: { default: "anim.sectionIntensity" },
+  },
   // Motion
   {
     key: "flowSpeed",
     label: "Flow speed",
-    description: "How fast the clouds roll and travel on the wind: nearly still at 0, four times the default pace at 1.",
+    description: "How fast the clouds roll and travel on the wind: nearly still at 0, six times the default pace at 1.",
     group: "Motion",
     min: 0,
     max: 1,
@@ -71,13 +85,13 @@ export const SETTINGS: SceneSetting[] = [
   {
     key: "floaterSustain",
     label: "Floater sustain",
-    description: "How long each patch of floaters stays before it dissolves: under a second at 0, eight seconds at 1.",
+    description: "How long each patch of floaters stays before it dissolves: under a second at 0, four seconds at 1.",
     group: "Motion",
     advanced: true,
     min: 0,
     max: 1,
     step: 0.05,
-    default: 0.35,
+    default: 0.4,
   },
   {
     key: "floaterGlide",
@@ -95,7 +109,7 @@ export const SETTINGS: SceneSetting[] = [
     key: "dayDrift",
     label: "Day drift",
     description:
-      "0 holds the sky at Time of day. Above that it moves through its day, from half an hour per day to one minute, hurrying through the hours after sunset.",
+      "0 holds the sky at Time of day. Above that it moves through its day, from ten minutes per day to one minute, hurrying through the hours after sunset.",
     group: "Motion",
     min: 0,
     max: 1,
@@ -107,7 +121,7 @@ export const SETTINGS: SceneSetting[] = [
     key: "timeOfDay",
     label: "Time of day",
     description:
-      "Where in the day the sky sits: sunrise at the low end, noon at 0.5, sunset and its violet afterglow at the top.",
+      "Where in the day the sky sits: sunrise at the low end, noon at 0.5, sunset and its violet afterglow at the top. While a song plays, an afternoon or evening sun sinks to gold and climbs back.",
     group: "Look",
     // Everything outside this range is the same held twilight (no night).
     min: 0.24,
@@ -117,26 +131,57 @@ export const SETTINGS: SceneSetting[] = [
     // A position on a 24-hour clock, not an amount: the Master and Expansion
     // dials must not move the sun (see SceneSetting.masterScale).
     masterScale: false,
+    // Its reading never scales the slider: it says how far the light may travel
+    // toward gold (render()), so an unplugged jack holds the sky where it is set.
+    drive: { default: "anim.sectionIntensity" },
   },
   {
     key: "cloudBrightness",
     label: "Cloud light",
-    description: "How strongly the sun lights the clouds: dusky at 0, bright with a lit edge at 1. Loud passages raise it, and turn an evening golden.",
+    description: "How strongly the sun lights the clouds: dusky at 0, bright with a lit edge at 1. The bass swings it up and down with every note.",
     group: "Look",
     min: 0,
     max: 1,
     step: 0.05,
     default: 0.5,
     auto: { loudness: 0.2 },
-    // Added on top of the slider in render() (CLOUD_LIGHT_LIFT) and smoothed
-    // there, so the clouds breathe with the song and never flicker.
-    drive: { default: "anim.energy" },
+    // Bass and not Level: a mastered song's loudness stays near its top, and a
+    // light that follows it stands still. It swings the light around the
+    // slider in render() (cloudLightSwing).
+    drive: { default: "anim.low" },
+  },
+  {
+    key: "cloudFlash",
+    label: "Cloud flash",
+    description: "Each kick lights one cloud from inside. 0 is none.",
+    group: "Look",
+    min: 0,
+    max: 1,
+    step: 0.05,
+    default: 0.5,
+    drive: { default: "anim.kickOnset", hit: { reactionLabel: "flash" } },
+  },
+  {
+    key: "sprites",
+    label: "Light specks",
+    description:
+      "Tiny bright specks darting over the sky, as eyes see against a bright blue one: none at 0, a busy field at 1. They surge on the beat.",
+    group: "Look",
+    min: 0,
+    max: 1,
+    step: 0.05,
+    default: 0.05,
+    // A plain Beat default: each beat pulse surges the sprites forward
+    // (spriteSpeed in render(), 1 at drive 0), like the real ones pulsing
+    // with the heartbeat; an unplugged jack leaves them at their own pace.
+    drive: { default: "feature.onset" },
   },
   {
     key: "lightWaves",
-    label: "Light waves",
-    description: "How brightly the floaters glint as a ring of light passes through them on each beat.",
+    label: "Floater glint",
+    description: "How brightly the floaters glint as a ring of light passes through them on each beat. Needs Floaters above 0.",
     group: "Look",
+    advanced: true,
     min: 0,
     max: 1,
     step: 0.05,
@@ -149,34 +194,20 @@ export const SETTINGS: SceneSetting[] = [
       default: "scene",
       sceneLabel: "Scene: every beat",
       sceneSources: ["feature.onset"],
-      hit: { reactionLabel: "light wave" },
+      hit: { reactionLabel: "glint" },
     },
   },
   {
     key: "rainbow",
     label: "Rainbow",
     description:
-      "How much the light waves and the floaters split into rainbow colours: pale at 0, a clear spectrum at 1.",
+      "How much the light waves and the floaters split into rainbow colours: pale at 0, a clear spectrum at 1. Needs Floaters above 0.",
     group: "Look",
+    advanced: true,
     min: 0,
     max: 1,
     step: 0.05,
     default: 0.5,
-  },
-  {
-    key: "sprites",
-    label: "Light specks",
-    description:
-      "Tiny bright specks darting over the sky, as eyes see against a bright blue one: none at 0, a busy field at 1. They surge on the beat.",
-    group: "Look",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.3,
-    // A plain Beat default: each beat pulse surges the sprites forward
-    // (spriteSpeed in render(), 1 at drive 0), like the real ones pulsing
-    // with the heartbeat; an unplugged jack leaves them at their own pace.
-    drive: { default: "feature.onset" },
   },
   {
     key: "brushOpacity",
@@ -185,9 +216,9 @@ export const SETTINGS: SceneSetting[] = [
     group: "Look",
     advanced: true,
     min: 0,
-    max: 2,
+    max: 1,
     step: 0.05,
-    default: 0.3,
+    default: 0.15,
     auto: { density: -0.2 },
   },
   {
