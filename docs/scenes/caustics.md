@@ -1004,6 +1004,18 @@ reference-measurement workflow used by later scenes.
     median 20.44 → 20.99, p95 36.2 → 38.71 on the song, median 0.73 → 0.74,
     p95 0.99 → 1.01 in silence; hits a minute 400 → 392 on the song, 0 → 0
     in silence.
+- 2026-12-23 — Performance: `noise()` reads its lattice from a table. The
+  ridge loop is most of the frame, and most of that was the integer hash, four
+  of them a call. `src/render/noiseCells.ts` works the values out once and keeps
+  them in a texture, a cell's four corners to a texel, so a call is one
+  `texelFetch`.
+  - The picture is the same: frames 30, 75 and 140 at 1920x1080 don't differ in
+    one pixel (`tools/gpu-bench.mjs --dump` and `--compare`).
+  - At 3024x1890 on an M1 Pro, old and new in turn, median of six runs:
+    7.7 → 3.4 ms. The estimate of 2026-09-28, that the hash was at most 30% of
+    the frame, was too low.
+  - In the running app (`npm run perf -- --scenes caustics`, other work on the
+    machine both times): 379 hitches a minute before, none after.
 
 - 2026-12-22 (#895) — Finishing pass, on the owner's word about all their scenes:
   "some controls are unneded. some have bad range either to narrow or to wide
@@ -1195,18 +1207,8 @@ reference-measurement workflow used by later scenes.
   beat. Still open: whether that reads as an acceptable "developing ripple"
   look or needs a smaller shift (at the cost of the dense-train case) once the
   user has compared the three styles live.
-- After the 2026-09-28 spray fix, the ridge loop in FRAG (three `noise()`
-  calls per octave, at the octave count `uDetail` picks) is about three
-  quarters of the frame, and a Retina MacBook canvas still sits below 60 fps
-  at full resolution (the governor steps it down from there). Its integer
-  hash is at most about 30% of the frame — measured by swapping in a
-  near-free (wrong-looking) hash, the `freeHash` variant of
-  `caustics/scripts/shader-bisect.py`. The one way found to claw part of that
-  back without changing a pixel is a lookup texture holding `hashCell`'s
-  exact values (for `NOISE_PERIOD` squared cells, the four corners of a
-  cell per texel, so a `noise()` call is one `texelFetch`). It needs texture
-  support in `createFullscreenScene` and touches `noiseHash.ts`, which Ink
-  shares, so it wasn't done in the same change.
+- The ridge loop in FRAG (three `noise()` calls per octave, at the octave count
+  `uDetail` picks) is still most of the frame, also after the 2026-12-23 table.
 
 ## Materials
 

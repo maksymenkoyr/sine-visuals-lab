@@ -125,6 +125,10 @@ and new in turn (`tools/gpu-bench.mjs`): 4.6 against 4.9 ms and 4.2 against
 - 2026-10-21: on a real song, Glow on the bass *level* and a slow flare kept
   the whole picture lifted and clipped to flat blue. Glow now follows Bass hit
   pulses, the flare decays faster, and a soft shoulder replaces the clip.
+- 2026-12-23: the noise reads its lattice from a table instead of hashing it
+  (`src/render/noiseCells.ts`; the reason is in caustics.md, same date). At
+  3024x1890 on an M1 Pro, old and new in turn, median of six runs: 14.6 → 8.3 ms.
+  Frames 30, 75 and 140 at 1920x1080 differ in at most 4 pixels, by 1 of 255.
 
 - 2026-12-23 (#908), scene factory round. The scene was one pure blue at one
   brightness from edge to edge. Blue stays the largest colour area, as in the
