@@ -285,6 +285,8 @@ export const SETTINGS: SceneSetting[] = [
     max: 1,
     step: 0.05,
     default: 0.3,
+    // More of it on a bright palette flashes faster than an eye should have to take.
+    random: [0, 0.3],
     // Directly the hats/cymbals dial, as caustics' sparkle.
     auto: { brightness: 0.35, attack: 0.15 },
     // Two real wires (the slewed high level and its onset pulse), weighted

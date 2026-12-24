@@ -903,7 +903,8 @@ hexagon and decagon.
 - The Random button keeps to a part of Grain weight (`random` in
   `chladni.card.ts`): lighter grains drift off the lines and left the plate
   nearly black in too many rolls (`node tools/random-rolls.mjs chladni`,
-  2026-12-24).
+  2026-12-24). And to the lower part of Glow: above it a bright palette flashed
+  too fast in 5 of 200 rolls, now in 2.
 - The auto→manual sign-off pattern used at ship time: drag one setting,
   confirm every weighted setting reads `auto` and the dragged one flips to
   `manual` — see PR #38's verification notes.
@@ -1115,4 +1116,5 @@ hexagon and decagon.
 - 2026-10-24 (#682) — Bass and Treble hits also fire on the engine's band-level jumps; no code in this scene changed (see Decisions)
 - 2026-12-22 (draft) — Scene factory: four controls cut, ranges and defaults
   reset, a kick that opens the lines, and Plate light.
-- For #846 (draft, 2026-12-24): Random stays with the heavier grains.
+- For #846 (draft, 2026-12-24): Random stays with the heavier grains and a
+  modest Glow.
