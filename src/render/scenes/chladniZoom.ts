@@ -32,7 +32,7 @@ export const ZOOM_LAYERS = 3;
 /** Octaves per minute at Zoom out 1 with its drive reading 1. Music's All
  *  level sits well under 1 (docs/scenes/chladni.md, Measurements), so full
  *  speed on real music is that share of this. */
-export const ZOOM_OCTAVES_PER_MIN = 3;
+export const ZOOM_OCTAVES_PER_MIN = 9;
 
 /** How peaked the layer bell is: zoomBell is sin(pi x) to twice this power.
  *  Peaked, so most of the time one layer carries the plate and the figure
@@ -127,4 +127,16 @@ export function zoomFinestScale(layers: readonly ZoomLayer[]): number {
   let s = 0;
   for (const layer of layers) if (layer.weight > 0) s = Math.max(s, layer.scale);
   return s;
+}
+
+/** The layers' mean scale by weight: how fine the figure on screen is. Unlike
+ *  the finest one it doesn't jump when a layer comes or goes. */
+export function zoomMeanScale(layers: readonly ZoomLayer[]): number {
+  let sum = 0;
+  let weights = 0;
+  for (const layer of layers) {
+    sum += layer.weight * layer.scale;
+    weights += layer.weight;
+  }
+  return weights > 0 ? sum / weights : 1;
 }

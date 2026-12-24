@@ -78,6 +78,9 @@ Pick a square, round, hexagonal or triangular plate and leave it running on the 
   (`stepMemory`) as a second render target of the position framebuffers.
   `advanceWave` (pure, tested) steps the beat wave; `render()` keeps the
   spectrum history (`specTex`, an R8 ring buffer of the bands).
+- The light lives in `chladni.ts`: `LAMP_GLSL` (the two lamps, shared by
+  `BG_FRAG`'s mirrored strips and `POINT_VERT`'s lit sand), `plateLit` and
+  `plateAccel` in `GRAIN_MOTION_GLSL`.
 - `src/render/scenes/chladniZoom.ts` — Zoom out: the octave layers and their
   weights, the speed, and the sand's shrink and refill. `chladni.ts` builds the
   zoom's shader programs separately (`makePrograms`, compiled the first time
@@ -792,6 +795,61 @@ hexagon and decagon.
     median 14.1 → 13.03, p95 23.55 → 22.79 on the song, median 4.09 → 4.23,
     p95 5.1 → 5.24 in silence; hits a minute 408 → 408 on the song, 0 → 0 in
     silence.
+- 2026-12-22 (#896), scene factory: the scene brought to one bold figure, two colours
+  and a lit plate, and its panel cut from 32 controls to 28 (12 in plain view).
+  Asked for by the owner about all their scenes: "even thos i 'release' they are
+  quite unfinished. some controls are unneded. some have bad range either to
+  narrow or to wide and default setup is behind"; "delete useles controls".
+  - Cut: Resonance (2% at its ends) and Ring (6%), now `RESONANCE` and `RING`,
+    since Figure hold tells their story visibly; Ember fade (0% alone), now
+    `EMBER_FADE_SEC`; Grain brightness, which did what Grain size and Glow do
+    and paled the sand toward white at its default, now `GRAIN_BRIGHT`.
+  - Repaired: Bass kick now throws a formed figure (`plateAccel`: the kick
+    jolts the still lines too; before, sand on a line never moved and the
+    slider barely showed). Powder colour takes the lightest third of any bed
+    (was under 1% of the default one). Embers go dark on resting lines
+    (heat no longer saturates at an eighth of a throw). Toss keeps its flight
+    and no longer whites out: the bed flies in Thrown to's colour. Zoom out runs three times faster
+    at the top. Glitter dims the rest of the sand more. Embers and Glitter dim
+    a colour already scaled into range, so their first third shows.
+  - Ranges: Figure hold to 0.7, Grain size 1.2 to 3.6, Sand amount 0.25 to 3.5
+    (a smaller grain pool too), Vibration to 1.2, Freeze edge to 1.9, Snap
+    edge from 0.5, Zoom 0.7 to 2.6, Thrown colour to 3.
+  - Defaults: Figure hold 0 to 0.25, Thrown to Second colour, Glow 0.5 to 0.3.
+  - Picture: a still plate's sand is dim and the drive lights it (`plateLit`).
+    Plate glow became Plate light: two long lamps mirrored in brushed metal,
+    circling once every `LAMP_SEC`, bent by the figure and whipped by the
+    kick, and passing over the resting sand in silence. The beat's flash
+    lifts the metal under the lamps instead of the whole black plate.
+  - Two blind judges preferred the new look (73% and 80% sure), and both said
+    the lamps' strips could pass for smudges that have nothing to do with the
+    plate. Plate light went from 0.4 to 0.25, where they read as reflections.
+    Shown it again at 0.25, both chose it (80% and 78% sure); a third scored it
+    25 of 32 on the bar, against 23. What the old one did better: a white flash
+    on the figure showed a hit more plainly than the colour does now.
+  - Fast check, six real songs and silence:
+
+    | | Frame used | Song against silence | After a kick | Lightness | Flashes/s | Verdict |
+    |---|---|---|---|---|---|---|
+    | before | 100% | 4.4x | +18% | 34% | 0 | a kick adds 18% movement, wants 20% |
+    | after | 100% | 7.0x | +26% | 31% | 0 | pass |
+
+  - tune-real on one real song (about 121 BPM) then silence, 30 s, before →
+    after: song change median 13.45 → 12.37, p95 24.51 → 19.90; silence median
+    2.32 → 1.56, p95 3.04 → 2.19; hits a minute 418 → 412 on the song, 0 → 0
+    in silence.
+  - GPU bench at 1920x1080 on a busy machine: about 7.4 → 7.8 ms a frame,
+    median of interleaved pairs about 9% dearer. The round plate, which reads
+    an atlas, wasn't timed.
+  - No resting Finish: shown the plate with and without it, two blind judges saw
+    no difference, at 0.4 or at 0.9. The sand is its own grain.
+  - Tried and taken out: a shaded relief with a soft highlight and a doubled
+    glow (pink fog in every cell, black gone); a sharper highlight on the same
+    relief (loose blotches that read as a glitch); lamps bent as much on a fine
+    figure as on a coarse one (they curled into loops, a second figure over the
+    sand's); a kick jolt of 0.8 (every line turned blue and never closed);
+    Figure hold 0.35 and 0.4 (cleaner lines, but at 0.4 one figure stood for
+    half a minute).
 
 ## Tuning notes
 
@@ -800,13 +858,19 @@ hexagon and decagon.
   across the band ladder together — judge it by whether the figures reached
   are coarse (small plate, needs treble) or fine (large plate, fine
   lattices ring already in the mids).
-- Resonance trades window width (`WINDOW_BANDS_DAMPED`/`WINDOW_BANDS_SHARP`)
-  and response sharpening (`SHARPEN_DAMPED`/`SHARPEN_SHARP`) — low blurs
-  neighbouring modes together, high lets one mode win cleanly; judge on a
-  dense mix, where low Resonance should read muddier.
-- Ring sets release time (`ringSeconds`, `RING_SEC_MIN`..`RING_SEC_MAX`)
-  with a fixed attack fraction (`ATTACK_FRACTION`) — fast/percussive music
-  wants a shorter ring so figures don't smear between hits.
+- `RESONANCE` trades window width (`WINDOW_BANDS_DAMPED`/`WINDOW_BANDS_SHARP`)
+  against response sharpening (`SHARPEN_DAMPED`/`SHARPEN_SHARP`), and `RING` sets
+  the release time (`ringSeconds`). Both were sliders until 2026-12-22 and barely
+  showed.
+- Plate light: `METAL_BEND` is the one to be careful with. Too much and the
+  lamps' reflections curl into loops that read as a second figure; it is divided
+  by the figure's cells for that reason. `SHEEN_GAIN` keeps the metal under the
+  sand. Judge on a frame at full size: the metal between the strips must be
+  black.
+- `KICK_JOLT` is how far a kick opens the lines. Judge on a kick every beat: the
+  lines must close again before the next one, and pink must come back.
+- `LIT_DRIVE` sits above what steady music drives, so a kick still has light to
+  add.
 - Vibration (`shake`) is on a sub-linear (`pow(uShake, 1.5)`) curve so its
   low half is a usable whisper while the top still throws sand hard; judge
   by whether nodal lines stay crisp even at max Vibration (a washout
@@ -830,8 +894,7 @@ hexagon and decagon.
 - Sand amount (`sandAmount`) and Grain size both set the bed through
   `drawnGrainCount` — amount scales the budget first, the coverage cap
   (`MAX_BED_COVERAGE`, grown by the amount above 1) binds second — and neither touches `grainGain`, so
-  a reduced bed reads sparser at unchanged per-grain brightness; judge it
-  against Grain brightness, which is the dial that compensates by taste.
+  a reduced bed reads sparser at unchanged per-grain brightness.
 - Grain weight and Size mix are manual (no `auto`), like Grain size. The
   streaming speed is `STREAM_RATE`; the hop, lift and pull slopes are
   `HOP_PER_WEIGHT`, `LIFT_PER_WEIGHT` and `pullScale` in `SIM_FRAG`. Judge
@@ -857,32 +920,33 @@ hexagon and decagon.
   drop; for tosses on demand in a headless run, set localStorage `vibe.drives`
   to `{chladni:{toss:{patch:"feature.onset"}}}` before load (one toss per
   refractory on the Beat).
-- Powder colour: judge it on Grain weight 0.5, Size mix 1, on real music;
-  Figure hold 1 gives the cleanest A/B. The colour never touches the sim, so 0
+- Powder colour: judge the sorting on Grain weight 0.5, Size mix 1, on real
+  music, with a locked figure for the cleanest A/B. The colour never touches the sim, so 0
   and 1 a moment apart are the same bed. To move `POWDER_SPLIT`, re-run
   `weight-split.mjs`, not the default bed.
-- Zoom out: `ZOOM_OCTAVES_PER_MIN` was set to the "very long" target, not yet
-  by the user's eye. Judge the look at fixed zoom phases on a quiet, crisp
-  section, then across a wrap at full speed; Figure hold and Resonance high
-  make it read as one figure shrinking. `ZOOM_BELL_POWER` trades a clean
+- Zoom out: `ZOOM_OCTAVES_PER_MIN` was tripled on 2026-12-22 because the top
+  half of the slider crept; low settings still give the very long version. Not
+  yet set by the user's eye. Judge the look at fixed zoom phases on a quiet, crisp
+  section, then across a wrap at full speed; Figure hold high
+  makes it read as one figure shrinking. `ZOOM_BELL_POWER` trades a clean
   single figure against a longer morph at each handover.
 
 ## Known issues and next steps
 
-- Toss at full strength nearly whites out the screen for a moment mid-flight
-  (grains grow and whiten as they rise, and a drop usually lands on a beat, so
-  Flash adds to it). Default 0.5 reads well on a real drop; whether 1 is too
-  much is the user's call.
-- Powder colour barely changes the default bed: its weights sit above
-  `POWDER_SPLIT`, so under 1% of it is powder. The description points to a
-  light, mixed bed. Ice gets a made colour (its own ink was too close once
-  lit). Ember, Sodium and Malachite pass by the smallest margins and haven't
-  been looked at on screen. Dense heaps can blow out white where glint halos
-  stack.
+- Powder colour: Ice gets a made colour (its own ink was too close once lit).
+  Ember, Sodium and Malachite pass by the smallest margins and haven't been
+  looked at on screen. It shares its second colour with Thrown to: Second
+  colour, now the default, so it shows less than it did beside white.
+- A dense figure (the first bars of a bright song) is still a busy tangle, and
+  the stretched square plate leaves its lines uneven in thickness.
+- The fast check calls Toss flat from 0.35 to 0.85 and Zoom out flat over most
+  of its range. It ignores where things lie: in the strips the bed rises higher
+  and the figure shrinks further at every step.
 - Halation's sand stays grey and cream after `keepHue`: its ramp's middle is
   a blend of teal and orange, near grey, and its top is cream. Sodium, Vapor,
   Anaglyph and Ice keep about a tenth of lit pixels near-white, mostly thrown
-  grains running up to the ramp's near-white top (Toward white). Either would
+  grains running up to the ramp's near-white top (Toward white, no longer the
+  default). Either would
   need the grit to sit elsewhere on the ramp, a per-palette look call.
 - The toss's lift scales with Zoom, so above Zoom 2 the lifted bed briefly
   leaves the top of the screen. Grains outside the sim's scissored prefix
@@ -902,7 +966,7 @@ hexagon and decagon.
 - Sand colour (2026-10-05) is tuned from headless shots on Tarantula and the
   synthetic feed only, and is meant for the user to experiment with. Open
   points: with Embers up, a drop's toss heats the whole bed at once, so the
-  landed bed glows everywhere for about Ember fade (a strong look; halos are
+  landed bed glows everywhere for about `EMBER_FADE_SEC` (a strong look; halos are
   capped). Spectrum rings' contrast (`SPEC_QUIET`/`SPEC_LOUD`), speed and
   peak window are first guesses, and since every band is scaled to its own
   peak, a band that is nearly silent can flare from noise. Beat waves on a
@@ -997,6 +1061,10 @@ hexagon and decagon.
 
 ## Resume here
 
+- 2026-12-22: finished to the bar in `docs/scene-factory.md`. Start from
+  `node tools/scene-check.mjs chladni` and its `moments.jpg`; the open question
+  is whether the sand colourings (Thrown, Two sides, Embers, Spectrum rings,
+  Beat waves, Glitter, Powder) become one chooser with one strength.
 - Dev link: `npm run dev`, then `/?audio=synthetic&bpm=120#/v/chladni`
   (swap `bpm` and try `?quality=floor`/`?quality=high` before the hash to
   compare grain-count tiers).
@@ -1041,3 +1109,5 @@ hexagon and decagon.
   an endless pull-back on the square plate. Then sand colour: Thrown colour
   and Thrown to, Two sides, Embers, Spectrum rings, Beat waves and Glitter.
 - 2026-10-24 (#682) — Bass and Treble hits also fire on the engine's band-level jumps; no code in this scene changed (see Decisions)
+- 2026-12-22 (draft) — Scene factory: four controls cut, ranges and defaults
+  reset, a kick that opens the lines, and Plate light.
