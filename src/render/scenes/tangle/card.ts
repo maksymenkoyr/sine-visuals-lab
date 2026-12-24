@@ -3,17 +3,17 @@ import type { Scene, SceneCard } from "../../scene.ts";
 import type { SceneSetting } from "../../sceneSettings.ts";
 
 // This scene's gallery section and the day it was added (scenes/sceneModules.ts).
-export const gallery = { stage: "development", added: "2026-10-05" } as const;
+export const gallery = { stage: "released", added: "2026-10-05" } as const;
 
 export const SETTINGS: SceneSetting[] = [
   // Form
   {
     key: "detail",
     label: "Detail",
-    description: "How many cells the noise has round the sphere — left folds it into a few long lines, right into many short ones",
+    description: "How many folds the sphere has: left makes a few long threads, right many short ones",
     group: "Form",
-    min: 2,
-    max: 12,
+    min: 1,
+    max: 16,
     step: 1,
     default: 14,
     masterScale: false,
@@ -21,32 +21,22 @@ export const SETTINGS: SceneSetting[] = [
   {
     key: "pull",
     label: "Pull",
-    description: "How hard the noise drags the sphere into lines — left lingers as a crinkled sphere, right snaps straight",
+    description: "How hard the threads are pulled together: left keeps a round, crinkled ball, right makes straight, taut lines",
     group: "Form",
     min: 0,
-    max: 2,
+    max: 1.5,
     step: 0.05,
-    default: 1,
-  },
-  {
-    key: "wiggle",
-    label: "Wiggle",
-    description: "How much fine zigzag a drop or a hit crinkles the lines into before they settle — left keeps smooth arcs",
-    group: "Form",
-    min: 0,
-    max: 2,
-    step: 0.05,
-    default: 1,
+    default: 0.65,
   },
   // Motion
   {
     key: "inflate",
     label: "Re-inflate",
-    description: "How far a hit pulls the lines back out toward the sphere before they fold up again",
+    description: "How far a kick throws the threads back out toward the round ball before they fold up again",
     group: "Motion",
     min: 0,
-    max: 1,
-    step: 0.05,
+    max: 0.5,
+    step: 0.025,
     default: 0.15,
     // Kick hits, not every onset: a DJ track fires onsets several times a
     // beat, and the lines would never get to fold (swarm measured the same).
@@ -55,8 +45,9 @@ export const SETTINGS: SceneSetting[] = [
   {
     key: "reset",
     label: "Reset on drop",
-    description: "How much of the sphere a drop brings back — 1 starts over from the whole sphere, 0 ignores drops",
+    description: "How much of the round ball a drop brings back, with new colours and a shell thrown outward; 0 ignores drops",
     group: "Motion",
+    advanced: true,
     min: 0,
     max: 1,
     step: 0.05,
@@ -66,7 +57,7 @@ export const SETTINGS: SceneSetting[] = [
   {
     key: "drift",
     label: "Drift",
-    description: "How fast the noise moves, sliding the lines into new shapes — by default faster when the mids are loud",
+    description: "How fast the threads slide into new shapes, faster when the mids are loud",
     group: "Motion",
     min: 0,
     max: 2,
@@ -76,40 +67,51 @@ export const SETTINGS: SceneSetting[] = [
   },
   // Look
   {
-    key: "lines",
-    label: "Lines",
-    description: "How bright the lines are",
+    key: "colour",
+    label: "Colour",
+    description: "How much colour the near and far threads take; 0 is white light",
     group: "Look",
     min: 0,
-    max: 2,
+    max: 1,
     step: 0.05,
-    default: 1,
+    default: 0.8,
   },
   {
-    key: "glow",
-    label: "Glow",
-    description: "How far light spreads round the lines and the bright knots",
-    group: "Look",
-    min: 0,
-    max: 2,
-    step: 0.05,
-    default: 1,
-  },
-  {
-    key: "fringe",
-    label: "Colour fringe",
-    description: "How far red, green and blue lag behind each other on whatever moves — 0 is pure white",
+    key: "outer",
+    label: "Outer tangle",
+    description: "How bright the large, dim tangle behind the ball is",
     group: "Look",
     min: 0,
     max: 1,
     step: 0.05,
     default: 0.6,
   },
+  {
+    key: "lines",
+    label: "Lines",
+    description: "How bright the threads are",
+    group: "Look",
+    advanced: true,
+    min: 0.6,
+    max: 3,
+    step: 0.1,
+    default: 1.5,
+  },
+  {
+    key: "glow",
+    label: "Glow",
+    description: "How far light spreads round the threads and the bright knots",
+    group: "Look",
+    min: 0,
+    max: 4,
+    step: 0.05,
+    default: 1,
+  },
   // Camera
   {
     key: "spin",
     label: "Spin",
-    description: "How fast the camera circles the tangle — left of the middle turns the other way",
+    description: "How fast the ball turns; left of the middle turns it the other way",
     group: "Camera",
     min: -1,
     max: 1,
@@ -119,12 +121,12 @@ export const SETTINGS: SceneSetting[] = [
   {
     key: "size",
     label: "Size",
-    description: "How large the sphere is on screen",
+    description: "How large the ball is on screen",
     group: "Camera",
-    min: 0.5,
-    max: 1.6,
+    min: 0.7,
+    max: 1.3,
     step: 0.05,
-    default: 1,
+    default: 0.9,
   },
 ];
 
