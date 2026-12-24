@@ -1,12 +1,11 @@
 import { DurableObject } from "cloudflare:workers";
+import { readCappedText } from "./cappedBody.ts";
 import { LOOK_LIMITS } from "./lookDoc.ts";
 import { RoomCore, readAttachment, type CoreHost, type CoreSocket } from "./roomCore.ts";
 import { MAX_SOCKETS_PER_ROOM, ROOM_CLOSE_DENIED, hashKey, validKey } from "./roomRules.ts";
 
 export interface Env {
   ROOM: DurableObjectNamespace;
-  /** The built site (wrangler.toml [assets]); only `/` reaches the Worker first. */
-  ASSETS: Fetcher;
   /** Workers Analytics Engine dataset for usage counts (server/usage.ts).
    *  Bound in prod only — absent in previews and `wrangler dev`. */
   USAGE?: AnalyticsEngineDataset;
@@ -171,31 +170,4 @@ function denyUpgrade(): Response {
  *  object, so the rejection carries nothing more. */
 function settle(p: Promise<unknown>): void {
   p.catch(() => {});
-}
-
-/** The body as text, or null if it is longer than `maxBytes` — read as a
- *  stream so an oversized body is never held whole in the room's memory. */
-async function readCappedText(request: Request, maxBytes: number): Promise<string | null> {
-  if (Number(request.headers.get("Content-Length")) > maxBytes) return null;
-  if (!request.body) return "";
-  const reader = request.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > maxBytes) {
-      await reader.cancel();
-      return null;
-    }
-    chunks.push(value);
-  }
-  const bytes = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return new TextDecoder().decode(bytes);
 }

@@ -7,6 +7,10 @@
 //   npm run usage -- 7         # last 7 days
 //   npm run usage -- 30 --me   # include the owner's own events
 //
+// "Last N days" is N whole UTC days plus today so far: the window starts at
+// midnight, so a date's row reads the same whatever N is. A rolling N×24 h
+// window cut the first day short.
+//
 // Auth: CLOUDFLARE_API_TOKEN, from the environment or from the gitignored
 // `.env` at the repo root (the main checkout's, so it works from any
 // worktree). It needs Account > Account Analytics > Read — create it once at
@@ -19,7 +23,8 @@
 // under load, and the interval re-weights each surviving row.
 //
 // Column names follow the blob order in usageDataPoint() — blob1 kind,
-// blob2 scene, blob3 source, blob4 me|visitor, blob5 country, blob6 device.
+// blob2 scene, blob3 source, blob4 me|visitor, blob5 country, blob6 device,
+// blob7 where the visit came from ("" before that field existed).
 
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -71,7 +76,7 @@ async function sql(query) {
   return JSON.parse(text).data;
 }
 
-const where = `timestamp > NOW() - INTERVAL '${days}' DAY${includeMe ? "" : " AND blob4 = 'visitor'"}`;
+const where = `timestamp >= toStartOfInterval(NOW() - INTERVAL '${days}' DAY, INTERVAL '1' DAY)${includeMe ? "" : " AND blob4 = 'visitor'"}`;
 const who = includeMe ? "everyone, owner included" : "visitors only";
 
 function table(title, rows) {
@@ -103,6 +108,12 @@ table(
   "Per scene",
   await sql(`SELECT blob2 AS scene, SUM(_sample_interval) AS views, SUM(IF(blob1 = 'start', _sample_interval, 0)) AS opened_with
     FROM ${DATASET} WHERE ${where} GROUP BY scene ORDER BY views DESC LIMIT 50`),
+);
+
+table(
+  "Where visits came from",
+  await sql(`SELECT IF(blob7 = '', '(not recorded)', blob7) AS came_from, SUM(IF(blob1 = 'start', _sample_interval, 0)) AS sessions
+    FROM ${DATASET} WHERE ${where} GROUP BY came_from ORDER BY sessions DESC`),
 );
 
 table(

@@ -1,0 +1,4 @@
+{
+  "check-short": "if [ -f tools/check.mjs ]; then node tools/check.mjs --changed; else npm run -s typecheck; fi",
+  "check": "npm run -s check"
+}

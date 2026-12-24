@@ -2,6 +2,7 @@ import type { FeatureFrame } from "../audio/types.ts";
 import type { QualitySettings } from "./quality.ts";
 import type { Palette } from "./palette.ts";
 import { registerVariant, type SceneSetting } from "./sceneSettings.ts";
+import { sharedSettings } from "./sharedSettings.ts";
 import type { AnimFrame } from "./animClock.ts";
 import type { SceneDrives } from "./drives.ts";
 
@@ -45,12 +46,18 @@ export interface PanelSection {
    *  `WidgetCtx.appendRow`, next to what they belong with) — the Scene card's
    *  flat list skips them so they aren't shown twice. */
   settings?: readonly string[];
+  /** The widget shows itself as its own card (`WidgetCtx.mountCard`), so the
+   *  Scene card gets no heading for it. */
+  card?: true;
   /** Widget-specific configuration — each widget's own module documents its
    *  shape (e.g. itemBoxes.ts's ItemBoxesOptions). */
   options?: unknown;
 }
 
-export interface Scene {
+/** What every page needs of a scene before its code has loaded: the gallery,
+ *  the settings panel and the Auto tables read these without running the
+ *  scene. src/render/lazyScene.ts has the card/body split. */
+export interface SceneCard {
   id: string;
   name: string;
   /** Lowest quality preset this scene is willing to run on; omitted = runs everywhere. */
@@ -61,6 +68,37 @@ export interface Scene {
    *  plain per-setting rows — see PanelSection above. Omit for a scene with
    *  nothing custom to show (every setting renders as an ordinary row). */
   panel?: readonly PanelSection[];
+  /** How much of the house finish (pictureStage.ts) this scene is shown with
+   *  until someone moves the Finish slider, 0 to 1. Omitted = none. */
+  finish?: number;
+  /** Settings the arrow keys move while this scene is on screen — see
+   *  SceneArrows. Omit for a scene the arrows leave alone. */
+  arrows?: SceneArrows;
+  /** In a dev build (`npm run dev`), the viewer can walk through this scene
+   *  and look round it by hand, like in a game: src/ui/freeLook.ts has the
+   *  mouse and keys, the scene's body moves its camera with
+   *  src/render/freeLook.ts. A deployed build never wires the walk, so there
+   *  the camera stands where it starts. */
+  freeLook?: true;
+}
+
+/** One of a scene's settings and how far one arrow press moves it: → and ↑
+ *  add `by`, ← and ↓ take it away. */
+interface ArrowNudge {
+  setting: string;
+  by: number;
+}
+
+/** What each arrow pair moves, alone and with Shift held. src/ui/sceneArrows.ts
+ *  has when a press reaches the scene and how it is written. */
+export interface SceneArrows {
+  leftRight?: ArrowNudge;
+  upDown?: ArrowNudge;
+  shiftLeftRight?: ArrowNudge;
+  shiftUpDown?: ArrowNudge;
+}
+
+export interface Scene extends SceneCard {
   /** Optional read-only snapshot of live scene-internal state for the device
    *  menu's own widgets (Physarum 2's specimen-box POP/TERR readouts —
    *  src/ui/widgets/registry.ts's `WidgetCtx.probe`) — phone-local only, the
@@ -100,9 +138,24 @@ export interface Scene {
   dispose(ctx: SceneContext): void;
 }
 
+/** Which gallery section a scene sits in: released (featured), in
+ *  development, or draft. */
+export type SceneStage = "released" | "development" | "draft";
+
+/** What a free scene's module says about its own place in the gallery,
+ *  exported next to its scene as `gallery` — src/render/scenes/sceneModules.ts
+ *  has the contract. `added` is the day the scene (its current picture) first
+ *  landed, `YYYY-MM-DD`; each section lists the newest first. */
+export interface SceneGallery {
+  stage: SceneStage;
+  added: string;
+}
+
 const registry = new Map<string, Scene>();
 
 export function registerScene(scene: Scene): void {
+  // On the registered object alone: the body keeps the card's own list.
+  scene.settings = [...(scene.settings ?? []), ...sharedSettings(scene)];
   registry.set(scene.id, scene);
   registerVariant(scene.id, scene.settings);
 }

@@ -33,7 +33,7 @@ import { createProgram, drawFullscreenQuad, type GLProgram } from "../gl.ts";
 // in [0,1]^2 — one quadrant when the scene's mirror mode is Kaleidoscope or
 // MIRROR_RADIAL (the Radial mode folds the screen into wedges at display
 // time — its wedge count is a display-only parameter, see FOLD_WEDGES_MIN/
-// MAX below and fluid.ts's foldCount setting — and reuses the same quadrant
+// MAX in fluid.card.ts and fluid.ts's foldCount setting — and reuses the same quadrant
 // the sim already has), a half when Left-right or Top-bottom (Top-bottom is
 // a half of full width), the whole screen when Off (the mode only changes
 // the domain's aspect, via simResolutionFor, and where fluid.ts puts the
@@ -77,8 +77,8 @@ import { createProgram, drawFullscreenQuad, type GLProgram } from "../gl.ts";
 // restores the plain semi-Lagrangian step.
 
 export type SimFormat = "half" | "byte";
-/** Matches the Mirror enum setting's index — see MIRROR_OPTIONS for the
- *  ordered list of modes. */
+/** Matches the Mirror enum setting's index — see MIRROR_OPTIONS in
+ *  fluid.card.ts for the ordered list of modes. */
 export type MirrorMode = 0 | 1 | 2 | 3 | 4;
 
 // Left untyped (not `: MirrorMode`) on purpose: keeping each constant's
@@ -90,30 +90,12 @@ export const MIRROR_TB = 2;
 export const MIRROR_KALEIDO = 3;
 export const MIRROR_RADIAL = 4;
 
-/** Mirror enum setting's options, index-matched to MirrorMode — fluid.ts's
- *  `mirror` SETTINGS entry uses this array directly so the device menu's
- *  labels and the enum's range can't drift apart. */
-export const MIRROR_OPTIONS: readonly string[] = [
-  "Off",
-  "Left-right",
-  "Top-bottom",
-  "Kaleidoscope",
-  "Radial",
-];
-
-/** How many mirrored wedges a Radial fold can have — a display-time
- *  parameter (fluid.ts's `foldCount` setting, authoritative in every mode
- *  including Auto), not part of the sim domain, so it plays no role in
- *  mirrorDomain below. */
-export const FOLD_WEDGES_MIN = 2;
-export const FOLD_WEDGES_MAX = 16;
-
 /** What a mirror mode folds: `foldX`/`foldY` say whether the sim only ever
  *  covers half of that screen axis (the display pass mirrors the rest back
  *  in), `radial` is true only for MIRROR_RADIAL. MIRROR_RADIAL folds both
  *  axes like Kaleidoscope — it simulates the same quadrant and only differs
  *  in how the display pass folds it (see simUv in fluid.ts); its wedge count
- *  lives outside this domain description (see FOLD_WEDGES_MIN/MAX above). */
+ *  lives outside this domain description (see FOLD_WEDGES_MIN/MAX in fluid.card.ts). */
 export function mirrorDomain(m: MirrorMode): { foldX: boolean; foldY: boolean; radial: boolean } {
   switch (m) {
     case MIRROR_OFF:
@@ -218,8 +200,8 @@ export function sameSimSize(a: SimSize, b: SimSize): boolean {
 
 /** Reference row count `Splat` forces/dye rates are specified at; forces are
  *  rescaled by velH / FORCE_REF_ROWS so the look doesn't change with tier. */
-export const FORCE_REF_ROWS = 192;
-export const VEL_DAMP_PER_SEC = 0.15;
+const FORCE_REF_ROWS = 192;
+const VEL_DAMP_PER_SEC = 0.15;
 /** Viscosity (E2): VISCOSITY_BODY is a 5-tap blur run viscosityPasses(v).full
  *  times at k = VISC_K, plus one more pass at k = VISC_K * frac when a
  *  fractional pass remains, so the `viscosity` SimStepInputs setting is
@@ -227,42 +209,42 @@ export const VEL_DAMP_PER_SEC = 0.15;
  *  viscosityPasses and step()). This replaced the ad-hoc uSmooth blend that
  *  used to live inside ADVECT_VEL_BODY. */
 export const VISC_MAX_PASSES = 4;
-export const VISC_K = 0.05;
+const VISC_K = 0.05;
 /** MacCormack dye advection (E1): see the file header and ADVECT_DYE_BODY.
  *  false restores the original plain semi-Lagrangian dye step. */
-export const DYE_MACCORMACK = true;
+const DYE_MACCORMACK = true;
 /** Fraction of the 4-neighbour mean blended into dye every advection step —
  *  dye's own diffusion knob, independent of the velocity viscosity pass
  *  above. Zero by default: MacCormack advection is sharp enough on its own;
  *  the uniform (uSmooth — shared with VISCOSITY_BODY, which passes a
  *  different value per pass) and this blend stay wired so it can be swept
  *  back up if a look ever wants softer dye again. */
-export const DYE_SMOOTH = 0;
-export const DYE_FADE_MIN = 0.05;
-export const DYE_FADE_MAX = 1.2;
-export const DYE_MAX = 4;
-export const CURL_EPS_BASE = 1.5;
-export const CURL_EPS_ENERGY = 0.8;
+const DYE_SMOOTH = 0;
+const DYE_FADE_MIN = 0.05;
+const DYE_FADE_MAX = 1.2;
+const DYE_MAX = 4;
+const CURL_EPS_BASE = 1.5;
+const CURL_EPS_ENERGY = 0.8;
 /** Integer texel offset the curl (CURL_BODY) and confinement-gradient
  *  (FORCE_BODY) stencils sample at — emitted into the GLSL as a const int so
  *  it can be swept (e.g. to reach past texel-scale noise onto larger
  *  vortices) without editing shader text. */
-export const CURL_STENCIL = 1;
+const CURL_STENCIL = 1;
 /** The emitter tag (dye.g) fades this many times faster than density, so the
  *  purple only ever shows near the emitter and the plume beyond it takes the
  *  screen-position colour. */
-export const TAG_FADE_MULT = 5;
-export const EDGE_GAIN = 12;
+const TAG_FADE_MULT = 5;
+const EDGE_GAIN = 12;
 /** Soft threshold on the normalised edge magnitude (see EDGE_BODY). */
-export const EDGE_LO = 0.1;
-export const EDGE_HI = 0.7;
+const EDGE_LO = 0.1;
+const EDGE_HI = 0.7;
 /** Byte-mode codec ranges: the full-scale magnitude one 8-bit channel spans.
  *  Kept as tight as the flow allows — with 8 bits, a range of 600 would
  *  quantise typical velocities of tens of texels/s to a handful of steps
  *  and stall the flow. */
-export const BYTE_VEL_RANGE = 200;
-export const BYTE_SCALAR_RANGE = 50;
-export const BYTE_DYE_RANGE = 4;
+const BYTE_VEL_RANGE = 200;
+const BYTE_SCALAR_RANGE = 50;
+const BYTE_DYE_RANGE = 4;
 
 /** Neon Fluid's splat-slot count: slot 0 is always the centre emitter;
  *  slots 1..SPLAT_SLOTS-1 are the periodic accent splats. It is the default
@@ -303,7 +285,7 @@ export interface Splat {
   ring: number;
 }
 
-export interface SimStepInputs {
+interface SimStepInputs {
   dt: number;
   /** Swirl setting, 0..1 — scales vorticity-confinement strength. */
   curl: number;
@@ -844,24 +826,17 @@ function deleteTarget(gl: WebGL2RenderingContext, t: SimTarget): void {
 
 interface PassProgram {
   prog: GLProgram;
-  velLoc: WebGLUniformLocation | null;
-  auxLoc: WebGLUniformLocation | null;
-  aux2Loc: WebGLUniformLocation | null;
   /** Whether the shader reads the splat arrays. The compiler strips unused
    *  uniforms, so this is true for exactly the force and dye-advection
-   *  programs — the only passes that need the per-step splat upload. */
-  usesSplats: boolean;
+   *  programs — the only passes that need the per-step splat upload. Null
+   *  until the pass first draws: a lookup waits for the program's link, so
+   *  makePass only submits it and every pass compiles at once
+   *  (src/render/programCache.ts). */
+  usesSplats: boolean | null;
 }
 
 function makePass(gl: WebGL2RenderingContext, format: SimFormat, slots: number, body: string): PassProgram {
-  const prog = createProgram(gl, simPrefix(format, slots) + body);
-  return {
-    prog,
-    velLoc: gl.getUniformLocation(prog.program, "uVel"),
-    auxLoc: gl.getUniformLocation(prog.program, "uAux"),
-    aux2Loc: gl.getUniformLocation(prog.program, "uAux2"),
-    usesSplats: gl.getUniformLocation(prog.program, "uSplatPos[0]") !== null,
-  };
+  return { prog: createProgram(gl, simPrefix(format, slots) + body), usesSplats: null };
 }
 
 function clamp01(x: number): number {
@@ -975,13 +950,13 @@ export function createFluidSim(
     pp.prog.setF("uSeed", Math.random());
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, velTex);
-    gl.uniform1i(pp.velLoc, 0);
+    pp.prog.setI("uVel", 0);
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, auxTex);
-    gl.uniform1i(pp.auxLoc, 1);
+    pp.prog.setI("uAux", 1);
     gl.activeTexture(gl.TEXTURE2);
     gl.bindTexture(gl.TEXTURE_2D, aux2Tex);
-    gl.uniform1i(pp.aux2Loc, 2);
+    pp.prog.setI("uAux2", 2);
 
     pp.prog.setF("uDt", dt);
     pp.prog.setV2("uVelTexel", velTexel[0], velTexel[1]);
@@ -991,6 +966,8 @@ export function createFluidSim(
     pp.prog.setF("uCurl", curl);
     pp.prog.setF("uEnergy", energy);
     pp.prog.setF("uFade", fade);
+    // First draw of this pass: its program was checked right after init().
+    if (pp.usesSplats === null) pp.usesSplats = gl.getUniformLocation(pp.prog.program, "uSplatPos[0]") !== null;
     if (pp.usesSplats) {
       pp.prog.setV4v("uSplatPos", splatPosBuf);
       pp.prog.setV4v("uSplatVel", splatVelBuf);

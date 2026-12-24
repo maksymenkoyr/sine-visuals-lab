@@ -21,31 +21,50 @@
  * applied. A store that forgets still gets its text mirrored, and re-reads it
  * at the next output reload; the hook is what makes it live.
  *
+ * Text a hook cannot read must not reset its store. The hook reads and
+ * validates first, and swaps its cache only on success, using
+ * parseSyncedObject / parseSyncedNumber (they throw on unreadable text; a
+ * missing key still means the defaults) or a reader of its own that returns
+ * null for unreadable text (render/sceneSet.ts). The unreadable text itself
+ * stays in storage until that store's next write, so a reload of that window
+ * falls back to the defaults.
+ *
  * Kept import-free on purpose: stores in render/ and audio/ both import it.
  */
 
 /** Keys that belong to one window or one person's chrome, never mirrored:
  *  the room identity, panel/tip/toast state, which audio source this
  *  machine picked (the output gets frames, not audio), and each window's
- *  own quality, power and resolution settings (render/outputPower.ts: the
+ *  own quality, power, resolution and grade settings (render/outputPower.ts: the
  *  output's travel as a `power` message, outside Cue). */
 export const PRIVATE_KEYS: ReadonlySet<string> = new Set([
   "vibe.deviceId",
   "vibe.keyTips",
   "vibe.panelFolds",
-  "vibe.hitTailLinked",
+  "vibe.historySpans",
+  "vibe.bandPicks",
   "vibe.hiddenInputs",
   "vibe.bakeToast",
   "vibe.audioSource",
   "vibe.audioInputDevice",
+  // Which controller knob or pad does what: a controller is plugged into one
+  // machine (ui/midiInput.ts).
+  "vibe.midiMap",
+  // When a pad launches is this machine's own choice; the output never needs it.
+  "vibe.launchOn",
+  // Desk or classic layout (ui/deskPref.ts): only the main window has a desk.
+  "vibe.deskOn",
+  "vibe.recordAspect",
   "vibe.quality",
   "vibe.powerMode",
   "vibe.output.quality",
   "vibe.output.powerMode",
+  "vibe.output.cast",
   "vibe.preview.quality",
   "vibe.preview.size",
   "vibe.output.resolution",
   "vibe.preview.resolution",
+  "vibe.output.grade",
   // The pairing sessions (src/net/sessions.ts) hold room secrets: never
   // mirrored to the pop-out, and not `vibe.*`, so never in a room look either.
   "svl.hostRoom",
@@ -54,23 +73,48 @@ export const PRIVATE_KEYS: ReadonlySet<string> = new Set([
   "svl.pendingAdopt",
 ]);
 
-/** Key prefixes the main window rewrites continuously on its own (auto-
- *  tracked marks): mirrored, but ignored by outputSync.ts's stateKey so they
- *  never read as a difference between preview and output. */
+/** Key prefixes an older version stored for the silence gate and auto-gain,
+ *  which nothing reads now: mirrored, but kept out of a look and ignored by
+ *  outputSync.ts's stateKey, so the stale copies an old profile still holds
+ *  never ride to a TV or read as a difference between preview and output. */
 export const VOLATILE_PREFIXES: readonly string[] = ["vibe.silenceGate", "vibe.autoGain"];
+
+/** Shelves: stores that list things to pick from (the saved Looks, the Set's
+ *  pads and its Autopilot dials) rather than describe the picture — and, for
+ *  the same reason, how a scene change arrives (render/sceneTransition.ts).
+ *  Mirrored like any key, but outputSync.ts's stateKey leaves them out, so
+ *  filling a shelf never reads as a difference between preview and output.
+ *  Exact keys, not prefixes: "vibe.set" is a prefix of unrelated keys. */
+export const SHELF_KEYS: ReadonlySet<string> = new Set(["vibe.looks", "vibe.set", "vibe.transition"]);
+
+/** Stores held as `{ scope: { setting: value } }`, the scope being a scene's id
+ *  or `<id>@<variant>` (render/sceneSettings.ts's settingScope). Only the scene
+ *  on screen reads its own scopes, so another scene's entries draw nothing
+ *  until that scene is picked. */
+export const SCENE_STORE_KEYS: ReadonlySet<string> = new Set(["vibe.sceneSettings", "vibe.drives", "vibe.sceneAuto", "vibe.customValues"]);
+
+/** Whether a scope of those stores is `sceneId`'s. */
+export function isScopeOf(scope: string, sceneId: string): boolean {
+  return scope === sceneId || scope.startsWith(`${sceneId}@`);
+}
 
 /** Keys under `vibe.*` that are one device's own and so never join the room
  *  look, though the pop-out still mirrors them: the Looks library (a shelf of
- *  looks, not the look on screen), dev pins, each window's output/preview
+ *  looks, not the look on screen), each window's output/preview
  *  settings and the panel's own chrome (the glass blur, ui/glassPref.ts). Every `vibe.` key literal
  *  in src is classified in tests/syncedScope.test.ts, so a new key cannot
  *  slip into the room unseen — add it here if it is device-local. */
 export const ROOM_EXCLUDED_PREFIXES: readonly string[] = [
   "vibe.looks",
-  "vibe.devPins",
   "vibe.output.",
   "vibe.preview.",
   "vibe.panelBlur",
+  // A logo too detailed for a room's look (render/overlayStore.ts): shown on
+  // this device and its pop-out only. The room-sized logo key is a look key.
+  "vibe.overlayLogoLocal",
+  // A dev build's Smoothness formula pick (render/gateFormulas.ts): a
+  // temporary test on this machine, never part of a room's look.
+  "vibe.gateFormula",
 ];
 
 /** Whether `key` belongs to the room look. Only `vibe.` keys ever do, which
@@ -88,6 +132,25 @@ const hooks: Array<() => void> = [];
  *  documents which store the hook belongs to. */
 export function registerSyncedStore(_key: string, reload: () => void): void {
   if (!hooks.includes(reload)) hooks.push(reload);
+}
+
+/** A mirrored key's JSON object. Null when the key is absent (or empty): the
+ *  store resets to its defaults. Throws on text that is not a plain object,
+ *  so a reload hook that calls it before touching its cache keeps what it
+ *  had (see applySyncedStorage). */
+export function parseSyncedObject(raw: string | null): Record<string, unknown> | null {
+  if (raw === null || raw === "") return null;
+  const parsed: unknown = JSON.parse(raw); // throws on bad JSON
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("not an object");
+  return parsed as Record<string, unknown>;
+}
+
+/** The same for a stored number: null when absent, throws when not finite. */
+export function parseSyncedNumber(raw: string | null): number | null {
+  if (raw === null) return null;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) throw new Error("not a number");
+  return n;
 }
 
 type Keyed = Pick<Storage, "getItem" | "key" | "length">;
@@ -133,6 +196,11 @@ export function applySyncedStorage(
   for (const k of Object.keys(values)) {
     if (!scope || scope(k)) storage.setItem(k, values[k]);
   }
+  reloadSyncedStores();
+}
+
+/** Re-seeds every registered store from storage, each on its own (a store that throws keeps what it had). */
+export function reloadSyncedStores(): void {
   for (const reload of hooks) {
     try {
       reload();

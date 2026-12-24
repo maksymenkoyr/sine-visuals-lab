@@ -1,30 +1,32 @@
 /**
- * Coil's own timers, pure and unit-tested (tests/coil.test.ts) — the JS half
- * of the model index.ts's header describes: everything that isn't the
- * per-pixel stack search itself (glsl.ts owns that). Four state pieces, one
- * `stepCoil()` advancing all of them together each frame:
+ * Coil's own timers, pure and unit-tested (tests/coil.test.ts): everything
+ * that isn't the per-pixel stack search (glsl.ts). `stepCoil()` advances all
+ * of it together each frame:
  *
- * - `F`, the flow phase (log-scale e-folds): rises every frame at
- *   `input.flowRatePerSec`, plus an instant jump on a Push hit — this is
- *   what "toothpaste squeezed outward" actually is (material below reads
- *   `(l* - F) / period`, so a rising F slides every band toward larger l,
- *   i.e. outward).
- * - `L`/`Ltarget`, the outer copy's log-size: `Ltarget` climbs at the same
- *   flow rate up to `L_BIG` (the silhouette overfilling the frame) and drops
- *   by `input.breatheDrop` on a Breathe edge (the partial fall-back); `L`
- *   itself eases toward `Ltarget` on its own time constant rather than
- *   snapping, which is what makes growth read as breathing instead of a
- *   ramp.
- * - `spinDeg`, the whole picture's rotation — a plain accumulator.
+ * - `bands` and `wound`, how far the paste has streamed outward: in stripe
+ *   periods, and as the turn that streaming gives a twisted stack. Both are
+ *   summed frame by frame, each frame at the twist it was drawn with; the sum
+ *   is never rescaled. One flow phase times the current period and twist looks
+ *   the same until a slider moves, or a reset blends to another twist: then the
+ *   whole history is rescaled and the figure whirls.
+ * - `level`, the music's own level, eased. It sets the ceiling the coil may
+ *   grow to: `L_REST` in silence, `L_BIG` in a loud song.
+ * - `L`/`Ltarget`, the outer copy's log-size: `Ltarget` climbs to the ceiling,
+ *   sinks slowly when the ceiling drops, and falls back by
+ *   `input.breatheDrop` on a Breathe edge; `L` eases toward it.
+ * - `push`/`pushAge`, the kick: an envelope that swells the figure, surges
+ *   the bands, and times the ring of light glsl.ts sends to the rim.
+ * - `spinDeg`, the whole figure's rotation.
  * - `shape`/reset morph: a New shape edge starts an UNINTERRUPTIBLE
- *   `RESET_DURATION_SEC`-long morph (Neon Gates' lesson — see gates/index.ts —
- *   applied here: a running morph swallows both a later New-shape edge and
- *   any Breathe edge until it finishes) that eases `L` down to `L_SMALL`
- *   (the peel) while every shape field lerps from the old roll to a fresh
- *   one from `rollShape()` — `armsBlend` is one continuous field like the
- *   rest (0 = two lobes, 1 = four), so a 2-arm <-> 4-arm reset crossfades
- *   the extra pair of lobes in/out by scaling them toward zero rather than
- *   popping a lobe count.
+ *   `RESET_DURATION_SEC`-long morph (a running one swallows later New shape
+ *   and Breathe edges) that eases `L` down to `L_SMALL` while every shape
+ *   field lerps to a fresh roll. `armsBlend` is a continuous field like the
+ *   rest, so a 2-arm <-> 4-arm reset grows the extra lobes instead of popping
+ *   them in.
+ *
+ * Sizes are in half-heights of the frame, and true ones: `shapeReach()` is how
+ * far a rolled silhouette really goes, and the shader divides it out, so every
+ * roll is drawn as large as `L` says.
  *
  * `COIL_RAMP` is the one stripe-ramp table: glsl.ts templates its
  * `paletteRamp` from it and `coilPaletteRGB` evaluates it in plain TS, so
@@ -42,7 +44,7 @@ export interface ShapeParams {
   lobeB: number;
   /** -0.3..0.3: cos(2*arms*phi) radius wobble, for pinched/bow-tie variety. */
   wobble: number;
-  /** -2.2..2.2 rad/e-fold: how much each nested copy winds relative to the
+  /** 0.8..2.2 rad/e-fold either way: how much each nested copy winds relative to the
    *  next (the *rolled* amount — the Twist setting scales this at render
    *  time, never baked in here). */
   twist: number;
@@ -53,9 +55,18 @@ export interface ShapeParams {
 }
 
 export interface CoilState {
-  F: number;
+  bands: number;
+  wound: number;
   L: number;
   Ltarget: number;
+  /** The music's level, eased over LEVEL_EASE_SEC, 0..1. */
+  level: number;
+  /** The kick's swell right now, and the size it is easing toward. */
+  push: number;
+  pushHeld: number;
+  /** Seconds since the last kick, and how hard it was. */
+  pushAge: number;
+  pushSize: number;
   spinDeg: number;
   shape: ShapeParams;
   resetting: boolean;
@@ -69,14 +80,16 @@ export interface CoilState {
 export interface CoilInputs {
   /** Seconds since the last step; caller clamps (see index.ts). */
   dt: number;
-  /** e-folds/s F and Ltarget both rise at — already floored and shaped by
-   *  the Flow setting + its drive (index.ts's flowRatePerSec). */
+  /** e-folds/s the bands stream and Ltarget rises at, already shaped by the Flow setting
+   *  and its drive. */
   flowRatePerSec: number;
-  /** A Push hit fired this frame (drives.fired("push", ...)). */
+  /** The Twist setting, which scales the rolled twist. */
+  twistAmount: number;
+  /** 0..1: how loud the music is, from Flow's drive. Sets the size ceiling. */
+  level: number;
   pushFired: boolean;
-  /** e-folds F jumps by on a Push hit — already scaled by the Push setting
-   *  and the hit's own graded strength. */
-  pushJump: number;
+  /** 0..1: the Push setting times the hit's own size. */
+  pushAmount: number;
   /** A Breathe edge fired this frame — ignored while resetting. */
   breatheFired: boolean;
   /** e-folds Ltarget drops by on a Breathe edge — already scaled by the
@@ -90,21 +103,36 @@ export interface CoilInputs {
   spinRateDegPerSec: number;
 }
 
-/** Outward-growth ceiling: a copy at this log-size overfills the frame
- *  (world radius e^L_BIG =~ 1.6 half-heights). */
-export const L_BIG = Math.log(1.6);
-/** The reset target: a small fresh shape (world radius e^L_SMALL =~ 0.3
- *  half-heights — the ref's post-reset bow-tie in frames/look_4.jpg). */
-export const L_SMALL = Math.log(0.3);
+/** Log-size of the figure's reach at full music: past the frame's top and
+ *  bottom, short of its sides on a landscape screen. */
+export const L_BIG = Math.log(1.25);
+/** The size it settles to in silence. */
+export const L_REST = Math.log(0.8);
+/** The smallest it ever gets: a reset, or the deepest Breathe. Smaller reads
+ *  as a dot in an empty frame. */
+export const L_SMALL = Math.log(0.55);
 /** How long a reset's peel-and-morph takes — matches burst 016.63's ~0.8s
  *  spin-down with no hard cut. */
 export const RESET_DURATION_SEC = 0.8;
 /** L's own chase rate toward Ltarget between resets (1/s) — a lag, not a
  *  snap, which is what reads as "breathing" rather than a ramp. */
 const L_EASE_PER_SEC = 3.2;
-/** e-folds/s the coil regrows at before the flow's own rate is added — the
- *  ref's |zoom| (report.md "Look, as statistics"). */
-export const GROW_BASE_PER_SEC = 0.5;
+/** e-folds/s the coil regrows at before the flow's own rate is added. Faster,
+ *  and a Breathe is over before the eye has it. */
+const GROW_BASE_PER_SEC = 0.2;
+/** e-folds/s it settles at once the music has dropped below its size. */
+const SINK_PER_SEC = 0.4;
+const LEVEL_EASE_SEC = 1;
+/** The level at which the ceiling reaches L_BIG: a full mix rarely reads 1. */
+const FULL_LEVEL = 1 / 1.5;
+const PUSH_RISE_SEC = 0.03;
+const PUSH_DECAY_PER_SEC = 8;
+/** e-folds/s the bands surge outward at under a full push. */
+const PUSH_SURGE_PER_SEC = 4.5;
+/** e-folds that count as one stripe period of streaming: a period at the
+ *  default Stripes. Fixed, so as many bands leave the centre per second
+ *  whether they are wide or thin, and thin ones don't strobe. */
+export const STREAM_PERIOD = 0.367;
 
 const TWO_PI = Math.PI * 2;
 
@@ -143,19 +171,60 @@ export function createRng(seed: number): () => number {
 /** Ranges chosen to span the ref's silhouettes (bow-tie with no twist up to
  *  its 11 s coil at about ±1.5 — docs/scenes/coil.md): arms {2,4} (-> armsBlend 0
  *  or 1, coin-flipped); verm 0..0.55; lobeA 0.5..1; lobeB 0.25..0.7; wobble
- *  -0.3..0.3; twist -2.2..2.2 rad/e-fold. baseAngle is a full free spin
+ *  -0.3..0.3; twist 0.8..2.2 rad/e-fold either way (nearer zero, the Twist
+ *  slider has nothing to scale). baseAngle is a full free spin
  *  (0..2pi) — the ranges above don't constrain it, only "a base angle"
  *  exists at all. */
 export function rollShape(rng: () => number): ShapeParams {
-  return {
+  const roll = {
     baseAngle: rng() * TWO_PI,
     verm: rng() * 0.55,
     lobeA: 0.5 + rng() * 0.5,
     lobeB: 0.25 + rng() * 0.45,
     wobble: (rng() * 2 - 1) * 0.3,
-    twist: (rng() * 2 - 1) * 2.2,
+  };
+  const u = rng() * 2 - 1;
+  return {
+    ...roll,
+    twist: (u < 0 ? -1 : 1) * (0.8 + 1.4 * Math.abs(u)),
     armsBlend: rng() < 0.5 ? 0 : 1,
   };
+}
+
+const REACH_SAMPLES = 96;
+
+/** How far the silhouette glsl.ts draws for `s` reaches from its centre, in
+ *  the shader's own units. Mirrors its lobeSdf/coilSdf: four ellipses, then
+ *  the wobble on the radius. Without it one roll draws at a quarter of the
+ *  size of another. */
+export function shapeReach(s: ShapeParams): number {
+  const arms = lerp(2, 4, s.armsBlend);
+  let reach = 0;
+  for (let i = 0; i < REACH_SAMPLES; i++) {
+    const phi = (i / REACH_SAMPLES) * TWO_PI;
+    let r = 0;
+    for (let j = 0; j < 4; j++) {
+      const k = j % 2 === 0 ? 1 : Math.max(s.armsBlend, 0.001);
+      const a = 1 / (s.lobeA * k) ** 2;
+      const b = 1 / (s.lobeB * k) ** 2;
+      const ang = phi - s.baseAngle - (j * Math.PI) / 2;
+      const c = Math.cos(ang);
+      const n = Math.sin(ang);
+      // The far crossing of a ray from the centre with an ellipse set
+      // `verm` out along its own axis.
+      const qa = a * c * c + b * n * n;
+      const qb = a * c * s.verm;
+      const disc = qb * qb - qa * (a * s.verm * s.verm - 1);
+      if (disc >= 0) r = Math.max(r, (qb + Math.sqrt(disc)) / qa);
+    }
+    reach = Math.max(reach, r * (1 + s.wobble * Math.cos(2 * arms * phi)));
+  }
+  return Math.max(reach, 0.05);
+}
+
+/** The largest size the music allows at this level. */
+export function sizeCeiling(level: number): number {
+  return lerp(L_REST, L_BIG, clamp01(level / FULL_LEVEL));
 }
 
 function lerpShape(a: ShapeParams, b: ShapeParams, t: number): ShapeParams {
@@ -181,16 +250,22 @@ export function createCoilState(seed = 1): CoilState {
   const rng = createRng(seed);
   const shape = rollShape(rng);
   return {
-    F: 0,
-    L: L_SMALL,
-    Ltarget: L_BIG,
+    bands: 0,
+    wound: 0,
+    L: L_REST,
+    Ltarget: L_REST,
+    level: 0,
+    push: 0,
+    pushHeld: 0,
+    pushAge: 10,
+    pushSize: 0,
     spinDeg: 0,
     shape,
     resetting: false,
     resetElapsed: 0,
     resetFrom: shape,
     resetTo: shape,
-    resetLStart: L_SMALL,
+    resetLStart: L_REST,
     rng,
   };
 }
@@ -201,11 +276,19 @@ export function createCoilState(seed = 1): CoilState {
 export function stepCoil(state: CoilState, input: CoilInputs): CoilState {
   const dt = Math.max(0, input.dt);
 
-  // The paste keeps streaming outward through a reset — the peel is a
-  // shrink of the outer copy L, not a pause of the flow that colours every
-  // band, so F always advances first, unconditionally.
-  let F = state.F + input.flowRatePerSec * dt;
-  if (input.pushFired) F += input.pushJump;
+  const level = state.level + (clamp01(input.level) - state.level) * (1 - Math.exp(-dt / LEVEL_EASE_SEC));
+  const ceiling = sizeCeiling(level);
+
+  const pushSize = input.pushFired ? input.pushAmount : state.pushSize;
+  const pushAge = input.pushFired ? 0 : state.pushAge + dt;
+  const pushHeld = input.pushFired ? Math.max(state.pushHeld, input.pushAmount) : state.pushHeld * Math.exp(-dt * PUSH_DECAY_PER_SEC);
+  const push = state.push + (pushHeld - state.push) * (1 - Math.exp(-dt / PUSH_RISE_SEC));
+
+  // The paste keeps streaming through a reset: the peel shrinks the outer
+  // copy, it doesn't pause the flow.
+  const streamed = (input.flowRatePerSec + PUSH_SURGE_PER_SEC * push) * dt;
+  const bands = state.bands + streamed / STREAM_PERIOD;
+  const wound = state.wound + streamed * state.shape.twist * input.twistAmount;
 
   let { L, Ltarget, resetting, resetElapsed, resetFrom, resetTo, resetLStart, shape } = state;
 
@@ -226,15 +309,13 @@ export function stepCoil(state: CoilState, input: CoilInputs): CoilState {
     // note) — input.breatheFired simply isn't read on this branch. A later
     // New-shape edge can't interrupt either, for the same reason.
   } else {
-    // Growth has its own base rate on top of the flow: riding the flow alone
-    // (floored at a crawl on quiet input) let the Breathe fall-backs outpace
-    // regrowth, so the coil never filled the frame — the ref overfills it
-    // for most of the clip.
-    Ltarget = Math.min(L_BIG, Ltarget + (GROW_BASE_PER_SEC + input.flowRatePerSec) * dt);
+    // Growth has its own base rate on top of the flow: on the flow alone the
+    // Breathe fall-backs outpace regrowth.
+    if (Ltarget <= ceiling) Ltarget = Math.min(ceiling, Ltarget + (GROW_BASE_PER_SEC + input.flowRatePerSec) * dt);
+    else Ltarget = Math.max(ceiling, Ltarget - SINK_PER_SEC * dt);
     // A fall-back is *to* a size below the ceiling, not *by* an amount, so
-    // edges landing while the coil is still regrowing don't stack it down
-    // to nothing.
-    if (input.breatheFired) Ltarget = Math.min(Ltarget, L_BIG - input.breatheDrop);
+    // edges landing while the coil still regrows don't stack it down.
+    if (input.breatheFired) Ltarget = Math.max(L_SMALL, Math.min(Ltarget, ceiling - input.breatheDrop));
     L += (Ltarget - L) * Math.min(1, dt * L_EASE_PER_SEC);
 
     if (input.newShapeFired) {
@@ -249,9 +330,15 @@ export function stepCoil(state: CoilState, input: CoilInputs): CoilState {
   const spinDeg = state.spinDeg + input.spinRateDegPerSec * dt;
 
   return {
-    F,
+    bands,
+    wound,
     L,
     Ltarget,
+    level,
+    push,
+    pushHeld,
+    pushAge,
+    pushSize,
     spinDeg,
     shape,
     resetting,
@@ -315,11 +402,9 @@ export function coilTargetSize(bw: number, bh: number, scale: number, maxDim: nu
   return { w: Math.max(1, Math.round(bw * s)), h: Math.max(1, Math.round(bh * s)) };
 }
 
-/** How many New-shape grid pulses make one reset at New shape = `amount`.
- *  `baseDivisor` is the cadence at the setting's own default
- *  (`defaultAmount`) — the measured reference spacing — and the count
- *  scales inversely with the slider, so right = more resets: half the
- *  default amount waits twice as many ticks. Never below one tick. */
-export function newShapeDivisor(amount: number, defaultAmount: number, baseDivisor: number): number {
-  return Math.max(1, Math.round((baseDivisor * defaultAmount) / Math.max(amount, 0.05)));
+/** How many New-shape grid pulses make one reset at each step of the slider,
+ *  or 0 for never. */
+export function newShapeDivisor(step: number): number {
+  const n = Math.round(step);
+  return n <= 0 ? 0 : 2 ** Math.max(0, 3 - n);
 }

@@ -31,10 +31,10 @@ export type BeatSource = "beat" | "bass" | "mid" | "high" | "bar" | "drop";
 
 /** Default `pulse` decay — animClock.ts's BEAT_PULSE_DECAY_PER_SEC, kept in
  *  step by hand (that constant is module-private there). */
-export const PULSE_DECAY_DEFAULT = 6;
+const PULSE_DECAY_DEFAULT = 6;
 
 /** A hold sized in beats once the tempo tracker is confident (tempoLock >=
- *  lockMin, default 0.35 — beatClock.ts's own rough "trust this" line),
+ *  lockMin, its default a rough "trust this" line),
  *  falling back to a fixed `fallbackSec` otherwise — the shape shards'
  *  pre-listener minHoldSec used to reproduce the beat spacing of a locked
  *  track without needing a lock. See resolveHold. */
@@ -63,7 +63,7 @@ export interface BeatListenerSpec {
 
 /** Why this tick's edge (if any) didn't fire, or "quiet" for no edge at
  *  all. Mutually exclusive with `fired` — see ListenResult. */
-export type ListenReason = "fired" | "held" | "refractory" | "quiet";
+type ListenReason = "fired" | "held" | "refractory" | "quiet";
 
 export interface ListenResult {
   /** True only on the tick a trigger actually cleared hold + refractory —
@@ -100,7 +100,7 @@ export interface BeatListener {
 /** Whether `source` has a fresh edge this tick. "bar" is its own thing: a
  *  bar wrap (this tick's AnimFrame.barPhase less than `prevBarPhase`, the
  *  value from the tick before) while the tempo tracker is confident
- *  (tempoLock > 0.5 — beatClock.ts's own "trust the grid" line); below that
+ *  (tempoLock above a "trust the grid" line); below that
  *  a bar boundary isn't known yet, so it falls back to the plain beat edge.
  *  Every other source reads its matching AnimFrame one-shot directly. */
 export function sourceEdge(source: BeatSource, anim: AnimFrame, prevBarPhase: number | null): boolean {
@@ -108,11 +108,11 @@ export function sourceEdge(source: BeatSource, anim: AnimFrame, prevBarPhase: nu
     case "beat":
       return anim.onset;
     case "bass":
-      return anim.lowOnset;
+      return anim.song.kickOnset;
     case "mid":
-      return anim.midOnset;
+      return anim.song.chordOnset;
     case "high":
-      return anim.highOnset;
+      return anim.song.hatOnset;
     case "drop":
       return anim.dropOnset;
     case "bar":
@@ -197,11 +197,12 @@ export function createBeatListener(spec: BeatListenerSpec): BeatListener {
 
 /** Which SIGNALS entry (src/render/signals.ts) a source corresponds to, for
  *  a setting row's `reads` — only where one already exists (see signals.ts's
- *  own "populate on demand" rule): "mid"/"high" have no registered signal
- *  yet (nothing reads them today), and "bar" isn't a single live signal at
- *  all (it's a wrap derived from two ticks). */
+ *  own "populate on demand" rule): "mid"/"high" have none yet (nothing reads
+ *  them today), and "bar" isn't a single live signal at all (it's a wrap
+ *  derived from two ticks). "bass", "mid" and "high" read the song layer's
+ *  Kick, Chord and Hats edges (AnimFrame.song), not the band lanes. */
 export const SOURCE_SIGNAL: Partial<Record<BeatSource, SignalId>> = {
   beat: "feature.onset",
-  bass: "anim.lowOnset",
+  bass: "anim.kickOnset",
   drop: "anim.dropOnset",
 };

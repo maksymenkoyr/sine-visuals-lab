@@ -15,7 +15,7 @@
  *   false when the browser has no Web Locks or another tab holds it.
  *
  * Pure so the rule can be tested; creating the room and minting keys is done
- * by the caller (createRoomCode in src/net/room.ts, newKey in
+ * by the caller (newRoomCode in server/roomRules.ts, newKey in
  * src/net/pairing.ts).
  */
 

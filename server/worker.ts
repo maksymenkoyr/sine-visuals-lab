@@ -1,22 +1,12 @@
 import { Room, type Env } from "./room.ts";
-import { createRateLimiter } from "./rateLimit.ts";
-import { isBotUserAgent, parseUsageEvent, usageDataPoint } from "./usage.ts";
+import { createRateLimiter, rateLimitKey } from "./rateLimit.ts";
+import { newRoomCode } from "./roomRules.ts";
+import { recordUsageBeacon } from "./usage.ts";
 
 export { Room };
 
-// Uppercase letters + digits, minus visually ambiguous ones (0/O, 1/I/L).
-const CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
-const APEX_HOST = "sinevisualslab.com";
 const ROOM_PATH_RE = /^\/api\/room\/([A-Z2-9]{4})\/ws$/;
 const ADOPT_PATH_RE = /^\/api\/room\/([A-Z2-9]{4})\/adopt$/;
-
-function randomRoomCode(): string {
-  let code = "";
-  for (const b of crypto.getRandomValues(new Uint8Array(4))) {
-    code += CODE_ALPHABET[b % CODE_ALPHABET.length];
-  }
-  return code;
-}
 
 // Permissive CORS: room codes carry no auth/secrets, and in local dev the
 // static site (Vite) and this Worker are necessarily different origins.
@@ -29,29 +19,25 @@ const CORS_HEADERS = {
   "Access-Control-Allow-Headers": "Content-Type",
 };
 
-// Best-effort per-IP throttles (server/rateLimit.ts says why they are only
-// best-effort: the real backstop for a public URL is a Cloudflare WAF
-// rate-limiting rule). Room creation and TV adopt each get their own, so a
-// phone retrying an adopt can't use up the laptop's room creation.
+// Best-effort per-address throttles, keyed by `rateLimitKey`
+// (server/rateLimit.ts says why they are only best-effort, and describes the
+// Cloudflare WAF rule in front of /api/ that stops a flood before it reaches
+// the Worker). Room creation, TV adopt, room connections and the usage
+// beacon each get their own, so a phone retrying an adopt can't use up the
+// laptop's room creation. Connections are the most generous:
+// everyone at a party shares the venue's one IP (or IPv6 /64), and after a
+// Wi-Fi drop each device redials on its backoff (src/net/reconnect.ts) until
+// the room answers. The beacon's is the most generous: every app device in a
+// room reports each scene change, Autopilot's included (src/net/usage.ts), so
+// a big party's counts may still be clipped, which only undercounts.
 const roomCreateLimiter = createRateLimiter({ limit: 20, windowMs: 60_000 });
 const adoptLimiter = createRateLimiter({ limit: 30, windowMs: 60_000 });
+const roomConnectLimiter = createRateLimiter({ limit: 60, windowMs: 60_000 });
+const usageLimiter = createRateLimiter({ limit: 120, windowMs: 60_000 });
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
-
-    // The bare domain serves the same site as www, so without this Google
-    // sees two copies of the homepage. Only `/` is routed here ahead of the
-    // assets (run_worker_first in wrangler.toml) — it's the one page that
-    // gets indexed, and every asset request stays off the Worker.
-    if (url.pathname === "/") {
-      // The Host header, not url.hostname: `wrangler dev` rewrites request.url
-      // to the first route in wrangler.toml, which is the apex.
-      if (request.headers.get("Host") === APEX_HOST) {
-        return Response.redirect(`https://www.${APEX_HOST}/${url.search}`, 301);
-      }
-      return env.ASSETS.fetch(request);
-    }
 
     // The preflight for both POST routes: a JSON content type forces one, and
     // in dev Vite and `wrangler dev` are different origins.
@@ -59,15 +45,17 @@ export default {
       return new Response(null, { status: 204, headers: CORS_HEADERS });
     }
 
+    // Pages mint their own codes now (roomRules.ts `newRoomCode`); this stays
+    // for tabs opened before they did, and for tools/room-smoke.mjs.
     if (url.pathname === "/api/room" && request.method === "POST") {
-      const ip = request.headers.get("CF-Connecting-IP") ?? "unknown";
+      const ip = rateLimitKey(request.headers.get("CF-Connecting-IP"));
       if (!roomCreateLimiter.allow(ip)) {
         return new Response("too many rooms, slow down", {
           status: 429,
           headers: { ...CORS_HEADERS, "Retry-After": "60" },
         });
       }
-      return Response.json({ code: randomRoomCode() }, { headers: CORS_HEADERS });
+      return Response.json({ code: newRoomCode() }, { headers: CORS_HEADERS });
     }
 
     // A phone telling the TV waiting in slot {code} which room to join. The
@@ -75,7 +63,7 @@ export default {
     // the Worker only throttles it and adds CORS to whatever comes back.
     const adopt = url.pathname.match(ADOPT_PATH_RE);
     if (adopt && request.method === "POST") {
-      const ip = request.headers.get("CF-Connecting-IP") ?? "unknown";
+      const ip = rateLimitKey(request.headers.get("CF-Connecting-IP"));
       if (!adoptLimiter.allow(ip)) {
         return new Response("too many requests, slow down", {
           status: 429,
@@ -91,21 +79,25 @@ export default {
     // Fire-and-forget beacon from src/net/usage.ts; always 204 so a bad or
     // unrecorded event is indistinguishable from a counted one to the client.
     if (url.pathname === "/api/usage" && request.method === "POST") {
-      const ua = request.headers.get("User-Agent") ?? "";
-      const ev = parseUsageEvent(await request.json().catch(() => null));
-      if (ev && env.USAGE && !isBotUserAgent(ua)) {
-        const country = typeof request.cf?.country === "string" ? request.cf.country : "XX";
-        env.USAGE.writeDataPoint(usageDataPoint(ev, country, ua));
-      }
+      const country = typeof request.cf?.country === "string" ? request.cf.country : "XX";
+      await recordUsageBeacon(request, env.USAGE, usageLimiter, country);
       return new Response(null, { status: 204 });
     }
 
     const match = url.pathname.match(ROOM_PATH_RE);
     if (match) {
       // Answer a plain GET here: the Room's own Upgrade check would run only
-      // after a Durable Object was instantiated or woken for it.
+      // after a Durable Object was instantiated or woken for it. It is also how
+      // a page learns why its socket was refused (src/net/allowance.ts).
       if (request.headers.get("Upgrade") !== "websocket") {
         return new Response("expected websocket", { status: 426 });
+      }
+      // Refused before the room's Durable Object is woken, whose requests are
+      // the scarcer allowance. A browser sees only a failed connect, which its
+      // backoff retries like any other.
+      const ip = rateLimitKey(request.headers.get("CF-Connecting-IP"));
+      if (!roomConnectLimiter.allow(ip)) {
+        return new Response("too many connections, slow down", { status: 429, headers: { "Retry-After": "60" } });
       }
       const stub = env.ROOM.get(env.ROOM.idFromName(match[1]));
       return stub.fetch(request);

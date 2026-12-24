@@ -8,7 +8,9 @@ colour. A draft on main (in `DRAFT_SCENE_IDS`).
 
 ## Where the code is
 
-`src/render/scenes/petri.ts`. The simulation is a ping-pong pair of RGBA8
+- `src/render/scenes/petri.card.ts` — the scene's card, loaded with the page: id, name, `SETTINGS` and the `STYLE_NAMES` list they use, the `gallery` record and `loadBody`. The body spreads the card, so the registered settings are the body's own objects.
+
+`src/render/scenes/petri.ts` — the body, loaded after first paint. The simulation is a ping-pong pair of RGBA8
 textures (R=U, G=V) stepped by `SIM_FRAG`'s forward-Euler Gray-Scott update
 at the fixed `DU`/`DV` diffusion-rate pair — see the file's own comment on
 why this pair (not the textbook 1.0/0.5 ratio) keeps the scheme CFL-stable at
@@ -90,6 +92,27 @@ addition. `/ref` bundles:
   reseed timer advances by `dt * iterations`, i.e. in sim time, which is how
   it was tuned; only the `FALLBACK_RESEED_SEC` comment and the header said
   wall time, and now say sim time. The behaviour is unchanged.
+- 2026-10-08 — Reseed and Bass wipe became hit drivers (the Reaction row,
+  Flat or Sized; drives.ts's header, "Hit drivers"). Sized scales the
+  stamp strength (Reseed) and the hole radius (Bass wipe) by how far the hit
+  stood out; Flat, the default, is unchanged.
+- 2026-10-24 — Id, name, settings and gallery record moved to `src/render/scenes/petri.card.ts`, so the scene's code loads after the page's first paint. Nothing visible changed. (#536)
+- 2026-10-30, #802: The Kick wipe and the relief lift moved from the bass
+  hit to the Kick.
+  - tune-real on a real song (around-the-world) then silence, main → this
+    change: song change median 2.22 → 2.10, p95 3.39 → 4.14; silence
+    median 0.46 → 0.25, p95 0.60 → 0.41; hits a minute on the song 408 →
+    416, in silence 0 → 0; main's bass / mid / treble lanes 160 / 128 /
+    242 a minute against kick / clap / hats / chord 112 / 32 / 278 / 122.
+- 2026-10-30, #803: the scene's drop reaction now fires when audio v6's
+  drop level crosses its mark (`DROP_MARK`, `src/render/animClock.ts`), not
+  on the Section trend's old drop detector.
+  - tune-real on a real song (around-the-world, 60 s) then silence, the
+    commit before → this change, one run each: song change median
+    2.39 → 1.66, p95 3.72 → 3.40; silence median
+    0.29 → 0.28, p95 0.57 → 0.54; hits a minute on the song
+    366 → 368, in silence 0 → 0; drops a minute on the song
+    0 → 2, in silence 0 → 0.
 
 ## Tuning notes
 

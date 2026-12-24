@@ -8,6 +8,8 @@ import {
   type WireFrame,
 } from "../src/net/outputSync.ts";
 import { applySyncedStorage, captureSyncedStorage, registerSyncedStore } from "../src/net/syncedStores.ts";
+import { engineReading } from "./engineReading.ts";
+import { songFrame } from "./songFrame.ts";
 
 const params = { sens: 1, exp: 1, smoothing: 1 };
 const state = (scene: string, storage: Record<string, string> = {}, palette = "neon"): OutputState => ({
@@ -29,6 +31,11 @@ describe("stateKey", () => {
     expect(stateKey(state("x", { a: "2" }))).not.toBe(base);
     expect(stateKey(state("x", { a: "1" }, "mono"))).not.toBe(base);
   });
+  it("leaves the shelves out: a saved Look or a new pad changes nothing on screen", () => {
+    const base = stateKey(state("x", { a: "1" }));
+    expect(stateKey(state("x", { a: "1", "vibe.looks": "[1]", "vibe.set": "{}" }))).toBe(base);
+    expect(stateKey(state("x", { a: "1", "vibe.settings": "1" }))).not.toBe(base);
+  });
 });
 
 describe("createCueController", () => {
@@ -42,6 +49,15 @@ describe("createCueController", () => {
     expect(c.differs()).toBe(true);
     expect(c.following()).toBe(false);
     expect(c.held()?.scene).toBe("a");
+  });
+
+  it("tells two looks apart by the key it is given", () => {
+    const c = createCueController(() => undefined, (s) => s.scene);
+    c.preview(state("a"));
+    c.preview(state("a", { k: "v" }));
+    expect(c.differs()).toBe(false);
+    c.preview(state("b"));
+    expect(c.differs()).toBe(true);
   });
 
   it("holding Cue puts the preview on the output and follows live edits", () => {
@@ -70,6 +86,22 @@ describe("createCueController", () => {
     expect(c.differs()).toBe(true);
     c.preview(state("c")); // and it is held again
     expect(sent).toEqual(["a", "b", "a"]);
+  });
+
+  it("goState sends one given state as the program, and a released Cue returns to it", () => {
+    const sent: string[] = [];
+    const c = createCueController((s) => void sent.push(s.scene));
+    c.preview(state("a"));
+    c.preview(state("b"));
+    c.goState(state("c"));
+    expect(sent).toEqual(["a", "c"]);
+    expect(c.held()?.scene).toBe("c");
+    expect(c.current()?.scene).toBe("b");
+    c.setCue(true);
+    expect(sent).toEqual(["a", "c", "b"]);
+    c.setCue(false);
+    expect(sent).toEqual(["a", "c", "b", "c"]);
+    expect(c.held()?.scene).toBe("c");
   });
 
   it("a Cue with nothing apart sends nothing either way", () => {
@@ -236,12 +268,14 @@ const frame = (over: Partial<WireFrame> = {}): WireFrame => ({
   bands: new Float32Array(24),
   energy: 0,
   level: 0,
+  hats: 0,
+  lead: 0,
   onset: false,
   pulseOnset: false,
   bpm: 0,
   onsetPhase: 0,
-  beatRatio: null,
-  wavePeak: null,
+  engine: null,
+  song: null,
   ...over,
 });
 
@@ -261,6 +295,34 @@ describe("createFrameInbox", () => {
     expect(first.pulseOnset).toBe(true);
     expect(first.energy).toBe(0.5); // but the newest values
     expect(i.take()!.onset).toBe(false); // consumed
+  });
+
+  it("keeps the level a latched hit came in with", () => {
+    const i = createFrameInbox();
+    i.push(frame({ level: 0.6, engine: engineReading({ snare: 3 }) }), 0);
+    i.push(frame({ level: 0.05, engine: engineReading() }), 5);
+    const out = i.take()!;
+    expect(out.engine!.snare).toBe(3);
+    expect(out.level).toBe(0.05);
+    expect(out.engine!.hitLevel).toBe(0.6);
+    i.push(frame({ level: 0.05, engine: engineReading() }), 10);
+    expect(i.take()!.engine!.hitLevel).toBeUndefined();
+  });
+
+  it("keeps a song edge that lands between two output ticks, and fires it once", () => {
+    const i = createFrameInbox();
+    i.push(frame({ song: songFrame({ chord: true, keys: 0.9 }) }), 0);
+    i.push(frame({ song: songFrame({ hat: true, keys: 0.4 }) }), 5);
+    const first = i.take()!.song!;
+    expect(first).toMatchObject({ chord: true, hat: true, kick: false, keys: 0.4 });
+    i.push(frame({ song: songFrame({ keys: 0.4 }) }), 10);
+    expect(i.take()!.song).toMatchObject({ chord: false, hat: false });
+  });
+
+  it("passes on a frame with no song as none", () => {
+    const i = createFrameInbox();
+    i.push(frame(), 0);
+    expect(i.take()!.song).toBeNull();
   });
 
   it("holds the last params across frames that omit them", () => {

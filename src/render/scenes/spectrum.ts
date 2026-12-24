@@ -1,4 +1,5 @@
 import { createFullscreenScene } from "../fullscreenScene.ts";
+import { card } from "./spectrum.card.ts";
 
 const FRAG = `
 void main() {
@@ -26,4 +27,4 @@ void main() {
 }
 `;
 
-export const spectrumScene = createFullscreenScene("spectrum", "Spectrum", FRAG);
+export const spectrumScene = createFullscreenScene(card.id, card.name, FRAG);

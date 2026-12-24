@@ -41,8 +41,6 @@ const FROZEN = {
   flash: 0,
   focus: 0,
   sparkle: 0,
-  injection: 0,
-  centroidHue: 0,
 };
 
 const LAUNCH_ARGS = [

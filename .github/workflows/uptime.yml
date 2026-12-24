@@ -1,0 +1,43 @@
+# Asks both live sites for their home page and version.json every half hour,
+# and keeps an issue open for as long as one is down or the public build is
+# old. tools/site-watch.mjs does the work.
+#
+# To test the alarm, run it by hand with `home` set to a path that doesn't
+# exist: the issues open. Run it again with `home` left alone: they close.
+#
+# GitHub starts scheduled runs late when it is busy, and stops them after 60
+# days without a commit to the repo.
+name: Uptime
+
+on:
+  schedule:
+    # Off the hour and the half hour, when GitHub's queue is longest.
+    - cron: "7,37 * * * *"
+  workflow_dispatch:
+    inputs:
+      home:
+        description: Path to ask for instead of the home page
+        default: /
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: uptime
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: tools
+
+      - run: node tools/site-watch.mjs --issues --home "$HOME_PATH"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          HOME_PATH: ${{ inputs.home || '/' }}

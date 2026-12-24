@@ -4,42 +4,44 @@ This file is expected to be rewritten wholesale each session — it's a snapshot
 not a history. Keep it short enough to read in one glance. Use `/wrap` to
 regenerate it at session close.
 
+_2026-12-23_
+
+The order of everything is in #854, area by area.
+
 ## In flight
 
-- **Physarum 2: Pairs pads + Touch** — draft #176, branch
-  `worktree-affinity-ui`, rebased onto `main`. Touch is
-  a second pair table (strains feed or eat each other's trails,
-  `touch<i><j>`). Affinity is its own card: Pairs pads with plain
-  `− A → B +` axes and numbers only, rows that wake, pin and solo like the
-  rest of the panel, previews that move with the music, Random / Nudge /
-  Back / presets. Heads-up: #189 (remove the Auto master bar) edits the same
-  `controlsCol.append` line in `deviceMenu.ts`, so whichever lands second
-  gets a one-line conflict.
-- **Physarum 2 per-strain settings** — the user finds them unusable.
-  Prototype "Strain Console"
-  (https://claude.ai/artifact/Y32bYpyxHC5otWgG967f7D, source
-  `docs/scenes/physarum2/artifacts/strain-console.html`); nothing built.
-  Start from the Physarum 2 record's "Resume here".
-- **Other open PRs:** #190 release channels; #189 remove the Auto master bar
-  (draft); #188 Input card source list (draft); #187 Master picture meter
-  (draft); #184 Caustics ripple colour family; #180 drive defaults audit
-  (draft); #171 no screen capture on phones; #160 magnet slider; #103 mic
-  latency line; #74 architecture doc (draft); #73 Auto dial ranking (draft).
-  #70 is a stale status snapshot — close it.
+- **Release:** #911 takes 0.3.0 to the public site, 80 days behind (#892).
+- **Scenes** (#630), all drafts:
+  - #884 the scene factory (`docs/scene-factory.md`), then #887 one finish for
+    every scene, then on top of it 21 scenes and a new one: #895, #896, #902,
+    #903, #904, #906, #907, #908, #912, #913.
+  - Second rounds, each on its scene's first: #924 Chrome, #925 Sky, #926 LED
+    Hearts, #927 Physarum 2.
+  - #886 (faster noise) stands alone.
+- **First minute** (#632), drafts: #914 Autopilot, #919 song files with #921
+  their count, #922 the phone, #915 PLAY on the open panel.
+- **Photos and filters** (#856): #928, draft, on top of #887; #930, draft, on
+  top of that, tries every filter before a deploy.
+- **Panel**, drafts: #931 a shorter Song card with #932 on top, #933 names on the
+  Master card's gauge.
+- **Online and upkeep:** #920 the site alarm after each build, ready; #918 the
+  video commands go, draft.
 
 ## Open questions
 
-- Strain Console: which of Sensor angle, Trail life and Share become real
-  per-strain settings? (Lanes only since 2026-10-03.)
-- Pairs pads: add a one-line legend ("+ steers toward that trail, − steers
-  away" / "+ adds to that trail, − erases part of it")?
-- Physarum 2's Gardens preset washes toward white; "Dose" is still easy to
-  misread; the spatial re-sort (≈ 3.5× cheaper steps) is unbuilt; neither
-  Physarum scene has been judged on real music through a mic.
+- The scenes wait for the owner's look: 21 questions on the private report
+  page. Until then a pull request does the first answer of each.
+- Do the other 18 scenes get a second round too? On average the four that had
+  one now hold as many points on `docs/scene-bar.md` as finished scenes; the
+  rest still swing their light about half as far.
 
 ## Next up
 
-- The user tries #176, then mark it ready.
-- Build the per-strain layout the user picks from the Strain Console.
-- Close #70; prune worktrees whose PRs merged (33 besides `main`; check each
-  one's PR with `gh pr view`).
+- Merge in this order: #911, #884, #887, the scenes, their second rounds. After
+  #884, #887 and each scene with a second round press "Delete branch", or the
+  next one merges into a branch nobody uses.
+- Once the scenes and Autopilot are both in: #916 (energies measured again),
+  then #917 (a travelling scene shows the same layout on every screen) and #923
+  (one flash limit).
+- #929: the doc check can't judge a branch as large as #884.
+- The next new scenes, through `/scene-factory new`: #834, #835, #837, #838.

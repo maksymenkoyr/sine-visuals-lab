@@ -1,6 +1,7 @@
 import { createFullscreenScene } from "../fullscreenScene.ts";
-import type { SceneSetting } from "../sceneSettings.ts";
-import { NOISE_HASH_GLSL, NOISE_MASK, wrapFlow } from "../noiseHash.ts";
+import { card } from "./ink.card.ts";
+import { wrapFlow } from "../noiseHash.ts";
+import { createNoiseCells, NOISE_CELLS_GLSL } from "../noiseCells.ts";
 import { createScaledPhase } from "../flowClock.ts";
 
 /**
@@ -161,7 +162,7 @@ const TWO_PI = Math.PI * 2;
 
 /** x reduced into [0, 2π), in float64; a value that would round up to a
  *  full turn in the fp32 upload is returned as 0 (the same angle). */
-export function wrapAngle(x: number): number {
+function wrapAngle(x: number): number {
   const w = x - Math.floor(x / TWO_PI) * TWO_PI;
   return Math.fround(w) >= TWO_PI ? 0 : w;
 }
@@ -315,150 +316,13 @@ export function createParamDrift(rng: Rng = Math.random): ParamDrift {
   };
 }
 
-/** The horizontal-smear envelope: snaps to 1 on an onset, relaxes exponentially. */
-export function advanceStretch(env: number, dtSec: number, onset: boolean): number {
+/** The horizontal-smear envelope: `hit` is 0 for no onset, else the hit's size
+ *  (1 = full). A hit lifts the envelope to its size (never lowers it), then it
+ *  relaxes exponentially. */
+export function advanceStretch(env: number, dtSec: number, hit: number): number {
   const decayed = env * Math.exp(-dtSec * STRETCH_DECAY_PER_SEC);
-  return onset ? 1 : decayed;
+  return hit > 0 ? Math.max(decayed, hit) : decayed;
 }
-
-const SETTINGS: SceneSetting[] = [
-  {
-    key: "ink",
-    label: "Ink",
-    description: "How much ink is on the page — the size of the solid core and how far the arms reach.",
-    group: "Form",
-    min: 0.3,
-    max: 2.5,
-    step: 0.05,
-    default: 1.0,
-    auto: { loudness: 0.25, density: 0.15 },
-  },
-  {
-    key: "arms",
-    label: "Arm tightness",
-    description: "How tightly the ink hugs the two axes — higher is a thinner cross with emptier diagonals.",
-    group: "Form",
-    min: 0.3,
-    max: 3,
-    step: 0.05,
-    default: 1.0,
-    auto: { density: -0.2 },
-  },
-  {
-    key: "swirl",
-    label: "Swirl",
-    description: "How hard the lines curl into spirals along the arms.",
-    group: "Form",
-    min: 0,
-    max: 2,
-    step: 0.05,
-    default: 1.0,
-    auto: { dynamics: 0.2, brightness: 0.15 },
-  },
-  {
-    key: "ribbon",
-    label: "Ribbon",
-    description: "Fine ruled lines at the left, broad liquid marbled strokes at the right — each bar rolls around this.",
-    group: "Form",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.7,
-    auto: { loudness: 0.25, density: -0.15 },
-  },
-  {
-    key: "lineDensity",
-    label: "Line density",
-    description: "How finely the ink is ruled — more lines, thinner, closer together.",
-    group: "Form",
-    min: 0.3,
-    max: 2.5,
-    step: 0.05,
-    default: 1.0,
-    auto: { brightness: 0.3, density: 0.15 },
-  },
-  {
-    key: "flow",
-    label: "Flow",
-    description: "How fast the lines slide along the arms.",
-    group: "Motion",
-    min: 0,
-    max: 3,
-    step: 0.05,
-    default: 1.0,
-    auto: { tempo: 0.3, pulse: 0.15 },
-  },
-  {
-    key: "morph",
-    label: "Morph",
-    description: "How different each bar's picture is from the last — where the spirals sit, how tight they wind.",
-    group: "Motion",
-    min: 0,
-    max: 2,
-    step: 0.05,
-    default: 1.0,
-    auto: { dynamics: 0.25, attack: 0.15 },
-  },
-  {
-    key: "stretch",
-    label: "Stretch",
-    description: "How far a hit smears the whole picture sideways before it relaxes.",
-    group: "Motion",
-    min: 0,
-    max: 1.5,
-    step: 0.05,
-    default: 0.6,
-    auto: { attack: 0.3, pulse: 0.15 },
-    // The trigger is anim.onset directly (advanceStretch's own decay
-    // math is unaffected by which edge resets it) — a plain Beat default.
-    drive: { default: "feature.onset" },
-  },
-  {
-    key: "bassSwell",
-    label: "Bass swell",
-    description: "How much the bass grows the core and the arms.",
-    group: "Motion",
-    min: 0,
-    max: 2,
-    step: 0.05,
-    default: 0.8,
-    auto: { loudness: 0.2 },
-    // uLow directly (the core-radius term in FRAG) — a plain Bass level default.
-    drive: { default: "anim.low" },
-  },
-  {
-    key: "colorSplit",
-    label: "Colour split",
-    description: "How far the three colour channels disagree near the core — pure red, green or blue where they do.",
-    group: "Look",
-    min: 0,
-    max: 1.5,
-    step: 0.05,
-    default: 0.5,
-    auto: { brightness: 0.25, dynamics: 0.15 },
-  },
-  {
-    key: "paper",
-    label: "Paper",
-    description: "How bright the paper is.",
-    group: "Look",
-    min: 0.5,
-    max: 1.05,
-    step: 0.01,
-    default: 1.0,
-  },
-  {
-    key: "negative",
-    label: "Negative",
-    description: "White ink on black paper.",
-    group: "Look",
-    min: 0,
-    max: 1,
-    step: 1,
-    default: 0,
-    type: "boolean",
-  },
-];
 
 const FRAG = `
 const vec2 ARMS[4] = vec2[4](vec2(1.0, 0.0), vec2(-1.0, 0.0), vec2(0.0, 1.0), vec2(0.0, -1.0));
@@ -469,9 +333,9 @@ mat2 rot2(float a) {
   return mat2(c, -s, s, c);
 }
 
-// The integer lattice hash (hashCell) — see the file header's precision
-// paragraph and noiseHash.ts.
-${NOISE_HASH_GLSL}
+// The integer lattice hash, read from noiseCells.ts's table — see the file
+// header's precision paragraph and noiseHash.ts.
+${NOISE_CELLS_GLSL}
 
 // Value noise with a smooth blend over the periodic lattice, and an fbm
 // rotated between octaves so its ridges don't line up with the axes.
@@ -479,11 +343,8 @@ float vnoise(vec2 p) {
   vec2 i = floor(p);
   vec2 f = fract(p);
   vec2 u = f * f * (3.0 - 2.0 * f);
-  float a = hashCell(i, ${NOISE_MASK}, 0u);
-  float b = hashCell(i + vec2(1.0, 0.0), ${NOISE_MASK}, 0u);
-  float c = hashCell(i + vec2(0.0, 1.0), ${NOISE_MASK}, 0u);
-  float d = hashCell(i + vec2(1.0, 1.0), ${NOISE_MASK}, 0u);
-  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+  vec4 c = cellCorners(i);
+  return mix(mix(c.x, c.y, u.x), mix(c.z, c.w, u.x), u.y);
 }
 
 // site picks this call's block of per-octave flow offsets in uNoiseFlow
@@ -621,8 +482,12 @@ void main() {
 }
 `;
 
-export const inkScene = createFullscreenScene("ink", "Ink Synth", FRAG, {
-  settings: SETTINGS,
+const cells = createNoiseCells();
+
+export const inkScene = createFullscreenScene(card.id, card.name, FRAG, {
+  settings: card.settings,
+  beforeDraw: ({ gl }, prog) => cells.bind(gl, prog, 0),
+  onDispose: ({ gl }) => cells.dispose(gl),
   extraUniformDecls: `uniform float uParams[${PARAM_COUNT}];\nuniform float uStretchEnv;\nuniform float uNoiseFlow[${NOISE_FLOW_LEN}];\nuniform float uSinPhase[${SIN_FLOW_RATES.length}];`,
   extraUniforms: (() => {
     const drift = createParamDrift();
@@ -637,7 +502,7 @@ export const inkScene = createFullscreenScene("ink", "Ink Synth", FRAG, {
       // — reduced here, in float64, before anything reaches the shader (file
       // header).
       const ph = flow.advance(anim.flowPhase, getSetting("flow"));
-      stretchEnv = advanceStretch(stretchEnv, anim.dtSec, drives.fired("stretch", anim.onset));
+      stretchEnv = advanceStretch(stretchEnv, anim.dtSec, drives.fired("stretch", anim.onset) ? drives.hitSize("stretch") : 0);
       const drop = anim.dropOnset && !prevDropOnset;
       prevDropOnset = anim.dropOnset;
       const params = drift.advance(anim.dtSec, anim.barPhase, anim.tempoLock, getSetting("morph"), drop, getSetting("ribbon"));

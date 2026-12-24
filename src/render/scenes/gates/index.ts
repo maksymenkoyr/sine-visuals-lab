@@ -3,8 +3,6 @@ import type { FeatureFrame } from "../../../audio/types.ts";
 import { NUM_BANDS } from "../../../audio/types.ts";
 import type { Palette } from "../../palette.ts";
 import type { AnimFrame } from "../../animClock.ts";
-import type { SceneSetting } from "../../sceneSettings.ts";
-import type { SignalLink } from "../../signals.ts";
 import { createProgram, createFullscreenQuad, drawFullscreenQuad, type GLProgram } from "../../gl.ts";
 import {
   COMMON_UNIFORMS_GLSL,
@@ -35,6 +33,7 @@ import {
   GATE_FRAG_BODY,
   GATE_VERT_BODY,
 } from "./glsl.ts";
+import { card, SETTINGS } from "./card.ts";
 
 // A tunnel of neon wireframe gates — hexagonal prisms, box frames, rods
 // and panels pointed at the vanishing point — mirrored across the screen
@@ -105,7 +104,7 @@ import {
 // slots (fromLayout/toLayout) and the MorphPairs between them that the
 // render loop re-pairs whenever st.morphs changes.
 
-const ID = "gates";
+const ID = card.id;
 
 /** Looks the scheduler morphs between — the entries of LOOKS. */
 export const LOOK_COUNT = LOOKS.length;
@@ -216,13 +215,6 @@ export interface GateOpts {
 function pickLook(prev: number, rng: () => number): number {
   return (prev + 1 + Math.floor(rng() * (LOOK_COUNT - 1))) % LOOK_COUNT;
 }
-
-/** What the Lightning on setting listens to — Shards' cutMode/cutSource
- *  pattern (src/render/scenes/shards/index.ts). "High"/"Bar" have no
- *  registered SignalId (beatListener.ts's SOURCE_SIGNAL), so arcSource's own
- *  `reads` below only covers Beat/Bass — no chip for the other two. */
-export const ARC_SOURCE_NAMES = ["Beat", "Bass", "High", "Bar"] as const;
-export const ARC_SOURCE = { BEAT: 0, BASS: 1, HIGH: 2, BAR: 3 } as const;
 
 const ARC_SOURCE_BY_INDEX: readonly BeatSource[] = ["beat", "bass", "high", "bar"];
 
@@ -446,203 +438,6 @@ export function arcDepthDelayFor(speed: number): number {
   return ARC_DEPTH_DELAY_AT_DEFAULT * (ARC_SPEED_AT_DEFAULT / arcSpeedFor(speed));
 }
 
-const SETTINGS: SceneSetting[] = [
-  {
-    key: "symmetry",
-    label: "Symmetry",
-    description: "How many mirror copies of each gate the tunnel shows — across one axis, both axes, or both plus the diagonals",
-    group: "Form",
-    type: "enum",
-    options: ["2", "4", "8"],
-    min: 0,
-    max: 2,
-    step: 1,
-    default: 1,
-    // Framing the user picks to taste, like Kaleidoscope's Symmetry.
-  },
-  {
-    key: "density",
-    label: "Gate density",
-    description: "How many gates are in the tunnel at once — a few big ones at the low end, a crowded corridor at the high end",
-    group: "Form",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.5,
-    auto: { density: 0.3 },
-    glide: false,
-  },
-  {
-    key: "shapeMix",
-    label: "Shape mix",
-    description: "Prisms and frames at the low end, rods and panels at the high end; the middle keeps each look's own mix",
-    group: "Form",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.5,
-  },
-  {
-    key: "speed",
-    label: "Speed",
-    description: "How fast the camera flies through the tunnel; the bass pushes it further",
-    group: "Motion",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.5,
-    auto: { tempo: 0.35, loudness: 0.15 },
-  },
-  {
-    key: "cutRate",
-    label: "Change rate",
-    description: "How likely each bar is to start morphing into another look; every fourth bar and every drop start one regardless, unless a morph is already running",
-    group: "Motion",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.5,
-    auto: { pulse: 0.3, dynamics: 0.2 },
-    reads: ["anim.dropOnset"] satisfies readonly SignalLink[],
-  },
-  {
-    key: "spin",
-    label: "Spin",
-    description: "How fast the tunnel turns, always the same way round",
-    group: "Motion",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.35,
-    auto: { tempo: 0.2 },
-  },
-  {
-    key: "streaks",
-    label: "Streaks",
-    description: "How long the shutter stays open — the motion blur that smears the gates as they fly and turn",
-    group: "Motion",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.5,
-    auto: { loudness: 0.25 },
-  },
-  {
-    key: "glow",
-    label: "Glow",
-    description: "How bright the neon burns and how far its bloom spreads",
-    group: "Look",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.5,
-    auto: { brightness: 0.2, loudness: 0.2 },
-  },
-  {
-    key: "beatFlash",
-    label: "Beat flash",
-    description: "Brightness punch on the nearest gates and the ground on each beat",
-    group: "Look",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.4,
-    // Same weights as caustics'/chladni's/powder's own Beat flash.
-    auto: { attack: 0.3, pulse: 0.2, density: -0.15 },
-    reads: ["feature.onset"] satisfies readonly SignalLink[],
-  },
-  {
-    key: "buildGlow",
-    label: "Build-up glow",
-    description: "Extra bloom as a phrase builds toward its peak, on top of Glow's steady level",
-    group: "Look",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.4,
-    // fluid.ts's own buildGlow weights.
-    auto: { dynamics: 0.2, loudness: 0.15 },
-  },
-  {
-    key: "lightning",
-    label: "Lightning",
-    description: "On each beat a vivid current crackles through the gate lines, nearest gates first",
-    group: "Look",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.6,
-    // Same weights as Beat flash's own attack/pulse — both ride the beat.
-    auto: { attack: 0.3, pulse: 0.2 },
-    // What actually drives a strike is arcSource below (Shards' cutMode
-    // pattern) — the chip here follows that choice rather than always
-    // claiming the broadband beat.
-    reads: [
-      { signal: "feature.onset", activeWhen: (get) => get("arcSource") === ARC_SOURCE.BEAT },
-      { signal: "anim.lowOnset", activeWhen: (get) => get("arcSource") === ARC_SOURCE.BASS },
-    ] satisfies readonly SignalLink[],
-  },
-  {
-    key: "arcSustain",
-    label: "Lightning sustain",
-    description: "How long the strike's current keeps glowing — a quick snap at the low end, lines that linger at the high end",
-    group: "Look",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.6,
-    // Sparser music (lower dynamics) sustains the strike longer.
-    auto: { dynamics: -0.2 },
-  },
-  {
-    key: "arcThickness",
-    label: "Lightning thickness",
-    description: "How wide the strike's zigzag reads against the tube it runs through — a thin thread at the low end, a thick rope at the high end",
-    group: "Look",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.3,
-  },
-  {
-    key: "arcCrackle",
-    label: "Lightning crackle",
-    description: "How wild the strike's zigzag is — a clean pulse straight along the line at the low end, a wide, fast-flickering crackle at the high end",
-    group: "Look",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.5,
-  },
-  {
-    key: "arcSpeed",
-    label: "Lightning speed",
-    description: "How fast the current runs along the gate lines — a crawl at the low end, a snap at the high end",
-    group: "Look",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.3,
-    auto: { tempo: 0.3 },
-  },
-  {
-    key: "arcSource",
-    label: "Lightning on",
-    description: "What triggers a strike: every beat, bass hits only, high-band hits only, or once a bar",
-    group: "Look",
-    type: "enum",
-    options: [...ARC_SOURCE_NAMES],
-    min: 0,
-    max: ARC_SOURCE_NAMES.length - 1,
-    step: 1,
-    default: ARC_SOURCE.BEAT,
-    reads: [
-      { signal: "feature.onset", activeWhen: (get) => get("arcSource") === ARC_SOURCE.BEAT },
-      { signal: "anim.lowOnset", activeWhen: (get) => get("arcSource") === ARC_SOURCE.BASS },
-    ] satisfies readonly SignalLink[],
-  },
-];
-
 const SETTING_BY_KEY = new Map(SETTINGS.map((s) => [s.key, s]));
 const SETTINGS_UNIFORMS_GLSL = SETTINGS.map((s) => `uniform float ${settingUniformName(s.key)};`).join("\n");
 
@@ -678,7 +473,6 @@ export const gatesScene: Scene = (() => {
   let compProg: GLProgram | null = null;
   let quadVao: WebGLVertexArrayObject | null = null;
   let emptyVao: WebGLVertexArrayObject | null = null;
-  const intLocs = new Map<string, WebGLUniformLocation | null>();
 
   // Render targets: the sharp gates at full size, two blur levels below it.
   let sharpTex: WebGLTexture | null = null;
@@ -714,12 +508,6 @@ export const gatesScene: Scene = (() => {
   let arcListener: BeatListener | null = null;
 
   const get = (key: string): number => resolveSceneSetting(ID, SETTING_BY_KEY.get(key)!);
-
-  function intLoc(gl: WebGL2RenderingContext, prog: GLProgram, tag: string, name: string): WebGLUniformLocation | null {
-    const k = `${tag}.${name}`;
-    if (!intLocs.has(k)) intLocs.set(k, gl.getUniformLocation(prog.program, name));
-    return intLocs.get(k) ?? null;
-  }
 
   function makeTexture(gl: WebGL2RenderingContext, w: number, h: number): WebGLTexture | null {
     const tex = gl.createTexture();
@@ -801,17 +589,13 @@ export const gatesScene: Scene = (() => {
   }
 
   return {
-    id: ID,
-    name: "Neon Gates",
-    minQuality: "low",
-    settings: SETTINGS,
+    ...card,
 
     init(ctx: SceneContext) {
       const { gl } = ctx;
       gateProg = createProgram(gl, GATE_FRAG, GATE_VERT);
       blurProg = createProgram(gl, BLUR_FRAG);
       compProg = createProgram(gl, COMPOSITE_FRAG);
-      intLocs.clear();
       quadVao = createFullscreenQuad(gl);
       // The gate pass has no vertex attributes — corner from gl_VertexID,
       // (object, copy, segment) from gl_InstanceID — so it draws from an
@@ -899,8 +683,8 @@ export const gatesScene: Scene = (() => {
       gateProg.setV4v("uObjA", outA);
       gateProg.setV4v("uObjB", outB);
       gateProg.setV4v("uObjC", outC);
-      gl.uniform1i(intLoc(gl, gateProg, "gate", "uObjCount"), n);
-      gl.uniform1i(intLoc(gl, gateProg, "gate", "uCopies"), copies);
+      gateProg.setI("uObjCount", n);
+      gateProg.setI("uCopies", copies);
       gateProg.setF("uTravel", st.travel);
       gateProg.setF("uTravelDelta", st.flyVel * shutter);
       gateProg.setF("uSpinPos", st.spinPos);
@@ -943,7 +727,7 @@ export const gatesScene: Scene = (() => {
       gl.activeTexture(gl.TEXTURE0);
       if (passes >= 1) {
         blurProg.use();
-        gl.uniform1i(intLoc(gl, blurProg, "blur", "uTex"), 0);
+        blurProg.setI("uTex", 0);
         blurLevel(gl, 0, sharpTex);
         if (passes >= 2) blurLevel(gl, 1, levelTex[1]);
       }
@@ -959,9 +743,9 @@ export const gatesScene: Scene = (() => {
       gl.bindTexture(gl.TEXTURE_2D, levelTex[1]);
       gl.activeTexture(gl.TEXTURE2);
       gl.bindTexture(gl.TEXTURE_2D, levelTex[3]);
-      gl.uniform1i(intLoc(gl, compProg, "comp", "uSharpTex"), 0);
-      gl.uniform1i(intLoc(gl, compProg, "comp", "uGlowATex"), 1);
-      gl.uniform1i(intLoc(gl, compProg, "comp", "uGlowBTex"), 2);
+      compProg.setI("uSharpTex", 0);
+      compProg.setI("uGlowATex", 1);
+      compProg.setI("uGlowBTex", 2);
       const glowScale = 0.8 + 1.4 * glow;
       const glowA = lookFrom.glowA + (lookTo.glowA - lookFrom.glowA) * e;
       const glowB = lookFrom.glowB + (lookTo.glowB - lookFrom.glowB) * e;
@@ -997,7 +781,6 @@ export const gatesScene: Scene = (() => {
       compProg = null;
       quadVao = null;
       emptyVao = null;
-      intLocs.clear();
       fromLayout = null;
       toLayout = null;
       pairs = null;

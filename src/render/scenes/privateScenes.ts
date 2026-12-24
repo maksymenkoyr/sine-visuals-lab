@@ -28,7 +28,8 @@ import type { Scene } from "../scene.ts";
  * private checkout can't take the app down.
  */
 
-/** What a paid scene's `index.ts` exports. */
+/** What a paid scene's `index.ts` exports.
+ *  @public The contract for code in the private scenes repo, which knip can't see. */
 export interface PrivateSceneModule {
   scene: Scene;
   draft?: boolean;
@@ -43,7 +44,10 @@ export interface CollectedPrivateScenes {
   errors: string[];
 }
 
-function isScene(value: unknown): value is Scene {
+/** Whether `value` has what the app calls on a scene. Shared with
+ *  sceneModules.ts, which picks a free scene module's scene out of its
+ *  exports the same way. */
+export function isScene(value: unknown): value is Scene {
   const s = value as Partial<Scene> | null;
   return (
     typeof s === "object" &&

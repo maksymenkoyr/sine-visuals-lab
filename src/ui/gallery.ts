@@ -1,29 +1,35 @@
 import type { Scene } from "../render/scene.ts";
+import { loadScene, sceneReady } from "../render/lazyScene.ts";
 import type { QualityPreset, QualitySettings } from "../render/quality.ts";
 import type { FeatureFrame } from "../audio/types.ts";
 import { createSyntheticFeed } from "../audio/synthetic.ts";
 import { createPreviewRenderer, type PreviewRenderer } from "../render/previewRenderer.ts";
 import { createAnimClock, type AnimClock } from "../render/animClock.ts";
 import { PALETTES, type Palette } from "../render/palette.ts";
-import { INSTAGRAM_URL, SOURCE_URL } from "../brand.ts";
+import { INSTAGRAM_URL, SOURCE_URL, SUPPORT_EMAIL, SUPPORTED_BROWSERS } from "../brand.ts";
 import { BUILD_INFO, channelBadge, versionHint, versionHref, versionLabel } from "../version.ts";
 import { sceneVersionOf } from "../render/sceneVersions.ts";
 import { bindHint, hideTooltip } from "./tooltip.ts";
 import { DISPLAY_SHARE_GUIDE, type AudioSourceChoice, type SourceState } from "../audio/sourcePref.ts";
 import { createBrandMark, BRAND_RED } from "./brandMark.ts";
 import { BANDS_AMBER, FONT_LABEL, FONT_MONO, INPUT_GREEN, SCENE_VIOLET, withAlpha } from "./controlsTheme.ts";
-import { GATE_TOLERANCE_MS, RENDER_FPS_CAP_FLOOR, nextRenderAnchor, shouldRenderFrame, targetFrameIntervalMs } from "../render/framePace.ts";
+import { GATE_TOLERANCE_MS, RENDER_FPS_CAP_FLOOR, createRenderGate, targetFrameIntervalMs } from "../render/framePace.ts";
 import { getPowerMode } from "../render/powerMode.ts";
 import { selectDueTiles, type ScheduleCandidate } from "../render/previewSchedule.ts";
+import type { SceneStage } from "../render/scenes/index.ts";
 import { createPreviewBudgetController, type PreviewBudgetController } from "../render/previewBudget.ts";
+import { FLASH_WARNING } from "./flashWarning.ts";
+import { stillUrl } from "./galleryStills.ts";
+import { playingTile } from "./galleryPlay.ts";
 
 export interface GallerySceneEntry {
   scene: Scene;
   /** Whether this device's GPU quality preset can run the scene fullscreen. */
   enabled: boolean;
-  /** Rougher, unpolished scenes sit behind the gallery's collapsed "draft"
-   *  section and carry a small badge — see DRAFT_SCENE_IDS in scenes/index.ts. */
-  draft: boolean;
+  /** Which section the tile sits in: Released (large tiles), In development
+   *  (small tiles, open), or Draft (small greyed tiles behind a fold) — see
+   *  sceneStage in scenes/index.ts. */
+  stage: SceneStage;
   /** Shown on a disabled tile, e.g. "Needs a faster device". */
   reason?: string;
 }
@@ -92,7 +98,8 @@ const NARROW_BELOW_PX = 820;
 // The gallery design (option 1a of "Gallery & Scene", in the same Claude
 // Design project as the controls panel's "Viz Controls"): masthead with the
 // mark and the sound-source picker, a Released section of large
-// tiles, a Draft section of small ones behind a fold, and a one-line footer.
+// tiles, an In development section of small ones, a Draft section of small
+// greyed ones behind a fold, and a one-line footer.
 // A stylesheet rather than inline cssText because nearly every rule here
 // needs :hover, :focus-visible or a media query. Accents and fonts come from
 // controlsTheme.ts so the gallery and the panel can't drift apart.
@@ -178,7 +185,7 @@ const stylesheet = `
 .gal-fold-arrow { font-size: 8px; }
 
 .gal-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
-.gal-grid-draft { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: 12px; }
+.gal-grid-small { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: 12px; }
 
 .gal-tile {
   display: block; width: 100%; padding: 0; text-align: left; font: inherit; color: #fff;
@@ -186,11 +193,22 @@ const stylesheet = `
   border-radius: 3px; background: rgba(255,255,255,.025); overflow: hidden; cursor: pointer;
 }
 .gal-tile:hover, .gal-tile:focus-visible { border-color: ${BRAND_RED}; outline: none; }
-.gal-tile[data-draft] { border-color: rgba(255,255,255,.1); background: rgba(255,255,255,.02); }
-.gal-tile[data-draft]:hover, .gal-tile[data-draft]:focus-visible { border-color: ${withAlpha(SCENE_VIOLET, 0.7)}; }
+.gal-tile[data-stage="development"] { border-color: rgba(255,255,255,.1); background: rgba(255,255,255,.02); }
+.gal-tile[data-stage="development"]:hover, .gal-tile[data-stage="development"]:focus-visible { border-color: ${withAlpha(SCENE_VIOLET, 0.7)}; }
+/* Drafts read quieter than everything above them: grey caption and tag, and
+ * a grey, dimmed picture that comes back to colour under the pointer. */
+.gal-tile[data-stage="draft"] { border-color: rgba(255,255,255,.07); background: rgba(255,255,255,.015); }
+.gal-tile[data-stage="draft"]:hover, .gal-tile[data-stage="draft"]:focus-visible { border-color: rgba(255,255,255,.4); }
+.gal-tile[data-stage="draft"] .gal-canvas, .gal-tile[data-stage="draft"] .gal-still { filter: grayscale(1) brightness(.6); transition: filter .2s ease; }
+.gal-tile[data-stage="draft"]:hover .gal-canvas, .gal-tile[data-stage="draft"]:focus-visible .gal-canvas,
+.gal-tile[data-stage="draft"]:hover .gal-still, .gal-tile[data-stage="draft"]:focus-visible .gal-still { filter: none; }
+.gal-tile[data-stage="draft"] .gal-cap-name { color: rgba(255,255,255,.55); }
+.gal-tile[data-stage="draft"] .gal-tag { color: rgba(255,255,255,.45); border-color: rgba(255,255,255,.2); }
 .gal-tile[data-disabled] { opacity: .45; }
 .gal-shot { position: relative; aspect-ratio: 16 / 9; background: ${GROUND}; }
-.gal-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.gal-canvas, .gal-still { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.gal-still { object-fit: cover; }
+.gal-shot.is-live .gal-still { visibility: hidden; }
 .gal-shade { position: absolute; inset: 0; background: linear-gradient(to top, rgba(5,7,10,.7), transparent 40%); pointer-events: none; }
 .gal-over { position: absolute; left: 14px; right: 14px; bottom: 12px; display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; }
 /* Name + this scene's own version (src/render/sceneVersions.ts), on one row:
@@ -226,11 +244,12 @@ const stylesheet = `
   gap: 8px 16px; letter-spacing: .1em;
   padding-top: 16px; border-top: 1px solid rgba(255,255,255,.08); color: rgba(255,255,255,.4);
 }
-.gal-foot-links { display: flex; gap: 16px; }
+.gal-foot-links { display: flex; flex-wrap: wrap; gap: 8px 16px; }
 .gal-foot a { color: inherit; text-decoration: none; border-bottom: 1px solid rgba(255,255,255,.25); }
 /* The version reads as typed ("0.1.4 - beta"), not in the footer's capitals. */
 .gal-foot a.gal-ver { text-transform: none; }
 .gal-foot a:hover { color: #fff; }
+.gal-foot-warn { flex-basis: 100%; text-transform: none; letter-spacing: .02em; }
 
 @media (max-width: ${NARROW_BELOW_PX}px) {
   .gal-root { padding: 24px 16px 32px; }
@@ -254,6 +273,10 @@ const stylesheet = `
   .gal-fold { min-height: 40px; padding: 8px 14px; }
 }
 `;
+
+function sceneCount(n: number): string {
+  return `${n} ${n === 1 ? "scene" : "scenes"}`;
+}
 
 function ensureGalleryStyles(): void {
   if (document.getElementById(STYLE_ID)) return;
@@ -284,15 +307,25 @@ function sceneVersionBadge(sceneId: string): HTMLElement | null {
   return badge;
 }
 
-
+// tools/gallery-stills.mjs shoots the stills at this size (its STILL_W and
+// STILL_H), so a tile swaps from still to live without a jump.
 const PREVIEW_W = 480;
 const PREVIEW_H = 270;
+
+// A tile with a still (galleryStills.ts) rests on it and plays live only
+// under the pointer or keyboard focus, or, with no hover on the device, as the
+// one tile nearest the middle of the screen (galleryPlay.ts). The still stays
+// up until that tile's first live frame has drawn, so a shader compile never
+// shows a black tile.
 
 // A thumbnail doesn't need fullscreen-viz quality — same per-pixel raymarch
 // cost as the real thing otherwise, across every scene, every tick.
 const PREVIEW_QUALITY_SCALE = 0.4;
 
-// Tiles don't all need to redraw at the same rate: rather than spreading one
+// A tile with no still (a paid scene, a scene added since the last
+// gallery-stills run, or a still that failed to load) plays whenever it is
+// visible, so those tiles share the per-tick draw budget — and they don't all
+// need to redraw at the same rate: rather than spreading one
 // shared frame rate thin across every visible tile (what used to happen —
 // see the round-robin this replaced), each tile gets its own target
 // interval by priority band, and previewSchedule.ts's overdue-first
@@ -393,15 +426,24 @@ interface Tile {
    *  under-decay/under-advance a tile drawn less often than every tick).
    *  0 = never drawn yet. */
   lastDrawMs: number;
+  /** The tile's still picture, or null when it has none (or it failed to load):
+   *  such a tile plays whenever it's visible, under the budget below. */
+  still: HTMLImageElement | null;
+  /** The `.gal-shot` holding the canvas and the still. */
+  shot: HTMLElement;
+  /** Whether a live frame has been drawn since this tile last started
+   *  playing — the still is hidden only from then on. */
+  live: boolean;
   /** Whether this device's GPU quality preset can run the scene fullscreen —
    *  mirrors GallerySceneEntry.enabled. A disabled tile always lands in the
    *  slow "far" priority band regardless of hover/scroll position, freeing
    *  budget for tiles the user can actually pick. */
   enabled: boolean;
   /** This tile's last IntersectionObserver ratio (0..1) — drives both the
-   *  eligibility cutoff and the near/far priority split. Draft tiles start
-   *  at 0 (built into a possibly still-collapsed section, before the
-   *  observer's first callback can fire); featured tiles start at 1. */
+   *  eligibility cutoff and the near/far priority split. Draft and
+   *  in-development tiles start at 0 (built below the fold or into a
+   *  still-collapsed section, before the observer's first callback can
+   *  fire); featured tiles start at 1. */
   visibleRatio: number;
 }
 
@@ -431,7 +473,7 @@ export function createGallery(deps: GalleryDeps): Gallery {
     sourceRow.setAttribute("aria-label", "Sound source");
   }
   const LIVE_LABEL = "LISTENING";
-  const sourceButtons = new Map<AudioSourceChoice, { btn: HTMLButtonElement; nameEl: HTMLElement; hintEl: HTMLElement; descriptor: string }>();
+  const sourceButtons = new Map<AudioSourceChoice, { btn: HTMLButtonElement; nameEl: HTMLElement; hintEl: HTMLElement; descriptor: string; title: string }>();
   // Only where there's an actual choice to nudge toward — the solo path (no
   // display capture) has nothing to pick between, so it keeps just the plain
   // label, same as before this hint existed.
@@ -453,6 +495,8 @@ export function createGallery(deps: GalleryDeps): Gallery {
       entry.btn.dataset.state = uiState;
       if (canChoose) entry.btn.setAttribute("aria-checked", String(uiState === "live"));
       entry.hintEl.textContent = uiState === "live" ? LIVE_LABEL : entry.descriptor;
+      // Tapping the live one disconnects it (src/app.ts's onSourceChoice).
+      if (canChoose) entry.btn.title = uiState === "live" ? "Listening — tap to disconnect" : entry.title;
       // The Mic button's own name is the CHOSEN input's kind ("Mic"/"Line
       // in"/"Loopback" — src/audio/inputDevice.ts), not a fixed "Microphone":
       // a picked USB interface or loopback driver should read as what it is
@@ -485,7 +529,7 @@ export function createGallery(deps: GalleryDeps): Gallery {
       btn.dataset.solo = "";
       btn.tabIndex = -1;
     }
-    sourceButtons.set(choice, { btn, nameEl, hintEl, descriptor });
+    sourceButtons.set(choice, { btn, nameEl, hintEl, descriptor, title: title ?? "" });
     sourceRow.appendChild(btn);
   };
   // "Microphone" is only the initial paint — refreshSource() below repaints
@@ -522,19 +566,29 @@ export function createGallery(deps: GalleryDeps): Gallery {
   const grid = el("div", "gal-grid");
   released.append(releasedHead, grid);
 
+  // Open like Released, but small tiles: scenes being worked on now.
+  const devSection = el("div", "gal-section");
+  const devHead = el("div", "gal-section-head");
+  const devName = el("div", "gal-mono gal-section-name", "In development");
+  devName.style.color = SCENE_VIOLET;
+  const devCount = el("div", "gal-mono gal-count");
+  devHead.append(devName, el("div", "gal-rule"), devCount);
+  const devGrid = el("div", "gal-grid-small");
+  devSection.append(devHead, devGrid);
+
   // Collapsed by default — see expandDrafts/collapseDrafts below. Built lazily
   // so a first-time visitor never pays for compiling the draft shaders.
   const draftSection = el("div", "gal-section");
   const draftHead = el("div", "gal-section-head");
   const draftName = el("div", "gal-mono gal-section-name", "Draft");
-  draftName.style.color = SCENE_VIOLET;
+  draftName.style.color = "rgba(255,255,255,.45)";
   const draftToggle = el("button", "gal-mono gal-fold");
   draftToggle.type = "button";
   const draftArrow = el("span", "gal-fold-arrow");
   const draftLabel = el("span", "");
   draftToggle.append(draftArrow, draftLabel);
   draftHead.append(draftName, el("div", "gal-rule"), draftToggle);
-  const draftGrid = el("div", "gal-grid-draft");
+  const draftGrid = el("div", "gal-grid-small");
   draftGrid.style.display = "none";
   draftSection.append(draftHead, draftGrid);
 
@@ -574,17 +628,23 @@ export function createGallery(deps: GalleryDeps): Gallery {
   instagramLink.href = INSTAGRAM_URL;
   instagramLink.target = "_blank";
   instagramLink.rel = "noopener";
+  const supportLink = el("a", "", "Support");
+  supportLink.href = `mailto:${SUPPORT_EMAIL}`;
+  supportLink.title = SUPPORT_EMAIL;
   const footLinks = el("div", "gal-foot-links");
-  footLinks.append(sourceLink, instagramLink, licensesLink, privacyLink);
-  foot.append(versionLink, footLinks);
+  footLinks.append(sourceLink, instagramLink, supportLink, licensesLink, privacyLink);
+  // A full row under the version and links: see ui/flashWarning.ts.
+  const flashWarn = el("div", "gal-foot-warn", FLASH_WARNING);
+  const browsers = el("div", "gal-foot-warn", `Runs in ${SUPPORTED_BROWSERS}.`);
+  foot.append(versionLink, footLinks, browsers, flashWarn);
 
-  page.append(mast, errorBanner, released, draftSection, foot);
+  page.append(mast, errorBanner, released, devSection, draftSection, foot);
   root.appendChild(page);
   document.body.appendChild(root);
 
   let preview: PreviewRenderer | null = null;
   let tiles: Tile[] = [];
-  let lastDrawMs = 0;
+  const drawGate = createRenderGate();
   let visible = false;
   // True from show() until the next tick has run: that tick draws only scenes
   // already mounted — see tick()'s lazy-mount comment.
@@ -601,10 +661,12 @@ export function createGallery(deps: GalleryDeps): Gallery {
   // the comment on `preset` above for why it isn't just read live.
   let budgetController: PreviewBudgetController | null = null;
   // The tile currently under the pointer, if any — see the delegated
-  // pointerover/pointerleave listeners below. Falls back to "nearest the
-  // viewport center" in tick() when null (e.g. on a touch device, or the
-  // pointer is elsewhere on the page).
+  // pointerover/pointerleave listeners below.
   let hoveredTile: Tile | null = null;
+  // The tile holding keyboard focus; it counts as hovered for playing.
+  let focusedTile: Tile | null = null;
+  // Read once per show(): whether the device has a pointer that can hover.
+  let canHover = true;
 
   // Draft-section state. Rebuilt (along with everything else) on every show(),
   // so these describe the *current* build cycle, not something persisted
@@ -626,6 +688,9 @@ export function createGallery(deps: GalleryDeps): Gallery {
   // rebuild: entries for discarded elements just become unreachable.
   const tileByCanvas = new WeakMap<Element, Tile>();
   const tileByButton = new WeakMap<Element, Tile>();
+  // Tiles whose scene code the gallery has asked for, so a pending load is
+  // awaited once rather than once per tick.
+  const loadsAsked = new WeakSet<Tile>();
 
   const observer = new IntersectionObserver(
     (entries) => {
@@ -653,14 +718,24 @@ export function createGallery(deps: GalleryDeps): Gallery {
   root.addEventListener("pointerleave", () => {
     hoveredTile = null;
   });
+  // :focus-visible keeps a mouse click's focus from holding a tile playing
+  // after the pointer has left it.
+  root.addEventListener("focusin", (e) => {
+    const target = e.target as Element | null;
+    const btn = target?.closest("button") ?? null;
+    focusedTile = btn && target?.matches(":focus-visible") ? (tileByButton.get(btn) ?? null) : null;
+  });
+  root.addEventListener("focusout", () => {
+    focusedTile = null;
+  });
 
-  /** The one tile that gets drawn every tick regardless of the shared
-   *  budget — whichever the pointer is over, or, with no pointer involved
-   *  (touch, or the pointer is elsewhere on the page), whichever
-   *  eligible+enabled tile sits nearest the viewport's vertical center, on
-   *  the theory that's the one a phone user scrolling the gallery is most
-   *  likely looking at. Reads layout (getBoundingClientRect) only for the
-   *  already-small eligible set, and only once per tick. */
+  /** The one tile with no still that gets drawn every tick regardless of the
+   *  shared budget — whichever the pointer is over, or, with no pointer
+   *  involved (touch, or the pointer is elsewhere on the page), whichever
+   *  eligible+enabled tile sits nearest the viewport's vertical center. Tiles
+   *  with a still never reach it: playingTile() picks theirs. Reads layout
+   *  (getBoundingClientRect) only for the already-small eligible set, and
+   *  only once per tick. */
   function pickFocusedTile(eligible: Tile[]): Tile | null {
     if (hoveredTile !== null && eligible.includes(hoveredTile)) return hoveredTile;
 
@@ -682,29 +757,44 @@ export function createGallery(deps: GalleryDeps): Gallery {
   function buildTile(entry: GallerySceneEntry, i: number, into: HTMLElement): void {
     const btn = el("button", "gal-tile");
     btn.type = "button";
-    if (entry.draft) btn.dataset.draft = "";
+    btn.dataset.stage = entry.stage;
     if (!entry.enabled) btn.dataset.disabled = "";
 
     const shot = el("div", "gal-shot");
     const canvas = el("canvas", "gal-canvas");
     canvas.width = PREVIEW_W;
     canvas.height = PREVIEW_H;
-    // Not marked not-visible here: a draft tile's initial visibleRatio (0,
+    // Not marked not-visible here: a small tile's initial visibleRatio (0,
     // set on the Tile object below) already covers the gap before the
     // IntersectionObserver's first callback — see the Tile field's comment.
     shot.appendChild(canvas);
+    const stillSrc = stillUrl(entry.scene.id);
+    let still: HTMLImageElement | null = null;
+    if (stillSrc) {
+      // Above the canvas, under the shade and the name. A still that fails to
+      // load (gone after a deploy) leaves the tile to play like one without.
+      still = el("img", "gal-still");
+      still.alt = "";
+      still.decoding = "async";
+      still.loading = "lazy";
+      still.src = stillSrc;
+      shot.appendChild(still);
+    }
 
     const reason = entry.enabled ? null : (entry.reason ?? "Unavailable");
     const verBadge = sceneVersionBadge(entry.scene.id);
-    if (entry.draft) {
+    if (entry.stage !== "released") {
       // Small tile: the picture, then a caption bar with the name (plus its
-      // own version, if it has one) and a tag (the reason it can't run here
-      // takes the tag's place when it can't).
+      // own version, if it has one) and a tag — "Draft" on a draft, nothing
+      // on a scene in development (its section heading says it), and the
+      // reason it can't run here on either when it can't.
       const cap = el("div", "gal-cap");
       const capName = el("div", "gal-cap-name");
       capName.append(el("div", "gal-cap-name-text", entry.scene.name));
       if (verBadge) capName.append(verBadge);
-      cap.append(capName, el("div", "gal-tag", reason ?? "Draft"));
+      cap.append(capName);
+      const tag = reason ?? (entry.stage === "draft" ? "Draft" : null);
+      if (tag) cap.append(el("div", "gal-tag", tag));
       btn.append(shot, cap);
     } else {
       // Large tile: the name (plus its own version) sits over the picture's
@@ -730,8 +820,9 @@ export function createGallery(deps: GalleryDeps): Gallery {
     // No mount here: init() compiles the scene's shaders and seeds its
     // buffers synchronously, and doing every released scene in the task that
     // builds the gallery blocked first paint. tick() mounts them lazily, one
-    // per tick, the first time each tile is due (drawTo mounts too, as a
-    // no-op once that has happened).
+    // per tick, the first time each tile is due to play — a tile with a still
+    // not until it is hovered, focused or nearest the middle (drawTo mounts
+    // too, as a no-op once that has happened).
 
     const tile: Tile = {
       scene: entry.scene,
@@ -741,12 +832,19 @@ export function createGallery(deps: GalleryDeps): Gallery {
       palette: GALLERY_PALETTES[i % GALLERY_PALETTES.length],
       anim: createAnimClock(),
       lastDrawMs: 0,
+      still,
+      shot,
+      live: false,
       enabled: entry.enabled,
-      // Draft tiles may be built into a still-collapsed (display: none)
-      // section — start at 0 so tick() never draws one in the brief window
-      // before the IntersectionObserver's first callback can fire.
-      visibleRatio: entry.draft ? 0 : 1,
+      // Small tiles may be built below the fold or into a still-collapsed
+      // (display: none) section — start at 0 so tick() never draws one in the
+      // brief window before the IntersectionObserver's first callback can fire.
+      visibleRatio: entry.stage === "released" ? 1 : 0,
     };
+    still?.addEventListener("error", () => {
+      still.remove();
+      tile.still = null;
+    });
     tiles.push(tile);
     tileByCanvas.set(canvas, tile);
     tileByButton.set(btn, tile);
@@ -815,6 +913,7 @@ export function createGallery(deps: GalleryDeps): Gallery {
   function buildTiles(): void {
     for (const t of tiles) observer.unobserve(t.canvas);
     grid.innerHTML = "";
+    devGrid.innerHTML = "";
     draftGrid.innerHTML = "";
     tiles = [];
     draftsBuilt = false;
@@ -828,14 +927,18 @@ export function createGallery(deps: GalleryDeps): Gallery {
     const entries = deps.scenes();
     preview?.setSize(PREVIEW_W, PREVIEW_H);
 
-    const featured = entries.filter((e) => !e.draft);
-    pendingDrafts = entries.filter((e) => e.draft);
-    pendingDraftStartIndex = featured.length;
+    const featured = entries.filter((e) => e.stage === "released");
+    const developing = entries.filter((e) => e.stage === "development");
+    pendingDrafts = entries.filter((e) => e.stage === "draft");
+    pendingDraftStartIndex = featured.length + developing.length;
 
     featured.forEach((entry, i) => buildTile(entry, i, grid));
+    developing.forEach((entry, j) => buildTile(entry, featured.length + j, devGrid));
 
-    releasedCount.textContent = `${featured.length} ${featured.length === 1 ? "scene" : "scenes"}`;
+    releasedCount.textContent = sceneCount(featured.length);
     released.style.display = featured.length > 0 ? "" : "none";
+    devCount.textContent = sceneCount(developing.length);
+    devSection.style.display = developing.length > 0 ? "" : "none";
     draftSection.style.display = pendingDrafts.length > 0 ? "" : "none";
     refreshSource();
     updateToggleLabel();
@@ -849,6 +952,7 @@ export function createGallery(deps: GalleryDeps): Gallery {
   return {
     show(): void {
       preset = deps.quality().preset;
+      canHover = window.matchMedia("(hover: hover)").matches;
       preview ??= createPreviewRenderer(reducedPreviewQuality(deps.quality()));
       if (!preview) {
         errorBanner.textContent = "WebGL2 preview unavailable on this device.";
@@ -866,7 +970,7 @@ export function createGallery(deps: GalleryDeps): Gallery {
       root.style.display = "block";
       visible = true;
       justShown = true;
-      lastDrawMs = 0;
+      drawGate.reset();
     },
 
     hide(): void {
@@ -899,17 +1003,39 @@ export function createGallery(deps: GalleryDeps): Gallery {
       // the restore is coming. drawTo's own guard covers already-mounted ones.
       if (preview.isLost()) return;
       const intervalMs = tickIntervalMs(preset);
-      // shouldRenderFrame(), not a raw `<` comparison — see framePace.ts's
-      // header for why the naive comparison quantizes against vsync and
-      // silently loses a third of the intended rate, and for why the
-      // timestamp it keeps is nextRenderAnchor()'s, not simply `nowMs`.
-      if (!shouldRenderFrame(nowMs, lastDrawMs, intervalMs)) return;
-      lastDrawMs = nextRenderAnchor(nowMs, lastDrawMs, intervalMs);
+      // framePace.ts's gate, not a raw `<` comparison — see that file for why
+      // the naive comparison quantizes against vsync and silently loses a
+      // third of the intended rate, why the gate keeps nextRenderAnchor()'s
+      // grid rather than simply `nowMs`, and why it skips catch-up frames.
+      if (!drawGate.pass(nowMs, intervalMs)) return;
 
       const timeSec = nowMs / 1000;
       const live = deps.liveFrame();
 
-      const eligible = tiles.filter((t) => t.sink && t.visibleRatio > MIN_VISIBLE_RATIO);
+      const visibleTiles = tiles.filter((t) => t.sink && t.visibleRatio > MIN_VISIBLE_RATIO);
+
+      // Of the tiles with a still, at most one plays (galleryPlay.ts); the
+      // rest are dropped from the draw rotation and fall back to their still.
+      const playing = playingTile({
+        canHover,
+        hovered: hoveredTile,
+        focused: focusedTile,
+        candidates: visibleTiles
+          .filter((t) => t.still && t.enabled)
+          .map((t) => {
+            if (canHover) return { tile: t, centerDist: 0 };
+            const rect = t.canvas.getBoundingClientRect();
+            return { tile: t, centerDist: Math.abs(rect.top + rect.height / 2 - window.innerHeight / 2) };
+          }),
+      });
+      for (const t of tiles) {
+        if (t.live && t !== playing) {
+          t.live = false;
+          t.lastDrawMs = 0;
+          t.shot.classList.remove("is-live");
+        }
+      }
+      const eligible = visibleTiles.filter((t) => !t.still || t === playing);
       if (eligible.length === 0) return;
 
       const ceiling = Math.min(BUDGET_CEILING_BY_PRESET[preset], eligible.length);
@@ -918,7 +1044,7 @@ export function createGallery(deps: GalleryDeps): Gallery {
       // budget — skips banding (and the getBoundingClientRect reads in
       // pickFocusedTile) entirely: see targetIntervalMsFor's comment.
       const noContention = budget >= eligible.length;
-      const focused = noContention ? null : pickFocusedTile(eligible);
+      const focused = playing ?? (noContention ? null : pickFocusedTile(eligible));
       const candidates: ScheduleCandidate[] = eligible.map((t) => ({
         lastDrawMs: t.lastDrawMs,
         targetIntervalMs: targetIntervalMsFor(t, t === focused, intervalMs, noContention),
@@ -939,6 +1065,18 @@ export function createGallery(deps: GalleryDeps): Gallery {
       for (const idx of dueIndices) {
         const t = eligible[idx];
         if (!preview.host.isMounted(t.scene)) {
+          if (!sceneReady(t.scene)) {
+            // Drawn once its code is here: a body landing never compiles
+            // outside the one-mount-per-tick pacing below.
+            if (!loadsAsked.has(t)) {
+              loadsAsked.add(t);
+              loadScene(t.scene).catch((err) => {
+                console.error(`Gallery preview of "${t.scene.name}" can't load:`, err);
+                t.sink = null;
+              });
+            }
+            continue;
+          }
           if (mountedThisTick) continue;
           mountedThisTick = true;
           try {
@@ -969,6 +1107,10 @@ export function createGallery(deps: GalleryDeps): Gallery {
         const frame = live ?? t.feed.frame(timeSec);
         const anim = t.anim.advance(tileDt, frame);
         preview.drawTo(t.sink!, t.scene, frame, t.palette, anim);
+        if (t === playing && !t.live) {
+          t.live = true;
+          t.shot.classList.add("is-live");
+        }
       }
       budgetController.recordTick(performance.now() - drawStartMs, toDraw.length);
     },

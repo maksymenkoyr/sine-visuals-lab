@@ -140,6 +140,14 @@ export function createStrainPreview(opts: StrainPreviewOptions = {}): StrainPrev
   }
 
   function step(m: StrainPreviewMotion): void {
+    // One cos/sin pair per agent: the two side sensors and the turned
+    // heading are rotations of it by the step's fixed sensor and turn
+    // angles (angle addition), not trig calls of their own — four boxes
+    // step on every other panel tick, and the trig was most of their cost.
+    const ca = Math.cos(m.sensorAngle);
+    const sa = Math.sin(m.sensorAngle);
+    const ct = Math.cos(m.turn);
+    const st = Math.sin(m.turn);
     for (let i = 0; i < agents; i++) {
       if (rnd() < RESPAWN_PER_STEP) {
         ax[i] = rnd() * size;
@@ -150,21 +158,28 @@ export function createStrainPreview(opts: StrainPreviewOptions = {}): StrainPrev
       const h = ah[i]!;
       const x = ax[i]!;
       const y = ay[i]!;
-      const sC = sense(x + Math.cos(h) * m.reach, y + Math.sin(h) * m.reach);
-      const sL = sense(x + Math.cos(h - m.sensorAngle) * m.reach, y + Math.sin(h - m.sensorAngle) * m.reach);
-      const sR = sense(x + Math.cos(h + m.sensorAngle) * m.reach, y + Math.sin(h + m.sensorAngle) * m.reach);
-      let nh = h;
+      const c = Math.cos(h);
+      const sn = Math.sin(h);
+      const r = m.reach;
+      const sC = sense(x + c * r, y + sn * r);
+      const sL = sense(x + (c * ca + sn * sa) * r, y + (sn * ca - c * sa) * r);
+      const sR = sense(x + (c * ca - sn * sa) * r, y + (sn * ca + c * sa) * r);
+      // Turn direction: -1 left, +1 right, 0 hold.
+      let dir = 0;
       if (sC >= sL && sC >= sR) {
         // hold heading
       } else if (sL > sC && sR > sC) {
-        nh += (rnd() < 0.5 ? -1 : 1) * m.turn;
+        dir = rnd() < 0.5 ? -1 : 1;
       } else if (sL > sR) {
-        nh -= m.turn;
+        dir = -1;
       } else {
-        nh += m.turn;
+        dir = 1;
       }
-      let nx = x + Math.cos(nh) * m.step;
-      let ny = y + Math.sin(nh) * m.step;
+      const nh = h + dir * m.turn;
+      const nc = dir === 0 ? c : c * ct - dir * sn * st;
+      const ns = dir === 0 ? sn : sn * ct + dir * c * st;
+      let nx = x + nc * m.step;
+      let ny = y + ns * m.step;
       if (nx < 0) nx += size;
       else if (nx >= size) nx -= size;
       if (ny < 0) ny += size;
@@ -227,7 +242,7 @@ export type RGB = readonly [number, number, number];
  *  pair-culture value (`affinity-studio.html`'s `ensurePairCultures`:
  *  `makeCulture(72, 72, 1600, [a, b], 0.004)`), higher than the single-strain
  *  `RESPAWN_PER_STEP` since a two-strain dish this small coarsens faster. */
-export const PAIR_RESPAWN_PER_STEP = 0.004;
+const PAIR_RESPAWN_PER_STEP = 0.004;
 
 export interface PairCultureInputs {
   motion: readonly [StrainPreviewMotion, StrainPreviewMotion];
@@ -260,13 +275,13 @@ export interface PairCulture {
    *  them, never write. For measuring what a culture is doing (how much of
    *  their territory two strains share) without `pixelsInto`'s clip. */
   trails(): readonly [Float32Array, Float32Array];
-  /** The scene's automatic beat reseed, at pad scale: each agent, with
-   *  probability `share`, jumps into one disc of `radius` (a fraction of the
-   *  dish's side, like the scene's field-unit Spread) at a random centre,
-   *  with a random heading and its strain unchanged. Without this a pad's
+  /** The scene's automatic beat reseed, at pad scale: each agent of
+   *  `strain` (this culture's 0 or 1), with probability `share`, jumps into
+   *  one disc of `radius` (a fraction of the dish's side, like the scene's
+   *  doseRadius) at a random centre, with a random heading. Without this a pad's
    *  network settles into a fixed shape within seconds, while the scene's
    *  own keeps being rebuilt on every beat. */
-  seedColony(share: number, radius: number): void;
+  seedColony(share: number, radius: number, strain: 0 | 1): void;
 }
 
 /** The value at quantile `q` (0..1) of every `stride`-th cell of `trail` —
@@ -507,13 +522,13 @@ export function createPairCulture(opts: PairCultureOptions = {}): PairCulture {
     return [t0, t1];
   }
 
-  function seedColony(share: number, radius: number): void {
+  function seedColony(share: number, radius: number, strain: 0 | 1): void {
     if (!(share > 0)) return;
     const cx = rnd() * size;
     const cy = rnd() * size;
     const r = Math.max(0, radius) * size;
     for (let i = 0; i < agents; i++) {
-      if (rnd() >= share) continue;
+      if (ak[i] !== strain || rnd() >= share) continue;
       const d = r * Math.sqrt(rnd());
       const th = rnd() * TWO_PI;
       ax[i] = (((cx + Math.cos(th) * d) % size) + size) % size;

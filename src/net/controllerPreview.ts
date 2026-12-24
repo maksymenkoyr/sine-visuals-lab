@@ -15,10 +15,12 @@
  * draw, as before, and the badge says the same.
  */
 
+import { clockTime } from "./allowance.ts";
 import type { ConnState, VisualSample } from "./room.ts";
 
-/** The sample with the audio taken out: no level, no bands, no onsets and no
- *  tempo (a bpm of zero is "unknown" to the beat grid), time left running. */
+/** The sample with the audio taken out: no level, no bands, no waveform, no
+ *  onsets, no engine or song reading and no tempo (a bpm of zero is "unknown" to the
+ *  beat grid), time left running. */
 export function silentSample(s: VisualSample): VisualSample {
   return {
     bands: new Float32Array(s.bands.length),
@@ -29,6 +31,12 @@ export function silentSample(s: VisualSample): VisualSample {
     pulseFired: false,
     timeSec: s.timeSec,
     level: 0,
+    hats: 0,
+    lead: 0,
+    wave: null,
+    engine: null,
+    song: null,
+    gateOff: s.gateOff,
   };
 }
 
@@ -50,8 +58,10 @@ export function controllerPreview(
   };
 }
 
-/** The room badge's text: the room, then the one thing worth saying about it. */
-export function controllerBadgeText(room: string, state: ConnState, waiting: boolean): string {
+/** The room badge's text: the room, then the one thing worth saying about it.
+ *  `offUntil` is the connection's, set while the server answers nobody. */
+export function controllerBadgeText(room: string, state: ConnState, waiting: boolean, offUntil: number | null): string {
+  if (offUntil !== null) return `remote · ${room} · back at ${clockTime(offUntil)}`;
   if (state !== "open") return `remote · ${room} · reconnecting`;
   return waiting ? `remote · ${room} · waiting for laptop` : `remote · ${room}`;
 }

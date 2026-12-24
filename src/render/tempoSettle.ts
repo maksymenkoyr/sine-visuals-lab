@@ -15,7 +15,7 @@
  * Moving a held tempo the tracker has been sure of to a *different* one
  * has to be confirmed first: the new value must stay the window's agreed
  * reading for RETUNE_SURE_SEC while the beat tracker is sure (the `lock`
- * push() is given, beatClock's tempoLock, at or above RETUNE_LOCK), or for
+ * push() is given, tempoLock, at or above RETUNE_LOCK), or for
  * RETUNE_UNSURE_SEC however unsure it is. "Sure of" means the tracker's lock
  * reached RETUNE_LOCK at least once while the window agreed with the held
  * value; a held value it never was sure of is only a guess, and moves the
@@ -29,22 +29,26 @@
  * held that guess for seconds after the tracker had moved on.
  *
  * One pure module rather than two copies, because two callers now need the
- * identical number: src/ui/audioMeters.ts's Tempo card shows it (rounded for
+ * identical number: src/ui/audioMeters.ts's Beat card shows it (rounded for
  * display; see its own createTempoBlock), and src/render/metronome.ts ticks
- * at it unrounded — "the metronome *is* the Tempo card's BPM, ticking" only
+ * at it unrounded — "the metronome *is* the Beat card's BPM, ticking" only
  * holds if both read this same settle.
+ *
+ * hold() is the one way in from outside the window: a tapped tempo
+ * (src/render/tapTempo.ts) is held as a tempo the tracker is sure of, so
+ * the same retune rule above decides whether the music later moves it on.
  */
 
 export const TEMPO_SETTLE_SEC = 1.5;
-export const TEMPO_SETTLE_TOL = 0.03;
-export const TEMPO_SETTLE_SHARE = 0.6;
+const TEMPO_SETTLE_TOL = 0.03;
+const TEMPO_SETTLE_SHARE = 0.6;
 export const TEMPO_HOLD_BPM = 2;
 export const RETUNE_LOCK = 0.6;
-export const RETUNE_SURE_SEC = 1;
+const RETUNE_SURE_SEC = 1;
 export const RETUNE_UNSURE_SEC = 5;
 
 export interface TempoSettle {
-  /** The settled tempo — what the Tempo card's BPM shows and the metronome ticks
+  /** The settled tempo — what the Beat card's BPM shows and the metronome ticks
    *  at. 0 = none ("--"). Unrounded — a caller that wants digits rounds it
    *  itself. */
   readonly bpm: number;
@@ -52,10 +56,15 @@ export interface TempoSettle {
    *  with the real elapsed time since the last push — this module's own
    *  window is measured in accumulated `dtSec`, not wall time, so it settles
    *  the same way at any render rate or Smoothing setting. `lock` is the
-   *  beat tracker's confidence (beatClock's tempoLock, 0..1) — it only
+   *  beat tracker's confidence (tempoLock, 0..1) — it only
    *  decides how soon a held tempo may move to a different one (see
    *  RETUNE_SURE_SEC above); omitted, it counts as sure. */
   push(rawBpm: number, dtSec: number, lock?: number): void;
+  /** Holds `bpm` at once, as a tempo the tracker is sure of (moving off it
+   *  takes a confirmed retune, RETUNE_SURE_SEC/RETUNE_UNSURE_SEC), and
+   *  empties the window, so the readings from before don't vote on it. A
+   *  tap tempo's seed; nothing else calls it. */
+  hold(bpm: number): void;
 }
 
 interface Sample {
@@ -116,6 +125,15 @@ export function createTempoSettle(): TempoSettle {
       pending = 0;
       heldSure = false;
       held = next;
+      (settle as { bpm: number }).bpm = held;
+    },
+    hold(bpm: number): void {
+      held = bpm;
+      heldSure = true;
+      pending = 0;
+      pendingSec = 0;
+      pendingSureSec = 0;
+      samples.length = 0;
       (settle as { bpm: number }).bpm = held;
     },
   };

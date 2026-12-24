@@ -7,7 +7,10 @@ and drifting on a small flow field. Small, original scene; a draft (in
 
 ## Where the code is
 
-- `src/render/scenes/particles.ts` — the whole scene is one fragment shader
+- `src/render/scenes/particles.card.ts` — the card, loaded with the page: id,
+  name and the `gallery` record; `loadBody` imports the body.
+- `src/render/scenes/particles.ts` — the body (the scene module), loaded after
+  first paint: the whole scene is one fragment shader
   body (`FRAG`) passed to `createFullscreenScene()`
   (`src/render/fullscreenScene.ts`). No `settings`, no `extraUniforms`, no
   per-scene helper module.
@@ -31,6 +34,15 @@ None — original design.
 - 2026-08-29 (`4b8d342`, #31) — mechanical rename only: `uQuality` →
   `uDetail` as part of the repo-wide quality/tier renaming; no visual
   change.
+- 2026-10-24 — Id, name and gallery record moved to `src/render/scenes/particles.card.ts`, so the scene's code loads after the page's first paint. Nothing visible changed. (#536)
+- 2026-10-30, #804: The overall brightness moves with Level, which now reads audio v6's
+  Loudness (the song's loudness on a fixed decibel scale), not the band mean.
+  - tune-real on a real song (around-the-world) then silence, before →
+    after: at full level change median 1.59 → 1.71, p95 3.08 → 3.46 on the
+    song, median 0 → 0, p95 0 → 0 in silence; hits a minute 408 → 404 on the
+    song, 0 → 0 in silence; with the song 20 dB down change median 1.82 →
+    1.79, p95 3.57 → 3.56 on the song, median 0 → 0, p95 0 → 0 in silence;
+    hits a minute 404 → 408 on the song, 0 → 0 in silence.
 
 ## Tuning notes
 
