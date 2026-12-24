@@ -104,7 +104,7 @@ function buildPhotos(container: HTMLElement, _section: PanelSection, ctx: Widget
       trouble +
       (list.length > 0
         ? "They stay on this device, so a TV in the room shows the lake instead."
-        : "Drop photos anywhere on this page, paste one, or press +. They stay on this device.");
+        : "Press + to add photos, or drop or paste them anywhere on this page. They stay on this device.");
     shown = -1;
     mark();
   }

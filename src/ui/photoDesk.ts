@@ -20,6 +20,9 @@ const stylesheet = `
 }
 #photoInvite.up { display: flex; }
 body.chrome-idle #photoInvite { opacity: 0; pointer-events: none; }
+/* A low window has no room for both this and the question where the sound comes from (index.html), which is first. */
+@media (max-height: 580px) { body:has(#audioPrompt[style*="flex"]) #photoInvite { display: none; } }
+@media (hover: none) { #photoInvite small span { display: none; } }
 #photoInvite button {
   padding: 11px 20px; border: 1px solid rgba(255, 255, 255, 0.32); border-radius: 3px;
   background: rgba(255, 255, 255, 0.08); color: inherit; font: 500 15px/1.2 ${FONT_LABEL}; cursor: pointer;
@@ -72,7 +75,9 @@ export function invitePhotos(on: boolean, onFiles: (files: File[]) => void): voi
     invite.id = "photoInvite";
     const button = Object.assign(document.createElement("button"), { type: "button", textContent: "Pick a photo" });
     button.addEventListener("click", () => pickPhotos(onFiles));
-    invite.append(button, Object.assign(document.createElement("small"), { textContent: "or drop one here, or paste it. It stays on this device." }));
+    const small = document.createElement("small");
+    small.append(Object.assign(document.createElement("span"), { textContent: "or drop one here, or paste it. " }), "It stays on this device.");
+    invite.append(button, small);
     document.body.append(invite);
     onUserPhotos(paint);
   }

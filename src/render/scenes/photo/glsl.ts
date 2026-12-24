@@ -87,7 +87,8 @@ vec3 photoAt(vec2 p, sampler2D photo, sampler2D relief, vec4 sheet, float whole,
   vec3 flare = (glow * 0.75 + palRamp(0.85) * 0.25) * bright * uHit.x;
   col.rgb = 1.0 - (1.0 - col.rgb) * (1.0 - clamp(flare, 0.0, 0.9));
 
-  if (whole < 0.5) return col.rgb;
+  // Through a picture with holes, a logo say, one sees the palette's ground.
+  if (whole < 0.5) return col.rgb + uPalGround * (1.0 - col.a);
 
   // Shown whole: the sheet in front of its own soft copy, which fills the screen.
   vec2 past = (abs(uv - 0.5) - 0.5) * sheet.xy;
@@ -100,7 +101,7 @@ vec3 photoAt(vec2 p, sampler2D photo, sampler2D relief, vec4 sheet, float whole,
   vec3 far = soft(photo, back, vec2(max(aspect, shape)), 0.16);
   far = mix(vec3(brightness(far)), far, 1.4) * (0.62 + 0.3 * uHit.x);
   far *= 1.0 - 0.55 * exp(-max(outside, 0.0) * 9.0);
-  return mix(max(far, 0.0), col.rgb, cover * col.a);
+  return max(far, 0.0) * (1.0 - cover * col.a) + col.rgb * cover;
 }
 
 void main() {
