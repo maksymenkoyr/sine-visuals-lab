@@ -75,7 +75,7 @@ export function getPreviewSource(id: string): PreviewSource | undefined {
  *  whole field shrunk down or a meaninglessly tight zoom. */
 const REF_TEXELS_PER_PREVIEW_CELL = 4;
 
-const STRAIN_PARAMS = ["excite", "sensor", "turn", "stride", "stain", "angle", "life"] as const;
+const STRAIN_PARAMS = ["excite", "sensor", "turn", "stain", "angle", "life"] as const;
 type StrainParam = (typeof STRAIN_PARAMS)[number];
 
 /** One strain's settings, found by param, plus its Smell/Touch cells by the
@@ -129,7 +129,6 @@ registerPreviewSource("physarum2", {
       excite: specs.excite ? ctx.get(specs.excite) : 0,
       sensor: specs.sensor ? ctx.get(specs.sensor) : 0,
       turn: specs.turn ? ctx.get(specs.turn) : 0,
-      stride: specs.stride ? ctx.get(specs.stride) : 0,
       stain: specs.stain ? ctx.get(specs.stain) : 0,
       angle: specs.angle ? ctx.get(specs.angle) : STRAINS[k]!.sensorAngleRad / (Math.PI / 180),
       life: specs.life ? ctx.get(specs.life) : LIFE_DEFAULT,
@@ -152,7 +151,6 @@ registerPreviewSource("physarum2", {
       excite: dv("excite"),
       sensor: dv("sensor"),
       turn: dv("turn"),
-      stride: dv("stride"),
       stain: dv("stain"),
       angle: dv("angle"),
       life: dv("life"),

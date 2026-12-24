@@ -13,8 +13,6 @@ import {
   SENSOR_DIST_MAX,
   SENSOR_DIST_MIN,
   STRAINS,
-  STRIDE_MAX,
-  STRIDE_MIN,
   TURN_DEG_MAX,
 } from "./physarum2Strains.ts";
 
@@ -39,32 +37,28 @@ export function degToTurnSlider(deg: number): number {
   return deg / TURN_DEG_MAX;
 }
 
-export function distToStrideSlider(d: number): number {
-  return (d - STRIDE_MIN) / (STRIDE_MAX - STRIDE_MIN);
-}
-
 /** This scene's motion before per-strain sliders existed — kept only to
- *  derive the Sensor range/Turn angle/Speed settings' defaults below (via
- *  distToSensorSlider/degToTurnSlider/distToStrideSlider), so the shipped
+ *  derive the Sensor range/Turn angle settings' defaults below (via
+ *  distToSensorSlider/degToTurnSlider), so the shipped
  *  default motion is the same as it always was
  *  (tests/physarum2.test.ts's own round-trip check). Not itself a source of
  *  truth for anything at render time. */
-const LEGACY_MOTION: readonly { sensorDist: number; turnDeg: number; strideDist: number }[] = [
-  { sensorDist: 30, turnDeg: 40, strideDist: 1.4 },
-  { sensorDist: 12, turnDeg: 35, strideDist: 0.9 },
-  { sensorDist: 45, turnDeg: 100, strideDist: 1.8 },
-  { sensorDist: 5, turnDeg: 20, strideDist: 0.45 },
+const LEGACY_MOTION: readonly { sensorDist: number; turnDeg: number }[] = [
+  { sensorDist: 30, turnDeg: 40 },
+  { sensorDist: 12, turnDeg: 35 },
+  { sensorDist: 45, turnDeg: 100 },
+  { sensorDist: 5, turnDeg: 20 },
 ];
 
 // Per-item gain (SceneSetting.drive.gain) for the Sensor range/Turn
-// angle/Speed and Stain jacks' own per-strain band default: tames a
+// angle and Stain jacks' own per-strain band default: tames a
 // sustained band level (anim.low/mid/high/energy can sit near 1 through a
 // whole loud passage) before it reaches pushToward1/the stain shift in physarum2Strains.ts,
 // so the default reads as a nudge rather than pinning every strain toward 1
 // (or rotating a strain off its own identity colour) for as long as the
 // band stays loud. Tuned from side-by-side frames against the pre-jack look —
 // the scene's record has the rejected values and what they did.
-export const MOTION_JACK_GAIN = 0.15; // Sensor range/Turn angle/Speed
+export const MOTION_JACK_GAIN = 0.15; // Sensor range/Turn angle/Sensor angle/Trail life
 export const STAIN_JACK_GAIN = 0.2; // Stain
 
 /** The `level` setting's default. */
@@ -93,7 +87,9 @@ export const exciteSettings = defineItems("strain", SPECIES_COUNT, {
   min: 0,
   max: 1,
   step: 0.01,
-  default: 0.3,
+  // The first strain leads: it joins into one bold net over the fine maze. All
+  // four this high would fill the black.
+  default: (k) => (k === 0 ? 0.55 : 0.3),
   // Kick, not any hit: hats fill the gaps between kicks, and a net that swells
   // on those too never looks like it was hit.
   drive: { default: "anim.kickOnset" },
@@ -125,20 +121,6 @@ export const turnSettings = defineItems("strain", SPECIES_COUNT, {
   default: (k) => degToTurnSlider(LEGACY_MOTION[k]!.turnDeg),
   // This strain's own band by default — a loud band nudges the turn a
   // little sharper; identity at drive 0, same reasoning as Sensor range.
-  drive: { default: (k) => STRAIN_BAND_SIGNALS[k]!, gain: MOTION_JACK_GAIN },
-});
-
-export const strideSettings = defineItems("strain", SPECIES_COUNT, {
-  key: "stride",
-  label: "Speed",
-  description: "How far this strain moves each step, on top of the global Crawl speed",
-  group: "Form",
-  min: 0,
-  max: 1,
-  step: 0.02,
-  default: (k) => distToStrideSlider(LEGACY_MOTION[k]!.strideDist),
-  // This strain's own band by default — a loud band nudges the speed a
-  // little further; identity at drive 0, same reasoning as Sensor range.
   drive: { default: (k) => STRAIN_BAND_SIGNALS[k]!, gain: MOTION_JACK_GAIN },
 });
 
@@ -219,7 +201,6 @@ const STRAIN_ITEM_SETTINGS: readonly SceneSetting[] = [
   ...exciteSettings,
   ...sensorSettings,
   ...turnSettings,
-  ...strideSettings,
   ...stainSettings,
   ...angleSettings,
   ...lifeSettings,
@@ -238,20 +219,19 @@ const GLOBAL_SETTINGS: SceneSetting[] = [
     min: 0.2,
     max: 1.5,
     step: 0.05,
-    default: 0.5,
+    default: 0.65,
     // A busy mix reads better on a finer network — physarum.ts's own scale.
     auto: { density: -0.25 },
   },
   {
     key: "rivalry",
     label: "Cross-smell",
-    description: "How strongly each strain reacts to the others' trails, whichever way its Smell pads point — 0 ignores them, 1 doubles them",
+    description: "0 lets the nets pass through each other; full keeps each strain to its own ground, as the Smell pads say",
     group: "Form",
     min: 0,
-    max: 1,
+    max: 0.5,
     step: 0.05,
     default: 0.5,
-    auto: { dynamics: 0.15 },
   },
   {
     key: "wander",
@@ -264,6 +244,7 @@ const GLOBAL_SETTINGS: SceneSetting[] = [
     step: 0.05,
     // At 0 the net combs into parallel diagonals within half a minute.
     default: 0.7,
+    advanced: true,
   },
   {
     key: "decay",
@@ -375,11 +356,24 @@ const GLOBAL_SETTINGS: SceneSetting[] = [
     step: 0.05,
     default: SWITCHING_DEFAULT,
   },
+  {
+    key: "travel",
+    label: "Slow change",
+    description:
+      "How far the net travels by itself over about a minute: from a knotted maze to long roads, from fine threads to broad ribbons, from one lit place to two. 0 keeps it as set",
+    group: "Motion",
+    min: 0,
+    max: 1,
+    step: 0.05,
+    default: 0.9,
+    // Only leans on the path: Section sits near its top until a break.
+    drive: { default: "anim.sectionIntensity" },
+  },
   // --- Look ---
   {
     key: "glow",
     label: "Brightness",
-    description: "Brightness of the four networks",
+    description: "How bright the lines are, and how much they dim when the music is quiet",
     group: "Look",
     // Under 0.1 the net is murky, over 0.8 the crossings burn white.
     min: 0.1,
@@ -387,6 +381,7 @@ const GLOBAL_SETTINGS: SceneSetting[] = [
     step: 0.05,
     default: 0.35,
     auto: { loudness: 0.2 },
+    drive: { default: "anim.energy" },
   },
   {
     key: "synergy",
@@ -426,14 +421,13 @@ const GLOBAL_SETTINGS: SceneSetting[] = [
   {
     key: "flash",
     label: "Beat flash",
-    description: "Brightness punch on each beat",
+    description: "Each hit lights the lines and sends a ring of light running through them",
     group: "Post",
     min: 0,
     max: 1,
     step: 0.05,
     default: 0.6,
     auto: { attack: 0.3, pulse: 0.2, density: -0.15 },
-    // uBeatPulse directly (COMPOSITE_FRAG) — a plain Beat default.
     drive: { default: "feature.onset" },
   },
 ];
@@ -449,7 +443,7 @@ export const SETTINGS: SceneSetting[] = composeSettings(STRAIN_ITEM_SETTINGS, GL
 // ---------------------------------------------------------------------
 
 /** The per-strain params a motion preset (and the console's Random) sets. */
-export const MOTION_PARAMS = ["sensor", "angle", "turn", "stride"] as const;
+export const MOTION_PARAMS = ["sensor", "angle", "turn"] as const;
 
 export interface MotionPreset {
   name: string;
@@ -466,7 +460,6 @@ export const MOTION_PRESETS: readonly MotionPreset[] = [
       sensor: LEGACY_MOTION.map((m) => distToSensorSlider(m.sensorDist)),
       angle: STRAINS.map((s) => Math.round(s.sensorAngleRad / DEG)),
       turn: LEGACY_MOTION.map((m) => degToTurnSlider(m.turnDeg)),
-      stride: LEGACY_MOTION.map((m) => distToStrideSlider(m.strideDist)),
     },
   },
   {
@@ -476,7 +469,6 @@ export const MOTION_PRESETS: readonly MotionPreset[] = [
       sensor: [0.8, 0.16, 0.98, 0.38],
       angle: [17, 62, 84, 61],
       turn: [0.56, 0.4, 0.3, 0.94],
-      stride: [0.12, 0.94, 0.22, 0.46],
     },
   },
   {
@@ -486,7 +478,6 @@ export const MOTION_PRESETS: readonly MotionPreset[] = [
       sensor: [0.38, 0.96, 0.52, 0.28],
       angle: [98, 15, 95, 107],
       turn: [0.56, 0.12, 0.68, 0.1],
-      stride: [0.92, 0.64, 0.1, 0.04],
     },
   },
   {
@@ -496,7 +487,6 @@ export const MOTION_PRESETS: readonly MotionPreset[] = [
       sensor: [0.44, 0.18, 0.66, 0.44],
       angle: [17, 11, 64, 114],
       turn: [0.5, 0.06, 0.3, 0.6],
-      stride: [0.92, 0.32, 1, 0.38],
     },
   },
   {
@@ -506,7 +496,6 @@ export const MOTION_PRESETS: readonly MotionPreset[] = [
       sensor: [0.7, 0.72, 0.54, 0.84],
       angle: [79, 6, 82, 35],
       turn: [0.22, 0.9, 0.26, 0.02],
-      stride: [0.06, 0.48, 0.68, 0.2],
     },
   },
   {
@@ -516,7 +505,6 @@ export const MOTION_PRESETS: readonly MotionPreset[] = [
       sensor: [0.02, 0.68, 0.46, 0.2],
       angle: [19, 30, 85, 119],
       turn: [0.02, 0.2, 0.28, 0.56],
-      stride: [0.22, 0.62, 0.26, 0.72],
     },
   },
 ];
@@ -551,7 +539,7 @@ const PANEL: readonly PanelSection[] = [
       // src/ui/widgets/strainConsole.ts. The order is the row order.
       console: {
         title: "Strain settings",
-        params: ["excite", "sensor", "angle", "turn", "stride", "life", "stain"],
+        params: ["excite", "sensor", "angle", "turn", "life", "stain"],
         formats: { angle: "degrees", stain: "turns" },
         // A Stain is a hue shift over the strain's own base colour, so each
         // lane's rail and the Synergy wheel need the base hue (turns).
