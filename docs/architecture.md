@@ -178,19 +178,24 @@ renders at the output's Quality, Energy saving and buffer size, and goes back
 to its own settings when the take ends. Why and how is the header of
 `src/ui/clipRecorder.ts`.
 
-## Drawing a frame: crossfades, the finish and held effects
+## Drawing a frame: filters, crossfades, the finish and held effects
 
 `app.ts` (`drawScene`), `output.ts` and `tv.ts` no longer call `scene.render`
 themselves; each hands the frame to `src/render/compositor.ts`. With nothing in
 play that is exactly a bare `scene.render`. A change to a different scene keeps
 the old one mounted next to the new one and blends them (timing in
 `src/render/crossfade.ts`: from the next beat of the metronome, over a bar); the
-caller unmounts the old scene when the compositor says the blend is over. The
+caller unmounts the old scene when the compositor says the blend is over. A scene
+with a picture filter on (`src/render/filterStage.ts`, a shader each in
+`src/render/filters/`) is drawn again in that material before the blend, so
+during one each of the two keeps its own. The
 house finish (`src/render/pictureStage.ts`: glow, grain, darker edges, softer
-whites) is laid over the mixed picture at the scene's own amount. That amount is
-a setting no scene declares: `registerScene` gives every scene the ones in
-`src/render/sharedSettings.ts`, so looks, share codes, the pop-out and a TV carry
-it like any other, and the panel shows it in the Master card. The held effects
+whites) is laid over the mixed picture at the scene's own amount. The filter and
+that amount are settings no scene declares: `registerScene` gives every scene the
+ones in `src/render/sharedSettings.ts`, so looks, share codes, the pop-out and a TV
+carry them like any other, and the panel shows them in the Filter and Master
+cards. What draws the filters loads after a page's first paint, with the scenes'
+bodies (`src/render/filterLook.ts` is the half that is there from the start). The held effects
 (`src/render/heldEffects.ts`) ride on the same pass. They belong to
 the main window (`src/ui/effectControls.ts`: keys and the `#fxBar` buttons) and
 reach the pop-out as their own `effects` message (`src/net/outputSync.ts`) —

@@ -10,12 +10,14 @@ import {
   type SceneSetting,
 } from "../render/sceneSettings.ts";
 import type { SceneLook } from "../render/sceneLooks.ts";
+import { FILTER_KEY, isFilterSetting } from "../render/sharedSettings.ts";
 import type { Scene } from "../render/scene.ts";
 import { createLooksCard } from "./looksCard.ts";
 import { createMidiCard } from "./midiCard.ts";
 import type { MidiController } from "./midiInput.ts";
 import { MASTER_EXPANSION_TARGET, MASTER_SCALE_TARGET, sceneTargetId } from "./midiMap.ts";
 import { createSetCard, type SetCardDeps } from "./setCard.ts";
+import { createFilterTiles } from "./filterCard.ts";
 import { createOverlayCard, type OverlayCardDeps } from "./overlayCard.ts";
 import { routeWheelByHalves } from "./wheelHalves.ts";
 // Side-effect import: registers every built-in widget (registerWidget) so a
@@ -5585,6 +5587,39 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
     inputCard.el.style.display = sourceRow.el.style.display;
   }
 
+  // Filter: its tiles, and under them the picked filter's sliders (renderFilterRows).
+  const filterCard = createCard({ title: "Filter", accent: SCENE_VIOLET, foldId: "filter" });
+  markBlock(filterCard.title);
+  const filterSpec = (sceneId: string): SceneSetting | undefined => deps.getSceneSettings(sceneId).find((s) => s.key === FILTER_KEY);
+  const filterTiles = createFilterTiles({
+    currentSceneId: deps.currentSceneId,
+    get: (sceneId) => {
+      const spec = filterSpec(sceneId);
+      return spec ? deps.getSceneSettingValue(sceneId, spec) : 0;
+    },
+    set: (sceneId, index) => {
+      const spec = filterSpec(sceneId);
+      if (spec) deps.onSceneSettingChange(sceneId, spec, index);
+    },
+    onSettled: () => renderFilterRows(),
+    wire: (row, strip, actions) => {
+      wireHoverFocus(row, strip);
+      wireRowKeys(strip, actions);
+    },
+  });
+  const filterRowsHost = document.createElement("div");
+  filterCard.body.append(filterTiles.el, filterRowsHost);
+  let filterRows: { dispose(): void } | null = null;
+  function renderFilterRows(): void {
+    const sceneId = deps.currentSceneId();
+    const all = deps.getSceneSettings(sceneId);
+    const sliders = all.filter((s) => isFilterSetting(s) && s.key !== FILTER_KEY);
+    // Every filter has the same sliders, and built again a pinned one would come loose.
+    if (filterRows && sliders.length > 0) return;
+    filterRows?.dispose();
+    filterRows = sliders.length > 0 ? mountRows(filterRowsHost, sceneId, all, sliders.map((spec) => ({ spec }))) : null;
+  }
+
   // Scene: per-scene look knobs; rebuilt on every open() since the rows depend on the active scene.
   const sceneCard = createCard({
     title: "Scene",
@@ -5606,7 +5641,7 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
   const sceneWidgetCardsHost = document.createElement("div");
   /** Every top-level card a Scene-setting row's pin can live in. */
   function pinnableCards(): HTMLElement[] {
-    return [masterCard.el, sceneCard.el, ...sceneWidgetCardsHost.querySelectorAll<HTMLElement>(":scope > .vc-card")];
+    return [masterCard.el, filterCard.el, sceneCard.el, ...sceneWidgetCardsHost.querySelectorAll<HTMLElement>(":scope > .vc-card")];
   }
   /** The currently `.vc-drive-pinned` row, wherever it lives. */
   function findPinnedRowEl(): HTMLElement | null {
@@ -6070,6 +6105,8 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
     const specs = all.filter((s) => !s.shared);
     sceneRows.innerHTML = "";
     sharedRows.innerHTML = "";
+    filterRowsHost.innerHTML = "";
+    filterRows = null;
     sceneWidgetCardsHost.innerHTML = "";
     sceneRowHandles = [];
     sceneRowSyncs.clear();
@@ -6214,7 +6251,8 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
       first = false;
       appendSettingRow(sceneRows, sceneId, spec, specs, accent);
     }
-    for (const spec of all) if (spec.shared) appendSettingRow(sharedRows, sceneId, spec, all);
+    for (const spec of all) if (spec.shared && !isFilterSetting(spec)) appendSettingRow(sharedRows, sceneId, spec, all);
+    filterTiles.sync();
 
     // The Scene card title is the block only when the scene has settings but
     // no group headings; otherwise it and the first group heading would
@@ -6520,7 +6558,7 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
       })
     : null;
 
-  controlsCol.append(autoMasterBtn, masterCard.el, inputCard.el, sceneCard.el, sceneWidgetCardsHost, looksCard.el, setCard.el, paletteCard.el, overlayCard.el, ...(midiCard ? [midiCard.el] : []), dock);
+  controlsCol.append(autoMasterBtn, masterCard.el, inputCard.el, filterCard.el, sceneCard.el, sceneWidgetCardsHost, looksCard.el, setCard.el, paletteCard.el, overlayCard.el, ...(midiCard ? [midiCard.el] : []), dock);
   root.append(columnsWrap, controlsCol);
   // Every card is built once and lives for the panel's lifetime: one pass covers them (cableColumnsRO).
   for (const card of root.querySelectorAll<HTMLElement>(".vc-card")) cableColumnsRO.observe(card);

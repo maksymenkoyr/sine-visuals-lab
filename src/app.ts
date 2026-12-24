@@ -144,6 +144,7 @@ import {
   settingScope,
   type SceneSetting,
 } from "./render/sceneSettings.ts";
+import { settingsInPlay } from "./render/sharedSettings.ts";
 import {
   createPictureMeter,
   createPictureAverager,
@@ -707,6 +708,9 @@ function deskLiveValue(storageKey: string, fallback: number, scope?: string, sub
   return typeof v === "number" && Number.isFinite(v) ? v : fallback;
 }
 
+const panelSettings = (sceneId: string): SceneSetting[] =>
+  settingsInPlay(getScene(sceneId)?.settings ?? [], (spec) => getSceneSetting(sceneId, spec));
+
 /** The input a setting is wired to, as its strip names it: its first source that is on, and how many more. */
 function deskInput(sceneId: string, spec: SceneSetting): { name: string; color: string } {
   const setting = getDriveSetting(sceneId, spec);
@@ -788,7 +792,7 @@ function applyDesk(): void {
         },
         strips: {
           sceneId: () => scene.id,
-          settings: () => (scene.settings ?? []).filter((s) => s.drive && !s.advanced).slice(0, DESK_STRIPS_MAX),
+          settings: () => panelSettings(scene.id).filter((s) => s.drive && !s.advanced).slice(0, DESK_STRIPS_MAX),
           value: (spec) => getSceneSetting(scene.id, spec),
           setValue: (spec, v) => setSceneSetting(scene.id, spec, v),
           liveValue: (spec) => deskLiveValue(SCENE_SETTINGS_KEY, settingDefault(scene.id, spec), settingScope(scene.id, spec.key), spec.key),
@@ -1933,7 +1937,7 @@ function wireDeviceMenu(): void {
       syncInputPreview(); // a hidden input's idle preview closes, a shown one opens
     },
     onPickPalette: (id) => applyPalette(getPalette(id)),
-    getSceneSettings: (sceneId) => getScene(sceneId)?.settings ?? [],
+    getSceneSettings: panelSettings,
     getScene: (sceneId) => getScene(sceneId),
     getSceneSettingValue: (sceneId, spec) => getSceneSetting(sceneId, spec),
     getSceneSettingDefault: (sceneId, spec) => settingDefault(sceneId, spec),
@@ -2589,6 +2593,7 @@ async function enterViz(next: Scene): Promise<void> {
   if (previewActive) applyRenderQuality();
   if (!mountOrBail(next, prev, fromScene)) return;
   updateSceneVersionLabel(next);
+  deviceMenu?.sceneChanged();
 
   if (!quietScreen()) {
     const walk = import.meta.env.DEV && next.freeLook && !isController ? "\nclick the picture to walk" : "";

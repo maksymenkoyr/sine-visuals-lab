@@ -2,6 +2,8 @@ import type { FeatureFrame } from "../audio/types.ts";
 import type { AnimFrame } from "./animClock.ts";
 import { createCrossfade, type Crossfade, type CrossfadeOptions, type CrossfadeView } from "./crossfade.ts";
 import type { SceneDrives } from "./drives.ts";
+import { createFilterStage, filterLook, type FilterLook } from "./filterLook.ts";
+import type { FilterStage } from "./filterStage.ts";
 import { createFullscreenQuad, createProgram, drawFullscreenQuad, type ColorTarget, type GLProgram } from "./gl.ts";
 import { effectLook, NO_EFFECTS, stepFade, type EffectLook, type HeldEffects } from "./heldEffects.ts";
 import type { Palette } from "./palette.ts";
@@ -14,11 +16,12 @@ import { FINISH_KEY } from "./sharedSettings.ts";
 
 /**
  * "Draw this frame": the one place app.ts, output.ts and tv.ts call instead of
- * a bare `scene.render(...)`. It adds four things on top of a scene — a
- * crossfade from the scene that was on screen to the one that replaced it
- * (timing: crossfade.ts), the house finish at the scene's own amount
- * (pictureStage.ts), the held effects (heldEffects.ts) and the output's
- * projector grade (pictureGrade.ts) — and when none is in play it IS a bare
+ * a bare `scene.render(...)`. It adds five things on top of a scene — the
+ * filter picked for it (filterStage.ts), a crossfade from the scene that was
+ * on screen to the one that replaced it (timing: crossfade.ts), the house
+ * finish at the scene's own amount (pictureStage.ts), the held effects
+ * (heldEffects.ts) and the output's projector grade (pictureGrade.ts) — and
+ * when none is in play it IS a bare
  * `scene.render(...)`: no viewport call, no texture, no pass, nothing extra
  * on the GPU, the same pixels as before.
  *
@@ -43,8 +46,8 @@ import { FINISH_KEY } from "./sharedSettings.ts";
  * (`governable: false`) and the caller skips the quality governor for it, or
  * the doubled cost would step quality down for good.
  *
- * Freeze. Engaging it captures the finished picture (crossfade and finish
- * included, other effects and the grade not) once; while held, that texture is presented and
+ * Freeze. Engaging it captures the finished picture (filter, crossfade and
+ * finish included, other effects and the grade not) once; while held, that texture is presented and
  * the scene is not rendered at all, so the scene carries on from where it was
  * on release.
  *
@@ -182,6 +185,8 @@ export function createCompositor(gl: WebGL2RenderingContext, opts: CompositorOpt
   let capA: Target | null = null;
   let capB: Target | null = null;
   let frozen: Target | null = null;
+  /** Where a filter draws to; it then trades places with the capture it read. */
+  let spare: Target | null = null;
   let program: GLProgram | null = null;
   let vao: WebGLVertexArrayObject | null = null;
   let stage: PictureStage | null = null;
@@ -189,6 +194,9 @@ export function createCompositor(gl: WebGL2RenderingContext, opts: CompositorOpt
   let broken = false;
   /** Only the finish could not be built here: scenes show without it, the rest works. */
   let finishBroken = false;
+  let filters: FilterStage | null = null;
+  /** The filters that could not be built here: scenes show plain with them. */
+  const brokenFilters = new Set<string>();
 
   function fail(err: unknown): void {
     if (!broken) console.warn("Compositor: effects and crossfades are off on this GPU:", err);
@@ -196,8 +204,11 @@ export function createCompositor(gl: WebGL2RenderingContext, opts: CompositorOpt
     capA = freeTarget(gl, capA);
     capB = freeTarget(gl, capB);
     frozen = freeTarget(gl, frozen);
+    spare = freeTarget(gl, spare);
     stage?.dispose();
     stage = null;
+    filters?.dispose();
+    filters = null;
   }
 
   function ensureProgram(): void {
@@ -236,7 +247,7 @@ export function createCompositor(gl: WebGL2RenderingContext, opts: CompositorOpt
   /** `scene.render` for this frame; a throw comes out as the SceneRenderError that names `scene`. */
   function renderOne(f: CompositorFrame, scene: Scene): void {
     try {
-      scene.render(f.ctx, f.frame, f.viewport, f.palette, f.anim, scene === f.scene ? f.drives : f.drivesFor(scene));
+      scene.render(f.ctx, f.frame, f.viewport, f.palette, f.anim, drivesOf(f, scene));
     } catch (err) {
       resetGlState();
       throw new SceneRenderError(scene, err);
@@ -256,6 +267,38 @@ export function createCompositor(gl: WebGL2RenderingContext, opts: CompositorOpt
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, into.fbo);
     gl.blitFramebuffer(0, 0, w, h, 0, 0, into.w, into.h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+
+  const drivesOf = (f: CompositorFrame, scene: Scene): SceneDrives => (scene === f.scene ? f.drives : f.drivesFor(scene));
+
+  function filterOf(f: CompositorFrame, scene: Scene): FilterLook | null {
+    const look = broken ? null : filterLook(scene, () => drivesOf(f, scene));
+    return look && !brokenFilters.has(look.name) ? look : null;
+  }
+
+  /** `scene`'s picture `from` through `look` into `into` (null = the canvas). False where the filter can't be built. */
+  function drawFilter(f: CompositorFrame, scene: Scene, look: FilterLook, from: Target, into: Target | null): boolean {
+    try {
+      filters ??= createFilterStage(gl);
+      filters.draw(look, { sceneId: scene.id, nowMs: f.nowMs, playing: f.anim.song.playing }, from.tex, from.w, from.h, into?.fbo ?? null);
+      return true;
+    } catch (err) {
+      console.warn(`Compositor: the filter "${look.name}" is off on this GPU:`, err);
+      brokenFilters.add(look.name);
+      return false;
+    } finally {
+      resetGlState();
+    }
+  }
+
+  /** `scene`'s capture with `look` over it: filtered into the spare target, which is the capture from now on. */
+  function filtered(f: CompositorFrame, scene: Scene, look: FilterLook | null, cap: Target): Target {
+    if (!look) return cap;
+    spare = sized(spare);
+    if (!drawFilter(f, scene, look, cap, spare)) return cap;
+    const done = spare;
+    spare = cap;
+    return done;
   }
 
   /** A scene's finish amount on this preset (sharedSettings.ts). */
@@ -378,14 +421,23 @@ export function createCompositor(gl: WebGL2RenderingContext, opts: CompositorOpt
       let amount = finishOf(shown, levels);
       if (blend && transition && view) amount = finishOf(transition.outgoing, levels) * (1 - view.mix) + amount * view.mix;
       const house: HouseFinish | null = amount > 0 ? { amount, levels, nowMs: f.nowMs, part: f.viewport } : null;
+      const filter = filterOf(f, shown);
       const needsPass = blend || house !== null || fx.invert || fx.strobe || fx.freeze || blackLevel > 0 || !isNeutralGrade(g);
 
-      if (!needsPass) {
+      if (!needsPass && !filter) {
+        spare = freeTarget(gl, spare);
         renderOne(f, shown);
         return { governable: true };
       }
 
       try {
+        if (!needsPass && filter) {
+          spare = freeTarget(gl, spare);
+          capB = sized(capB);
+          drawSceneInto(f, shown, capB);
+          if (!drawFilter(f, shown, filter, capB, null)) renderOne(f, shown);
+          return { governable: true };
+        }
         ensureProgram();
         const look = effectLook(fx, blackLevel);
         if (fx.freeze && frozen) {
@@ -398,12 +450,14 @@ export function createCompositor(gl: WebGL2RenderingContext, opts: CompositorOpt
         if (blend && transition && view) {
           capA = sized(capA);
           drawSceneInto(f, transition.outgoing, capA);
-          a = capA;
+          a = capA = filtered(f, transition.outgoing, filterOf(f, transition.outgoing), capA);
           mix = view.mix;
         } else {
           capA = freeTarget(gl, capA);
         }
         drawSceneInto(f, shown, capB);
+        capB = filtered(f, shown, filter, capB);
+        if (!blend) a = capB;
         if (fx.freeze) {
           frozen = makeTarget(gl, capB.w, capB.h);
           pass(frozen, a, capB, mix, NO_LOOK, NEUTRAL_GRADE, house);
@@ -426,12 +480,15 @@ export function createCompositor(gl: WebGL2RenderingContext, opts: CompositorOpt
       capA = freeTarget(gl, capA);
       capB = freeTarget(gl, capB);
       frozen = freeTarget(gl, frozen);
+      spare = freeTarget(gl, spare);
       program?.dispose();
       program = null;
       if (vao) gl.deleteVertexArray(vao);
       vao = null;
       stage?.dispose();
       stage = null;
+      filters?.dispose();
+      filters = null;
     },
   };
   return compositor;

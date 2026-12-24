@@ -702,6 +702,28 @@ body.vc-keys-reveal [data-keycap]::after {
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--vc-accent) 70%, transparent);
 }
 
+/* The Filter card's tiles (filterCard.ts): stills in a grid, each named along its
+ * bottom edge. A long press is the tile's own, so a phone's menus for pictures and
+ * text stay away. */
+.vc-tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 8px; }
+.vc-tiles > button {
+  position: relative; aspect-ratio: 8 / 5; padding: 0; border: 0; border-radius: 4px; overflow: hidden;
+  background: #15121c; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14); cursor: pointer;
+  user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+}
+.vc-tiles img { display: block; width: 100%; height: 100%; object-fit: cover; opacity: 0.75; }
+.vc-tiles span {
+  position: absolute; inset: auto 0 0; padding: 12px 5px 4px; text-align: left;
+  font: 400 10px/1.1 ${FONT_MONO}; color: rgba(255, 255, 255, 0.85);
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.8));
+}
+.vc-tiles > [aria-checked="true"] { box-shadow: 0 0 0 1.5px var(--vc-accent), 0 0 12px color-mix(in srgb, var(--vc-accent) 45%, transparent); }
+.vc-tiles > [aria-checked="true"] img { opacity: 1; }
+.vc-tiles > [aria-checked="true"] span { color: #fff; }
+@media (hover: hover) {
+  .vc-tiles > button:hover img { opacity: 1; }
+}
+
 /* The patch bay (deviceMenu.ts): a drive row's input port and pinned/preview highlight.
  *
  * The port is a class rule because drivePortStyle() only writes colour/border/
