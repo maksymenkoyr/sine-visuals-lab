@@ -1,7 +1,7 @@
 export const meta = {
   name: 'scene-deep-check',
   description: 'Per scene: what must stay (record and code), what the pictures show (without having read the record), then one weighed list of changes',
-  whenToUse: 'Run through /scene-factory, after `npm run scene-check` has written its reports.',
+  whenToUse: 'Run through /scene-factory, after `npm run scene-check -- <ids> --before` has written its reports.',
   phases: [
     { title: 'Keep', detail: 'what the owner asked for, and what each control does in the code' },
     { title: 'Look', detail: 'what the strips and song sheets show, scored against the bar' },
@@ -15,7 +15,7 @@ export const meta = {
 //
 // - Keep reads the scene's record and code and never sees the numbers, so it
 //   reports what the owner asked for without arguing for or against a finding.
-// - Look sees only pictures, numbers and the bar (docs/scene-factory.md). It
+// - Look sees only pictures, numbers and the bar (docs/scene-bar.md). It
 //   doesn't know which control someone fought for, so "I can't see this do
 //   anything" is an observation.
 // - Weigh has both, and must say which of the three (numbers, eyes, record)
@@ -28,12 +28,15 @@ export const meta = {
 // Agents that only read run as Explore: it loads neither CLAUDE.md nor the
 // memory index, which lists the owner's past picks.
 //
-// args: { scenes: ['caustics', 'sky'], reports: '<dir with one folder per scene>',
+// args: { scenes: ['caustics', 'sky'], reports: '<cache>/scene-check/before',
 //         repo: '<checkout to read>', steer: { sky: 'the owner\'s words, if any' },
+//         guide: '<checkout whose bar and scene-factory.md count, when repo is an older one>',
 //         notes: { sky: 'ideas from whoever runs the line, for Weigh alone' } }
 
-const { scenes, reports, repo, steer = {}, notes = {} } = args
-const BAR = `${repo}/docs/scene-factory.md`
+const { scenes, reports, repo, guide = repo, steer = {}, notes = {} } = args
+if (!/\/before\/?$/.test(reports)) throw new Error('reports has to be the before/ folder, which `npm run scene-check -- <ids> --before` writes: any other changes while the plan is made')
+const BAR = `${guide}/docs/scene-bar.md`
+const LESSONS = `${guide}/docs/scene-factory.md`
 
 const KEEP = {
   type: 'object',
@@ -171,7 +174,7 @@ const lookOnce = (id, again) =>
     `Row 5 (Sonnet 5.6 · medium): looking at some thirty pictures and judging what a viewer sees; not row 7 because it needs taste and comparison, which a sweep does not.\n\n` +
       `You judge one scene of a browser music visualizer from pictures. You have not seen its history and should not look for it: read only the files named here, by the full paths as written (they are not in the folder you start in).\n\n` +
       again +
-      `1. ${BAR}: the section "The bar", sixteen numbered properties of a finished scene.\n` +
+      `1. ${BAR}: sixteen numbered properties of a finished scene.\n` +
       `2. ${reports}/${id}/moments.jpg: the scene over half a minute of a song (rows are 10 s apart, columns a third of a second), and in silence in the last row. Look at it before anything else and write first_impression from it.\n` +
       `3. ${reports}/${id}/report.md: the measured numbers and what the fast check found.\n` +
       `4. Every picture in ${reports}/${id}/controls/: one strip per control. A row is one value, low to high; the yellow row is the default; "past the end" rows show what lies outside the slider; columns are the same three moments of the same song in every row. LOOK at every strip with the Read tool.\n\n` +
@@ -185,7 +188,7 @@ const lookOnce = (id, again) =>
 const weigh = (id, kept, seen) =>
   agent(
     `Row 3 (Opus 5.6 · medium): merging three sources that disagree into one plan a builder can follow; not row 5 because the call between them is the whole task.\n\n` +
-      `Scene "${id}" of a browser music visualizer, repo ${repo}. The owner's words for this work: "some controls are unneeded, some have bad range either too narrow or too wide and default setup is behind", "delete useless controls", and "bring scenes to the level of scenes in Synesthesia".` +
+      `Scene "${id}" of a browser music visualizer, repo ${repo}. The owner's words for this work: "some controls are unneeded, some have bad range either too narrow or too wide and default setup is behind", "delete useless controls", and to bring their scenes to the level of commercial VJ software.` +
       (steer[id] ? ` For this scene: ${steer[id]}` : '') +
       `\n\nYou have the numbers (${reports}/${id}/report.md, and report.json beside it for every value tried), and two agents' reports below. You may open the strips in ${reports}/${id}/controls/ and moments.jpg to settle a disagreement, and the scene's card and code in ${repo}/src/render/scenes/ to make a change exact.\n\n` +
       `Write the list of changes, in the order to build them.\n` +
@@ -194,9 +197,10 @@ const weigh = (id, kept, seen) =>
       `- range: new min and max such that both ends are worth visiting and every step shows. Keep the default's picture where it is unless you also change the default.\n` +
       `- default: only where another value plainly makes a better first picture or a clearer answer to the music. Check the values together: two better defaults can be worse at once.\n` +
       `- picture: at most three, the ones that raise the scene most for the work. Concrete: what is drawn, where in the code, how bright, what moves it. Within the scene's own idea, never a new scene.\n` +
+      `- If the scene's line in report.md has a note about its light or about looking alike ten seconds later, or the pictures report scores 12, 14 and 15 all below 2, one of the three goes to that, and its check names the value "Light swings" or "Change in 10 s" has to reach: halfway to the finished scenes is a good round. Read "Where light and change come from" in ${LESSONS} before you say what moves it. Taking the scene to a framing, a scale, an arrangement or a light it can already be brought to by hand is not a new scene.\n` +
       `- Aim for a scene a person can learn in a minute: about eight controls in plain view, never more than twelve; what is worth keeping but rarely touched goes behind \`advanced\`.\n` +
       `- Every change names what it rests on and what the next scene-check run must show if it worked.\n` +
-      `- leave: findings you don't act on, with the reason. ask: only what undoes something the owner asked for.\n\n` +
+      `- leave: findings you don't act on, with the reason. One put off for room and not for taste starts with "Next round:". ask: only what undoes something the owner asked for.\n\n` +
       (notes[id] ? `NOTES FROM WHOEVER RUNS THE LINE, not the owner's words; weigh them like any finding: ${notes[id]}\n\n` : '') +
       `Edit nothing.\n\nWHAT MUST STAY AND WHAT THE CODE DOES:\n${JSON.stringify(kept)}\n\nWHAT THE PICTURES SHOW (written without knowing the record):\n${JSON.stringify(seen)}`,
     { label: `weigh ${id}`, phase: 'Weigh', agentType: 'worker', model: 'opus', effort: 'medium', schema: PLAN },

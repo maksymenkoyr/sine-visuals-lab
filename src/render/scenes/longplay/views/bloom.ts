@@ -11,7 +11,7 @@
 // paint ring, 1 squares, 2 ink spatter, 3 blue halo.
 
 export const BLOOM_GLSL = `
-const float FLASH_W = 0.35;
+const float FLASH_W = 0.2;
 const float STROBE_W = 0.3;
 const vec3 B_RED = vec3(1.0, 0.03, 0.03);
 const vec3 B_PINK = vec3(1.0, 0.35, 0.75);
@@ -52,7 +52,7 @@ vec3 viewColor(vec2 p) {
     if (h > 2.2) continue;
     float fade = uLaunchAmp[i] * smoothstep(2.2, 1.2, h);
     float d = sqDist(p, h);
-    sq += B_PINK * (stroke(d, uLaunchSeed[i] > 0.6 ? 6.7 : 1.9) + 0.4 * uGlow * glow(d, 12.0)) * fade;
+    sq += B_PINK * (stroke(d, uLaunchSeed[i] > 0.6 ? 6.7 : 1.9) + 0.45 * halo(d, 12.0)) * fade;
   }
   sq += B_PINK * stroke(sqDist(p, 0.36), 1.9) * 0.6;
   c += sq * layerOn(1);

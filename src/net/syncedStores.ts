@@ -87,6 +87,17 @@ export const VOLATILE_PREFIXES: readonly string[] = ["vibe.silenceGate", "vibe.a
  *  Exact keys, not prefixes: "vibe.set" is a prefix of unrelated keys. */
 export const SHELF_KEYS: ReadonlySet<string> = new Set(["vibe.looks", "vibe.set", "vibe.transition"]);
 
+/** Stores held as `{ scope: { setting: value } }`, the scope being a scene's id
+ *  or `<id>@<variant>` (render/sceneSettings.ts's settingScope). Only the scene
+ *  on screen reads its own scopes, so another scene's entries draw nothing
+ *  until that scene is picked. */
+export const SCENE_STORE_KEYS: ReadonlySet<string> = new Set(["vibe.sceneSettings", "vibe.drives", "vibe.sceneAuto", "vibe.customValues"]);
+
+/** Whether a scope of those stores is `sceneId`'s. */
+export function isScopeOf(scope: string, sceneId: string): boolean {
+  return scope === sceneId || scope.startsWith(`${sceneId}@`);
+}
+
 /** Keys under `vibe.*` that are one device's own and so never join the room
  *  look, though the pop-out still mirrors them: the Looks library (a shelf of
  *  looks, not the look on screen), each window's output/preview

@@ -6,12 +6,14 @@
 // bright knots), and the texels on the border between two patches hold
 // blends of the two, which lie on the straight line between them. Drawing
 // a segment between every pair of neighbouring texels then gives the
-// picture: long straight chords and triangles across the sphere, meeting in
-// white knots, with a few arcs left where the flow has not settled. The
-// knots flare (a separate density pass, glsl.ts's KNOT_VERT), and a colour
-// fringe comes from reading red, green and blue from three moments of the
-// drawn history, so anything that moves splits into colour and anything
-// still stays white. glsl.ts has the shaders, core.ts the pure helpers;
+// picture: long chords and triangles across the sphere, meeting in bright
+// knots, with arcs left where the flow has not settled. Near threads carry
+// one colour and far ones a darker second (core.ts's TINT_PAIRS), and white
+// is left to the knots, which flare (a separate density pass, glsl.ts's
+// KNOT_VERT). A second, coarser tangle several times the size stands dim
+// behind the ball and fills the frame. A slight colour fringe comes from
+// reading red, green and blue from three moments of the drawn history, so
+// what moves fast splits a little. glsl.ts has the shaders, core.ts the pure helpers;
 // docs/scenes/tangle.md is the record (the reference it was measured from,
 // what was tried).
 //
@@ -20,13 +22,16 @@
 // - Re-inflate: on a hit, every position is pulled part of the way home to
 //   the sphere, by the hit's height, over INFLATE_STEPS steps, and the fine
 //   octave crinkles them (CRINKLE_TAU) -- the lines swell back toward a
-//   crinkled sphere and the fringe flares on the slide, then the warp folds
-//   them into lines again.
+//   crinkled sphere, then the warp folds them into lines again. The same hit
+//   wrings the ball round a new axis and lets it spring back (core.ts's
+//   Pluck), which is the part that lands on the beat.
 // - Reset on drop: a drop brings back the whole, freshly crinkled sphere --
-//   the reference's own opening -- and it collapses again.
+//   the reference's own opening -- and it collapses again. The outer tangle
+//   is thrown off the ball as a shell, and the colours move to the next pair.
 // - Drift: the noise field moves, sliding the lines into new shapes,
 //   faster with the mids. Without it, the copies only ever merge: the
 //   tangle would thin to a few lines and stop.
+// - Silence: a slow pull home (SLACK_RATE) lets the threads hang in curves.
 //
 // Time: the warp steps at a fixed STEP_DT with an accumulator, at most
 // MAX_STEPS_PER_FRAME a frame, from the delta of anim.timeSec -- the gallery
@@ -35,7 +40,7 @@
 // about the reference's 1.4 s.
 //
 // Targets: the position texture is two ping-pong pairs of RGBA8 (16 bits an
-// axis, packed as in powder.ts); segments add into one R8 slot of a ring of
+// axis, packed as in powder.ts); segments add into one RG8 slot of a ring of
 // RING_SLOTS at the drawing buffer's size (the history the fringe reads);
 // the glow is a half-res RGBA8 chain and the flares a quarter-res one. All
 // of them are rebuilt when the drawing buffer changes size, which the
@@ -47,7 +52,7 @@ import type { Scene, SceneContext } from "../../scene.ts";
 import { PASSTHROUGH_DRIVES } from "../../drives.ts";
 import { wrapFlow } from "../../noiseHash.ts";
 import { SIM_FRAG, SEG_VERT, SEG_FRAG, KNOT_VERT, KNOT_FRAG, GLOW_SRC_FRAG, BLUR_FRAG, COMPOSITE_FRAG } from "./glsl.ts";
-import { SIDE_BY_PRESET, pickSlot, cameraRotation, createGlide, startGlide, glideStep } from "./core.ts";
+import { SIDE_BY_PRESET, OUTER_SIDE_BY_PRESET, createTintFade, nextTint, tintNow, fadeToWhite, pickSlot, createPluck, pluckAngle, pluckHit, pluckStep, type Rgb, cameraRotation, createGlide, startGlide, glideStep } from "./core.ts";
 import { card, SETTINGS } from "./card.ts";
 
 const ID = card.id;
@@ -55,7 +60,7 @@ const ID = card.id;
 const STEP_DT = 1 / 60;
 const MAX_STEPS_PER_FRAME = 4;
 
-/** Noise offset per step at Pull 1 / Wiggle 1, in uv units. */
+/** Noise offset per step at Pull 1 / a full crinkle, in uv units. */
 const AMP = 0.008;
 const AMP_FINE = 0.01;
 /** The fine octave is a crinkle, not a constant: a reset or a hit sets it
@@ -71,12 +76,26 @@ const FINE_PER_COARSE = 6;
  *  out instead of teleporting -- a one-step jump doubles the whole picture
  *  in the colour fringe. */
 const INFLATE_STEPS = 6;
+/** A kick also wrings the ball (core.ts's Pluck): in radians at its two ends
+ *  per unit of pull, up to PLUCK_MAX. */
+const PLUCK_PER_PULL = 3.5;
+const PLUCK_MAX = 0.9;
+/** The threads brighten by this much per radian while they are wrung, up to
+ *  PLUCK_MAX: twists from hits in quick succession add up. */
+const PLUCK_LIGHT = 0.8;
+const NOT_WRUNG = new Float32Array(9);
+/** Pull home per second while no kick comes. Without it the threads finish
+ *  folding in silence and leave a solid with straight edges; much higher and
+ *  the knots stop flaring. Each kick suspends it for about SLACK_TAU, so it
+ *  never weakens Re-inflate or keeps a song from pulling the threads taut. */
+const SLACK_RATE = 0.7;
+const SLACK_TAU = 2;
 
 /** Noise-field travel per second at Drift 1 with the mids at rest. */
 const DRIFT_RATE = 0.06;
 /** Drift's speed-up from the mids: rate × (DRIFT_FLOOR + DRIFT_SPAN × level). */
-const DRIFT_FLOOR = 0.25;
-const DRIFT_SPAN = 1.5;
+const DRIFT_FLOOR = 0.15;
+const DRIFT_SPAN = 5;
 const DRIFT_REST = 0.5;
 /** The fine octave drifts at this multiple of the coarse one. */
 const FINE_DRIFT = 1.7;
@@ -99,7 +118,7 @@ const GLOW_SIGMA_PX = 13.6 / Math.SQRT2;
  *  so the opening sphere is equally bright at every quality preset. */
 const SEG_GAIN = 0.015;
 /** How much of the lines themselves goes into the glow. */
-const LINE_GLOW = 0.15;
+const LINE_GLOW = 0.45;
 /** The flares: each texel a faint point in a quarter-res target, its
  *  brightness at side 256 (scaled by (256 / side)², the texel count, so a
  *  knot of the same share of the sphere flares the same at every quality
@@ -123,10 +142,34 @@ const GLOW_GAIN = 0.9;
 /** Ground #060607, measured. */
 const GROUND = [6 / 255, 6 / 255, 7 / 255] as const;
 
-/** Frames of segment history kept for the fringe, and the longest delay a
- *  channel gets at Colour fringe 1, in seconds. */
+/** The outer tangle: noise cells round it, its offset per step (it steps at
+ *  half the rate), how fast its noise drifts beside the ball's, and a pull
+ *  home per second that keeps its threads curved. */
+const OUTER_FREQ = 12;
+const OUTER_AMP = AMP * 1.3;
+const OUTER_DRIFT = 0.16;
+const OUTER_SLACK = 0.4;
+/** Its size in ball radii on a 16:9 frame, where it just passes both sides;
+ *  wider frames scale it up as far as the camera allows. */
+const OUTER_SCALE = 2.9;
+const OUTER_SCALE_MAX = 4;
+/** Its turn beside the ball's, its stroke width beside the ball's, and one
+ *  segment's brightness at side 128 and Outer tangle 1. */
+const OUTER_YAW = -0.4;
+const OUTER_STROKE = 2.5;
+/** A segment longer than this (reference-height pixels, at side 128: with fewer
+ *  texels every segment is longer) loses light with its length, or the open mesh
+ *  between the threads shows as a grid. */
+const OUTER_FULL_LEN_PX = 10;
+const OUTER_GAIN = 0.6;
+/** A drop throws it off the ball over this long, this much brighter at first. */
+const BURST_SEC = 1.5;
+const BURST_LIGHT = 2;
+
+/** Frames of segment history kept for the fringe, and how far green lags
+ *  behind red, in seconds (blue lags twice that). */
 const RING_SLOTS = 7;
-const FRINGE_MAX_SEC = 0.05;
+const FRINGE_SEC = 0.014;
 
 function settingFor(key: string): SceneSetting {
   const s = SETTINGS.find((x) => x.key === key);
@@ -146,6 +189,20 @@ function clamp01(x: number): number {
   return x < 0 ? 0 : x > 1 ? 1 : x;
 }
 
+/** One tangle's position state: two ping-pong slots, each two RGBA8
+ *  attachments. */
+interface Positions {
+  a: (WebGLTexture | null)[];
+  b: (WebGLTexture | null)[];
+  fbo: (WebGLFramebuffer | null)[];
+  read: number;
+  side: number;
+}
+
+function createPositions(): Positions {
+  return { a: [null, null], b: [null, null], fbo: [null, null], read: 0, side: 0 };
+}
+
 function createTangleScene(): Scene {
   let simProg: GLProgram | null = null;
   let segProg: GLProgram | null = null;
@@ -156,14 +213,10 @@ function createTangleScene(): Scene {
   let quadVao: WebGLVertexArrayObject | null = null;
   let emptyVao: WebGLVertexArrayObject | null = null;
 
-  // Position state: two ping-pong slots, each two RGBA8 attachments.
-  const posA: (WebGLTexture | null)[] = [null, null];
-  const posB: (WebGLTexture | null)[] = [null, null];
-  const simFbo: (WebGLFramebuffer | null)[] = [null, null];
-  let read = 0;
-  let side = 0;
+  const ball = createPositions();
+  const outer = createPositions();
 
-  // Segment history (R8) and the half-res glow chain.
+  // Segment history (RG8: near threads, far threads) and the half-res glow chain.
   const ring: (WebGLTexture | null)[] = [];
   const ringFbo: (WebGLFramebuffer | null)[] = [];
   const ringTimes = new Float64Array(RING_SLOTS).fill(-Infinity);
@@ -187,9 +240,20 @@ function createTangleScene(): Scene {
   const glide = createGlide();
   /** The fine octave's envelope, 0..1 -- see CRINKLE_TAU. */
   let crinkle = 1;
+  /** 1 on a kick, fading over SLACK_TAU. */
+  let kickRecent = 0;
+  const pluck = createPluck();
+  let kicks = 0;
+  /** The outer tangle's next step starts it over from its sphere. */
+  let outerHome = true;
+  /** Flips each warp step: the outer tangle takes every second one. */
+  let outerTurn = false;
+  /** Seconds since a drop threw the outer tangle off the ball. */
+  let sinceBurst = Infinity;
+  let tint = createTintFade();
 
-  /** Locations for the uniform calls GLProgram has no setter for (uRot's
-   *  matrix, uGround's vec3 from a const tuple). Samplers go through setI. */
+  /** Locations for the uniform calls GLProgram has no setter for (matrices,
+   *  vec3s from tuples). Samplers go through setI. */
   function loc(gl: WebGL2RenderingContext, prog: GLProgram, name: string): WebGLUniformLocation | null {
     let byName = locs.get(prog);
     if (!byName) {
@@ -240,27 +304,25 @@ function createTangleScene(): Scene {
     return f;
   }
 
-  function freeState(gl: WebGL2RenderingContext): void {
+  function freePositions(gl: WebGL2RenderingContext, p: Positions): void {
     for (let i = 0; i < 2; i++) {
-      if (simFbo[i]) gl.deleteFramebuffer(simFbo[i]);
-      if (posA[i]) gl.deleteTexture(posA[i]);
-      if (posB[i]) gl.deleteTexture(posB[i]);
-      simFbo[i] = posA[i] = posB[i] = null;
+      if (p.fbo[i]) gl.deleteFramebuffer(p.fbo[i]);
+      if (p.a[i]) gl.deleteTexture(p.a[i]);
+      if (p.b[i]) gl.deleteTexture(p.b[i]);
+      p.fbo[i] = p.a[i] = p.b[i] = null;
     }
   }
 
-  function buildState(gl: WebGL2RenderingContext, n: number): void {
-    freeState(gl);
+  function buildPositions(gl: WebGL2RenderingContext, p: Positions, n: number): void {
+    freePositions(gl, p);
     for (let i = 0; i < 2; i++) {
-      posA[i] = makeTexture(gl, gl.RGBA8, gl.RGBA, n, n, gl.NEAREST);
-      posB[i] = makeTexture(gl, gl.RGBA8, gl.RGBA, n, n, gl.NEAREST);
-      simFbo[i] = attach(gl, [posA[i], posB[i]], "sim");
+      p.a[i] = makeTexture(gl, gl.RGBA8, gl.RGBA, n, n, gl.NEAREST);
+      p.b[i] = makeTexture(gl, gl.RGBA8, gl.RGBA, n, n, gl.NEAREST);
+      p.fbo[i] = attach(gl, [p.a[i], p.b[i]], "sim");
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    side = n;
-    read = 0;
-    startGlide(glide, 1, 1);
-    crinkle = 1;
+    p.side = n;
+    p.read = 0;
   }
 
   function freeTargets(gl: WebGL2RenderingContext): void {
@@ -292,7 +354,7 @@ function createTangleScene(): Scene {
     if (w === targetW && h === targetH && ring.length === RING_SLOTS) return;
     freeTargets(gl);
     for (let i = 0; i < RING_SLOTS; i++) {
-      const t = makeTexture(gl, gl.R8, gl.RED, w, h, gl.LINEAR);
+      const t = makeTexture(gl, gl.RG8, gl.RG, w, h, gl.LINEAR);
       ring.push(t);
       ringFbo.push(attach(gl, [t], "history"));
       gl.clearColor(0, 0, 0, 1);
@@ -330,7 +392,10 @@ function createTangleScene(): Scene {
       // The segment pass addresses everything by gl_InstanceID/gl_VertexID
       // and has no attributes, so it draws from an empty VAO.
       emptyVao = gl.createVertexArray();
-      buildState(gl, SIDE_BY_PRESET[ctx.quality.preset]);
+      buildPositions(gl, ball, SIDE_BY_PRESET[ctx.quality.preset]);
+      buildPositions(gl, outer, OUTER_SIDE_BY_PRESET[ctx.quality.preset]);
+      startGlide(glide, 1, 1);
+      crinkle = 1;
       freeTargets(gl);
       ensureTargets(gl);
       head = 0;
@@ -338,6 +403,13 @@ function createTangleScene(): Scene {
       accumulator = 0;
       phase = 0;
       yaw = 0;
+      kickRecent = 0;
+      pluck.at.fill(0);
+      pluck.speed.fill(0);
+      outerHome = true;
+      outerTurn = false;
+      sinceBurst = Infinity;
+      tint = createTintFade();
     },
 
     render(ctx, _frame, viewport, _palette, anim, drives = PASSTHROUGH_DRIVES) {
@@ -351,29 +423,44 @@ function createTangleScene(): Scene {
 
       const detail = Math.round(value("detail"));
       const pull = value("pull");
-      const wiggle = value("wiggle");
       const inflate = value("inflate");
       const reset = value("reset");
       const drift = value("drift");
+      const colour = value("colour");
+      const outerLevel = value("outer");
       const lines = value("lines");
       const glow = value("glow");
-      const fringe = value("fringe");
       const spin = value("spin");
       const size = value("size");
 
       // Edges are consumed once a render, not once a step; the pull they
       // ask for runs over the next INFLATE_STEPS steps.
       const inflateFired = drives.fired("inflate", anim.song.kickOnset);
+      kickRecent = inflateFired ? 1 : kickRecent * Math.exp(-dt / SLACK_TAU);
       if (inflate > 0.02 && inflateFired) {
         const pullHome = clamp01(inflate * drives.value("inflate", anim.song.kickPulse) * drives.hitSize("inflate"));
         startGlide(glide, pullHome, INFLATE_STEPS);
         crinkle = Math.max(crinkle, clamp01(pullHome * CRINKLE_PER_PULL));
+        // A new axis each kick: golden-ratio steps never line two up.
+        kicks++;
+        const y = 1 - 2 * ((kicks * 0.618034) % 1);
+        const turn = kicks * 2.4;
+        const flat = Math.sqrt(1 - y * y);
+        const axis: Rgb = [flat * Math.cos(turn), y, flat * Math.sin(turn)];
+        pluckHit(pluck, clamp01(pullHome * PLUCK_PER_PULL) * PLUCK_MAX, axis);
       }
+      pluckStep(pluck, dt);
       const resetFired = drives.fired("reset", anim.dropOnset);
       if (reset > 0.02 && resetFired) {
         const resetAmount = reset * drives.hitSize("reset");
         startGlide(glide, clamp01(resetAmount), INFLATE_STEPS);
         crinkle = Math.max(crinkle, clamp01(resetAmount));
+        outerHome = true;
+        sinceBurst = 0;
+        nextTint(tint);
+      } else {
+        sinceBurst += dt;
+        tint.since += dt;
       }
 
       const mids = clamp01(drives.value("drift", anim.mid, DRIFT_REST));
@@ -382,28 +469,51 @@ function createTangleScene(): Scene {
 
       // --- warp steps ---
       const freq = Math.max(1, detail);
-      const freqFine = Math.max(2, Math.round(detail * FINE_PER_COARSE));
       accumulator += dt;
       let steps = 0;
+      const slack = SLACK_RATE * STEP_DT * (1 - kickRecent);
       gl.disable(gl.BLEND);
       gl.disable(gl.DEPTH_TEST);
+      const quad = quadVao;
+      const sim = simProg;
+      const warp = (p: Positions, step: { freq: number; amp: number; ampFine: number; phase: number; blend: number }): void => {
+        const write = 1 - p.read;
+        const freqFine = Math.max(2, Math.round(step.freq * FINE_PER_COARSE));
+        gl.bindFramebuffer(gl.FRAMEBUFFER, p.fbo[write]);
+        gl.viewport(0, 0, p.side, p.side);
+        sim.use();
+        sampler(gl, sim, "uPosA", 0, p.a[p.read]);
+        sampler(gl, sim, "uPosB", 1, p.b[p.read]);
+        sim.setF("uSide", p.side);
+        sim.setF("uAmp", step.amp);
+        sim.setF("uFreq", step.freq);
+        sim.setF("uAmpFine", step.ampFine);
+        sim.setF("uFreqFine", freqFine);
+        sim.setF("uPhase", wrapFlow(step.phase));
+        sim.setF("uPhaseFine", wrapFlow(step.phase * FINE_DRIFT + 11.3));
+        sim.setF("uBlend", step.blend);
+        drawFullscreenQuad(gl, quad);
+        p.read = write;
+      };
       while (accumulator >= STEP_DT && steps < MAX_STEPS_PER_FRAME) {
-        const write = 1 - read;
-        gl.bindFramebuffer(gl.FRAMEBUFFER, simFbo[write]);
-        gl.viewport(0, 0, side, side);
-        simProg.use();
-        sampler(gl, simProg, "uPosA", 0, posA[read]);
-        sampler(gl, simProg, "uPosB", 1, posB[read]);
-        simProg.setF("uSide", side);
-        simProg.setF("uAmp", AMP * pull);
-        simProg.setF("uFreq", freq);
-        simProg.setF("uAmpFine", AMP_FINE * wiggle * crinkle);
-        simProg.setF("uFreqFine", freqFine);
-        simProg.setF("uPhase", wrapFlow(phase));
-        simProg.setF("uPhaseFine", wrapFlow(phase * FINE_DRIFT + 11.3));
-        simProg.setF("uBlend", glideStep(glide));
-        drawFullscreenQuad(gl, quadVao);
-        read = write;
+        warp(ball, {
+          freq,
+          amp: AMP * pull,
+          ampFine: AMP_FINE * crinkle,
+          phase,
+          blend: Math.max(glideStep(glide), slack),
+        });
+        outerTurn = !outerTurn;
+        if (outerLevel > 0 && (outerTurn || outerHome)) {
+          warp(outer, {
+            freq: OUTER_FREQ,
+            amp: OUTER_AMP,
+            ampFine: 0,
+            phase: phase * OUTER_DRIFT + 37,
+            blend: outerHome ? 1 : OUTER_SLACK * 2 * STEP_DT,
+          });
+          outerHome = false;
+        }
         crinkle *= Math.exp(-STEP_DT / CRINKLE_TAU);
         accumulator -= STEP_DT;
         steps++;
@@ -426,32 +536,49 @@ function createTangleScene(): Scene {
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.ONE, gl.ONE);
       segProg.use();
-      cameraRotation(yaw, PITCH, rot);
-      const camera = (prog: GLProgram): void => {
-        sampler(gl, prog, "uPosA", 0, posA[read]);
-        sampler(gl, prog, "uPosB", 1, posB[read]);
-        prog.setF("uSide", side);
-        gl.uniformMatrix3fv(loc(gl, prog, "uRot"), false, rot);
+      const camera = (prog: GLProgram, p: Positions, turn: number, zoom: number, wrung: Float32Array): void => {
+        sampler(gl, prog, "uPosA", 0, p.a[p.read]);
+        sampler(gl, prog, "uPosB", 1, p.b[p.read]);
+        prog.setF("uSide", p.side);
+        gl.uniformMatrix3fv(loc(gl, prog, "uRot"), false, cameraRotation(turn, PITCH, rot));
         prog.setF("uCamDist", CAM_DIST);
-        prog.setF("uFocal", SPHERE_HALF_HEIGHTS * size * Math.sqrt(CAM_DIST * CAM_DIST - 1));
+        gl.uniformMatrix3fv(loc(gl, prog, "uPluck"), false, wrung);
+        prog.setF("uFocal", SPHERE_HALF_HEIGHTS * zoom * Math.sqrt(CAM_DIST * CAM_DIST - 1));
         prog.setV2("uRoomPx", roomW, roomH);
         prog.setV4("uViewport", viewport.x, viewport.y, viewport.w, viewport.h);
       };
-      camera(segProg);
-      segProg.setF("uHalfW", Math.max(0.5, STROKE_HALF_PX * pxScale));
-      segProg.setF("uGain", SEG_GAIN * (256 / side) * lines);
       gl.bindVertexArray(emptyVao);
-      gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, side * side * 2);
+      const halfW = Math.max(0.5, STROKE_HALF_PX * pxScale);
+      if (outerLevel > 0) {
+        // Thrown off the ball by a drop: from its size out to the resting one.
+        const out = 1 - clamp01(1 - sinceBurst / BURST_SEC) ** 3;
+        const rest = Math.min(OUTER_SCALE_MAX, OUTER_SCALE * Math.max(1, roomW / roomH / (16 / 9)));
+        camera(segProg, outer, yaw * OUTER_YAW, 1, NOT_WRUNG);
+        segProg.setF("uOuter", 1);
+        segProg.setF("uScale", 1 + (rest - 1) * out);
+        segProg.setF("uHalfW", halfW * OUTER_STROKE);
+        segProg.setF("uFullLen", OUTER_FULL_LEN_PX * pxScale * (128 / outer.side));
+        segProg.setF("uGain", OUTER_GAIN * (128 / outer.side) * outerLevel * (1 + (BURST_LIGHT - 1) * (1 - out)));
+        gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, outer.side * outer.side * 2);
+      }
+      camera(segProg, ball, yaw, size, pluck.at);
+      segProg.setF("uOuter", 0);
+      segProg.setF("uScale", 1);
+      segProg.setF("uHalfW", halfW);
+      segProg.setF("uGain", SEG_GAIN * (256 / ball.side) * lines * (1 + PLUCK_LIGHT * PLUCK_MAX * clamp01(pluckAngle(pluck) / PLUCK_MAX)));
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, ball.side * ball.side * 2);
       gl.disable(gl.BLEND);
 
       // --- the fringe: which history slot each channel reads ---
-      const delay = FRINGE_MAX_SEC * clamp01(fringe);
-      const slotG = pickSlot(ringTimes, head, now, delay);
-      const slotB = pickSlot(ringTimes, head, now, 2 * delay);
+      const slotG = pickSlot(ringTimes, head, now, FRINGE_SEC);
+      const slotB = pickSlot(ringTimes, head, now, 2 * FRINGE_SEC);
+      const { near: nearCol, far: farCol } = fadeToWhite(tintNow(tint), colour);
       const bindFringe = (prog: GLProgram): void => {
         sampler(gl, prog, "uSegR", 0, ring[head]);
         sampler(gl, prog, "uSegG", 1, ring[slotG]);
         sampler(gl, prog, "uSegB", 2, ring[slotB]);
+        gl.uniform3f(loc(gl, prog, "uNearCol"), nearCol[0], nearCol[1], nearCol[2]);
+        gl.uniform3f(loc(gl, prog, "uFarCol"), farCol[0], farCol[1], farCol[2]);
       };
 
       // --- glow: the fringed picture at half res, blurred twice ---
@@ -469,6 +596,7 @@ function createTangleScene(): Scene {
       gl.bindFramebuffer(gl.FRAMEBUFFER, glowFbo[1]);
       sampler(gl, blurProg, "uSrc", 0, glowTex[0]);
       blurProg.setF("uKnee", 0);
+      blurProg.setF("uRoot", 0);
       blurProg.setV2("uStep", tap / gw, 0);
       drawFullscreenQuad(gl, quadVao);
       gl.bindFramebuffer(gl.FRAMEBUFFER, glowFbo[0]);
@@ -487,17 +615,18 @@ function createTangleScene(): Scene {
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.ONE, gl.ONE);
       knotProg.use();
-      camera(knotProg);
+      camera(knotProg, ball, yaw, size, pluck.at);
       knotProg.setF("uPointPx", Math.max(1, (FLARE_POINT_PX * pxScale) / FLARE_DIVISOR));
-      knotProg.setF("uGain", FLARE_POINT_GAIN * (256 / side) * (256 / side));
+      knotProg.setF("uGain", FLARE_POINT_GAIN * (256 / ball.side) ** 2);
       gl.bindVertexArray(emptyVao);
-      gl.drawArrays(gl.POINTS, 0, side * side);
+      gl.drawArrays(gl.POINTS, 0, ball.side * ball.side);
       gl.disable(gl.BLEND);
       // The blur's own sigma is two taps: a tap is sigma / 2 target pixels.
       const coreTap = Math.max(0.5, (FLARE_CORE_SIGMA_PX * pxScale) / FLARE_DIVISOR / 2);
-      const haloTap = Math.max(0.5, (FLARE_HALO_SIGMA_PX * pxScale) / FLARE_DIVISOR / 2);
+      // The kernel is cut at two sigma, which a halo shows as the edge of a
+      // disc: two rounds of a narrower blur have the same sigma and no edge.
+      const haloTap = Math.max(0.5, (FLARE_HALO_SIGMA_PX * pxScale) / FLARE_DIVISOR / 2 / Math.SQRT2);
       const blur = blurProg;
-      const quad = quadVao;
       const flareBlur = (from: number, to: number, knee: number, sx: number, sy: number): void => {
         gl.bindFramebuffer(gl.FRAMEBUFFER, flareFbo[to]);
         sampler(gl, blur, "uSrc", 0, flareTex[from]);
@@ -506,9 +635,12 @@ function createTangleScene(): Scene {
         drawFullscreenQuad(gl, quad);
       };
       blurProg.use();
+      blurProg.setF("uRoot", 1);
       flareBlur(0, 1, FLARE_KNEE, coreTap, 0);
       flareBlur(1, 2, 0, 0, coreTap);
       flareBlur(2, 1, 0, haloTap, 0);
+      flareBlur(1, 0, 0, 0, haloTap);
+      flareBlur(0, 1, 0, haloTap, 0);
       flareBlur(1, 0, 0, 0, haloTap);
 
       // --- composite ---
@@ -539,7 +671,8 @@ function createTangleScene(): Scene {
 
     dispose(ctx: SceneContext) {
       const { gl } = ctx;
-      freeState(gl);
+      freePositions(gl, ball);
+      freePositions(gl, outer);
       freeTargets(gl);
       if (quadVao) gl.deleteVertexArray(quadVao);
       if (emptyVao) gl.deleteVertexArray(emptyVao);

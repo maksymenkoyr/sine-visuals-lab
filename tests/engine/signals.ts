@@ -56,6 +56,32 @@ export function addHat(x: Float32Array, at: number, gain = 0.3, seed = 2): void 
   }
 }
 
+/** A snare: a falling 200 Hz tone under a 60 ms noise burst. */
+export function addSnare(x: Float32Array, at: number, gain = 0.5, seed = 3): void {
+  const r = rng(seed);
+  let ph = 0;
+  const start = Math.round(at * SR);
+  for (let i = 0; i < 0.2 * SR && start + i < x.length; i++) {
+    const t = i / SR;
+    ph += (2 * Math.PI * (180 + 60 * Math.exp(-t / 0.02))) / SR;
+    x[start + i] += gain * 0.6 * (Math.sin(ph) * Math.exp(-t / 0.05) + (r() * 2 - 1) * Math.exp(-t / 0.06));
+  }
+}
+
+/** A bar of four beats over and over: 16 steps a drum, `x` full, `o` half as loud. Hats on every other step. */
+export function drumBars(seconds: number, bpm: number, kick: string, snare: string): Float32Array {
+  const x = new Float32Array(Math.round(seconds * SR));
+  const gain = (steps: string, s: number) => ({ x: 1, o: 0.5 })[steps[s]] ?? 0;
+  for (let n = 0; (n * 15) / bpm < seconds; n++) {
+    const t = (n * 15) / bpm;
+    const s = n % 16;
+    if (gain(kick, s)) addKick(x, t, 0.8 * gain(kick, s), n + 1);
+    if (gain(snare, s)) addSnare(x, t, 0.5 * gain(snare, s), n + 5);
+    if (s % 2 === 0) addHat(x, t, 0.25, n + 9);
+  }
+  return x;
+}
+
 /** Kicks on every beat and hats on the off-beats, from `from` to `to` seconds. */
 export function groove(seconds: number, bpm: number, from = 0, to = seconds): Float32Array {
   const x = new Float32Array(Math.round(seconds * SR));

@@ -22,7 +22,7 @@
 // pixels out of the page.
 
 import { AB_SCALE, CELL_BYTES, compareRuns, GRID, lookDistance, lookOf, measureRun, miniOf } from "../sceneCheckLib.mjs";
-import { FEED_FPS, FIELDS, frameAt } from "./feedFormat.mjs";
+import { FEED_FPS, FIELDS, frameAt, hammer } from "./feedFormat.mjs";
 
 const clock = window.__clock;
 const WARM_SEC = 20;
@@ -284,8 +284,9 @@ function breathe() {
 /** One run. `req`: scene, feed, from and sec (the measured window on the
  *  feed's clock), and optionally settleSec, fps (drawn frames; the music always
  *  ticks at the feed's own rate, and `hz` must divide it), hz, seed,
- *  set {key: value}, mute [keys], palette, quality (a preset of the app's), size [w, h], shots [seconds into the window], shotWidth,
- *  keep (a name), mini (send a small copy out), lookEvery (seconds: also a look
+ *  set {key: value}, mute [keys], strong [keys: two full-weight wires on each], palette, quality (a preset of the app's), size [w, h],
+ *  kickEvery (seconds: hammer() in place of the song's own kicks), playedSec (seconds the song has gone round before the run draws, at least WARM_SEC: signals that settle
+ *  over minutes are then where a long song leaves them), shots [seconds into the window], shotWidth, keep (a name), mini (send a small copy out), lookEvery (seconds: also a look
  *  for each such stretch). */
 async function run(req) {
   const data = await feed(req.feed);
@@ -302,7 +303,8 @@ async function run(req) {
   const start = Math.round(req.from * FEED_FPS);
   const end = Math.min(frames, start + Math.round(req.sec * FEED_FPS));
   const drawFrom = Math.max(0, start - Math.round((req.settleSec ?? 1.5) * FEED_FPS));
-  const warmFrom = Math.max(0, drawFrom - WARM_SEC * FEED_FPS);
+  const warmFrom = req.playedSec ? drawFrom - Math.round(Math.max(WARM_SEC, req.playedSec) * FEED_FPS) : Math.max(0, drawFrom - WARM_SEC * FEED_FPS);
+  const clockFrom = Math.min(0, warmFrom); // the app's clock never runs below 0
   const samples = [];
   const level = [];
   const kicks = [];
@@ -324,7 +326,8 @@ async function run(req) {
   asked.length = 0;
   try {
     gl.viewport(0, 0, w, h);
-    player = await freshApp().open(gl, { scene: req.scene, set: req.set ?? {}, mute: req.mute ?? [], palette: req.palette ?? "neon", quality: req.quality ?? "high", dt });
+    localStorage.clear(); // a strong wire is saved like a person's own, and would be there for the next run
+    player = await freshApp().open(gl, { scene: req.scene, set: req.set ?? {}, mute: req.mute ?? [], strong: req.strong ?? [], palette: req.palette ?? "neon", quality: req.quality ?? "high", dt });
     player.mount();
     await mediaArrived();
     let slice = clock.realNow();
@@ -335,7 +338,10 @@ async function run(req) {
       // The canvas is only sure to hold the picture right after a draw, so
       // samples and photographs wait for one.
       const draws = i >= drawFrom && (start - i) % drawEvery === 0;
-      player.tick(frameAt(data, i, i * dt), clock.ms, draws ? "draw" : i >= drawFrom ? "hear" : "warm");
+      const row = ((i % frames) + frames) % frames;
+      const frame = frameAt(data, row, (i - clockFrom) * dt);
+      if (req.kickEvery) hammer(frame, (i - warmFrom) * dt, req.kickEvery);
+      player.tick(frame, clock.ms, draws ? "draw" : i >= drawFrom ? "hear" : "warm");
       mark = spend(i >= drawFrom ? "draw" : "warm", mark);
       if (i >= start && data[i * FIELDS.length + KICK] > 0) kicks.push((i - start) * dt);
       if (i >= start && draws) {
@@ -406,7 +412,7 @@ async function listen({ scene, feeds: ids }) {
     clock.ms = 1000;
     clock.state = 7919;
     try {
-      const player = await freshApp().open(gl, { scene, set: {}, mute: [], palette: "neon", dt });
+      const player = await freshApp().open(gl, { scene, set: {}, mute: [], strong: [], palette: "neon", dt });
       const bins = player.wired.map(() => []);
       for (let i = 0; i < data.length / FIELDS.length; i++) {
         clock.ms = 1000 + i * dt * 1000;

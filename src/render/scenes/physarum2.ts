@@ -1,11 +1,11 @@
 import { NUM_BANDS } from "../../audio/types.ts";
 import { createProgram, createFullscreenQuad, drawFullscreenQuad, type GLProgram } from "../gl.ts";
-import { PALETTE_GLSL } from "../palette.ts";
 import type { SceneSetting } from "../sceneSettings.ts";
 import type { Scene, SceneContext, Viewport } from "../scene.ts";
 import { FULL_VIEWPORT } from "../scene.ts";
 import { COMMON_UNIFORMS_GLSL, DRIVE_GLSL, ROOM_UV_GLSL, settingUniformName, uploadCommonUniforms } from "../sceneCommon.ts";
 import { resolveSceneSetting } from "../autoTune.ts";
+import { targetFrameIntervalMs } from "../framePace.ts";
 import { grainTextureSide } from "./grainTexture.ts";
 import { FLOAT_HASH_GLSL } from "../noiseHash.ts";
 import { PASSTHROUGH_DRIVES } from "../drives.ts";
@@ -19,6 +19,22 @@ import {
 } from "../standout.ts";
 import { publishSettingMarks } from "../settingMarks.ts";
 import { ATTRACT_ROWS, packTouch, smellWeight } from "./physarum2Affinity.ts";
+import {
+  advanceInkLight,
+  advanceInkRings,
+  advanceLean,
+  advancePath,
+  brightnessLight,
+  createInkLight,
+  createInkRings,
+  lineAlone,
+  litRegion,
+  loudLight,
+  PATH_LEAN_REST,
+  pathNet,
+  travelShare,
+  RING_COUNT,
+} from "./physarum2Path.ts";
 import { createSynergyTracker, wrapTurn } from "./physarum2Synergy.ts";
 import { createAgentSorter } from "./physarum2Sort.ts";
 import {
@@ -28,15 +44,11 @@ import {
   exciteSettings,
   lifeSettings,
   MOTION_JACK_GAIN,
-  nutrientSettings,
-  SEED_SPREAD_MAX,
-  SEED_SPREAD_MIN,
   sensorSettings,
   SETTINGS,
   SPECIES_COUNT,
   STAIN_JACK_GAIN,
   stainSettings,
-  strideSettings,
   touchSettings,
   turnSettings,
 } from "./physarum2.card.ts";
@@ -44,8 +56,7 @@ import {
   clamp01,
   DEPOSIT,
   hueRotateRGB,
-  lerp,
-  NUTRIENT_REST,
+  tintStrain,
   resolveStrainEffective,
   rgbToHsl,
   STRAINS,
@@ -118,15 +129,15 @@ export { ATTRACT_ROWS };
 // StandoutTrigger: a climb that stands out from the everyday ones, with
 // Dose's own "Dose threshold" jack and graph line) behind physarum.ts's own
 // reseed refractory, but doesn't scatter the chosen agents across the whole field
-// the way physarum.ts's reseed does: they drop into a small disc (the
-// "Spread" setting's radius) around one hash-chosen point per epoch, so a
-// beat reads as a new colony visibly sprouting from a point rather than a
-// field-wide reseed. A reseeded agent's strain never changes — only where
-// it is and which way it's facing resets ("Auto-inject from" can still
-// restrict which strain gets picked in the first place).
+// the way physarum.ts's reseed does: they drop into a soft disc (doseRadius: a
+// bigger Dose makes a wider bloom, not a denser one) around one hash-chosen
+// point on screen per epoch, so a beat reads as a new colony sprouting from a
+// point. Only one strain jumps per epoch and the strains take turns: four at
+// once in one small spot add up to a white disc. A reseeded agent's strain
+// never changes.
 //
 // Per-strain settings and the Strains panel (2026-09-27): every strain got
-// its own Nutrient/Sensor range/Turn angle/Speed/Excitability/Stain controls
+// its own Sensor range/Turn angle/Excitability/Stain controls
 // (src/render/sceneItems.ts's `defineItems`, family "strain") plus a full
 // Affinity matrix (`defineItemPairs`, `att<i><j>`, defaulting to
 // ATTRACT_ROWS) instead of the old fixed SPECIES/ATTRACT_ROWS/PALETTE
@@ -135,9 +146,9 @@ export { ATTRACT_ROWS };
 // boxes + the selected strain's rows + the Affinity block, inside the
 // device menu's Scene card — see src/ui/widgets/itemBoxes.ts. STRAINS is now
 // the one source of truth for a strain's *identity* (code, base colour, the
-// fixed sensor-layout angle); its *motion and reactivity* are the generated
+// fixed sensor-layout angle and step length); its *motion and reactivity* are the generated
 // settings, resolved live in JS each frame (see "Uniform budget" below) —
-// LEGACY_MOTION exists only to derive the sensor/turn/stride sliders'
+// LEGACY_MOTION exists only to derive the sensor/turn sliders'
 // defaults so the shipped look is unchanged (tests/physarum2.test.ts checks
 // the round trip). Touch (`defineItemPairs`, `touch<i><j>`, `diagonal:
 // false` — a strain doesn't touch its own trail through this control,
@@ -214,6 +225,15 @@ export { ATTRACT_ROWS };
 // than his. The final clamp is a hard min(), not physarum.ts's softer
 // Reinhard roll-off — that's what keeps the strains reading as discrete,
 // saturated territories instead of bleeding toward white where they overlap.
+// The ink is lit from the upper left as if it stood off the plate (inkHeight),
+// so roads read as wet tubes; the haze between them stays flat. Last comes how
+// much light falls on it: one lit region (litMask) with the rest of the net
+// thin and dim behind it, a light that rises on a hit and falls within half a
+// second, and a ring that runs out through the lines from the lit place.
+//
+// The net also travels by itself, between long roads and a maze and between
+// threads and ribbons, about once a minute (the `travel` setting):
+// physarum2Path.ts's header has that path, the region, the light and the rings.
 //
 // Fogleman's extras (2026-10-02) — more ideas from studying his repo, each
 // written independently and each its own control (the scene record's
@@ -225,7 +245,7 @@ export { ATTRACT_ROWS };
 //   as Territory (createPixelReadback, kickCensus) — but on every device while `level` is
 //   above 0, since it changes the picture. levelPeaks/levelGainsFull turn
 //   that into one gain per strain that evens their brightest roads out
-//   around the geometric mean (so Exposure still owns the overall
+//   around the geometric mean (so Brightness still owns the overall
 //   brightness), glided over LEVEL_TAU and blended in by the setting
 //   (`uLevelGain`, exactly 1 at 0).
 // - **Wander** (`wander`): his alternative, unused turn rule picks among the
@@ -268,7 +288,7 @@ export { ATTRACT_ROWS };
 // - **Switching** (Headcount): SIM_FRAG lets an agent join the strain whose
 //   ink *per agent* under it outweighs its own — see SWITCH_MAX's comment
 //   for the rule and why it is per agent. The split between strains is a
-//   result of the other settings (Nutrient, Trail life, Sensor range, …),
+//   result of the other settings (Excitability, Trail life, Sensor range, …),
 //   not a setting; `switching` only says how readily agents move, 0 keeping
 //   every agent in its strain.
 // - **command("inject", {x,y,strain})**: x,y are 0..1 in the *screen* space
@@ -278,14 +298,12 @@ export { ATTRACT_ROWS };
 //   its exact inverse) maps that tap through the last viewport/resolution
 //   this scene actually rendered at into field space, queuing a one-shot the
 //   next render() applies on its first SIM step: agents chosen by the
-//   existing per-agent hash, with probability the "seed" (Dose) setting's
+//   existing per-agent hash, with a probability from the "seed" (Dose) setting's
 //   *stored* amount (no drive — the drive only decides the automatic
-//   trigger, see GLOBAL_SETTINGS below), move into a disc of radius
-//   "seedSpread" around the point and are converted to `strain`. The
-//   automatic beat-triggered reseed shares the same disc-placement code but
-//   never converts species (`seedFrom` restricts which strain it may move
-//   agents *from*, matching the "Physarum Lab" prototype's own rule that
-//   auto-injection keeps strains).
+//   trigger, see GLOBAL_SETTINGS below), move into the same soft disc
+//   (doseRadius) around the point and are converted to `strain`. It
+//   draws from all four strains, so it takes PIPETTE_SHARE of Dose to move
+//   about as many agents as a hit moves of one.
 // - **command("rebalance")**: a one-shot SIM pass setting every agent's
 //   species back to its texel index mod SPECIES_COUNT — the exact
 //   distribution seedAgents() starts from.
@@ -338,6 +356,41 @@ const STEP_RATE_MAX = 120;
  *  drops the backlog instead of ever catching up in one burst. */
 export const MAX_STEPS_PER_FRAME = 3;
 
+/** A new dish is noise until its lines have found each other, so for this many
+ *  steps it grows at GROW_RATE, whatever the music does. */
+export const GROW_STEPS = 270;
+/** Two steps in a 60 fps frame, what a fast Crawl speed costs anyway. More, and
+ *  a slower GPU can miss its frame budget for so long that governor.ts lowers
+ *  the resolution. */
+export const GROW_RATE = 120;
+/** A frame this much longer than the usual one is late (governor.ts's own line
+ *  is close). */
+const GROW_LATE_MULT = 1.3;
+
+/** How much of GROW_RATE a growing dish may use, 0..1: halved by every late
+ *  frame, back within a third of a second of frames on time. At 0 it runs at
+ *  the music's own pace. `usualSec` is the shortest frame since the dish was
+ *  seeded, not the preset's target: Energy saving and the gallery draw fewer
+ *  frames on purpose. A dish starts at 0, so that frame is measured without
+ *  the extra steps. */
+export function growBoost(prev: number, frameSec: number, usualSec: number): number {
+  return frameSec > usualSec * GROW_LATE_MULT ? prev * 0.5 : Math.min(1, prev + 0.05);
+}
+
+/** A scene that has just been picked stays dark until its net shows. In
+ *  seconds, not steps: a slow device must not sit on a black screen. */
+export const OPEN_DARK_SEC = 0.6;
+export const OPEN_LIT_SEC = 1.2;
+/** The most one frame adds to that time, so a stall while shaders compile
+ *  doesn't use up the dark before the dish has grown at all. */
+const OPEN_FRAME_MAX_SEC = 0.25;
+
+/** The light of a scene `sec` seconds after it was picked, 0..1. */
+export function openLight(sec: number): number {
+  const x = Math.min(1, Math.max(0, (sec - OPEN_DARK_SEC) / (OPEN_LIT_SEC - OPEN_DARK_SEC)));
+  return x * x * (3 - 2 * x);
+}
+
 /** Fixed-rate step accumulator: given the elapsed dt and the Crawl-speed-
  *  mapped step rate, returns how many simulation steps render() should run
  *  this frame (capped at MAX_STEPS_PER_FRAME) and the accumulator's next
@@ -369,9 +422,11 @@ const CRAWL_LEVEL_GAIN = 60;
 /** Speed pump's own accumulator: one hit's decaying envelope adds up to about
  *  CRAWL_PUMP_ACCEL * amount * (the envelope's area) steps/s, which then
  *  coasts back with time constant CRAWL_PUMP_RELEASE_SEC; CRAWL_PUMP_VEL_CAP
- *  keeps a dense run of hits from accumulating without bound. */
-const CRAWL_PUMP_ACCEL = 220;
-const CRAWL_PUMP_RELEASE_SEC = 1.5;
+ *  keeps a dense run of hits from accumulating without bound. The release is
+ *  well under a beat on purpose: with Caustics' long coast, kicks half a
+ *  second apart pile into one steady speed and none of them shows. */
+const CRAWL_PUMP_ACCEL = 600;
+const CRAWL_PUMP_RELEASE_SEC = 0.3;
 const CRAWL_PUMP_VEL_CAP = 60;
 /** Hard ceiling on the summed rate. Past this the stepper only drops backlog
  *  (MAX_STEPS_PER_FRAME at 60 fps is 180 steps/s) and costs GPU for nothing. */
@@ -387,7 +442,9 @@ export function createCrawlPumpState(): CrawlPumpState {
 
 /** Advances Speed pump's velocity in place: `input` (0..1, whatever the
  *  "speedPump" driver is wired to — a kick's decaying envelope by default)
- *  accelerates `vel` by `CRAWL_PUMP_ACCEL * amount * input * dtSec`, then `vel`
+ *  accelerates `vel` by `CRAWL_PUMP_ACCEL * amount * input² * dtSec` (squared
+ *  because a kick's own envelope still holds a sixth of its height when the
+ *  next kick lands), then `vel`
  *  decays exponentially toward 0 with time constant CRAWL_PUMP_RELEASE_SEC and
  *  is capped at CRAWL_PUMP_VEL_CAP. `amount` is the Speed pump slider (0..1);
  *  a maxed amount with no input still decays to 0 rather than holding a floor.
@@ -396,7 +453,7 @@ export function advanceCrawlPump(st: CrawlPumpState, dtSec: number, input: numbe
   const dt = Number.isFinite(dtSec) && dtSec > 0 ? dtSec : 0;
   const x = Number.isFinite(input) ? Math.max(0, input) : 0;
   const a = Number.isFinite(amount) ? Math.max(0, amount) : 0;
-  st.vel += CRAWL_PUMP_ACCEL * a * x * dt;
+  st.vel += CRAWL_PUMP_ACCEL * a * x * x * dt;
   st.vel *= Math.exp(-dt / CRAWL_PUMP_RELEASE_SEC);
   if (st.vel > CRAWL_PUMP_VEL_CAP) st.vel = CRAWL_PUMP_VEL_CAP;
 }
@@ -441,12 +498,29 @@ export function easeSpot(cur: number, target: number, dtMs: number): number {
   return cur + (target - cur) * k;
 }
 
-export function seedSpreadSliderToRadius(v: number): number {
-  return lerp(SEED_SPREAD_MIN, SEED_SPREAD_MAX, v);
+// --- Dose's bloom (field units, the trail map's side = 1). The area grows
+// with the share that jumps, so its density, and with it the brightness,
+// stays put. ---
+const BLOOM_RADIUS = 0.12;
+/** The Dose that BLOOM_RADIUS holds; below it the radius stays. */
+const BLOOM_DOSE = 0.1;
+const BLOOM_RADIUS_MAX = 0.45;
+/** The unit the composite's light measures its reach in, in field units: one
+ *  trail texel of the high preset. The map has far fewer on the lower ones,
+ *  while roads keep their spacing, so a reach in the map's own texels would
+ *  read the neighbouring roads there. */
+const LIGHT_UNIT = 1 / 894;
+/** The pipette draws from every strain, a hit from one of four. */
+const PIPETTE_SHARE = 1 / SPECIES_COUNT;
+
+/** The bloom's radius for a Dose value; `dose` is the share that really jumps, a
+ *  Sized hit's size included. SIM_FRAG's bloomOffset is its twin. */
+export function doseRadius(dose: number): number {
+  return Math.min(BLOOM_RADIUS_MAX, BLOOM_RADIUS * Math.sqrt(Math.max(1, dose / BLOOM_DOSE)));
 }
 
-// --- Sensor/step geometry across the Network scale slider — multiplies
-// every strain's own live Sensor range/Speed (below), never its fixed
+// --- Sensor/step geometry at Line scale 0 and 1 (the slider runs past 1) — multiplies
+// every strain's own live Sensor range and its step, never its
 // sensorAngleRad. ---
 const SCALE_MIN = 0.5;
 const SCALE_MAX = 1.8;
@@ -473,7 +547,7 @@ const SWITCH_MIN_INK = 0.03;
 // split settle on roughly the square root of each strain's ink density instead.
 const SWITCH_PRESSURE = 2;
 
-// --- Trail decay, per *step* (see the file header) — the Trail decay
+// --- Trail decay, per *step* (see the file header) — the Fade speed
 // setting's range, and the small per-step floor that keeps 8-bit evaporation
 // monotone (physarum.ts's file header covers why a bare multiply stalls). ---
 const DECAY_MIN = 0.04;
@@ -486,7 +560,9 @@ const EVAP_DITHER = 1.0;
 // header), our own numbers. ---
 const GLOW_MIN = 0.45;
 const GLOW_MAX = 2.2;
-const FLASH_GAIN = 1.2;
+const FLASH_GAIN = 0.8;
+/** The trail value that counts as a road for Beat flash. */
+const FLASH_ROAD = 0.35;
 const GAMMA_INV = 1 / 2.2;
 
 // --- Auto level (the `level` setting, 2026-10-02): each strain's brightness
@@ -495,12 +571,12 @@ const GAMMA_INV = 1 / 2.2;
 // level"). LEVEL_FRAG max-pools the trail into LEVEL_SIDE² blocks; levelPeaks
 // takes, per strain, the block peak that LEVEL_TOP_SHARE of blocks reach; and
 // levelGainsFull evens those peaks out around their geometric mean, so the
-// strains match each other while Exposure keeps setting how bright the dish
+// strains match each other while Brightness keeps setting how bright the dish
 // is overall. The setting blends from 1 (off) to that gain in log space. ---
 const LEVEL_SIDE = 64;
-/** Share of blocks whose peak sets a strain's level — its brightest roads,
- *  not one hot texel (a reseed burst, a crossing). */
-const LEVEL_TOP_SHARE = 0.05;
+/** Share of blocks whose peak sets a strain's level — its bright roads. Below
+ *  a tenth every strain's peak is a full channel, and the gains never leave 1. */
+const LEVEL_TOP_SHARE = 0.12;
 /** A strain with almost no trail (extinct, or just reseeded) reads its peak
  *  as at least this, so its gain can't blow the dither floor up into grain. */
 export const LEVEL_PEAK_FLOOR = 0.08;
@@ -543,7 +619,7 @@ export function levelGainsFull(peaks: readonly number[]): number[] {
 }
 
 /** A strain's composite gain at Auto level `level`: exactly 1 at 0 (the
- *  shared Exposure alone), `full` at 1, a log-space blend between. */
+ *  shared Brightness alone), `full` at 1, a log-space blend between. */
 export function levelGain(full: number, level: number): number {
   const l = clamp01(level);
   return l === 0 ? 1 : Math.pow(full, l);
@@ -583,11 +659,11 @@ export function fillStartInk(out: Uint8Array, count: number, startInk: number, s
 }
 
 /** Composite smoothing kernel: how much of a channel's read comes from the
- *  centre texel versus each of its four neighbours — physarum.ts's own
- *  SMOOTH_CENTER/SMOOTH_SIDE, for the same reason (a fresh deposit is still
- *  a sharp single texel when this reads it). Sums to one. */
-const SMOOTH_CENTER = 0.44;
-const SMOOTH_SIDE = 0.14;
+ *  centre texel versus each of its neighbours: a fresh deposit is still a
+ *  sharp single texel when this reads it. Sums to one. */
+const SMOOTH_CENTER = 0.24;
+const SMOOTH_SIDE = 0.11;
+const SMOOTH_CORNER = 0.08;
 
 // ---------------------------------------------------------------------
 // Population bookkeeping (Phase 3): tracked analytically in JS, no GPU
@@ -799,7 +875,7 @@ uniform float uNoiseSeed;
 // four components, one array entry per *victim* channel j.
 uniform sampler2D uFootprint;
 uniform float uEatOn;
-// Per-strain Trail life: each channel's evaporation is the shared Trail decay
+// Per-strain Trail life: each channel's evaporation is the shared Fade speed
 // times this strain's own multiplier (lifeToDecayMul) — 1 at the default.
 uniform vec4 uLifeMul;
 uniform vec4 uEatCol[${SPECIES_COUNT}];
@@ -885,6 +961,9 @@ uniform float uRebalanceFresh;
 // agents, from the last POP_FRAG readback. uSwitching (the setting) is the
 // only thing that turns recruiting on.
 uniform vec4 uPop;
+// Wander and Line scale where the slow path has taken them (physarum2Path.ts).
+uniform float uWanderNow;
+uniform float uScaleNow;
 ${PHYSARUM2_GLSL}
 
 const float SWITCH_MAX = ${SWITCH_MAX.toFixed(4)};
@@ -894,8 +973,18 @@ const float SWITCH_MIN_INK = ${SWITCH_MIN_INK.toFixed(4)};
 const float SWITCH_PRESSURE = ${SWITCH_PRESSURE.toFixed(4)};
 const float SCALE_MIN = ${SCALE_MIN.toFixed(4)};
 const float SCALE_MAX = ${SCALE_MAX.toFixed(4)};
-const float SEED_SPREAD_MIN = ${SEED_SPREAD_MIN.toFixed(4)};
-const float SEED_SPREAD_MAX = ${SEED_SPREAD_MAX.toFixed(4)};
+const float BLOOM_RADIUS = ${BLOOM_RADIUS.toFixed(4)};
+const float BLOOM_DOSE = ${BLOOM_DOSE.toFixed(4)};
+const float BLOOM_RADIUS_MAX = ${BLOOM_RADIUS_MAX.toFixed(4)};
+const float PIPETTE_SHARE = ${PIPETTE_SHARE.toFixed(4)};
+
+// Where in its bloom an agent lands. The second hash scatters the disc's rim,
+// so a bloom has no drawn edge.
+vec2 bloomOffset(vec2 seed, float theta, float dose) {
+  float radius = min(BLOOM_RADIUS_MAX, BLOOM_RADIUS * sqrt(max(1.0, dose / BLOOM_DOSE)));
+  float r = radius * sqrt(hash21(seed + 3.7)) * (0.6 + 0.8 * hash21(seed + 6.3));
+  return vec2(cos(theta), sin(theta)) * r;
+}
 
 vec4 speciesConfig(int k) {
   if (k == 0) return uSpecies[0];
@@ -973,7 +1062,7 @@ void main() {
   }
 
   vec4 cfg = speciesConfig(k);
-  float scale = mix(SCALE_MIN, SCALE_MAX, uScale);
+  float scale = mix(SCALE_MIN, SCALE_MAX, uScaleNow);
   float sensorAngle = cfg.x;
   float sensorDist = cfg.y / REF_FIELD * scale;
   float rotationAngle = cfg.z;
@@ -1002,7 +1091,7 @@ void main() {
   // by its own live Turn angle — the whole point of that setting. Wander
   // swaps that rule for weightedTurn's chance pick on a uWander share of
   // agent-steps; at 0 the branch is never taken.
-  if (uWander > 0.0 && hash21(seed + 21.3) < uWander) {
+  if (uWanderNow > 0.0 && hash21(seed + 21.3) < uWanderNow) {
     heading += weightedTurn(sC, sL, sR, hash21(seed + 8.41)) * rotationAngle;
   } else if (sC >= sL && sC >= sR) {
     // hold
@@ -1021,47 +1110,31 @@ void main() {
   float moveStep = cfg.w / REF_FIELD * scale;
   pos = fract(pos + vec2(cos(heading), sin(heading)) * moveStep);
 
-  float seedRadius = mix(SEED_SPREAD_MIN, SEED_SPREAD_MAX, uSeedSpread);
-
   // Seed on the beat: only on the exact tick uSeedFresh says the epoch
   // stepped (physarum.ts's file header covers why), and only for the
   // frame's first sim step — the caller passes the firing's size (1 while
   // Dose reads Flat) once per firing, and 0 otherwise; Sized scales the
-  // share moved. Reseeded agents cluster around one hash-chosen point per
-  // epoch instead of scattering field-wide, so a beat reads as a colony
-  // sprouting from a point — see the file header. Strain is untouched
-  // ("Auto-inject from" only restricts which strain may be picked, unlike
-  // the pipette's own inject block below, which always converts).
-  if (uSeedFresh > 0.0) {
-    float draw = hash21(seed + uSeedEpoch * 7.919 + 11.3);
-    bool fromOk = uSeedFrom < 0.5 || k == int(uSeedFrom + 0.5) - 1;
-    if (draw < uSeed * uSeedFresh && fromOk) {
-      vec2 center = hash22(vec2(uSeedEpoch * 12.9898, uSeedEpoch * 78.233) + 17.0);
+  // share moved. The centre is picked in the room's frame, not the field's,
+  // so no bloom is spent on the part of the square that is cropped away.
+  if (uSeedFresh > 0.0 && k == int(mod(uSeedEpoch, float(SPECIES_COUNT)))) { // probe()'s seedStrain
+    if (hash21(seed + uSeedEpoch * 7.919 + 11.3) < uSeed * uSeedFresh) {
+      vec2 at = hash22(vec2(uSeedEpoch * 12.9898, uSeedEpoch * 78.233) + 17.0);
       vec2 seed2 = seed + uNoiseSeed * 3.13 + 91.7;
-      float r = seedRadius * sqrt(hash21(seed2 + 3.7));
       float theta = hash21(seed2 + 9.1) * TWO_PI;
-      pos = fract(center + vec2(cos(theta), sin(theta)) * r);
+      pos = fract(coverUv(mix(vec2(0.12), vec2(0.88), at)) + bloomOffset(seed2, theta, uSeed * uSeedFresh));
       heading = hash21(seed2 + 4.71) * TWO_PI;
     }
   }
 
-  // Pipette inject (Phase 3, command("inject")): the same disc-placement
-  // math as the beat reseed above, centred on the tapped point instead of a
-  // beat-hash centre, and — unlike the beat reseed — it DOES convert the
-  // chosen agents' species to uInjectStrain. A distinct hash offset from the
-  // beat-reseed block above keeps the two draws independent so an inject
-  // landing on the same frame as a beat reseed doesn't correlate which
-  // agents each one picks.
-  if (uInjectFresh > 0.5) {
-    float draw = hash21(seed + 233.71);
-    if (draw < uSeed) {
-      vec2 seed2 = seed + uNoiseSeed * 4.13 + 151.3;
-      float r = seedRadius * sqrt(hash21(seed2 + 3.7));
-      float theta = hash21(seed2 + 9.1) * TWO_PI;
-      pos = fract(vec2(uInjectX, uInjectY) + vec2(cos(theta), sin(theta)) * r);
-      heading = hash21(seed2 + 4.71) * TWO_PI;
-      k = int(uInjectStrain + 0.5);
-    }
+  // Pipette inject (Phase 3, command("inject")): the same bloom around the
+  // tapped point, drawn from every strain and converted to uInjectStrain. Its
+  // own hash offsets keep it independent of a beat reseed on the same frame.
+  if (uInjectFresh > 0.5 && hash21(seed + 233.71) < uSeed * PIPETTE_SHARE) {
+    vec2 seed2 = seed + uNoiseSeed * 4.13 + 151.3;
+    float theta = hash21(seed2 + 9.1) * TWO_PI;
+    pos = fract(vec2(uInjectX, uInjectY) + bloomOffset(seed2, theta, uSeed));
+    heading = hash21(seed2 + 4.71) * TWO_PI;
+    k = int(uInjectStrain + 0.5);
   }
 
   outPos = vec4(packUnitR(pos.x, 1.0), packUnitR(pos.y, 1.0));
@@ -1104,7 +1177,7 @@ const float DEPOSIT = ${DEPOSIT.toFixed(4)};
 ${mrt ? "const float FOOT_UNIT = 1.0 / 255.0;" : ""}
 
 // A strain's own deposit multiplier — computed in JS each frame from its
-// Nutrient setting and drive (see the file header's "Uniform budget").
+// Excitability setting and drive (see the file header's "Uniform budget").
 float strainFeedFor(int k) {
   if (k == 0) return uStrainFeed.x;
   if (k == 1) return uStrainFeed.y;
@@ -1184,22 +1257,66 @@ uniform vec4 uLevelGain;
 // Per-strain spotlight visibility (1 = normal, SPOT_DIM = dimmed) — see
 // command("spotlight") in the file header.
 uniform vec4 uStrainVis;
-${PALETTE_GLSL}
 ${ROOM_UV_GLSL}
 ${PHYSARUM2_GLSL}
 
 const float GLOW_MIN = ${GLOW_MIN.toFixed(4)};
 const float GLOW_MAX = ${GLOW_MAX.toFixed(4)};
 const float FLASH_GAIN = ${FLASH_GAIN.toFixed(4)};
+const float FLASH_ROAD = ${FLASH_ROAD.toFixed(4)};
 const float GAMMA_INV = ${GAMMA_INV.toFixed(6)};
 const float SMOOTH_CENTER = ${SMOOTH_CENTER.toFixed(4)};
 const float SMOOTH_SIDE = ${SMOOTH_SIDE.toFixed(4)};
+const float SMOOTH_CORNER = ${SMOOTH_CORNER.toFixed(4)};
+const float LIGHT_UNIT = ${LIGHT_UNIT.toFixed(8)};
+const float LIGHT_MIN_TEXELS = 1.4; // the shortest reach on high; any less, and a coarse map's texels show as beads in the gloss
+const float INK_HALF = 0.35; // ink at half the light's full height; lower, and haze gets a relief of its own
+const float RELIEF = 1.1;
+const float RELIEF_DARK = 0.2; // light left on the side turned away
+const float GLOSS = 0.4;
+const float GLOSS_POWER = 26.0;
+const float SHADE_INK = 0.32; // exposure left outside the lit region: its lines thin out
+const float SHADE = 0.22; // light left there
+const float LINE_REST = 0.34; // the lines' light between hits; the rest is the hit's, or uAlone's when none lands
+const float BEAT_LIGHT = 3.4;
+const float RING_LIGHT = 1.5;
+const float RING_BAND = 0.1; // half a ring's width, in room heights
+uniform float uLight; // Brightness and loudness (physarum2Path.ts)
+uniform float uAlone; // the lines' light while no hit lights them
+uniform float uBeat; // Beat flash times its hit, falling
+uniform vec4 uRegion[2]; // xy, radius
+uniform vec4 uRings[${RING_COUNT}]; // xy, radius, strength
+uniform float uDrift; // radians
+uniform float uOpen; // 0 = a dish not yet grown, 1 = open
+
+// All strains' ink as one height for the light. It levels off, so a road is a
+// rounded tube, and thin haze hardly rises.
+float inkHeight(vec2 uv) {
+  float ink = dot(texture(uTrail, fract(uv)) * uStrainVis, vec4(1.0));
+  return ink / (ink + INK_HALF);
+}
+// \`a\`: one arm of the cross it is read on, a unit vector.
+vec2 inkSlope(vec2 uv, vec2 a, float r) {
+  vec2 b = vec2(-a.y, a.x);
+  return a * (inkHeight(uv + a * r) - inkHeight(uv - a * r)) + b * (inkHeight(uv + b * r) - inkHeight(uv - b * r));
+}
+
+// 1 inside the lit region, 0 outside. Its edge is bent and wide, so it reads as
+// lines thinning out and not as a spotlight.
+float litMask(vec2 p) {
+  vec2 q = p + 0.09 * vec2(sin(3.7 * p.y + uDrift) + 0.6 * sin(6.9 * p.x - 2.0 * uDrift), sin(4.3 * p.x - uDrift) + 0.6 * sin(7.7 * p.y + uDrift));
+  float a = 1.0 - smoothstep(0.55, 1.35, length(q - uRegion[0].xy) / uRegion[0].z);
+  float b = 1.0 - smoothstep(0.55, 1.35, length(q - uRegion[1].xy) / uRegion[1].z);
+  return 1.0 - (1.0 - a) * (1.0 - b);
+}
 
 void main() {
   vec2 ruv = roomUv(vUv);
   vec2 fuv = fract(coverUv(ruv));
+  vec2 p = (ruv - 0.5) * vec2(roomAspect(), 1.0);
+  float inside = litMask(p);
 
-  // Five taps — the freshest deposit is still a sharp single texel when this
+  // Nine taps — the freshest deposit is still a sharp single texel when this
   // reads it (physarum.ts's file header covers why) — averaged before the
   // exposure/gamma curve below.
   vec2 texel = vec2(uTrailTexel);
@@ -1208,15 +1325,23 @@ void main() {
   vec4 tR = texture(uTrail, fract(fuv + vec2(texel.x, 0.0)));
   vec4 tD = texture(uTrail, fract(fuv - vec2(0.0, texel.y)));
   vec4 tU = texture(uTrail, fract(fuv + vec2(0.0, texel.y)));
-  vec4 trail = tC * SMOOTH_CENTER + (tL + tR + tD + tU) * SMOOTH_SIDE;
+  // The corners take out the grain a hit's fresh ink leaves on the roads, which
+  // the light would lift.
+  vec2 far = texel * 1.3;
+  vec4 corners = texture(uTrail, fract(fuv + far)) + texture(uTrail, fract(fuv - far))
+    + texture(uTrail, fract(fuv + vec2(far.x, -far.y))) + texture(uTrail, fract(fuv + vec2(-far.x, far.y)));
+  vec4 trail = tC * SMOOTH_CENTER + (tL + tR + tD + tU) * SMOOTH_SIDE + corners * SMOOTH_CORNER;
 
-  float exposure = mix(GLOW_MIN, GLOW_MAX, uGlow) * (1.0 + uFlash * flashDrive(uBeatPulse) * FLASH_GAIN);
+  // The hit swells the roads and leaves the haze between them alone, so the
+  // dark stays dark.
+  vec4 punch = smoothstep(vec4(0.0), vec4(FLASH_ROAD), trail) * uFlash * flashDrive(uBeatPulse) * FLASH_GAIN;
+  vec4 exposure = mix(GLOW_MIN, GLOW_MAX, uGlow) * (1.0 + punch) * mix(SHADE_INK, 1.0, inside);
   vec4 t = pow(clamp(trail * exposure * uLevelGain, 0.0, 1.0), vec4(GAMMA_INV));
 
-  vec3 col0 = mix(uStrainColor[0], palette(0.1, uPalA, uPalB, uPalC, uPalD), uPaletteMix);
-  vec3 col1 = mix(uStrainColor[1], palette(0.35, uPalA, uPalB, uPalC, uPalD), uPaletteMix);
-  vec3 col2 = mix(uStrainColor[2], palette(0.6, uPalA, uPalB, uPalC, uPalD), uPaletteMix);
-  vec3 col3 = mix(uStrainColor[3], palette(0.85, uPalA, uPalB, uPalC, uPalD), uPaletteMix);
+  vec3 col0 = uStrainColor[0];
+  vec3 col1 = uStrainColor[1];
+  vec3 col2 = uStrainColor[2];
+  vec3 col3 = uStrainColor[3];
 
   // Fogleman's own render step (see the file header): gamma each channel,
   // weight by its strain's colour, sum, then a hard clamp rather than
@@ -1226,8 +1351,44 @@ void main() {
   // uStrainVis scales only each strain's own contribution (t is read nowhere
   // else), so a dimmed strain dims and nothing else shifts.
   t *= uStrainVis;
-  vec3 col = t.r * col0 + t.g * col1 + t.b * col2 + t.a * col3;
-  outColor = vec4(min(col, vec3(1.0)), 1.0);
+  vec3 col = min(t.r * col0 + t.g * col1 + t.b * col2 + t.a * col3, vec3(1.0));
+
+  // Light from the upper left on the ink's own height: thin lines and wide
+  // roads read as wet tubes. The slope is taken at several distances, so a road
+  // rounds off all the way across; each pixel turns and stretches them a little,
+  // or every distance would show as a step where its arm leaves the road.
+  float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+  vec2 slope = vec2(0.0);
+  for (int i = 0; i < 5; i++) {
+    float f = float(i);
+    float turn = 0.63 * (f + jitter);
+    float reach = (2.0 + f * (1.2 + 0.6 * f)) * (0.7 + 0.6 * jitter);
+    slope += inkSlope(fuv, vec2(cos(turn), sin(turn)), max(LIGHT_UNIT * reach, texel.x * LIGHT_MIN_TEXELS)) / (1.0 + 0.35 * f);
+  }
+  vec3 n = normalize(vec3(-slope * RELIEF, 1.0));
+  const vec3 LIGHT = vec3(-0.5145, 0.6002, 0.6124);
+  const vec3 HALF = vec3(-0.2865, 0.3342, 0.8979);
+  // Wrapped round the form: a light that stops at the terminator drew a hard
+  // contour along every road.
+  float wrap = 0.5 + 0.5 * dot(n, LIGHT);
+  float lit = min(wrap * wrap / ((0.5 + 0.5 * LIGHT.z) * (0.5 + 0.5 * LIGHT.z)), 1.5);
+  float gloss = pow(max(dot(n, HALF), 0.0), GLOSS_POWER);
+  float body = smoothstep(0.12, 0.5, max(col.r, max(col.g, col.b)));
+  // Taken before the relief: a stop on the lit colour would level it off.
+  float full = max(max(col.r, max(col.g, col.b)), 1e-3);
+  col = col * mix(1.0, mix(RELIEF_DARK, 1.0, lit), body) + mix(col, vec3(1.0), 0.6) * gloss * body * GLOSS;
+
+  // A hit lights the lines and leaves the gaps black: the whole net a little, and
+  // a ring that runs out through it. Every channel by the same factor, stopped
+  // where the first one is full, so a strain keeps its hue.
+  float road = smoothstep(0.35, 0.8, max(max(t.r, t.g), max(t.b, t.a)));
+  float ring = 0.0;
+  for (int i = 0; i < ${RING_COUNT}; i++) {
+    float off = (length(p - uRings[i].xy) - uRings[i].z) / RING_BAND;
+    ring += uRings[i].w * exp(-off * off);
+  }
+  float light = uLight * mix(SHADE, 1.0, inside) * (LINE_REST + road * (uAlone + BEAT_LIGHT * uBeat * mix(0.9, 1.0, inside) + RING_LIGHT * ring));
+  outColor = vec4(min(col * min(light, 1.0 / full), vec3(1.0)) * uOpen, 1.0);
 }
 `;
 
@@ -1462,6 +1623,9 @@ function createPixelReadback(sides: readonly number[]): PixelReadback {
   };
 }
 
+/** Where on the slow path a dish starts, in rounds. */
+const PATH_START = 0;
+
 function createPhysarum2Scene(): Scene {
   let diffuseProg: GLProgram | null = null;
   let simProg: GLProgram | null = null;
@@ -1512,7 +1676,27 @@ function createPhysarum2Scene(): Scene {
   // cluster's centre, same convention as physarum.ts's own seedEpoch.
   let seedEpoch = 0;
   let stepAcc = 0;
+  // Steps the dish has run since it was seeded, and its share of GROW_RATE.
+  let dishSteps = 0;
+  let growShare = 0;
+  let usualFrameSec = Infinity;
+  // Seconds since the scene was picked, for openLight.
+  let openSec = 0;
+  let lastFrameMs = -1;
+  // A Quality change disposes the running scene and starts it again in the same
+  // task, on the same context: that start takes openSec over, so the picture
+  // doesn't go dark. Any other start finds null here.
+  let restart: { gl: WebGL2RenderingContext; openSec: number } | null = null;
+  // The size of the last hit that started a bloom, for probe().
+  let seedHitSize = 1;
   const crawlPump = createCrawlPumpState();
+  // The slow path's place, the light and the rings (physarum2Path.ts).
+  let pathAt = PATH_START;
+  let pathLean = 0;
+  let inkLight = createInkLight();
+  let inkRings = createInkRings();
+  const region = new Float32Array(8);
+  const ringData = new Float32Array(RING_COUNT * 4);
   const bandsBuf = new Float32Array(NUM_BANDS);
 
   // Per-strain scratch, resolved fresh every render() call — see the file
@@ -1544,15 +1728,13 @@ function createPhysarum2Scene(): Scene {
   let population: number[] = equalPopulation(SPECIES_COUNT);
   const vigour = new Float32Array(SPECIES_COUNT);
   // Every strain's drive readings as resolveStrains last applied them, Scene
-  // defaults included (a band on Nutrient, the beat pulse on Excitability),
+  // defaults included (a band on Sensor range, the beat pulse on Excitability),
   // for probe() — so the panel's live previews move with the music the way
   // the dish does, rather than reading 0 until a source is patched in.
   const liveDrive: StrainDriveValues[] = Array.from({ length: SPECIES_COUNT }, () => ({
-    nutrient: 0,
     excite: 0,
     sensor: 0,
     turn: 0,
-    stride: 0,
     stain: 0,
     angle: 0,
     life: 0,
@@ -1733,6 +1915,9 @@ function createPhysarum2Scene(): Scene {
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, trailSideCur, trailSideCur, gl.RGBA, gl.UNSIGNED_BYTE, startInkData(trailSideCur));
     gl.bindTexture(gl.TEXTURE_2D, null);
     footprintFresh = false;
+    dishSteps = 0;
+    growShare = 0;
+    usualFrameSec = Infinity;
   }
 
   /** Rebuilds the trail map, and refills it with Start ink, only when its
@@ -1881,11 +2066,9 @@ function createPhysarum2Scene(): Scene {
     for (let k = 0; k < SPECIES_COUNT; k++) {
       const bandDefault = k === 0 ? anim.low : k === 1 ? anim.mid : k === 2 ? anim.high : levelOf(frame);
       const raw: StrainRawValues = {
-        nutrient: resolveSceneSetting(ID, nutrientSettings[k]!),
         excite: resolveSceneSetting(ID, exciteSettings[k]!),
         sensor: resolveSceneSetting(ID, sensorSettings[k]!),
         turn: resolveSceneSetting(ID, turnSettings[k]!),
-        stride: resolveSceneSetting(ID, strideSettings[k]!),
         stain: resolveSceneSetting(ID, stainSettings[k]!),
         angle: resolveSceneSetting(ID, angleSettings[k]!),
         life: resolveSceneSetting(ID, lifeSettings[k]!),
@@ -1894,23 +2077,18 @@ function createPhysarum2Scene(): Scene {
       // Each sceneDefault is the reading that control's own default equals —
       // the strain's band, times the jack's own gain — so a stale stored
       // "scene" preference, or PASSTHROUGH_DRIVES (no engine at all), behaves
-      // exactly like the default. Nutrient alone passes a rest of its own
-      // (NUTRIENT_REST's doc); every other coupling here is identity at 0.
+      // exactly like the default. Every coupling here is identity at 0.
       const motionDefault = bandDefault * MOTION_JACK_GAIN;
       const drive: StrainDriveValues = {
-        nutrient: d.value(nutrientSettings[k]!.key, bandDefault, NUTRIENT_REST),
         excite: d.value(exciteSettings[k]!.key, anim.beatPulse),
         sensor: d.value(sensorSettings[k]!.key, motionDefault),
         turn: d.value(turnSettings[k]!.key, motionDefault),
-        stride: d.value(strideSettings[k]!.key, motionDefault),
         stain: d.value(stainSettings[k]!.key, bandDefault * STAIN_JACK_GAIN),
         angle: d.value(angleSettings[k]!.key, motionDefault),
         life: d.value(lifeSettings[k]!.key, motionDefault),
       };
-      // What probe() reports as the strain's vigour: the signal actually
-      // feeding its Nutrient this frame, scene default included (the
-      // widget's own drive reading is 0 until a source is patched in).
-      vigour[k] = drive.nutrient;
+      // What probe() reports as the strain's vigour: how loud its own band is.
+      vigour[k] = bandDefault;
       liveDrive[k] = drive;
       const eff = resolveStrainEffective(k, raw, drive);
       strainSensorAngle[k] = eff.sensorAngleRad;
@@ -1991,7 +2169,18 @@ function createPhysarum2Scene(): Scene {
       seedTrigger = createStandoutTrigger(SEED_RISE_REFRACTORY_SEC);
       seedEpoch = 0;
       stepAcc = 0;
+      seedHitSize = 1;
+      dishSteps = 0;
+      growShare = 0;
+      usualFrameSec = Infinity;
+      openSec = restart?.gl === gl ? restart.openSec : 0;
+      restart = null;
+      lastFrameMs = -1;
       crawlPump.vel = 0;
+      pathAt = PATH_START;
+      pathLean = 0;
+      inkLight = createInkLight();
+      inkRings = createInkRings();
 
       // Phase 3 state — see the file header. The territory and headcount
       // readback targets (createPixelReadback) are created lazily the first
@@ -2063,6 +2252,7 @@ function createPhysarum2Scene(): Scene {
       if (seedSize > 0) {
         seedEpoch++;
         pendingSeed = seedSize;
+        seedHitSize = seedSize;
       }
 
       resolveStrains(dt, frame, anim, drives);
@@ -2091,8 +2281,29 @@ function createPhysarum2Scene(): Scene {
         level: d.value(boostSpec.key, levelOf(frame)),
         pumpVel: crawlPump.vel,
       });
-      const { steps, acc } = stepAccumulator(stepAcc, dt, stepRate);
+      const travel = resolveSceneSetting(ID, settingFor("travel"));
+      const travels = travelShare(travel);
+      pathAt = advancePath(pathAt, dt * travels, {
+        bpm: anim.tempoBpm,
+        lock: anim.tempoLock,
+        loud: levelOf(frame),
+      });
+      pathLean = advanceLean(pathLean, dt, d.value("travel", anim.sectionIntensity, PATH_LEAN_REST), levelOf(frame));
+      const place = pathAt + pathLean * travels;
+      const net = pathNet(place, travel, resolveSceneSetting(ID, settingFor("wander")), resolveSceneSetting(ID, settingFor("scale")));
+
+      // The page's clock, not the music's: that one can stand still.
+      const nowMs = performance.now();
+      const frameSec = lastFrameMs < 0 ? 0 : (nowMs - lastFrameMs) / 1000;
+      lastFrameMs = nowMs;
+      openSec += Math.min(OPEN_FRAME_MAX_SEC, frameSec);
+      // Never under the target: one short gap would make every later frame late.
+      if (frameSec > 0) usualFrameSec = Math.max(targetFrameIntervalMs(ctx.quality.preset) / 1000, Math.min(usualFrameSec, frameSec));
+      growShare = growBoost(growShare, frameSec, usualFrameSec);
+      const growRate = dishSteps < GROW_STEPS ? Math.max(0, GROW_RATE - stepRate) * growShare : 0;
+      const { steps, acc } = stepAccumulator(stepAcc, dt, stepRate + growRate);
       stepAcc = acc;
+      dishSteps += steps;
 
       gl.disable(gl.BLEND);
 
@@ -2123,6 +2334,8 @@ function createPhysarum2Scene(): Scene {
         );
       }
       simProg.setF("uAgentSide", agentSide);
+      simProg.setF("uWanderNow", net.wander);
+      simProg.setF("uScaleNow", net.scale);
       simProg.setV4("uPop", population[0]!, population[1]!, population[2]!, population[3]!);
       // Phase 3's one-shots (constant across every step this frame runs;
       // only uInjectFresh/uRebalanceFresh below vary, gated to the frame's
@@ -2227,7 +2440,6 @@ function createPhysarum2Scene(): Scene {
       // next one from the freshest trail this frame produced — see
       // kickCensus. Never affects the uniforms/bindings the composite pass
       // below sets up itself.
-      const nowMs = performance.now();
       const level = resolveSceneSetting(ID, settingFor("level"));
       kickCensus(gl, nowMs, resolveSceneSetting(ID, settingFor("switching")) > 0, level);
       glideLevel(dt, level);
@@ -2239,6 +2451,20 @@ function createPhysarum2Scene(): Scene {
       compositeProg.use();
       uploadCommonUniforms(compositeProg, ctx, frame, viewport, palette, anim, ID, NON_ITEM_SETTINGS, bandsBuf, drives);
       compositeProg.setF("uTrailTexel", 1 / trailSideCur);
+      compositeProg.setF("uOpen", openLight(openSec));
+      const hit = d.value("flash", anim.beatPulse);
+      const flash = resolveSceneSetting(ID, settingFor("flash"));
+      advanceInkLight(inkLight, dt, d.value("glow", levelOf(frame), 1), hit, flash);
+      litRegion(place, travel, roomAspectJs(lastResW, lastResH, viewport), region);
+      advanceInkRings(inkRings, dt, hit, region, ringData);
+      for (let i = 0; i < RING_COUNT; i++) {
+        compositeProg.setV4(`uRings[${i}]`, ringData[i * 4]!, ringData[i * 4 + 1]!, ringData[i * 4 + 2]!, ringData[i * 4 + 3]! * flash);
+      }
+      for (let i = 0; i < 2; i++) compositeProg.setV4(`uRegion[${i}]`, region[i * 4]!, region[i * 4 + 1]!, region[i * 4 + 2]!, 0);
+      compositeProg.setF("uLight", brightnessLight(resolveSceneSetting(ID, settingFor("glow"))) * loudLight(inkLight));
+      compositeProg.setF("uAlone", lineAlone(inkLight));
+      compositeProg.setF("uBeat", inkLight.beat * flash);
+      compositeProg.setF("uDrift", ((place * 3) % 1) * TWO_PI);
       compositeProg.setV4("uLevelGain", levelNow[0]!, levelNow[1]!, levelNow[2]!, levelNow[3]!);
       // Spotlight: ease each strain toward dim or full by the real frame dt,
       // then hand the composite the four visibilities.
@@ -2248,8 +2474,10 @@ function createPhysarum2Scene(): Scene {
         spotVis[k] = easeSpot(spotVis[k]!, target, dt * 1000);
       }
       compositeProg.setV4("uStrainVis", spotVis[0]!, spotVis[1]!, spotVis[2]!, spotVis[3]!);
+      const tintAmount = resolveSceneSetting(ID, settingFor("paletteMix"));
       for (let k = 0; k < SPECIES_COUNT; k++) {
-        compositeProg.setV3v(`uStrainColor[${k}]`, strainColor.subarray(k * 3, k * 3 + 3));
+        const rgb = strainColor.subarray(k * 3, k * 3 + 3);
+        compositeProg.setV3v(`uStrainColor[${k}]`, tintStrain(rgb, strainStainDrive[k]!, k, palette, tintAmount));
       }
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, trailTex[trailReadIdx]);
@@ -2286,8 +2514,9 @@ function createPhysarum2Scene(): Scene {
       }
       // The automatic beat reseed, for the Affinity pads' own cultures to
       // mirror (pairPads.ts): the counter steps once per reseed, with the
-      // share moved (Dose) and the disc radius (Spread, field-unit) that
-      // reseed used, both as resolved (Auto included), not as stored.
+      // strain that jumped, the share of it moved (Dose times the hit's
+      // size) and the bloom's radius (doseRadius), both as resolved (Auto
+      // included), not as stored.
       // Synergy: each stain as shown (the set shift pulled toward the
       // harmony, in turns, wrapped to the Stain slider's -0.5..0.5) and which
       // harmony (an index into physarum2Synergy.ts's HARMONIES) — the Strain
@@ -2295,8 +2524,10 @@ function createPhysarum2Scene(): Scene {
       for (let k = 0; k < SPECIES_COUNT; k++) out[`shownStain${k}`] = wrapTurn(shownStain[k]!);
       out.harmony = harmonyIdx;
       out.seedEpoch = seedEpoch;
-      out.seedDose = resolveSceneSetting(ID, settingFor("seed"));
-      out.seedRadius = seedSpreadSliderToRadius(resolveSceneSetting(ID, settingFor("seedSpread")));
+      out.seedStrain = seedEpoch % SPECIES_COUNT;
+      const seedDose = resolveSceneSetting(ID, settingFor("seed")) * seedHitSize;
+      out.seedDose = seedDose;
+      out.seedRadius = doseRadius(seedDose);
       return out;
     },
 
@@ -2309,7 +2540,7 @@ function createPhysarum2Scene(): Scene {
         pendingInject = { fieldX: field.x, fieldY: field.y, strain };
         // The dose is this setting's plain stored amount — no drive; see the
         // file header and the "seed" setting's own comment above.
-        const dose = resolveSceneSetting(ID, settingFor("seed"));
+        const dose = resolveSceneSetting(ID, settingFor("seed")) * PIPETTE_SHARE;
         population = applyInjection(population, strain, dose);
         popGen++;
       } else if (name === "rebalance") {
@@ -2340,6 +2571,10 @@ function createPhysarum2Scene(): Scene {
 
     dispose(ctx: SceneContext) {
       const { gl } = ctx;
+      restart = { gl, openSec };
+      queueMicrotask(() => {
+        restart = null;
+      });
       diffuseProg?.dispose();
       simProg?.dispose();
       depositProg?.dispose();

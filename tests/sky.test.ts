@@ -13,6 +13,27 @@ import {
   advanceBrushPhase,
   driftCenter,
   drifterPuff,
+  carriedX,
+  flowPace,
+  smoothCloudLight,
+  warmedPhase,
+  goldenShare,
+  pathBeats,
+  pathAt,
+  bankPlace,
+  flashAt,
+  flashMayStart,
+  goldenReach,
+  pickFlash,
+  cloudLightSwing,
+  createBassLight,
+  followBass,
+  farCloudFlow,
+  farDrift,
+  FAR_CAMERA,
+  FAR_SCALE,
+  simSteps,
+  FAR_FLOW_LEN,
   pickSwarmCenter,
   createWavePool,
   MAX_WAVE_BURSTS,
@@ -85,7 +106,7 @@ describe("floaterCountFromEnergy", () => {
 });
 
 describe("stepBrush", () => {
-  it("holds the position at stride 0 (Brush move = 0), only the heading wanders", () => {
+  it("holds the position at stride 0, only the heading wanders", () => {
     const next = stepBrush([0.4, 0.6], 1.2, 0, 7);
     expect(next.x).toBeCloseTo(0.4, 10);
     expect(next.y).toBeCloseTo(0.6, 10);
@@ -135,10 +156,10 @@ describe("day cycle", () => {
     }
   });
 
-  it("spans roughly a half-hour day at the slow end to a one-minute day at the fast end", () => {
+  it("spans roughly a ten-minute day at the slow end to a one-minute day at the fast end", () => {
     expect(1 / dayRatePerSec(1)).toBeCloseTo(60, 6);
-    expect(1 / dayRatePerSec(0.001)).toBeGreaterThan(1700);
-    expect(1 / dayRatePerSec(0.001)).toBeLessThan(1810);
+    expect(1 / dayRatePerSec(0.001)).toBeGreaterThan(590);
+    expect(1 / dayRatePerSec(0.001)).toBeLessThan(600);
   });
 
   it("advanceDayOffset wraps into [0, 1) and never moves at drift 0", () => {
@@ -156,6 +177,32 @@ describe("day cycle", () => {
   it("advanceDayOffset survives non-finite and negative inputs", () => {
     expect(Number.isFinite(advanceDayOffset(NaN, NaN, NaN))).toBe(true);
     expect(advanceDayOffset(0.5, -3, 1)).toBe(0.5);
+  });
+
+  it("warmedPhase: the light's path ends at gold, never past it, and starts from the approved evening", () => {
+    expect(warmedPhase(0.71, 0)).toBe(0.71);
+    expect(sunElevation(warmedPhase(0.71, 1))).toBeCloseTo(0.08, 2); // the golden key
+    let prev = 0.71;
+    for (let r = 0; r <= 1.5; r += 0.05) {
+      const p = warmedPhase(0.71, r);
+      expect(p).toBeGreaterThanOrEqual(prev);
+      prev = p;
+    }
+    // Mornings and the glow after sunset keep their own light; noon stays noon.
+    for (const phase of [0.26, 0.4, 0.74, 0.76, 0.9]) expect(warmedPhase(phase, 1)).toBe(phase);
+    expect(sunElevation(warmedPhase(0.5, 1))).toBeGreaterThan(0.65);
+    expect(warmedPhase(0.71, NaN)).toBe(0.71);
+  });
+
+  it("warmedPhase and the gold in the sky never jump as the day drifts", () => {
+    let prev = warmedPhase(0.4, 1);
+    for (let phase = 0.4; phase < 0.8; phase += 0.001) {
+      const p = warmedPhase(phase, 1);
+      expect(p).toBeGreaterThanOrEqual(prev);
+      expect(p - prev).toBeLessThan(0.002);
+      expect(Math.abs(goldenShare(phase + 0.001) - goldenShare(phase))).toBeLessThan(0.08);
+      prev = p;
+    }
   });
 
   it("nightSpeedup: normal pace while the sun is up, hurried once it's well below the horizon", () => {
@@ -184,6 +231,13 @@ describe("day cycle", () => {
     }
     expect(nightSec).toBeLessThan(daySec * 0.25);
     expect(nightSec / (daySec + nightSec)).toBeLessThan(0.1);
+  });
+
+  it("the default holds the evening: Day drift 0 moves nothing in ten minutes, and it is the shipped default", () => {
+    const drift = (skyScene.settings ?? []).find((s) => s.key === "dayDrift")!.default;
+    let off = 0;
+    for (let i = 0; i < 600 * 60; i++) off = advanceDayOffset(off, 1 / 60, drift, 0.71 + off);
+    expect(off).toBe(0);
   });
 
   it("sunElevation: sunrise and sunset on the horizon, noon highest, midnight lowest", () => {
@@ -215,7 +269,7 @@ describe("day cycle", () => {
   });
 });
 
-describe("floater sustain and visibility", () => {
+describe("floater sustain and contrast", () => {
   it("waveLifeSec grows with Sustain from under a second to several seconds", () => {
     let prev = waveLifeSec(0);
     expect(prev).toBeLessThan(1);
@@ -224,7 +278,7 @@ describe("floater sustain and visibility", () => {
       expect(cur).toBeGreaterThan(prev);
       prev = cur;
     }
-    expect(waveLifeSec(1)).toBeGreaterThan(5);
+    expect(waveLifeSec(1)).toBeCloseTo(4, 9);
   });
 
   it("the default Sustain keeps waves close to the tuned couple of seconds", () => {
@@ -235,12 +289,14 @@ describe("floater sustain and visibility", () => {
     expect(life).toBeLessThan(2.2);
   });
 
-  it("floaterGain hides floaters at 0 and makes the default 20% stronger than the tuned contrast", () => {
+  it("floaterGain is nothing at 0, legible just above it, and grows to the top", () => {
     expect(floaterGain(0)).toBe(0);
-    const spec = (skyScene.settings ?? []).find((s) => s.key === "floaterVisibility");
-    expect(spec).toBeDefined();
-    expect(floaterGain(spec!.default)).toBeCloseTo(1.2, 6);
-    expect(floaterGain(1)).toBeGreaterThan(floaterGain(spec!.default));
+    expect(floaterGain(0.05)).toBeGreaterThan(0.4);
+    let prev = 0;
+    for (let v = 0.05; v <= 1.0001; v += 0.05) {
+      expect(floaterGain(v)).toBeGreaterThan(prev);
+      prev = floaterGain(v);
+    }
   });
 
   it("both clamp out-of-range and non-finite input", () => {
@@ -364,6 +420,245 @@ describe("drifterPuff", () => {
   });
 });
 
+describe("Cloud cover over the sources", () => {
+  const onShare = (cover: number) => {
+    let on = 0;
+    for (const seed of DRIFTER_SEEDS) for (let t = 0; t < 60; t += 0.5) on += drifterPuff(seed, t, cover);
+    return on / (DRIFTER_SEEDS.length * 120);
+  };
+  it("a source is hardly ever on at 0, more of the time with every step, and always on at 1", () => {
+    expect(onShare(0)).toBeLessThan(0.1);
+    let prev = onShare(0);
+    for (const c of [0.25, 0.5, 0.75]) {
+      expect(onShare(c)).toBeGreaterThan(prev);
+      prev = onShare(c);
+    }
+    expect(onShare(1)).toBe(1);
+  });
+});
+
+describe("the sky's wind", () => {
+  it("flowPace is still at 0, the default pace at 0.5 and six times that at 1", () => {
+    expect(flowPace(0)).toBe(0);
+    expect(flowPace(0.5)).toBeCloseTo(1, 9);
+    expect(flowPace(1)).toBeCloseTo(6, 9);
+    expect(flowPace(NaN)).toBe(0);
+  });
+
+  it("carriedX blows right, wraps past the frame, and has faded to nothing where it wraps", () => {
+    expect(carriedX(0.4, 0).x).toBeCloseTo(0.4, 9);
+    expect(carriedX(0.4, 0).fade).toBe(1);
+    expect(carriedX(0.4, 0.1).x).toBeCloseTo(0.5, 9);
+    let prev = carriedX(0.4, 0);
+    for (let w = 0; w < 3; w += 0.001) {
+      const at = carriedX(0.4, w);
+      expect(at.x).toBeGreaterThanOrEqual(-0.09);
+      expect(at.x).toBeLessThanOrEqual(1.09);
+      if (at.x < prev.x) expect(Math.max(at.fade, prev.fade)).toBeLessThan(0.01);
+      prev = at;
+    }
+    expect(Number.isFinite(carriedX(NaN, NaN).x)).toBe(true);
+  });
+
+  it("farCloudFlow stays inside the lattice period however far the wind has blown", () => {
+    for (const w of [0, 1, 1e4, 1e8, NaN]) {
+      const f = farCloudFlow(w);
+      expect(f.length).toBe(FAR_FLOW_LEN);
+      for (const v of f) {
+        expect(v).toBeGreaterThanOrEqual(0);
+        expect(v).toBeLessThan(NOISE_PERIOD);
+      }
+    }
+  });
+});
+
+describe("the far clouds' wind", () => {
+  it("is slower on screen than the near clouds' everywhere, at every aspect", () => {
+    for (const aspect of [390 / 844, 1, 16 / 9, 32 / 9]) {
+      for (let y = 0; y <= 1; y += 0.1) {
+        // Undoes farCloudAt's own mapping from uv.x to the lattice.
+        const onScreen = (farDrift(1, aspect) * (y + FAR_CAMERA)) / (aspect * FAR_SCALE);
+        expect(onScreen).toBeGreaterThan(0.05);
+        expect(onScreen).toBeLessThan(0.5);
+      }
+    }
+  });
+});
+
+describe("simSteps", () => {
+  it("never takes more than three steps in a frame, opening or not, however slow the frame", () => {
+    for (const dt of [1 / 120, 1 / 60, 1 / 30, 0.1]) {
+      for (const flow of [0.5, 1.25, 2]) {
+        for (const opening of [false, true]) {
+          const s = simSteps(dt * flow, opening);
+          expect(s.steps).toBeLessThanOrEqual(3);
+          expect(s.dt).toBeLessThanOrEqual(1 / 30);
+        }
+      }
+    }
+  });
+
+  it("runs three times ahead while opening, and covers the time asked for after", () => {
+    const wantDt = 1.25 / 60;
+    expect(simSteps(wantDt, true).steps * simSteps(wantDt, true).dt).toBeCloseTo(3 * wantDt, 9);
+    expect(simSteps(wantDt, false)).toEqual({ steps: 1, dt: wantDt });
+    expect(simSteps(0.05, false).steps * simSteps(0.05, false).dt).toBeCloseTo(0.05, 9);
+  });
+});
+
+describe("smoothCloudLight", () => {
+  it("starts on the target, rises faster than it falls, and settles on the target", () => {
+    expect(smoothCloudLight(null, 0.7, 1 / 60)).toBe(0.7);
+    const up = smoothCloudLight(0, 1, 0.2);
+    const down = 1 - smoothCloudLight(1, 0, 0.2);
+    expect(up).toBeGreaterThan(down);
+    expect(smoothCloudLight(0, 1, 20)).toBeCloseTo(1, 6);
+    expect(smoothCloudLight(0.5, NaN, NaN)).toBe(0.5);
+  });
+});
+
+describe("the slow path", () => {
+  it("counts the song's beats while they are held, its own while not, and nearly stops in silence", () => {
+    expect(pathBeats(60, 120, 1, 1)).toBeCloseTo(120, 6);
+    expect(pathBeats(60, 174, 1, 1)).toBeCloseTo(87, 6);
+    expect(pathBeats(60, 60, 1, 1)).toBeCloseTo(120, 6);
+    const free = pathBeats(60, 120, 0, 1);
+    expect(free).toBeGreaterThan(75);
+    expect(free).toBeLessThan(150);
+    expect(pathBeats(60, 0, 1, 1)).toBe(free);
+    expect(pathBeats(60, 120, 1, 0)).toBeLessThan(10);
+    expect(Number.isFinite(pathBeats(NaN, NaN, NaN, NaN))).toBe(true);
+  });
+
+  it("goes there and back without a jump at the wrap", () => {
+    expect(pathAt(0, 60)).toBe(0);
+    expect(pathAt(30, 60)).toBeCloseTo(1, 9);
+    expect(pathAt(60, 60)).toBeCloseTo(0, 9);
+    for (let b = 0; b < 60; b += 0.1) expect(Math.abs(pathAt(b + 0.1, 60) - pathAt(b, 60))).toBeLessThan(0.02);
+  });
+
+  it("a gathered bank stands low with the wide sources nearest, and 0 leaves every source where it was", () => {
+    for (const seed of DRIFTER_SEEDS) {
+      expect(bankPlace(seed, 0.8, 0)).toEqual({ y: 0.8, swell: 1 });
+      expect(bankPlace(seed, 0.9, 1).y).toBeLessThan(0.5);
+    }
+    const at = DRIFTER_SEEDS.map((seed) => bankPlace(seed, 0.5, 1)).sort((a, b) => a.y - b.y);
+    for (let i = 1; i < at.length; i++) expect(at[i].swell).toBeLessThanOrEqual(at[i - 1].swell);
+  });
+});
+
+describe("the evening's gold", () => {
+  it("stays through a long song, in which Section sinks, and is gone in silence and without a wire", () => {
+    expect(goldenReach(1, 0.5)).toBe(1);
+    expect(goldenReach(0, 0.5)).toBeGreaterThan(0.6);
+    expect(goldenReach(0, 0.5)).toBeLessThan(0.75); // a break still cools it
+    expect(goldenReach(1, 0)).toBe(0);
+    expect(goldenReach(NaN, 0.5)).toBe(0);
+    expect(goldenReach(1, NaN)).toBe(0);
+  });
+});
+
+describe("the light on the clouds", () => {
+  it("swings both ways around the slider in a song, and an unplugged jack or silence leaves the slider alone", () => {
+    expect(cloudLightSwing(0, 0)).toBeCloseTo(0, 12);
+    expect(cloudLightSwing(NaN, NaN)).toBeCloseTo(0, 12);
+    expect(cloudLightSwing(1, 0.5)).toBeGreaterThan(0.4);
+    expect(cloudLightSwing(0.1, 0.5)).toBeLessThan(-0.3);
+    let prev = -1;
+    for (let r = 0; r <= 1; r += 0.05) {
+      expect(cloudLightSwing(r, 0.5)).toBeGreaterThanOrEqual(prev);
+      prev = cloudLightSwing(r, 0.5);
+    }
+  });
+
+  /** Most times the light turned within a second, over notes `gap` apart, and
+   *  the share of its travel it uses. */
+  const turnsWith = (gap: number): { turns: number; travel: number } => {
+    const st = createBassLight();
+    const at: number[] = [];
+    let [rising, low, high, least, most] = [false, 1, 0, 1, 0];
+    for (let i = 0; i < 60 * 10; i++) {
+      followBass(st, Math.max(0.3, Math.exp(-((i / 60) % gap) / 0.12)), 1 / 60);
+      low = Math.min(low, st.light);
+      high = Math.max(high, st.light);
+      if (rising ? st.light < high - 0.1 : st.light > low + 0.1) {
+        rising = !rising;
+        low = high = st.light;
+        at.push(i);
+      }
+      if (i > 120) [least, most] = [Math.min(least, st.light), Math.max(most, st.light)];
+    }
+    return { turns: Math.max(...at.map((a) => at.filter((b) => b >= a && b < a + 60).length)), travel: most - least };
+  };
+
+  it("follows every note of a dance song, and never flashes more than three times a second", () => {
+    for (const bpm of [80, 100, 125, 140]) expect(turnsWith(60 / bpm).travel).toBeGreaterThan(0.3);
+    for (let gap = 0.08; gap < 0.7; gap += 0.01) expect(turnsWith(gap).turns).toBeLessThanOrEqual(6);
+  });
+
+  it("lets the light down again after one loud note among quiet ones", () => {
+    const st = createBassLight();
+    for (let i = 0; i < 60; i++) followBass(st, 1, 1 / 60);
+    for (let i = 0; i < 120; i++) followBass(st, 0.4, 1 / 60);
+    expect(st.light).toBeLessThan(0.45);
+    followBass(st, NaN, NaN);
+    expect(Number.isFinite(st.light)).toBe(true);
+  });
+
+  it("a kick's flash is up at once and gone within three seconds", () => {
+    expect(flashAt(-1)).toBe(0);
+    expect(flashAt(NaN)).toBe(0);
+    expect(flashAt(0.06)).toBeCloseTo(1, 6);
+    expect(flashAt(3)).toBeLessThan(0.01);
+  });
+
+  it("lights a cloud on every kick up to dance tempos, and never more than three a second, weak ones too", () => {
+    /** Hits of `size` every `gap` seconds, with weak ones between them: when they lit a cloud. */
+    const lit = (gap: number, size: number, fps: number, between = 0) => {
+      const flashes = Array.from({ length: 4 }, () => ({ source: -1, t0: 0, size: 0 }));
+      const at: { t: number; size: number }[] = [];
+      let hits = 0;
+      for (let i = 0; i < 10 * fps; i++) {
+        const t = i / fps;
+        const step = Math.floor((t + 1e-6) / (gap / 2));
+        const was = Math.floor((t - 1 / fps + 1e-6) / (gap / 2));
+        const now = step === was ? 0 : step % 2 ? between : size;
+        if (now === size) hits++;
+        if (!flashMayStart(flashes, t, now)) continue;
+        flashes[at.length % 4] = { source: 0, t0: t, size: now };
+        at.push({ t, size: now });
+      }
+      return { hits, strong: at.filter((f) => f.size === size).length, densest: Math.max(...at.map((f) => at.filter((o) => o.t >= f.t && o.t < f.t + 0.98).length)) };
+    };
+    for (const fps of [30, 60, 100, 144]) {
+      for (const bpm of [80, 128, 150, 175, 180]) {
+        const alone = lit(60 / bpm, 1, fps);
+        expect(alone.strong, `${bpm} BPM at ${fps} fps`).toBe(alone.hits);
+        const among = lit(60 / bpm, 1, fps, 0.1);
+        expect(among.strong, `${bpm} BPM at ${fps} fps, weak hits between`).toBe(among.hits);
+      }
+      for (const size of [0.1, 0.29, 1]) for (let gap = 0.05; gap < 0.33; gap += 0.02) expect(lit(gap, size, fps, 0.1).densest).toBeLessThanOrEqual(3);
+    }
+    expect(lit(0.5, 0.1, 60).strong).toBe(20); // a passage of weak ones alone
+    expect(flashMayStart([], 0, 0)).toBe(false); // no kick
+  });
+
+  it("each kick lights a cloud in view, never the last one again", () => {
+    const clouds = [0.05, 0.3, 0.5, 0.7, 0.95].map((x) => ({ x, dye: 1 }));
+    clouds.push({ x: 0.4, dye: 0 });
+    let last = -1;
+    const lit = new Set<number>();
+    for (let i = 0; i < 30; i++) {
+      const next = pickFlash(clouds, last, i);
+      expect(next).not.toBe(last);
+      lit.add(next);
+      last = next;
+    }
+    expect([...lit].sort()).toEqual([1, 2, 3]);
+    expect(pickFlash([], -1, 0)).toBe(-1);
+  });
+});
+
 describe("pickSwarmCenter", () => {
   const brush: [number, number] = [0.4, 0.6];
 
@@ -371,7 +666,7 @@ describe("pickSwarmCenter", () => {
     for (let seed = 0; seed < 20; seed++) {
       const [x, y] = pickSwarmCenter(seed, brush, []);
       const d = Math.hypot(x - brush[0], y - brush[1]);
-      expect(d).toBeLessThanOrEqual(0.1 + 1e-9); // STAMP_JITTER
+      expect(d).toBeLessThanOrEqual(0.17 + 1e-9); // STAMP_JITTER
       expect(x).toBeGreaterThanOrEqual(0.03);
       expect(x).toBeLessThanOrEqual(0.97);
       expect(y).toBeGreaterThanOrEqual(0.03);
@@ -431,6 +726,13 @@ describe("wave pool", () => {
     const { prog, uploads } = fakeProgram();
     pool.upload(prog);
     expect(uploads.uBurstT0.every((t) => t === WAVE_DEAD_T0)).toBe(true);
+  });
+
+  it("drops waves started before the clock began again (an audio source change)", () => {
+    const pool = createWavePool();
+    for (let i = 0; i < MAX_WAVE_BURSTS; i++) pool.trigger(1000 + i, 1, i);
+    pool.tick(0.1);
+    expect(pool.alive()).toBe(0);
   });
 
   it("uploads a live wave's own t0, strength and seed", () => {
@@ -576,7 +878,7 @@ describe("sky scene registration", () => {
 // plugged in" paragraph): Floaters and Light waves keep a Scene composite
 // (a genuine mix of more than one signal), and every other ambient jack
 // below defaults to one plain catalogue signal, lifted on top of its own
-// slider (liftByDrive/skyLift) rather than the old "steady"/no-reaction
+// slider (liftByDrive) rather than the old "steady"/no-reaction
 // Scene mix. The second test pins the boundary the other way: the settings
 // drives.ts calls response-shape/timeline params carry no jack at all.
 describe("sky's patch-bay drives", () => {
@@ -587,16 +889,16 @@ describe("sky's patch-bay drives", () => {
   const CATALOGUE_DEFAULTS: Record<string, DriveChoice> = {
     cloudCover: "anim.sectionIntensity",
     flowSpeed: "anim.energy",
-    turbulence: "anim.low",
-    cloudBrightness: "anim.mid",
-    floaterVisibility: "anim.high",
-    brushOpacity: "anim.energy",
+    cloudBrightness: "anim.low",
+    cloudBank: "anim.sectionIntensity",
+    timeOfDay: "anim.sectionIntensity",
+    cloudFlash: "anim.kickOnset",
     sprites: "feature.onset",
   };
 
   it("exactly these settings carry a jack", () => {
     expect(driveKeys.sort()).toEqual(
-      ["brushOpacity", "cloudBrightness", "cloudCover", "flowSpeed", "floaterDensity", "floaterVisibility", "lightWaves", "sprites", "turbulence"].sort(),
+      ["cloudBank", "cloudBrightness", "cloudCover", "cloudFlash", "flowSpeed", "floaterDensity", "lightWaves", "sprites", "timeOfDay"].sort(),
     );
   });
 
@@ -619,8 +921,8 @@ describe("sky's patch-bay drives", () => {
     }
   });
 
-  it("brush move, floater sustain, floater glide, time of day, day drift, rainbow and dither carry no jack (motion shape/lifetime/day timeline/fixed look, per drives.ts's boundary)", () => {
-    for (const key of ["brushMove", "floaterSustain", "floaterGlide", "timeOfDay", "dayDrift", "rainbow", "dither"]) {
+  it("floater sustain, floater glide, day drift, rainbow, dither and the centre bowtie carry no jack (motion shape/lifetime/day timeline/fixed look, per drives.ts's boundary)", () => {
+    for (const key of ["brushOpacity", "floaterSustain", "floaterGlide", "dayDrift", "rainbow", "dither"]) {
       const spec = (skyScene.settings ?? []).find((s) => s.key === key);
       expect(spec, key).toBeDefined();
       expect(spec!.drive, key).toBeUndefined();
@@ -655,6 +957,7 @@ describe("blue-field sprites' clock", () => {
     expect(spriteSpeed(0)).toBe(1);
     expect(spriteSpeed(1)).toBeGreaterThan(spriteSpeed(0.5));
     expect(spriteSpeed(-1)).toBe(1);
+    expect(spriteSpeed(4)).toBe(spriteSpeed(1));
     expect(spriteSpeed(NaN)).toBe(1);
   });
 

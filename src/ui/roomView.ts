@@ -100,6 +100,11 @@ export interface RoomViewDeps {
   forgetDevice?: (targetId: string) => void;
   /** What this device's QR encodes; null (or no code) means no QR to show. */
   invite(): RoomInvite | null;
+  /** What to say while the server answers nobody (net/allowance.ts), when no QR
+   *  would work either; null on every other day. */
+  offText(): string | null;
+  /** The connection's state changed, which can change `offText`. */
+  onConnection(cb: () => void): void;
   /** The typed-code field's way to hand a waiting TV to this room. */
   adoptTv?: (code: string) => Promise<AddScreenOutcome>;
   /** The button at the foot: "Reset room" for the owner, "Leave room" for
@@ -505,6 +510,7 @@ export function createRoomView(deps: RoomViewDeps): RoomView {
   closeBtn.style.cssText = `border: 0; background: transparent; color: #fff; font: 400 24px/1 ${FONT_LABEL}; cursor: pointer; padding: 0 4px;`;
   closeBtn.addEventListener("click", hide);
   head.append(headTitle, headCount, closeBtn);
+  const offNote = box(`display: none; margin-bottom: 12px; white-space: pre-line; font: 400 14px/1.5 ${FONT_LABEL};`);
 
   // ---- body: diagram + inspector -----------------------------------------
   const body = box("display: flex; gap: 18px; align-items: flex-start;");
@@ -746,8 +752,8 @@ export function createRoomView(deps: RoomViewDeps): RoomView {
   qrBox.append(qrCanvas, qrCaption, watchBtn);
 
   const footRight = box("flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; gap: 14px;");
+  const addBox = box("display: flex; flex-direction: column; gap: 6px; align-items: flex-start;");
   if (deps.adoptTv) {
-    const addBox = box("display: flex; flex-direction: column; gap: 6px; align-items: flex-start;");
     const addLabel = box(monoCaps);
     addLabel.textContent = "Add a TV by its code";
     const entry = createRoomCodeEntry({ compact: true, adoptTv: deps.adoptTv, onEscape: hide });
@@ -793,7 +799,7 @@ export function createRoomView(deps: RoomViewDeps): RoomView {
   }
   footer.append(qrBox, footRight);
 
-  panel.append(head, body, footer);
+  panel.append(head, offNote, body, footer);
   root.appendChild(panel);
   root.addEventListener("click", (e) => {
     if (e.target === root) hide();
@@ -950,6 +956,14 @@ export function createRoomView(deps: RoomViewDeps): RoomView {
     }
     setText(headTitle, `ROOM · ${deps.roomCode() ?? "—"}`);
     setText(headCount, deviceCountText(roster));
+    // While the server is off nothing here can reach a device. What stays is the
+    // reason and the way out of someone else's room; an owner's Reset would end
+    // theirs with no server to give them a new one.
+    const off = deps.offText();
+    setText(offNote, off ?? "");
+    offNote.style.display = off === null ? "none" : "block";
+    body.style.display = addBox.style.display = off === null ? "flex" : "none";
+    footer.style.display = off !== null && deps.isOwner ? "none" : "flex";
 
     const seen = new Set<string>();
     for (const d of orderedRoster()) {
@@ -1090,10 +1104,15 @@ export function createRoomView(deps: RoomViewDeps): RoomView {
     if (selectedKey() !== before) showMessage("");
     paintAll();
   });
+  deps.onConnection(() => {
+    if (!open) return;
+    drawInvite();
+    paintAll();
+  });
 
   // ---- open / close -------------------------------------------------------
   function drawInvite(): void {
-    const invite = deps.invite();
+    const invite = deps.offText() === null ? deps.invite() : null;
     if (!invite || !invite.code) {
       qrBox.style.display = "none";
       return;

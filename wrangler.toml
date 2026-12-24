@@ -26,14 +26,17 @@ new_sqlite_classes = ["Room"]
 
 # Serve the built site (index.html + tv.html + bundles) from the same Worker
 # as the API, so the client can use location.origin in prod (src/net/config.ts).
-# Paths that don't match a file in dist/ (i.e. /api/*) fall through to fetch().
+# Only /api/* runs the Worker. Anything else is answered from dist/, an address
+# that matches no file included (public/404.html): that is free and stays up,
+# while a Worker request counts against the account's free daily quota and
+# answers 429 to everyone once it is spent (src/net/allowance.ts). So name no
+# other path in run_worker_first; the homepage's redirects (the bare domain to
+# www, Insiders' old insider. hosts to insiders.) are Redirect Rules on the zone
+# (Cloudflare dashboard: Rules → Redirect Rules), not Worker code.
 [assets]
 directory = "./dist"
-# No run_worker_first: a path it names costs a Worker request and answers 429
-# to everyone once the account's free daily quota is spent, while a file served
-# straight from here is free and stays up. So the homepage's redirects (the bare
-# domain to www, Insiders' old insider. hosts to insiders.) are Redirect Rules
-# on the zone (Cloudflare dashboard: Rules → Redirect Rules), not Worker code.
+not_found_handling = "404-page"
+run_worker_first = ["/api/*"]
 
 # Custom Domains, not route patterns: this Worker serves the site as well as the
 # API, so every path on these hostnames must reach it. Cloudflare creates the

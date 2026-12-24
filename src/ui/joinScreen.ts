@@ -1,4 +1,5 @@
 import { drawQrCode } from "./qr.ts";
+import { serverOffText } from "../net/allowance.ts";
 import { isValidRoomCode, normalizeRoomCodeInput } from "../net/roomCode.ts";
 import type { AdoptOutcome } from "../net/adopt.ts";
 import { FLASH_WARNING } from "./flashWarning.ts";
@@ -75,6 +76,9 @@ const RESET_CONFIRM_MS = 4000;
 
 export interface JoinScreen {
   setCode(code: string, info?: JoinLinkInfo): void;
+  /** Shows only this text, in place of a QR and a field that would lead
+   *  nowhere; null brings them back. */
+  setOff(text: string | null): void;
   show(): void;
   hide(): void;
 }
@@ -148,7 +152,7 @@ export function createJoinScreen(
   const title = document.createElement("div");
   // Fixed size first as a fallback for TV browsers without clamp() (pre-Chrome 79); clamp() wins where supported.
   title.style.cssText =
-    "margin-top: auto; font-weight: 600; opacity: 0.85; font-size: 22px; font-size: clamp(16px, 2.6vw, 26px);";
+    "margin-top: auto; font-weight: 600; opacity: 0.85; white-space: pre-line; font-size: 22px; font-size: clamp(16px, 2.6vw, 26px);";
 
   const qrCanvas = document.createElement("canvas");
   qrCanvas.style.cssText = "background: #fff; padding: 12px; border-radius: 8px; flex: none;";
@@ -171,10 +175,13 @@ export function createJoinScreen(
   // Which link the controller overlay is showing; always false for the other kinds.
   let watchOnly = false;
   let toggle: HTMLButtonElement | null = null;
+  let offText: string | null = null;
 
   function render(): void {
     const shown: JoinKind = watchOnly ? "renderer" : kind;
-    title.textContent = watchOnly ? "Scan to watch on your phone" : TITLES[kind];
+    title.textContent = offText ?? (watchOnly ? "Scan to watch on your phone" : TITLES[kind]);
+    for (const el of [qrCanvas, codeEl, hint, toggle]) if (el) el.hidden = offText !== null;
+    entry.style.display = offText === null ? "flex" : "none";
     if (toggle) toggle.textContent = watchOnly ? "control link" : "watch-only link";
     codeEl.textContent = code;
     if (code) drawQrCode(qrCanvas, joinUrlFor(code, shown, info), qrTargetPx());
@@ -276,6 +283,10 @@ export function createJoinScreen(
     setCode(next: string, nextInfo: JoinLinkInfo = {}) {
       code = next;
       info = nextInfo;
+      render();
+    },
+    setOff(text: string | null) {
+      offText = text;
       render();
     },
     show() {
@@ -434,6 +445,7 @@ export function createRoomCodeEntry(options: RoomCodeEntryOptions = {}): HTMLFor
  *  is most often the one in a paired TV's corner (its room's), so the answer
  *  is how to get the code that works. */
 function addScreenText(outcome: AddScreenOutcome, code: string): string {
+  if (typeof outcome === "object") return serverOffText(outcome.offUntil);
   switch (outcome) {
     case "ok":
       return "Sent to the screen";

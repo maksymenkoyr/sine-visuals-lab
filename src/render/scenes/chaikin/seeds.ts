@@ -39,8 +39,9 @@
 // The texture: TEX_W columns, one per lattice column (the setting's maximum
 // Cells must fit), with the row's phase in column PHASE_COL; rows
 // 0..MAX_ROWS-1 are cell rows from `rowLo` up, rows MAX_ROWS.. the child
-// rows for the same local indices. A texel is (x, y, W, alive) in
-// half-heights; alive 0 means no seed.
+// rows for the same local indices. A texel is (x, y, W, w) with x, y and W in
+// half-heights; w packs how alive the seed is with its two lights (packLight),
+// and 0 means no seed.
 import { CORE_R, KICK_LIFE_SEC, KICK_SLOTS, ROW_PERIOD, latticeU } from "./launch.ts";
 
 export const TEX_W = 128;
@@ -73,6 +74,17 @@ export interface SeedMove {
   du: number;
   dth: number;
   dw: number;
+  /** Light the cell carries, 0..1: a firefly's flash, and a swell crest's. */
+  lit: number;
+  crest: number;
+}
+
+const LIGHT_STEPS = 255;
+/** A texel's w: `alive` (0..1) plus twice the two lights as whole bytes, which
+ *  float32 holds with room for alive's fraction. glsl.ts unpacks it. */
+export function packLight(alive: number, lit: number, crest: number): number {
+  const byte = (x: number): number => Math.floor(LIGHT_STEPS * Math.min(1, Math.max(0, x)));
+  return alive + 2 * (byte(lit) + 256 * byte(crest));
 }
 
 /** Fills `out` (zeroed by the caller) for the seed at lattice U `u`, angle
@@ -177,7 +189,7 @@ export function fillSeeds(out: Float32Array, f: SeedFrame): void {
   }
 }
 
-const move: SeedMove = { du: 0, dth: 0, dw: 0 };
+const move: SeedMove = { du: 0, dth: 0, dw: 0, lit: 0, crest: 0 };
 
 function fillRow(
   out: Float32Array,
@@ -218,6 +230,8 @@ function fillRow(
       move.du = 0;
       move.dth = 0;
       move.dw = 0;
+      move.lit = 0;
+      move.crest = 0;
       f.move(u, th, g, row, c, move);
       um = Math.max(u + softCap(move.du, MAX_SHIFT) * delta, INWARD_FLOOR * u);
       thm = th + softCap(move.dth, MAX_SHIFT) * delta;
@@ -229,6 +243,6 @@ function fillRow(
     out[o] = R * Math.cos(thm);
     out[o + 1] = R * Math.sin(thm);
     out[o + 2] = (dw - (1 - a) * kappa) * S * S;
-    out[o + 3] = a;
+    out[o + 3] = f.move ? packLight(a, move.lit, move.crest) : a;
   }
 }
