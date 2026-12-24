@@ -52,8 +52,9 @@ export interface OutputControlElements {
    *  edits. Optional: the bar works without it. */
   takeBtn?: HTMLButtonElement | null;
   stateEl: HTMLElement;
-  /** Holds cueBtn/goBtn/stateEl; marked `attn` while something needs eyes
-   *  even when the rest of the chrome has faded. */
+  /** Holds cueBtn/goBtn/stateEl; marked `up` while it shows (the page's
+   *  other chrome makes room by that), `attn` while something needs eyes even
+   *  when the rest of the chrome has faded. */
   barEl: HTMLElement;
 }
 
@@ -158,6 +159,7 @@ export function createOutputControls(bridge: OutputBridge, els: OutputControlEle
     goBtn.classList.toggle("gliding", gliding());
     stateEl.classList.toggle("differs", s.differs);
     stateEl.classList.toggle("charging", holdMs !== null || gliding());
+    barEl.classList.toggle("up", show);
     barEl.classList.toggle("attn", show && (s.cue || s.differs || !!s.changedBy || holdMs !== null || gliding()));
     stateEl.textContent = stateText(s);
   }
