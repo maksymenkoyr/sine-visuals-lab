@@ -130,8 +130,10 @@ registerWidget("sandZones", (container, section, ctx: WidgetCtx) => {
     h.setAttribute("aria-label", spec.label);
     h.setAttribute("aria-valuemin", String(spec.min));
     h.setAttribute("aria-valuemax", String(spec.max));
+    const how = "Drag, or arrow keys; double-click resets.";
+    h.title = `${spec.label}. ${how}`;
     withHelpText(spec.description ?? "", (text) => {
-      h.title = `${spec.label}: ${text}. Drag, or arrow keys; double-click resets.`;
+      h.title = `${spec.label}: ${text}. ${how}`;
     });
     h.style.cssText = `position: absolute; top: 0; height: ${HEIGHT_PX}px; width: ${HANDLE_HIT_PX}px; margin-left: -${HANDLE_HIT_PX / 2}px; cursor: ew-resize; outline: none; border-radius: 3px;`;
     h.addEventListener("pointerdown", (e) => {

@@ -62,9 +62,9 @@ describe("withHelpText", () => {
     const table: string[] = [];
     const out = moveHelpTexts(`const a = [${texts.map((text) => `{ description: ${JSON.stringify(text)} }`).join()}];`, "card.ts", table)!;
     vi.doMock("../src/ui/helpTextTable.ts", () => ({ HELP_TEXTS: table }));
-    const { withHelpText } = await import("../src/ui/helpTexts.ts");
+    const { withHelpText, afterHelpTexts } = await import("../src/ui/helpTexts.ts");
     const { loadLateModules } = await import("../src/lateModule.ts");
-    return { keys: textsOf(out), withHelpText, loadLateModules };
+    return { keys: textsOf(out), withHelpText, afterHelpTexts, loadLateModules };
   }
 
   it("passes on a text that is written out", async () => {
@@ -75,14 +75,15 @@ describe("withHelpText", () => {
   });
 
   it("answers what was asked before the table came, and at once from then on", async () => {
-    const { keys, withHelpText, loadLateModules } = await built("Bigger.", "Faster.");
+    const { keys, withHelpText, afterHelpTexts, loadLateModules } = await built("Bigger.", "Faster.");
     const seen: string[] = [];
+    afterHelpTexts(() => seen.push("all in place"));
     withHelpText(keys[1]!, (text) => seen.push(text));
     expect(seen).toEqual([]);
     await loadLateModules();
-    expect(seen).toEqual(["Faster."]);
+    expect(seen).toEqual(["Faster.", "all in place"]);
     withHelpText(keys[0]!, (text) => seen.push(text));
-    expect(seen).toEqual(["Faster.", "Bigger."]);
+    expect(seen).toEqual(["Faster.", "all in place", "Bigger."]);
   });
 });
 
