@@ -197,10 +197,10 @@ describe("the scene's Sparkle settings", () => {
   });
 
   it("keep the old fine dials on the dev server only", () => {
-    for (const key of ["sparkleShape", "sparkleLength", "sparkleBright", "sparkleDensity", "sparkleSpread", "sparkleSustain", "sparkleWarp"]) {
+    for (const key of ["sparkleShape", "sparkleLength", "sparkleBright", "sparkleDensity", "sparkleSpread", "sparkleSustain", "sparkleWarp", "sparkleGrain"]) {
       expect(find(key)?.dev, key).toBe(true);
     }
-    for (const key of ["sparkle", "sparkleFx", "sparkleGrain", "sparkleAdapt", "flare", "tighten"]) expect(find(key)?.dev, key).toBeUndefined();
+    for (const key of ["sparkle", "sparkleFx", "sparkleAdapt", "flare", "tighten"]) expect(find(key)?.dev, key).toBeUndefined();
   });
 });
 

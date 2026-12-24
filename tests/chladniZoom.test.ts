@@ -6,6 +6,7 @@ import {
   ZOOM_PEAK_SCALE,
   zoomBell,
   zoomFinestScale,
+  zoomMeanScale,
   zoomLayers,
   zoomPhaseStep,
   zoomRespawnShare,
@@ -95,6 +96,12 @@ describe("zoom out layers", () => {
       const finest = Math.max(...layers.filter((l) => l.weight > 0).map((l) => l.scale));
       expect(zoomFinestScale(layers)).toBe(finest);
     }
+  });
+
+  it("the mean scale glides over a whole octave, its end included, without a jump", () => {
+    const at = (u: number) => zoomMeanScale(zoomLayers(u));
+    for (let i = 0; i < 1000; i++) expect(Math.abs(at((i + 1) / 1000) / at(i / 1000) - 1)).toBeLessThan(0.02);
+    expect(at(1)).toBeCloseTo(at(0), 6);
   });
 });
 

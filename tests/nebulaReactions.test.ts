@@ -5,11 +5,13 @@ import { describe, it, expect } from "vitest";
 import {
   advanceReactions,
   createReactions,
+  historyShare,
   igniteAmp,
   SHOCK_AHEAD,
   SHOCK_RMAX,
   shockAmp,
   shockUniforms,
+  triggerKick,
   triggerShock,
   triggerTwinkle,
   twinkleUniforms,
@@ -31,6 +33,60 @@ describe("Nebula reactions", () => {
     expect(shockAmp(r)).toBe(0);
     expect(igniteAmp(r)).toBe(0);
     for (const v of shockUniforms(r, [0, 0, 0])) expect(Number.isFinite(v)).toBe(true);
+  });
+
+  it("lights a kick within two frames, in a new pattern each time, and lets it fall within half a second", () => {
+    const r = createReactions();
+    run(r, 1);
+    expect(r.kick).toBe(0);
+    expect(historyShare(r, 0.12, 1)).toBeCloseTo(0.12);
+    const picks: number[] = [];
+    for (let k = 0; k < 5; k++) {
+      triggerKick(r, 0.8);
+      picks.push(r.kickPick);
+      expect(historyShare(r, 0.12, 1)).toBeGreaterThan(2 * 0.12);
+      // Flare 0 is off: a kick must not touch the picture through the resolve either.
+      expect(historyShare(r, 0.12, 0)).toBe(0.12);
+      run(r, 2 * DT);
+      expect(r.kick).toBeGreaterThan(0.7);
+      expect(r.kick).toBeLessThanOrEqual(0.8);
+      run(r, 0.5);
+      expect(r.kick).toBeLessThan(0.05);
+    }
+    picks.slice(1).forEach((p, i) => expect(p).not.toBe(picks[i]));
+  });
+
+  it("lights and swells the clouds in proportion to a hit's size, and never past a full one", () => {
+    const peak = (size: number) => {
+      const r = createReactions();
+      triggerKick(r, size);
+      run(r, 2 * DT);
+      return { kick: r.kick, lit: Math.max(...r.kickLit) };
+    };
+    const full = peak(1);
+    expect(peak(0.5).kick).toBeCloseTo(full.kick / 2, 5);
+    expect(peak(0).lit).toBe(0);
+    // A wire turned up to its strongest.
+    expect(peak(4)).toEqual(full);
+  });
+
+  it("leaves a fading kick's light in its own clouds when the next hit lands on top of it", () => {
+    const r = createReactions();
+    let worst = 0;
+    let brightest = 0;
+    // Hats at an eighth of a second, as a wire on Flare can send.
+    for (let k = 0; k < 160; k++) {
+      if (k % 7.5 < 1) triggerKick(r, 1);
+      const before = [...r.kickLit];
+      advanceReactions(r, DT, 0.5, 0.5);
+      r.kickLit.forEach((lit, i) => {
+        if (before[i] > 0) worst = Math.max(worst, 1 - lit / before[i]);
+        brightest = Math.max(brightest, lit);
+      });
+    }
+    // KICK_FALL's own step, and no more, is all a pattern ever loses in a frame.
+    expect(worst).toBeLessThan(0.12);
+    expect(brightest).toBeLessThanOrEqual(1);
   });
 
   it("starts a drop ahead of the camera and grows its front, the burn outlasting it", () => {
