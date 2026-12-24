@@ -315,12 +315,65 @@ const stylesheet = `
  * opens the panel too, but below all of these. */
 @media (max-width: 1250px) { body:not(.desk):has(.vc-root.vc-open) #audioPrompt { display: none !important; } }
 @media (max-width: 920px) { body:not(.desk):has(.vc-root.vc-open) #sceneNav { max-width: calc(100vw - 368px); } }
-@media (max-width: 520px) { body:not(.desk):has(.vc-root.vc-open) #sceneNav { visibility: hidden; } }
+@media (max-width: 600px) { body:not(.desk):has(.vc-root.vc-open) #sceneNav { visibility: hidden; } }
 @media (min-width: ${STACK_BELOW_PX + 1}px) {
   body:not(.desk):has(.vc-root.vc-open) #sceneTag { visibility: hidden; }
 }
 @media (min-width: ${STACK_BELOW_PX + 1}px) and (max-width: 1140px) {
   body:not(.desk):has(.vc-root.vc-open) #fxBar { left: calc(50% + 75px); }
+}
+/* What this device plays with (PLAY, CUE and their line, #outBar while .up) stays in reach beside the
+ * open panel, since tuning and playing go together: in a row above it at a phone's width, in the
+ * column left of it, or in the gap between two columns. A remote's room badge goes with it. The line
+ * and the badge hold a name and a state of any length, so both wrap in the width they have. */
+body:not(.desk):has(.vc-root.vc-open) #outBar.up #outState {
+  display: -webkit-box !important; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+}
+body.controller:has(.vc-root.vc-open) #roomCode { border-radius: 10px; }
+@media (max-width: ${STACK_BELOW_PX}px) {
+  body:not(.desk):has(.vc-root.vc-open) #outState { text-align: left; }
+  body:not(.desk):has(.vc-root.vc-open) .outKey small { display: none; }
+}
+@media (max-width: 600px) {
+  body:not(.desk):is(.controller, :has(#outBar.up)) .vc-root.vc-open { top: 80px; max-height: calc(var(--vc-vh) - 80px - var(--bottom-rows)); }
+  body:not(.desk):has(.vc-root.vc-open) #outBar {
+    top: 16px; left: 16px; right: 16px; width: auto; max-width: none; transform: none;
+    display: grid; grid-template-columns: auto 1fr; align-items: center; justify-items: start; gap: 4px 12px;
+  }
+  body:not(.desk):has(.vc-root.vc-open) #outKeys { grid-row: 1 / span 2; }
+  body:not(.desk):has(.vc-root.vc-open) #deskBtn { display: none !important; }
+  body.controller:has(.vc-root.vc-open) #outBar { right: 146px; }
+  body.controller:has(.vc-root.vc-open) #roomCode { top: 14px; }
+}
+@media (min-width: 601px) and (max-width: ${STACK_BELOW_PX}px) {
+  body:not(.desk):has(.vc-root.vc-open) #outBar {
+    top: 148px; left: 16px; transform: none; align-items: flex-start; max-width: calc(100vw - 368px);
+  }
+  body.controller:has(.vc-root.vc-open) #roomCode { top: 100px; left: 16px; right: auto; max-width: calc(100vw - 390px); }
+}
+@media (min-width: ${STACK_BELOW_PX + 1}px) and (max-width: 1300px) {
+  body:not(.desk):has(.vc-root.vc-open) #outBar { left: calc(50% + 32px); max-width: calc(100vw - 750px); }
+}
+@media (min-width: ${STACK_BELOW_PX + 1}px) {
+  body.controller:has(.vc-root.vc-open) #roomCode {
+    top: 56px; left: calc(50% + 32px); right: auto; transform: translateX(-50%); width: max-content; max-width: calc(100vw - 770px);
+  }
+}
+/* An unfolded Power card takes the top of that gap, so they stand at its bottom, and in a narrow
+ * window it takes the end of the scene's row too. */
+@media (min-width: ${STACK_BELOW_PX + 1}px) and (max-width: 1400px) {
+  body:not(.desk):has(.vc-root.vc-open .vc-cols-wrap:not(.vc-cols-folded) .vc-power-card:not(.vc-folded)) #outBar {
+    top: auto; bottom: calc(var(--bottom-rows) + 12px);
+  }
+  body:not(.desk):has(.vc-root.vc-open .vc-cols-wrap:not(.vc-cols-folded) .vc-power-card:not(.vc-folded)) :is(.outKey small, #deskBtn) {
+    display: none !important;
+  }
+  body.controller:has(.vc-root.vc-open .vc-cols-wrap:not(.vc-cols-folded) .vc-power-card:not(.vc-folded)) #roomCode {
+    top: auto; bottom: calc(var(--bottom-rows) + 168px);
+  }
+}
+@media (min-width: ${STACK_BELOW_PX + 1}px) and (max-width: 1140px) {
+  body:not(.desk):has(.vc-root.vc-open .vc-cols-wrap:not(.vc-cols-folded) .vc-power-card:not(.vc-folded)) #sceneBtn { visibility: hidden; }
 }
 
 /* Header margin and pad padding live here, not inline (controlsKit.ts createCard):
@@ -783,16 +836,10 @@ body.vc-keys-reveal [data-keycap]::after {
 }
 .vc-heat-pip[hidden] { display: none; }
 .vc-heat-pip-wire { position: relative; display: inline-block; margin-left: 7px; vertical-align: 1px; }
-/* Heat strip (heat.ts) under a wired setting's graph or a signal's monitor, and in
- * the Heat history card. */
+/* Heat strip (heat.ts) under a wired setting's graph. */
 .vc-heat-strip { height: 2px; margin-top: 3px; border-radius: 1px; background: rgba(255,255,255,0.06); }
 .vc-heat-strip[hidden] { display: none; }
-/* A signal monitor's strips (audioMeters.ts): one line per signal, led by a dot in its colour (--c). */
-.vc-heat-monitor { display: grid; gap: 3px; margin-top: 5px; }
-.vc-heat-monitor-line { display: flex; align-items: center; gap: 5px; }
-.vc-heat-monitor-line::before { content: ""; flex: none; width: 4px; height: 4px; border-radius: 50%; background: var(--c); }
-.vc-heat-monitor-line .vc-heat-strip { flex: 1; margin-top: 0; }
-/* A one-line row's heat (audioMeters.ts's createLineRow): the floor of its trace lane, no dot. */
+/* A signal's heat in the monitors (audioMeters.ts): the floor of its row's lane. */
 .vc-heat-floor { height: 3px; border-radius: 1px; background: rgba(255,255,255,0.06); }
 .vc-hit-track .vc-heat-floor { height: ${HIT_TRACK_FLOOR_PX}px; border-radius: 0; }
 .vc-beat-floor { display: grid; gap: 1px; }
