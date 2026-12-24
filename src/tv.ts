@@ -319,16 +319,16 @@ let wantedScene: Scene | null = null;
  *  than leaving a half-built one whose render() throws every frame. With
  *  `crossfade` the replaced scene stays up under the new one until the
  *  compositor's blend is done (render/crossfade.ts: from the next beat, a cut
- *  on the floor preset); the room's look carries no glide length for a scene
- *  change, so a TV takes the room's stored transition
+ *  on the floor preset), over `lengthMs` when the change came with one (only
+ *  net/mainPlay.ts's playScene sends it), else by the room's stored transition
  *  (render/sceneTransition.ts, a room key applied before the scene). */
-function switchScene(next: Scene, crossfade = false): void {
+function switchScene(next: Scene, crossfade = false, lengthMs?: number): void {
   if (!sceneReady(next)) {
     wantedScene = next;
     // The scene it replaces keeps drawing until the new one's code is here.
     loadScene(next).then(
       () => {
-        if (wantedScene === next) switchScene(next, crossfade);
+        if (wantedScene === next) switchScene(next, crossfade, lengthMs);
       },
       (err) => console.error(`TV: "${next.name}" failed to load:`, err),
     );
@@ -343,7 +343,7 @@ function switchScene(next: Scene, crossfade = false): void {
   try {
     deferProgramChecks(() => next.init(sceneCtx));
     scene = next;
-    if (fade) compositor?.begin(prev, crossfadeOptions(getSceneTransition(), quality.preset === "floor"));
+    if (fade) compositor?.begin(prev, crossfadeOptions(getSceneTransition(), quality.preset === "floor", lengthMs));
   } catch (err) {
     console.error(`TV: "${next.name}" failed to start:`, err);
     try {
@@ -688,7 +688,7 @@ function onLook(m: LookServerMsg): void {
       if (!startGlide(r.doc, m.glideMs)) {
         glide = null;
         glideTarget = null;
-        applyDoc(r.doc);
+        applyDoc(r.doc, m.glideMs);
       }
       // Glide or not, a held Play's palette fades over the same length.
       paletteFade = isGlideMs(m.glideMs) ? createPaletteFade(drawn, docPalette(r.doc), nowMs, m.glideMs) : null;
@@ -747,7 +747,7 @@ function docPalette(doc: LookDoc): Palette {
  *  scene. The whole storage is applied every time (once per message, and
  *  messages come once per Play), so a store that was edited out of band is
  *  re-seeded too. */
-function applyDoc(doc: LookDoc): void {
+function applyDoc(doc: LookDoc, lengthMs?: number): void {
   shown = doc;
   paletteFade = null;
   applyRoomStorage(doc.storage, localStorage);
@@ -761,7 +761,7 @@ function applyDoc(doc: LookDoc): void {
     if (next && next !== scene && presetAllows(next, quality.preset)) {
       // Only a picture that is up crossfades; a TV still waiting for its frames just switches.
       sceneGuard.forgive(next.id);
-      switchScene(next, phase === "live"); // announces the new palette with it
+      switchScene(next, phase === "live", lengthMs); // announces the new palette with it
       return;
     }
   }

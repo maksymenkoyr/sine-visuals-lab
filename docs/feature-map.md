@@ -43,7 +43,7 @@ flowchart LR
   gallery --> featured["Featured scenes"]
   gallery --> drafts["Draft scenes"]
 
-  view --> start["Start: mic or screen audio"]
+  view --> start["Start: mic, screen audio or a song"]
   view --> picture["The picture"]
   view --> corner["Corner controls"]
   view --> panel["Controls panel"]
@@ -94,17 +94,29 @@ Darker means more important.
   - ●●○ **Draft scenes** — rougher scenes, greyed out behind the gallery's
     draft toggle. Measured: more than half of all scene views land on drafts
     or scenes in development · `DRAFT_SCENE_IDS`
-  - ●○○ **Source picker** — Mic or Screen, chosen before a scene opens ·
-    `src/audio/sourcePref.ts`
+  - ●○○ **Source picker** — Mic, Screen or a song file, chosen before a scene
+    opens · `src/audio/sourcePref.ts`
+  - ●○○ **Keep it on the home screen** — a phone that comes back is offered it
+    once; there it opens without the browser's bars · `src/ui/homeScreen.ts`
   - ○○○ **Version label and channel badge** — Stable or Insiders, links to the
     version history · `src/version.ts`
 
 ### Scene view
 
-- ●●● **Start: mic or screen audio** — the start prompt opens the mic, or on a
-  desktop a shared tab's or screen's audio · `src/audio/capture.ts`
+- ●●● **Start: mic, screen audio or a song** — the start prompt opens the mic,
+  a song file, or on a desktop a shared tab's or screen's audio ·
+  `src/audio/capture.ts`
   - ●○○ **Input device** — which input "mic" means, e.g. a USB interface fed
     from a DJ mixer · `src/audio/inputDevice.ts`
+  - ●●○ **Song file** — plays songs from this device, picked or dropped
+    anywhere on the page, with a bar to pause, jump and skip; no permission to
+    give and no room noise · `src/audio/fileSource.ts`, `src/ui/songBar.ts`
+  - ●●○ **A phone's first minute** — a start screen with the flash warning, the
+    microphone, a song file or the demo; then a bar that shows it hears the
+    music, or names what is in the way (too quiet, too loud, a hum, no sound);
+    the picture fills the screen · `src/ui/firstMinute.ts`
+  - ●●○ **A refused microphone** — one line on how to allow it again in the
+    browser at hand, on a phone and on a laptop · `src/audio/micHelp.ts`
 - ●●● **The picture** — the scene itself, drawn on live audio ·
   `src/render/sceneHost.ts`
   - ●●○ **Crossfades** — a scene change blends old into new, or cuts, starting
@@ -172,10 +184,12 @@ Darker means more important.
     - ●●○ **Set card** — pads of Looks from any scene, fired by click or
       the number keys. For DJs · `src/ui/setCard.ts`,
       `src/render/sceneSet.ts`
-      - ●●○ **Autopilot** — fires the pads by itself on bar boundaries. For
-        hosts it is the closest thing to "just turn it on", but it needs
-        pads first; with none set up it would be Core ·
-        `src/render/setAutopilot.ts`
+      - ●●○ **Autopilot** — changes the scene by itself when the song
+        changes: a cut on a drop, a slow fade into a breakdown. For hosts:
+        one switch, nothing to set up first ·
+        `src/render/matchAutopilot.ts`, `src/audio/songChange.ts`
+        - ●○○ **Plays pads** — or it fires the pads every few bars, in order
+          or shuffled. For DJs · `src/render/setAutopilot.ts`
     - ●●○ **Overlay card** — a line of text and a logo over the visuals, on
       this screen, the pop-out and a paired TV. A DJ's name on the screen ·
       `src/ui/overlayCard.ts`, `src/render/overlayLayout.ts`

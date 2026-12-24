@@ -329,6 +329,7 @@ body.desk.chrome-idle #fxBar { opacity: 1; pointer-events: auto; }
 }
 .desk-pads-view { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .desk-pads-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.desk-pads-head[hidden], .desk-pads-btn[hidden] { display: none; }
 .desk-pads-label {
   font: 11px ${FONT_MONO}; letter-spacing: 0.12em; text-transform: uppercase; color: #a7b0aa;
 }
