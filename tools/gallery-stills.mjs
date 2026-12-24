@@ -96,17 +96,22 @@ async function startServer() {
 /** Opens `id` on synthetic audio with the app's chrome hidden and waits `atS` seconds. */
 async function openScene(browser, id, width, height, atS) {
   const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width, height }, deviceScaleFactor: 1 });
-  const page = await context.newPage();
-  await page.goto(`${base}/?audio=synthetic&bpm=${BPM}&quality=high#/v/${id}`, { waitUntil: "load", timeout: 60000 });
-  await page.waitForFunction(() => typeof window.__viz !== "undefined", null, { timeout: 20000 });
-  // The cursor overlay hangs off <html>, outside body.
-  await page.addStyleTag({ content: "body > :not(canvas), #__cur { visibility: hidden !important; }" });
-  await page.waitForTimeout(atS * 1000);
-  const probe = await page.evaluate(() => window.__viz.probe());
-  if (probe?.scene && probe.scene !== id) {
-    throw new Error(`rendered scene is "${probe.scene}", not "${id}": it likely failed to compile`);
+  try {
+    const page = await context.newPage();
+    await page.goto(`${base}/?audio=synthetic&bpm=${BPM}&quality=high#/v/${id}`, { waitUntil: "load", timeout: 60000 });
+    await page.waitForFunction(() => typeof window.__viz !== "undefined", null, { timeout: 20000 });
+    // The cursor overlay hangs off <html>, outside body.
+    await page.addStyleTag({ content: "body > :not(canvas), #__cur { visibility: hidden !important; }" });
+    await page.waitForTimeout(atS * 1000);
+    const probe = await page.evaluate(() => window.__viz.probe());
+    if (probe?.scene && probe.scene !== id) {
+      throw new Error(`rendered scene is "${probe.scene}", not "${id}": it likely failed to compile`);
+    }
+    return page;
+  } catch (err) {
+    await context.close(); // left open, it would go on drawing beside every scene after it
+    throw err;
   }
-  return page;
 }
 
 /** The strongest of MOMENTS pictures of `page`, as a `width` x `height` WebP. */
