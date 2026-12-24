@@ -30,16 +30,16 @@ None: original design. The idea of a photo as a scene comes from issue #872.
 
 ## Measurements
 
-2026-12-23, a real song into the microphone, then silence, at the defaults.
+2026-12-24, a real song into the microphone, then silence, at the defaults.
 "Moves" is how much the picture changes in 0.1 s, as `tools/tune-real.mjs`
 reports it; "flashes" is the most in any one second on a quarter of any
 window a third of the picture wide and high (WCAG 2.3.1 allows three).
 
 | Picture | Song: moves, median / p95 | Silence: median / p95 | Flashes a second |
 |---|---|---|---|
-| The lake | 1.4–1.8 / 4.4–4.7% | 0.17 / 0.20% | 2 |
+| The lake | 1.4–1.8 / 4.4–4.9% | 0.17 / 0.20% | 2–2.5 |
 | A landscape | 1.9–2.1 / 4.3–4.6% | 0.17 / 0.20% | 2 |
-| A zebra (hard stripes) | 2.0–2.9 / 7.0–7.9% | 0.12 / 0.16% | 3–3.5 |
+| A zebra (hard stripes) | 2.0–3.0 / 6.7–7.9% | 0.14 / 0.17% | 3–3.5 |
 
 Two songs each, four for the zebra. It is the hard case, since stripes that
 sweep past a place make it flash: with every setting at its highest it reaches
@@ -60,6 +60,10 @@ sweep past a place make it flash: with every setting at its highest it reaches
   want to see their picture. The lake has none, so it takes the palette's.
 - 2026-12-23: a photo that would lose too much (`MOST_CUT`) is shown whole, in
   front of its own soft copy.
+- 2026-12-24: Sway swings round where its reading has been lately
+  (`createSwing`), not round the middle of the scale. The bar's wave reads 0
+  when there is no beat, and the photo hung turned to one side all through a
+  silence.
 
 ## Tuning notes
 
