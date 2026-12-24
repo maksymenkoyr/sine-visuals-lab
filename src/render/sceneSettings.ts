@@ -76,8 +76,8 @@ export interface SceneSetting {
    *  accent in place of the Scene card's usual violet (deviceMenu.ts's renderSceneSettings, colours
    *  from controlsTheme.ts's FAMILY_ACCENTS). Must be a contiguous run and
    *  must not span a group boundary (tests/settingGroups.test.ts enforces
-   *  both). Ignored on an `advanced` row — an advanced run already has its
-   *  own disclosure, and families don't need to nest inside that too. */
+   *  both). An `advanced` row takes the colour too but isn't part of the run:
+   *  it sits in its group's disclosure, away from the family's plain rows. */
   family?: string;
   min: number;
   max: number;
@@ -275,6 +275,9 @@ export interface SceneSetting {
     param: string;
     other?: number;
   };
+  /** The same slider on every scene (sharedSettings.ts): the panel shows it in
+   *  the Master card, and the scene's own code never reads it. */
+  shared?: true;
   /** Set false to exempt this setting from the device-wide scene master
    *  (autoTune.ts's resolveSceneSetting): a signed relation value whose
    *  meaning is its exact position (Physarum 2's att/touch pair tables, Sky's

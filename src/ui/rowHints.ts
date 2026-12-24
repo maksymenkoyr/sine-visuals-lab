@@ -21,7 +21,8 @@ import { afterHelpTexts } from "./helpTexts.ts";
  * else the other side. With less than MIN_SIDE_PX free on both sides (the
  * stacked layout below STACK_BELOW_PX, where the panel is one full-width
  * column) it floats over the rows under the row instead, or above the row
- * near the bottom of the screen, still without moving anything.
+ * near the bottom of the screen, still without moving anything. It is as wide
+ * as its row there, wider for a row too narrow to read in (a music dial's cell).
  * `placeRowHint` is that geometry alone, tested in tests/rowHints.test.ts.
  *
  * When: hover with a mouse or pen, and focus from the keyboard or a tap.
@@ -49,7 +50,8 @@ import { afterHelpTexts } from "./helpTexts.ts";
 const GAP_PX = 10;
 /** Kept clear of the viewport's edges. */
 const EDGE_PX = 6;
-/** Narrower than this beside the column and the layer floats over the rows. */
+/** Narrower than this beside the column and the layer floats over the rows. Over them,
+ *  a row narrower than this gets a layer wider than itself. */
 const MIN_SIDE_PX = 180;
 const MAX_WIDTH_PX = 280;
 /** Between the row and the layer when it floats over the rows. */
@@ -118,12 +120,14 @@ export function placeRowHint(
     }
   }
 
-  const width = row.right - row.left;
+  const rowWidth = row.right - row.left;
+  const width = rowWidth >= MIN_SIDE_PX ? rowWidth : Math.min(MAX_WIDTH_PX, vw - 2 * EDGE_PX);
+  const left = Math.max(EDGE_PX, Math.min(vw - EDGE_PX - width, row.left));
   const height = measure(width);
   let top = row.bottom + OVER_GAP_PX;
   const above = row.top - OVER_GAP_PX - height;
   if (top + height > vh - EDGE_PX && above >= EDGE_PX) top = above;
-  return { left: row.left, top: clampTop(top, height), width, beside: false };
+  return { left, top: clampTop(top, height), width, beside: false };
 }
 
 let layerEl: HTMLElement | null = null;

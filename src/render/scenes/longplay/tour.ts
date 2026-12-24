@@ -35,18 +35,17 @@ export interface TourState {
   /** 0..1 progress of the current mix (raw, not eased). */
   mix: number;
   mixStartBeat: number;
-  mixStartSec: number;
+  mixSec: number;
   /** Seconds `cur` has been fully on screen. */
   heldSec: number;
-  /** When the hold ran out and the tour started waiting for a phrase start. */
-  waitStartSec: number | null;
+  /** Seconds the tour has waited for a phrase start since the hold ran out. */
+  waitSec: number;
   /** The View setting's value last frame — a change means a hand pick. */
   lastPick: number;
   lastBeats: number;
 }
 
 export interface TourInput {
-  timeSec: number;
   dtSec: number;
   /** Unwrapped beat count (AnimFrame.beats). */
   beats: number;
@@ -66,9 +65,9 @@ export function createTour(pick: number, beats = 0): TourState {
     mixing: false,
     mix: 0,
     mixStartBeat: beats,
-    mixStartSec: 0,
+    mixSec: 0,
     heldSec: 0,
-    waitStartSec: null,
+    waitSec: 0,
     lastPick: pick,
     lastBeats: beats,
   };
@@ -89,12 +88,12 @@ function startMix(s: TourState, to: number, input: TourInput): void {
   s.mixing = to !== s.cur;
   s.mix = 0;
   s.mixStartBeat = input.beats;
-  s.mixStartSec = input.timeSec;
-  s.waitStartSec = null;
+  s.mixSec = 0;
+  s.waitSec = 0;
 }
 
 export function stepTour(s: TourState, input: TourInput): TourState {
-  const { timeSec, beats, pick, count, locked } = input;
+  const { dtSec, beats, pick, count, locked } = input;
 
   // A view that is now locked (or out of range) leaves the screen at once.
   if (s.cur >= count || locked(s.cur)) {
@@ -111,7 +110,8 @@ export function stepTour(s: TourState, input: TourInput): TourState {
     startMix(s, pick, input);
   } else if (s.mixing) {
     const byBeats = (beats - s.mixStartBeat) / MIX_BEATS;
-    const bySec = (timeSec - s.mixStartSec) / MIX_MIN_SEC;
+    s.mixSec += dtSec;
+    const bySec = s.mixSec / MIX_MIN_SEC;
     s.mix = Math.min(1, Math.max(byBeats, bySec, 0));
     if (s.mix >= 1) {
       s.cur = s.next;
@@ -120,13 +120,13 @@ export function stepTour(s: TourState, input: TourInput): TourState {
       s.heldSec = 0;
     }
   } else {
-    s.heldSec += input.dtSec;
+    s.heldSec += dtSec;
     if (input.auto && s.heldSec >= input.holdSec) {
-      if (s.waitStartSec === null) s.waitStartSec = timeSec;
       const phraseStart = crossedBeatMultiple(s.lastBeats, beats, PHRASE_BEATS);
-      if (phraseStart || timeSec - s.waitStartSec >= PHRASE_WAIT_SEC) {
+      if (phraseStart || s.waitSec >= PHRASE_WAIT_SEC) {
         startMix(s, nextOpenView(s.cur, count, locked), input);
       }
+      s.waitSec += dtSec;
     }
   }
   s.lastBeats = beats;
