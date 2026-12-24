@@ -13,7 +13,8 @@
  * The field is LAYERS hashed lattices of hearts (motion.ts says how they
  * zoom and wrap). A lattice cell holds at most one heart, jittered and sized
  * so it stays inside the 2×2 cells nearest any point, which is all a lookup
- * reads; its edge and haze fade out before `LOOKUP_REACH`, past which that
+ * reads (Layout Rings reads two rings and the two hearts nearest in angle on
+ * each instead); its edge and haze fade out before `LOOKUP_REACH`, past which that
  * lookup would cut them off. Each heart turns about its vertical axis and
  * leans violet as it narrows, but never to a line (`MIN_WIDTH`); near
  * hearts soften and redden as their layer fades out. Depth is told by light:
@@ -53,8 +54,13 @@ const HAZE_EFOLD_SOFT = 0.1;
  *  in half-heights at full blur. */
 const EDGE_SHARP_LEDS = 0.45;
 const EDGE_SOFT = 0.07;
-/** How much softer, in cells, a near, fading layer gets at full blur. */
+/** How much softer, in cells, a near heart gets at full blur, and how much
+ *  further its haze reaches. Far ones stay sharp, or they turn into blobs. */
 const NEAR_BLUR = 0.3;
+const NEAR_HAZE = 1.5;
+/** How much further, in half-heights, a full kick throws a near heart's haze: the
+ *  outline stays sharp and only the light around it swells. */
+const KICK_HAZE = 0.02;
 /** The heart's outline, in any unit: a lobe disc on each side and a small
  *  disc at the bottom tip, joined along their outer tangents. Only the tip is
  *  rounded: a rounded cleft fills in, and a heart a few LEDs tall then reads
@@ -94,13 +100,17 @@ const JITTER = 0.24;
 export const LOOKUP_REACH = 1 - JITTER;
 /** Share of hearts in the rose accent colour instead of magenta. */
 const ROSE_SHARE = 0.1;
-/** Share of hearts that turn all the way round; the rest rock by WOBBLE
- *  radians either way. The reference's hearts read 0.82–0.97 wide for tall,
- *  so most face the viewer and only a few show edge-on. */
+/** At Spin 1: the share of hearts that turn all the way round, and how far
+ *  either way the rest rock, in radians. The reference's hearts read 0.82–0.97
+ *  wide for tall, so most face the viewer and only a few show edge-on. Both
+ *  follow Spin, up to their MAX. */
 const SPIN_SHARE = 0.15;
+const SPIN_SHARE_MAX = 0.75;
 const WOBBLE = 0.6;
-/** How much further a hit swings the rocking hearts: with WOBBLE it ends about
- *  where MIN_WIDTH stops a heart, before the violet of a turning one. */
+const WOBBLE_MAX = 1;
+/** How much further a hit swings the rocking hearts. WOBBLE and this are the most
+ *  they ever turn, whatever Spin says: about where MIN_WIDTH stops a heart, before
+ *  the violet of a turning one. */
 const SWING = 0.5;
 /** How narrow a turning heart gets, as a share of its width: any narrower
  *  and the LED grid draws it as a single violet line. */
@@ -117,13 +127,26 @@ const WAVE_WIDTH = 0.35;
  *  there are too few hearts on the wall for them alone to draw a circle. Only
  *  the dots, never the gaps, or the ring reads as fog. */
 const RING_START = 0.2;
-const RING_SPEED = 5;
+const RING_SPEED = 4;
 const RING_AHEAD = 0.12;
-const RING_BEHIND = 0.25;
+const RING_BEHIND = 0.2;
 const RING_LIGHT = 3;
 /** How much a kick swells a near heart. A_MAX's heart, swollen, has to stay
  *  inside LOOKUP_REACH, and there is almost no room left. */
 export const BEAT_SWELL = 0.13;
+
+/** Layout Rings: a layer is two rings of hearts, the outer of this radius in cells
+ *  and the inner half a layer smaller, so all rings are evenly nested. */
+const RING_R = 1.6;
+/** Hearts in a ring at Hearts' low end and what the high end adds. */
+export const RING_LEAST = 8;
+export const RING_MORE = 12;
+/** A ring heart's half-height as a share of its ring's radius, and the most of the
+ *  way to its neighbour it may take. */
+export const RING_HEART = 0.16;
+export const RING_FILL = 0.32;
+/** Share of the hearts that are on their way in or out as the field fills or thins. */
+const COMES_IN = 0.15;
 
 const SPAN = LAYERS * LAYER_STEP;
 
@@ -139,12 +162,13 @@ const vec3 HEART = vec3(1.0, 0.27, 0.88);
 const vec3 ROSE = vec3(1.0, 0.2, 0.42);
 const vec3 VIOLET = vec3(0.42, 0.22, 1.0);
 const vec3 FAR = vec3(0.5, 0.17, 0.9);
+const vec3 DEEP = vec3(0.72, 0.2, 1.0);
 const vec3 NEAR = vec3(1.0, 0.13, 0.6);
-const vec3 WAVE_DOT = vec3(0.8, 0.08, 0.4);
-const vec3 RING_DOT = vec3(0.5, 0.05, 0.42);
+const vec3 WAVE_DOT = vec3(0.5, 0.05, 0.25);
+const vec3 RING_DOT = vec3(0.8, 0.08, 0.68);
 const vec3 HOT = vec3(1.0, 0.85, 0.97);
 const vec3 FADE_RED = vec3(1.0, 0.07, 0.3);
-const vec3 GROUND = vec3(0.016, 0.003, 0.015);
+const vec3 GROUND = vec3(0.005, 0.001, 0.0055);
 
 const vec2 LOBE = vec2(${LOBE[0].toFixed(5)}, ${LOBE[1].toFixed(5)});
 const float LOBE_BLEND = 1.2;
@@ -188,9 +212,18 @@ vec3 hueShift(vec3 c, float deg) {
 float gEdge;
 float gHazeEfold;
 float gNearBlur;
+float gBlur;
+// The point the zoom comes out of, in half-heights from the wall's middle.
+vec2 gPoint;
 
-// The light of a drop's wave, at distance r from the centre.
+// How far out of the middle p lies on a ring of light: its level lines are hearts.
+float heartR(vec2 p) {
+  return length(vec2(p.x, p.y - 0.55 * abs(p.x)));
+}
+
+// The light of a drop's wave, at heartR r.
 float dropWave(float r) {
+  if (uWaveLvl <= 0.0) return 0.0;
   float x = (r - uWaveAge * ${WAVE_SPEED.toFixed(3)}) / ${WAVE_WIDTH.toFixed(3)};
   return uWaveLvl * uWave * exp(-x * x);
 }
@@ -198,7 +231,8 @@ float dropWave(float r) {
 // One layer's light at p (half-heights from the centre). halo = false gives
 // the field an LED samples; true gives the haze, which glows past the edge.
 // Alpha is how much of the farther layers it covers.
-vec4 layerLight(vec2 p, int k, bool halo) {
+// rings is a constant at both calls, so the scatter never pays for Rings.
+vec4 layerLight(vec2 p, int k, bool halo, bool rings) {
   float fade = uLayerFade[k];
   if (fade <= 0.001) return vec4(0.0);
   float scale = uLayerScale[k];
@@ -206,48 +240,102 @@ vec4 layerLight(vec2 p, int k, bool halo) {
   uint seed = uint(uLayerSeed[k] + 0.5) * 2u;
   float grow = clamp(log(scale / ${MIN_SCALE.toFixed(3)}) / ${SPAN.toFixed(3)}, 0.0, 1.0);
   float depth = smoothstep(0.1, 0.7, grow);
-  vec2 q = p / scale;
+  vec2 mid = vec2(uLayerX[k] * uResolution.x / uResolution.y, uLayerY[k]);
+  vec2 q = (p - mid) / scale;
+  bool ringed = rings && uLayerForm[k] > 0.5;
+  float dense = uLayerDense[k];
+  float around = ${RING_LEAST.toFixed(1)} + floor(${RING_MORE.toFixed(1)} * clamp((uHearts - 0.05) / 0.5, 0.0, 1.0) + 0.5);
+  float rolled = uRoll / TAU * around;
+  float angle = ringed ? atan(q.y, q.x) / TAU * around : 0.0;
   vec2 base = floor(q - 0.5);
+  float spinShare = min(${SPIN_SHARE.toFixed(3)} * uTurning * uTurning, ${SPIN_SHARE_MAX.toFixed(3)});
+  float rock = min(min(${WOBBLE.toFixed(3)} * uTurning, ${WOBBLE_MAX.toFixed(3)}) + ${SWING.toFixed(3)} * uSwing, ${(WOBBLE + SWING).toFixed(3)});
+  float soft = gEdge / scale + max(near, depth * depth) * gNearBlur;
+  float hazeEfold = gHazeEfold * (1.0 + ${NEAR_HAZE.toFixed(2)} * depth * depth * gBlur) + ${KICK_HAZE.toFixed(3)} * uKickLight * depth;
   vec3 acc = vec3(0.0);
   float cover = 0.0;
   for (int j = 0; j < 4; j++) {
-    vec2 cell = base + vec2(float(j & 1), float(j >> 1));
-    vec2 h = hash2Cell(cell, ${NOISE_MASK}, seed);
-    if (h.x >= uHearts) continue;
-    vec2 h2 = hash2Cell(cell, ${NOISE_MASK}, seed + 1u);
-    vec2 ctr = cell + 0.5 + (h2 - 0.5) * ${(2 * JITTER).toFixed(3)};
-    float a = mix(${A_MIN.toFixed(3)}, ${A_MAX.toFixed(3)}, fract(h.y * 7.31)) * (1.0 + ${BEAT_SWELL.toFixed(3)} * uBeat * depth);
+    float ringRow = float(j >> 1);
+    vec2 cell;
+    vec2 ctr;
+    vec2 h;
+    vec2 h2;
+    float a;
+    float limit;
+    float tilt = 0.0;
+    float here = 1.0;
+    if (ringed) {
+      float place = floor(angle - 0.5 * ringRow - (ringRow < 0.5 ? rolled : -rolled)) + float(j & 1);
+      // The place, counted round once, or the circle's end shows as a seam.
+      cell = vec2(mod(place, around), ringRow);
+      float r = ${RING_R.toFixed(2)} * exp(-${(LAYER_STEP / 2).toFixed(2)} * ringRow);
+      float at = (place + 0.5 * ringRow + (ringRow < 0.5 ? rolled : -rolled)) * TAU / around;
+      ctr = r * vec2(cos(at), sin(at));
+      a = r * min(${RING_HEART.toFixed(2)}, ${RING_FILL.toFixed(2)} * TAU / around);
+      limit = r * sin(TAU / around);
+    } else {
+      cell = base + vec2(float(j & 1), ringRow);
+      h = hash2Cell(cell, ${NOISE_MASK}, seed);
+      if (h.x >= dense) continue;
+      h2 = hash2Cell(cell, ${NOISE_MASK}, seed + 1u);
+      ctr = cell + 0.5 + (h2 - 0.5) * ${(2 * JITTER).toFixed(3)};
+      a = mix(${A_MIN.toFixed(3)}, ${A_MAX.toFixed(3)}, fract(h.y * 7.31));
+      tilt = (fract(h2.x * 5.3) - 0.5) * 0.5;
+      limit = ${LOOKUP_REACH.toFixed(4)};
+      // A heart comes and goes by light while the field thins or fills, never at once.
+      here = min(1.0, (dense - h.x) / (${COMES_IN.toFixed(3)} * dense));
+    }
+    vec2 d = q - ctr;
+    a *= 1.0 + ${BEAT_SWELL.toFixed(3)} * uBeat * depth;
+    // Past here nothing of this heart shows; most of the frame is.
+    float edge = ${HEART_REACH.toFixed(4)} * a + 1.4 * max(${SHADE.toFixed(3)} * a + gEdge / scale, halo ? 5.0 * hazeEfold / scale : soft);
+    float bound = min(edge, limit);
+    if (dot(d, d) >= bound * bound) continue;
+    // Only for a heart that shows: four hashes a layer would double the frame.
+    if (ringed) h = hash2Cell(cell, ${NOISE_MASK}, seed);
     float rate = ${SPIN_RATE_UNIT.toFixed(3)} * (1.0 + floor(fract(h.y * 13.7) * 4.0))
       * (fract(h.y * 41.9) < 0.5 ? -1.0 : 1.0);
     float turn = uSpinPhase * rate + TAU * h.y;
     // Most hearts face the viewer and only rock; a few turn all the way.
-    float c = cos(fract(h.y * 29.1) < ${SPIN_SHARE.toFixed(3)} ? turn : (${WOBBLE.toFixed(3)} + ${SWING.toFixed(3)} * uSwing) * sin(turn));
+    float facing = fract(h.y * 29.1) < spinShare ? turn : rock * sin(turn);
+    float c = cos(facing);
     float squash = max(abs(c), ${MIN_WIDTH.toFixed(3)});
-    vec2 d = q - ctr;
-    float reach = 1.0 - smoothstep(${HEART_REACH.toFixed(4)} * a, ${LOOKUP_REACH.toFixed(4)}, length(d));
-    float tilt = (fract(h2.x * 5.3) - 0.5) * 0.5;
+    float reach = 1.0 - smoothstep(${HEART_REACH.toFixed(4)} * a, limit, length(d));
     d = vec2(cos(tilt) * d.x - sin(tilt) * d.y, sin(tilt) * d.x + cos(tilt) * d.y);
     vec2 shape = heart(vec2(d.x / squash, d.y), a);
     float sd = shape.x * mix(squash, 1.0, 0.5);
     float cov = halo
-      ? exp(-max(sd, 0.0) * scale / gHazeEfold)
-      : 1.0 - smoothstep(-1.0, 1.0, sd / (gEdge / scale + near * gNearBlur));
+      ? exp(-max(sd, 0.0) * scale / hazeEfold)
+      : 1.0 - smoothstep(-1.0, 1.0, sd / soft);
     float inner = halo ? 0.0 : smoothstep(0.0, 0.85, shape.y);
 
-    vec3 col = fract(h2.y * 3.7) < ${ROSE_SHARE.toFixed(3)} ? ROSE : mix(HEART, NEAR, depth * (1.0 - 0.7 * inner));
-    col = mix(col, FAR, 0.6 * (1.0 - depth));
+    vec3 col = !ringed && fract(h2.y * 3.7) < ${ROSE_SHARE.toFixed(3)} ? ROSE : mix(HEART, NEAR, depth * (1.0 - 0.7 * inner));
+    col = mix(col, FAR, (0.6 - 0.35 * uNear) * (1.0 - depth));
+    col = mix(col, DEEP, max(-uNear, 0.0) * mix(0.8, 0.3, depth));
+    if (ringed && ringRow > 0.5) col = mix(VIOLET, HEART, 0.35);
     col = mix(col, VIOLET, smoothstep(0.55, 0.95, 1.0 - abs(c)));
     col = mix(col, FADE_RED, near);
-    float bright = mix(0.75, 1.1, fract(h.y * 3.3)) * mix(0.3, 1.45, depth) * (0.38 + 0.8 * inner);
-    col = mix(col, vec3(1.0, 0.8, 0.97), (0.1 + 0.45 * depth) * inner * (1.0 - near));
-    float wave = dropWave(length(ctr * scale));
+    float bright = mix(0.75, 1.1, fract(h.y * 3.3)) * mix(0.3, 1.45, depth) * (0.38 + 0.8 * inner) * uLayerLit[k];
+    col = mix(col, vec3(1.0, 0.8, 0.97), (0.1 + 0.15 * depth) * inner * (1.0 - near));
+    if (!halo) {
+      // Lit from the upper left. Near hearts sit at the top of the tone curve, so
+      // the glint needs the darker side: light alone only makes them pastel.
+      vec2 e = vec2(d.x / squash, d.y) / a;
+      vec2 off = e - vec2(-0.45 + 0.45 * sin(facing), 0.42);
+      float lit = depth * (1.0 - near);
+      float glint = exp(-dot(off, off) / 0.05) * lit;
+      bright *= mix(1.0, clamp(0.85 + 0.45 * dot(e, vec2(-0.5, 0.75)), 0.5, 1.2), lit);
+      bright += 0.9 * glint * uLayerLit[k];
+      col = mix(col, HOT, 0.7 * glint);
+    }
+    float wave = dropWave(heartR(ctr * scale + mid - gPoint));
     col = mix(col, vec3(1.0, 0.75, 0.95), clamp(wave * 0.5, 0.0, 0.6) * (0.15 + 0.85 * inner));
     bright *= 1.0 + 1.5 * wave / (1.0 + 0.8 * depth * wave);
     // A fading heart empties from the middle; a rim any thinner reads as a line.
     float middle = smoothstep(0.0, 0.5, shape.y);
     bright *= mix(1.0, 1.0 - 0.7 * middle, near) * mix(2.0 - fade, 1.0, middle);
-    acc = max(acc, col * bright * cov * reach * fade);
-    cover = max(cover, (1.0 - smoothstep(0.0, ${SHADE.toFixed(3)} * a + gEdge / scale, sd)) * reach * fade);
+    acc = max(acc, col * bright * cov * reach * fade * here);
+    cover = max(cover, (1.0 - smoothstep(0.0, ${SHADE.toFixed(3)} * a + gEdge / scale, sd)) * reach * fade * here);
   }
   return vec4(acc, cover);
 }
@@ -257,10 +345,11 @@ float bulbArea(float a, float b) {
   return 0.25 * (a + b) * (a + b) + 0.05 * (b - a) * (b - a);
 }
 
-// The rings of light the last kicks sent out, at distance r from the centre.
+// The rings of light the last kicks sent out, at heartR r.
 float kickRing(float r) {
   float sum = 0.0;
   for (int i = 0; i < ${RINGS}; i++) {
+    if (uRingLight[i] < 0.004) continue;
     float x = r - ${RING_START.toFixed(2)} - ${RING_SPEED.toFixed(2)} * uRingAge[i];
     x /= x > 0.0 ? ${RING_AHEAD.toFixed(2)} : ${RING_BEHIND.toFixed(2)};
     sum += uRingLight[i] * exp(-x * x);
@@ -268,9 +357,20 @@ float kickRing(float r) {
   return sum;
 }
 
+// All layers at p and, on a dot, at the dot's centre. Near to far, so that
+// nothing is worked out behind a heart that covers it.
+void field(vec2 p, vec2 dotCentre, bool onDot, bool rings, inout vec4 dots, inout vec4 glow) {
+  for (int k = ${LAYERS - 1}; k >= 0; k--) {
+    if (onDot && dots.a < 0.995) dots += (1.0 - dots.a) * layerLight(dotCentre, k, false, rings);
+    if (glow.a < 0.995) glow += (1.0 - glow.a) * layerLight(p, k, true, rings);
+  }
+}
+
 void main() {
   vec2 p = (roomUv(vUv) - 0.5) * 2.0;
   p.x *= uResolution.x / uResolution.y;
+
+  gPoint = vec2(uPointX * uResolution.x / uResolution.y, uPointY);
 
   float pitch = 2.0 / uLedRows;
   vec2 g = p / pitch;
@@ -284,22 +384,21 @@ void main() {
   float blur = clamp(blurSet + (${BLUR_MAX.toFixed(3)} - blurSet) * blurDrive(0.0), 0.0, ${BLUR_MAX.toFixed(3)});
   gEdge = mix(${EDGE_SHARP_LEDS.toFixed(3)} * pitch, ${EDGE_SOFT.toFixed(3)}, blur);
   gHazeEfold = mix(${HAZE_EFOLD_SHARP.toFixed(3)}, ${HAZE_EFOLD_SOFT.toFixed(3)}, blur);
+  gBlur = blur / ${BLUR_MAX.toFixed(3)};
   gNearBlur = ${NEAR_BLUR.toFixed(3)} * blur;
 
-  vec3 core = vec3(0.0);
-  vec3 haze = vec3(0.0);
-  for (int k = 0; k < ${LAYERS}; k++) {
-    vec4 dots = layerLight(dotCentre, k, false);
-    vec4 glow = layerLight(p, k, true);
-    core = core * (1.0 - dots.a) + dots.rgb;
-    haze = haze * (1.0 - glow.a) + glow.rgb;
-  }
+  vec4 dots = vec4(0.0);
+  vec4 glow = vec4(0.0);
+  if (uRings > 0.5) field(p, dotCentre, dotMask > 0.0, true, dots, glow);
+  else field(p, dotCentre, dotMask > 0.0, false, dots, glow);
+  vec3 core = dots.rgb;
+  vec3 haze = glow.rgb;
   // Divided by the light already there, so a far heart jumps and a near one
   // doesn't flatten to white.
-  float ring = kickRing(length(dotCentre));
-  core += ring * (${RING_LIGHT.toFixed(2)} * core / (1.0 + 1.5 * max(core.r, max(core.g, core.b))) + RING_DOT)
-    + dropWave(length(dotCentre)) * WAVE_DOT;
-  haze *= 1.0 + ${(0.3 * RING_LIGHT).toFixed(2)} * kickRing(length(p));
+  float ring = kickRing(heartR(dotCentre - gPoint));
+  core += ring * (${RING_LIGHT.toFixed(2)} * core / (1.0 + 1.5 * max(core.r, max(core.g, core.b))) + RING_DOT * uLevel)
+    + dropWave(heartR(dotCentre - gPoint)) * WAVE_DOT * uLevel;
+  haze *= 1.0 + ${(0.3 * RING_LIGHT).toFixed(2)} * kickRing(heartR(p - gPoint));
   // The brightest LEDs burn white in the middle of the dot.
   float hot = smoothstep(0.9, 1.5, max(core.r, max(core.g, core.b)));
   float bulbEdge = max(aa, ${BULB_EDGE.toFixed(3)});
@@ -310,12 +409,12 @@ void main() {
 
   // The ground is lifted a little toward the centre, and unlit LEDs show
   // faintly against it, as on the reference's dark gaps.
-  vec3 ground = GROUND * (1.0 + 1.2 * (1.0 - smoothstep(0.0, 1.6, length(p))));
+  vec3 ground = GROUND * (1.0 + 1.2 * (1.0 - smoothstep(0.0, 1.6, length(p - gPoint))));
   // LED glow moves light from the dots to the gaps, or it would only be a
   // second brightness slider.
   float dotShare = max(1.7 - 0.55 * uHaze, ${DOT_SHARE_MIN.toFixed(2)});
   vec3 col = ground * (1.0 + 0.8 * dotMask)
-    + (dotShare * core * dotMask + HOT * 0.6 * hot * bulb + haze * uHaze * ${HAZE_SHARE.toFixed(3)}) * uLevel;
+    + dotShare * core * dotMask + HOT * 0.8 * hot * bulb + haze * uHaze * ${HAZE_SHARE.toFixed(3)};
   col = max(hueShift(col, uHue), 0.0);
   col = 1.0 - exp(-col * 1.8);
   outColor = vec4(col, 1.0);

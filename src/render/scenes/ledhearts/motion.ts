@@ -1,7 +1,8 @@
 /**
  * LED Hearts' motion, kept apart from the shader so it can be tested: the
- * endless zoom's layers, the spin clock, a kick's rings of light, and the
- * envelopes a kick, a hit and a drop start.
+ * endless zoom's layers, the spin clock, a kick's rings of light, the
+ * envelopes a kick, a hit and a drop start, the scene's slow travel over a song
+ * and its two arrangements.
  *
  * The zoom is a flat zoom out from the centre (every heart's radial speed is
  * the same multiple of its distance, as measured on the reference; see
@@ -116,4 +117,211 @@ const SPIN_WRAP = (2 * Math.PI) / SPIN_RATE_UNIT;
 
 export function wrapSpin(phase: number): number {
   return phase - Math.floor(phase / SPIN_WRAP) * SPIN_WRAP;
+}
+
+/** Beats a round of each slow path takes. Out of step, so a song never comes
+ *  back to the same picture on the same side. */
+const NEAR_BEATS = 96;
+const POINT_BEATS = 60;
+/** Beats a second the paths move by while no tempo is held. */
+const FREE_BEATS = 1.8;
+/** Tempo lock past which a beat or a bar can be counted. */
+const LOCK_HELD = 0.35;
+/** Loudness past which the music counts as playing, and how fast the paths
+ *  start and stop. */
+export const PLAYING_LEVEL = 0.12;
+const PACE_TAU_SEC = 0.8;
+/** How far a break draws the field to its deep end, and how gradually. A break is the
+ *  kicks going: Section, whose name says it, hardly moves in one, because it settles
+ *  on whatever the song has been doing for half a minute. */
+const BREAK_LEAN = 0.6;
+const LEAN_TAU_SEC = 2.5;
+/** How soon a song counts as one with kicks, and how slowly that is forgotten: one
+ *  that never has any is no break from start to end. */
+const KICKED_RISE_SEC = 6;
+const KICKED_FALL_SEC = 40;
+const KICKED_ENOUGH = 0.5;
+/** How far the point the zoom comes out of wanders, as a share of the half-frame. */
+const POINT_REACH = [0.24, 0.2] as const;
+
+export interface Travel {
+  /** Beats travelled. It stands still without music. */
+  beats: number;
+  /** 0 standing still, 1 moving with the music. */
+  pace: number;
+  /** How much this has been a song with kicks, 0 to 1. */
+  kicked: number;
+  lean: number;
+}
+
+export function createTravel(): Travel {
+  return { beats: 0, pace: 0, kicked: 0, lean: 0 };
+}
+
+/** `kicks`: whether they are landing now (kicksLand). */
+export function advanceTravel(st: Travel, dtSec: number, music: { bpm: number; lock: number; level: number; kicks: boolean }): void {
+  const playing = Math.min(1, Math.max(0, music.level) / PLAYING_LEVEL);
+  st.pace += (playing - st.pace) * (1 - Math.exp(-dtSec / PACE_TAU_SEC));
+  const held = music.lock > LOCK_HELD && music.bpm > 0;
+  const moved = dtSec * st.pace;
+  st.beats += moved * (held ? music.bpm / 60 : FREE_BEATS);
+  st.kicked += ((music.kicks ? 1 : 0) - st.kicked) * (1 - Math.exp(-moved / (music.kicks ? KICKED_RISE_SEC : KICKED_FALL_SEC)));
+  const lean = music.kicks ? 0 : BREAK_LEAN * Math.min(1, st.kicked / KICKED_ENOUGH);
+  st.lean += (lean - st.lean) * (1 - Math.exp(-moved / LEAN_TAU_SEC));
+}
+
+/** Where the field stands: 1 is a few giant hearts close by, 0 the reference's
+ *  field, -1 a deep field of many small ones. Opens near. */
+export function nearOf(st: Travel): number {
+  const s = 1.25 * Math.cos((2 * Math.PI * st.beats) / NEAR_BEATS);
+  // Eased into its ends, where it stays a while.
+  const held = s / Math.sqrt(1 + 0.5 * s * s);
+  return Math.max(-1, Math.min(1, held - st.lean));
+}
+
+/** The point the zoom comes out of, in half-frames from the middle. */
+export function pointOf(st: Travel): [number, number] {
+  const a = (2 * Math.PI * st.beats) / POINT_BEATS;
+  return [-POINT_REACH[0] * Math.cos(a), POINT_REACH[1] * Math.sin(0.62 * a + 0.5)];
+}
+
+/** How much bigger, in log-scale, the hearts are at the near end, and smaller at the
+ *  deep end: any smaller and the farthest are single LEDs. */
+const NEAR_GROW = 0.5;
+const DEEP_SHRINK = 0.06;
+
+export function growOf(near: number): number {
+  return near > 0 ? NEAR_GROW * near * near * (2 - near) : -DEEP_SHRINK * near * near * (2 + near);
+}
+
+/** The most places in a lattice that hold a heart: any fuller and they read as rows. */
+const DENSE_MAX = 0.75;
+
+/** Where in the depth (0 far to 1 near) the deep end is fullest: hearts still large
+ *  enough to read. Any farther and the wall fills with specks. */
+const FLOCK_AT = 0.42;
+const FLOCK_WIDTH = 0.3;
+
+/** The share of a layer's places that hold a heart, for `share` at the reference's
+ *  field and the layer's own nearness `depth` (0 to 1). The near end thins the far
+ *  layers for giants, the deep end adds a flock and leaves the giants, or the eye
+ *  has nowhere to land. */
+export function denseOf(share: number, near: number, depth: number): number {
+  const off = (depth - FLOCK_AT) / FLOCK_WIDTH;
+  const deep = 0.85 * Math.exp(-off * off) + 0.1 * depth;
+  return Math.min(DENSE_MAX, share * Math.exp(near > 0 ? near * (-0.15 + 0.6 * depth) : -near * deep));
+}
+
+/** A kick's light falls by e in this long. */
+export const LIGHT_TAU_SEC = 0.3;
+
+/** Seconds without a kick until they count as gone: longer than the gap between two
+ *  in a slow song. The level then takes the light back, and the field goes deeper. */
+export const KICKS_GONE_SEC = 2.5;
+/** A kick smaller than this lights the wall by its size, but takes no light from the
+ *  level. */
+const KICK_COUNTS = 0.3;
+const CARRY_RISE_SEC = 0.4;
+const CARRY_FALL_SEC = 1.5;
+
+export interface Carry {
+  /** Seconds since the last kick that counts. */
+  since: number;
+  /** How much of the light the kicks carry, 0 to 1. While they do, the wall is
+   *  dim between two of them; without any it must not stay so. */
+  share: number;
+}
+
+export function createCarry(): Carry {
+  return { since: Number.POSITIVE_INFINITY, share: 0 };
+}
+
+export function kicksLand(st: Carry): boolean {
+  return st.since < KICKS_GONE_SEC;
+}
+
+/** `kick` is the size of one landing in this frame, 0 for none, and `amount` the
+ *  Kick setting: at 0 no kick lights anything. */
+export function advanceCarry(st: Carry, dtSec: number, kick: number, amount: number): void {
+  st.since = kick >= KICK_COUNTS ? 0 : st.since + dtSec;
+  const to = kicksLand(st) ? Math.min(1, Math.max(0, amount)) : 0;
+  st.share += (to - st.share) * (1 - Math.exp(-dtSec / (to > st.share ? CARRY_RISE_SEC : CARRY_FALL_SEC)));
+}
+
+/** The two arrangements. Rings run to the point the zoom comes out of. */
+export const SCATTER = 0;
+export const RINGED = 1;
+/** Bars an arrangement lasts on Song, seconds without a tempo, and the most
+ *  seconds when the bars are slow. */
+const LAYOUT_BARS = 8;
+const LAYOUT_FREE_SEC = 16;
+const LAYOUT_MOST_SEC = 24;
+/** A drop changes it at once, but never this soon after a change. */
+const LAYOUT_HOLD_SEC = 6;
+/** Layers change one after another, farthest first, each dark for a moment only,
+ *  so the wall is never empty. */
+const LAYER_WAIT_SEC = 0.2;
+const LAYER_OUT_SEC = 0.3;
+const LAYER_IN_SEC = 0.4;
+
+export interface Layout {
+  /** What each layer shows, by layerAt()'s index, and how much of its light it has. */
+  form: Float32Array;
+  gain: Float32Array;
+  wait: Float32Array;
+  target: number;
+  sec: number;
+  bars: number;
+  lastBar: number;
+}
+
+export function createLayout(target: number): Layout {
+  return {
+    form: new Float32Array(LAYERS).fill(target),
+    gain: new Float32Array(LAYERS).fill(1),
+    wait: new Float32Array(LAYERS),
+    target,
+    sec: 0,
+    bars: 0,
+    lastBar: 0,
+  };
+}
+
+/** An arrangement's turn on Song starts now. */
+export function startTurn(st: Layout): void {
+  st.sec = 0;
+  st.bars = 0;
+}
+
+/** `far` is farthestLayer() now. */
+export function changeLayout(st: Layout, target: number, far: number): void {
+  if (target === st.target) return;
+  st.target = target;
+  startTurn(st);
+  for (let k = 0; k < LAYERS; k++) st.wait[(far + k) % LAYERS] = k * LAYER_WAIT_SEC;
+}
+
+/** Whether Song changes the arrangement now. Nothing counts in silence. */
+export function layoutIsOver(st: Layout, dtSec: number, music: { playing: boolean; barPhase: number; lock: number; drop: boolean }): boolean {
+  const newBar = music.barPhase < st.lastBar - 0.5;
+  st.lastBar = music.barPhase;
+  if (!music.playing) return false;
+  st.sec += dtSec;
+  const held = music.lock > LOCK_HELD;
+  if (held && newBar) st.bars++;
+  if (music.drop && st.sec >= LAYOUT_HOLD_SEC) return true;
+  return held ? st.bars >= LAYOUT_BARS || st.sec >= LAYOUT_MOST_SEC : st.sec >= LAYOUT_FREE_SEC;
+}
+
+export function advanceLayout(st: Layout, dtSec: number): void {
+  for (let i = 0; i < LAYERS; i++) {
+    if (st.form[i] === st.target) {
+      st.gain[i] = Math.min(1, st.gain[i] + dtSec / LAYER_IN_SEC);
+      continue;
+    }
+    st.wait[i] -= dtSec;
+    if (st.wait[i] > 0) continue;
+    st.gain[i] = Math.max(0, st.gain[i] - dtSec / LAYER_OUT_SEC);
+    if (st.gain[i] === 0) st.form[i] = st.target;
+  }
 }

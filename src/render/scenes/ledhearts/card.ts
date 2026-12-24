@@ -12,7 +12,23 @@ export const BLUR_MAX = 0.4;
  *  light levels off (index.ts), or the wall burns to a flat pink. */
 export const LEVEL_LIGHT_MAX = 1.5;
 
+/** Layout's options, in order: the first lets the song change it. */
+export const LAYOUT_SONG = 0;
+
 const SETTINGS: SceneSetting[] = [
+  {
+    key: "layout",
+    label: "Layout",
+    group: "Form",
+    type: "enum",
+    options: ["Song", "Scatter", "Rings"],
+    onScreen: true,
+    min: 0,
+    max: 2,
+    step: 1,
+    default: 1,
+    description: "How the hearts are arranged. Song changes it every eight bars and on a drop.",
+  },
   {
     key: "hearts",
     label: "Hearts",
@@ -21,7 +37,7 @@ const SETTINGS: SceneSetting[] = [
     max: 0.55,
     step: 0.05,
     default: 0.2,
-    description: "How many hearts fill the wall.",
+    description: "How many hearts fill the wall. A song moves the field between a few close by and many far off, around this.",
   },
   {
     key: "zoom",
@@ -65,7 +81,7 @@ const SETTINGS: SceneSetting[] = [
     max: 2,
     step: 0.05,
     default: 1,
-    description: "How much the hearts turn, and how hard each hit swings them.",
+    description: "How many hearts turn and how far the rest rock, and how hard each hit swings them.",
     drive: { default: "anim.chordOnset", hit: { reactionLabel: "spin" } },
   },
   {
@@ -94,8 +110,8 @@ const SETTINGS: SceneSetting[] = [
     key: "ledRows",
     label: "LED rows",
     group: "Look",
-    min: 40,
-    max: 130,
+    min: 30,
+    max: 116,
     step: 2,
     default: 108,
     description: "How many rows of LEDs fill the height. Fewer rows, bigger dots.",
@@ -119,7 +135,7 @@ const SETTINGS: SceneSetting[] = [
     max: BLUR_MAX,
     step: 0.01,
     default: 0.05,
-    description: "How soft the hearts' edges and glow are. A wire pushes them softer from here.",
+    description: "How far out of focus the near hearts are, and how soft the glow is. A wire pushes it softer from here.",
     drive: { default: { mix: "add", sources: [] } },
   },
   {
