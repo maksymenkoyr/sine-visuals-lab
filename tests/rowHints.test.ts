@@ -79,6 +79,18 @@ describe("placeRowHint", () => {
     expect(s.beside).toBe(false);
   });
 
+  it("gives a row too narrow to read in a wider hint, on screen at both edges", () => {
+    const phone = { width: 400, height: 800 };
+    for (const row of [box(8, 100, 50, 135), box(180, 100, 222, 135), box(350, 100, 392, 135)]) {
+      const s = placeRowHint(row, null, [], phone, fixedHeight);
+      expect(s.width).toBeGreaterThan(200);
+      expect(s.left).toBeGreaterThanOrEqual(0);
+      expect(s.left + s.width).toBeLessThanOrEqual(phone.width);
+      expect(s.left).toBeLessThanOrEqual(row.left);
+      expect(s.left + s.width).toBeGreaterThanOrEqual(row.right);
+    }
+  });
+
   it("floats above the row when there's no room below it", () => {
     const phone = { width: 400, height: 800 };
     const row = box(8, 740, 392, 780);
