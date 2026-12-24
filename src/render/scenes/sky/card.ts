@@ -14,23 +14,37 @@ export const SETTINGS: SceneSetting[] = [
   {
     key: "cloudCover",
     label: "Cloud cover",
-    description: "How much dye the ambient drift injects into the sky — thin wisps at the low end, a fuller cover at the high end",
+    description: "How much of the sky is cloud: only thin far ones at 0, mostly covered at 1.",
     group: "Form",
     min: 0,
     max: 1,
     step: 0.05,
-    default: 0.5,
+    default: 0.7,
     auto: { density: 0.3 },
     // A plain Section default — a chorus gathers a little more cloud than a
     // verse does; lifted on top of the slider (liftByDrive in render()), so
     // an unplugged jack leaves Cloud cover exactly where its slider sits.
     drive: { default: "anim.sectionIntensity" },
   },
+  {
+    key: "cloudBank",
+    label: "Cloud bank",
+    description:
+      "How far the clouds gather low over the horizon and spread again as a song goes on. At 0 they stay spread; big sections hold them up a little.",
+    group: "Form",
+    min: 0,
+    max: 1,
+    step: 0.05,
+    default: 0.9,
+    // The scene's own slow path does the travelling (render()); the jack only
+    // leans on it, since Section holds one value for most of a song.
+    drive: { default: "anim.sectionIntensity" },
+  },
   // Motion
   {
     key: "flowSpeed",
     label: "Flow speed",
-    description: "How fast the whole fluid evolves — a slow drift at the low end, a brisker roll at the high end",
+    description: "How fast the clouds roll and travel on the wind: nearly still at 0, six times the default pace at 1.",
     group: "Motion",
     min: 0,
     max: 1,
@@ -38,31 +52,17 @@ export const SETTINGS: SceneSetting[] = [
     default: 0.5,
     auto: { tempo: 0.25 },
     // A plain All level default — the room's own energy nudges the fluid to
-    // roll a little faster (liftByDrive in render(), which is where the
-    // drive actually moves the fluid, through the sim's own dt/force — the
+    // roll a little faster (smoothed, then liftByDrive in render(), which is
+    // where the drive actually moves the fluid, through the sim's own dt/force — the
     // streak-wind formula in FRAG deliberately reads the slider alone; see
     // that formula's own comment).
     drive: { default: "anim.energy" },
   },
   {
-    key: "turbulence",
-    label: "Turbulence",
-    description: "How readily the drift curls into swirls and tendrils instead of a smooth roll",
-    group: "Motion",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.45,
-    auto: { density: 0.2, tempo: 0.2 },
-    // A plain Bass level default — a bass-heavy passage curls the drift into
-    // a few more swirls (liftByDrive in render()).
-    drive: { default: "anim.low" },
-  },
-  {
     key: "floaterDensity",
     label: "Floaters",
     description:
-      "How many floaters each stamp lays down — a light touch at the low end, a dense cloud of them at the high end. The input node scales it beat by beat, and 0 stops the brush stamping entirely",
+      "How many of the small drifting dashes appear on each beat and how clearly they show. 0 is none.",
     group: "Motion",
     min: 0,
     max: 1,
@@ -83,31 +83,23 @@ export const SETTINGS: SceneSetting[] = [
     },
   },
   {
-    key: "brushMove",
-    label: "Brush move",
-    description: "How far the brush steps across the sky each time it stamps — held in place at 0 (stamps pile up), long hops toward the edges at 1",
-    group: "Motion",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.3,
-  },
-  {
     key: "floaterSustain",
     label: "Floater sustain",
-    description: "How long each wave of floaters stays before it dissolves — a quick flicker at the low end, several seconds of hanging in the sky at the high end",
+    description: "How long each patch of floaters stays before it dissolves: under a second at 0, four seconds at 1.",
     group: "Motion",
+    advanced: true,
     min: 0,
     max: 1,
     step: 0.05,
-    default: 0.35,
+    default: 0.4,
   },
   {
     key: "floaterGlide",
     label: "Floater glide",
     description:
-      "How the floaters travel with their streak — snapping from cell to cell on a fixed screen grid at 0, gliding smoothly with the wind at 1",
+      "How the floaters travel: switching on and off across a fixed grid at 0, gliding smoothly with the wind at 1.",
     group: "Motion",
+    advanced: true,
     min: 0,
     max: 1,
     step: 0.05,
@@ -117,76 +109,79 @@ export const SETTINGS: SceneSetting[] = [
     key: "dayDrift",
     label: "Day drift",
     description:
-      "How fast the sky moves through its day — held still at 0, a slow daylight drift just above it, a quick one at 1. It hurries through the hours after sunset, since the scene has no night",
+      "0 holds the sky at Time of day. Above that it moves through its day, from ten minutes per day to one minute, hurrying through the hours after sunset.",
     group: "Motion",
     min: 0,
     max: 1,
     step: 0.05,
-    default: 0.3,
+    default: 0,
   },
   // Look
   {
     key: "timeOfDay",
     label: "Time of day",
     description:
-      "Where in a 24-hour day the sky sits — 0.25 sunrise, 0.5 noon, 0.75 sunset; between sunset and sunrise it holds a soft twilight glow rather than going dark. With Day drift above zero the sky keeps moving on from here",
+      "Where in the day the sky sits: sunrise at the low end, noon at 0.5, sunset and its violet afterglow at the top. While a song plays, an afternoon or evening sun sinks to gold and climbs back.",
     group: "Look",
-    min: 0,
-    max: 1,
+    // Everything outside this range is the same held twilight (no night).
+    min: 0.24,
+    max: 0.76,
     step: 0.01,
     default: 0.71,
     // A position on a 24-hour clock, not an amount: the Master and Expansion
     // dials must not move the sun (see SceneSetting.masterScale).
     masterScale: false,
+    // Its reading never scales the slider: it says how far the light may travel
+    // toward gold (render()), so an unplugged jack holds the sky where it is set.
+    drive: { default: "anim.sectionIntensity" },
   },
   {
     key: "cloudBrightness",
-    label: "Cloud brightness",
-    description: "How brightly lit the cloud tops read against the sky",
-    group: "Look",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.6,
-    auto: { loudness: 0.2 },
-    // A plain Mid level default — the cloud tops lift a little brighter with
-    // the mids (skyLift in FRAG, the GLSL twin of liftByDrive).
-    drive: { default: "anim.mid" },
-  },
-  {
-    key: "brushOpacity",
-    label: "Brush opacity",
-    description: "Faintness of Haidinger's brush, the bowtie afterimage that turns slowly over the centre of view — dims a little further as the music gets louder",
-    group: "Look",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.35,
-    auto: { density: -0.2 },
-    // A plain All level default: the shader dims the brush by
-    // (1 - 0.4 * brushOpacityDrive(uEnergy)) (buildDisplayFrag's brush
-    // term) — identity at drive 0, so an unplugged jack leaves the brush at
-    // the slider's own opacity rather than making it vanish.
-    drive: { default: "anim.energy" },
-  },
-  {
-    key: "floaterVisibility",
-    label: "Floater visibility",
-    description: "How strongly the floaters stand out from the sky behind them — gone at 0, faint and glassy low, crisp and bold high",
+    label: "Cloud light",
+    description: "How strongly the sun lights the clouds: dusky at 0, bright with a lit edge at 1. The bass swings it up and down with every note.",
     group: "Look",
     min: 0,
     max: 1,
     step: 0.05,
     default: 0.5,
-    // A plain Treble level default — floaters stand out a little more with
-    // the hats/cymbals (liftByDrive in render()).
-    drive: { default: "anim.high" },
+    auto: { loudness: 0.2 },
+    // Bass and not Level: a mastered song's loudness stays near its top, and a
+    // light that follows it stands still. It swings the light around the
+    // slider in render() (cloudLightSwing).
+    drive: { default: "anim.low" },
+  },
+  {
+    key: "cloudFlash",
+    label: "Cloud flash",
+    description: "Each kick lights one cloud from inside. 0 is none.",
+    group: "Look",
+    min: 0,
+    max: 1,
+    step: 0.05,
+    default: 0.5,
+    drive: { default: "anim.kickOnset", hit: { reactionLabel: "flash" } },
+  },
+  {
+    key: "sprites",
+    label: "Light specks",
+    description:
+      "Tiny bright specks darting over the sky, as eyes see against a bright blue one: none at 0, a busy field at 1. They surge on the beat.",
+    group: "Look",
+    min: 0,
+    max: 1,
+    step: 0.05,
+    default: 0.05,
+    // A plain Beat default: each beat pulse surges the sprites forward
+    // (spriteSpeed in render(), 1 at drive 0), like the real ones pulsing
+    // with the heartbeat; an unplugged jack leaves them at their own pace.
+    drive: { default: "feature.onset" },
   },
   {
     key: "lightWaves",
-    label: "Light waves",
-    description: "How brightly the floaters glint in pale sky tints as a ring of light passes through them on each beat",
+    label: "Floater glint",
+    description: "How brightly the floaters glint as a ring of light passes through them on each beat. Needs Floaters above 0.",
     group: "Look",
+    advanced: true,
     min: 0,
     max: 1,
     step: 0.05,
@@ -199,41 +194,40 @@ export const SETTINGS: SceneSetting[] = [
       default: "scene",
       sceneLabel: "Scene: every beat",
       sceneSources: ["feature.onset"],
-      hit: { reactionLabel: "light wave" },
+      hit: { reactionLabel: "glint" },
     },
   },
   {
     key: "rainbow",
     label: "Rainbow",
     description:
-      "How much the light waves split into rainbow bands, and the floaters' rims into faint prism colours — the pale sky tints alone at 0, a clear spectrum at 1",
+      "How much the light waves and the floaters split into rainbow colours: pale at 0, a clear spectrum at 1. Needs Floaters above 0.",
     group: "Look",
+    advanced: true,
     min: 0,
     max: 1,
     step: 0.05,
     default: 0.5,
   },
   {
-    key: "sprites",
-    label: "Blue-field sprites",
-    description:
-      "Tiny bright specks darting along short curved paths all over the sky, the way they do when you stare at a bright blue sky — none at 0, a busy field at 1. They thin out right at the centre of view, and the input node makes them surge forward",
+    key: "brushOpacity",
+    label: "Centre bowtie",
+    description: "A faint yellow and blue bowtie that turns slowly at the centre of view, as eyes see in polarised skylight. Swells on the beat.",
     group: "Look",
+    advanced: true,
     min: 0,
     max: 1,
     step: 0.05,
-    default: 0.4,
-    // A plain Beat default: each beat pulse surges the sprites forward
-    // (spriteSpeed in render(), 1 at drive 0), like the real ones pulsing
-    // with the heartbeat; an unplugged jack leaves them at their own pace.
-    drive: { default: "feature.onset" },
+    default: 0.15,
+    auto: { density: -0.2 },
   },
   {
     key: "dither",
     label: "Gradient dither",
     description:
-      "Fine noise, about one brightness step, that hides the stripes a smooth sky gradient shows on an 8-bit screen — off at 0, two steps at 1",
+      "Fine noise that hides the stripes a smooth sky gradient can show on a screen: off at 0, strongest at 1.",
     group: "Look",
+    advanced: true,
     min: 0,
     max: 1,
     step: 0.05,

@@ -60,9 +60,8 @@ describe("scene setting groups", () => {
     // outright on a group change — a family that reopens after a gap, or
     // that crosses into a new group mid-run, would silently render as two
     // separate rails (or a rail whose rows don't share the group heading
-    // above them). Advanced rows don't render inside a family rail at all
-    // (SceneSetting.family's own doc comment), so they're treated the same
-    // as no family here too.
+    // above them). An advanced row only borrows the family's colour
+    // (SceneSetting.family's own doc comment), so it counts as no family here.
     for (const scene of listScenes()) {
       const specs = scene.settings ?? [];
       const seen = new Set<string>();

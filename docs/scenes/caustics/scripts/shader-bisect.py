@@ -36,10 +36,7 @@ VARIANTS = {
     "noSparkle": [("float sparkleNoise = noise(sparkleQ * sparkleFreq + sparkleFlow);", "float sparkleNoise = 0.5;")],
     "noFwidth": [("float aaSharp = min(sharp, 0.3 / max(fwidth(v), 1e-4));", "float aaSharp = sharp;")],
     # Upper bound on any hash speed-up: a near-free (and wrong-looking) hash.
-    "freeHash": [("float a = hashCell(i, ${NOISE_MASK}, 0u);", "float a = fract(dot(i, vec2(0.1234, 0.5678)));"),
-                 ("float b = hashCell(i + vec2(1.0, 0.0), ${NOISE_MASK}, 0u);", "float b = fract(dot(i, vec2(0.1234, 0.5678)) + 0.1234);"),
-                 ("float c = hashCell(i + vec2(0.0, 1.0), ${NOISE_MASK}, 0u);", "float c = fract(dot(i, vec2(0.1234, 0.5678)) + 0.5678);"),
-                 ("float d = hashCell(i + vec2(1.0, 1.0), ${NOISE_MASK}, 0u);", "float d = fract(dot(i, vec2(0.1234, 0.5678)) + 0.6912);")],
+    "freeHash": [("vec4 c = cellCorners(i);", "vec4 c = fract(dot(i, vec2(0.1234, 0.5678)) + vec4(0.0, 0.1234, 0.5678, 0.6912));")],
 }
 
 

@@ -193,30 +193,22 @@ describe("physarum2Preview: createPairCulture", () => {
     const b = createPairCulture({ size: 24, agents: 300, seed: 9 });
     runSteps(a, 20, inputs(0));
     runSteps(b, 20, inputs(0));
-    a.seedColony(0, 0.1);
+    a.seedColony(0, 0.1, 0);
     runSteps(a, 10, inputs(0));
     runSteps(b, 10, inputs(0));
     expect(a.totals()).toEqual(b.totals());
   });
 
-  it("seedColony with share 1 gathers every agent into one small disc", () => {
+  it("seedColony with share 1 gathers its strain into one small disc and leaves the other", () => {
     const size = 32;
-    const lit = (c: ReturnType<typeof createPairCulture>): number => {
-      const buf = new Uint8ClampedArray(size * size * 4);
-      c.pixelsInto(buf, [
-        [1, 1, 1],
-        [1, 1, 1],
-      ]);
-      let n = 0;
-      for (let i = 0; i < buf.length; i += 4) if (buf[i]! > 0) n++;
-      return n;
-    };
+    const lit = (c: ReturnType<typeof createPairCulture>, strain: 0 | 1): number => c.trails()[strain].filter((v) => v > 0).length;
     const spread = createPairCulture({ size, agents: 800, seed: 13 });
     runSteps(spread, 1, inputs(0));
     const seeded = createPairCulture({ size, agents: 800, seed: 13 });
-    seeded.seedColony(1, 0.05);
+    seeded.seedColony(1, 0.05, 1);
     runSteps(seeded, 1, inputs(0));
-    expect(lit(seeded)).toBeLessThan(lit(spread) * 0.3);
+    expect(lit(seeded, 1)).toBeLessThan(lit(spread, 1) * 0.3);
+    expect(lit(seeded, 0)).toBeGreaterThan(lit(spread, 0) * 0.8);
   });
 
   it("eating (touch01 = -1.5) leaves strain 1's total well below the no-touch run", () => {

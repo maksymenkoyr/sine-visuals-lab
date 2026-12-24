@@ -187,6 +187,9 @@ function skippedNote(res: BakeResponse): string {
   if (res.skippedGenerated && res.skippedGenerated.length > 0) {
     parts.push(`${res.skippedGenerated.join(", ")}: generated — edit the item table in the scene`);
   }
+  if (res.skippedShared && res.skippedShared.length > 0) {
+    parts.push(`${res.skippedShared.join(", ")}: on every scene — set it on the scene's card`);
+  }
   return parts.length > 0 ? ` (skipped ${parts.join("; ")})` : "";
 }
 
