@@ -2,7 +2,7 @@ import { hasCameras, listCameras } from "../../render/camera.ts";
 import { openFilm } from "../../render/film.ts";
 import type { PanelSection } from "../../render/scene.ts";
 import { MAX_PHOTOS, getUserPhotos, removeUserPhoto, showUserPhoto, userPhotoFile, type UserPhoto } from "../../render/userPhotos.ts";
-import { addPhotos, pickPhotos, turnCameraOn } from "../photoDesk.ts";
+import { addPhotos, cameraTrouble, pickPhotos, turnCameraOn } from "../photoDesk.ts";
 import { registerWidget, type WidgetCtx } from "./registry.ts";
 
 /**
@@ -101,12 +101,11 @@ function buildPhotos(container: HTMLElement, _section: PanelSection, ctx: Widget
   };
   const add = button("vc-photo vc-photo-add", "Add photos or clips", () => pickPhotos((files) => void takeIn(files)));
   add.textContent = "+";
-  const turnOn = async (device?: string, instead?: UserPhoto): Promise<void> => {
-    const problem = await turnCameraOn(device, instead);
-    trouble = problem && `${problem} `;
-    paint();
+  const turnOn = (device?: string): void => {
+    trouble = "";
+    void turnCameraOn(device);
   };
-  const camera = button("vc-photo vc-photo-add", "Use the camera", () => void turnOn());
+  const camera = button("vc-photo vc-photo-add", "Use the camera", () => turnOn());
   camera.innerHTML = CAMERA_ICON;
   /** Which camera, where there are several. */
   async function nameCameras(on: UserPhoto | undefined): Promise<void> {
@@ -114,7 +113,7 @@ function buildPhotos(container: HTMLElement, _section: PanelSection, ctx: Widget
     if (painted !== getUserPhotos()) return; // a newer list has asked for itself
     names.replaceChildren(
       ...(found.length > 1 ? found : []).map(({ device, label }) => {
-        const pill = button("vc-exp-pill", label, () => void turnOn(device, on));
+        const pill = button("vc-exp-pill", label, () => turnOn(device));
         pill.textContent = label;
         pill.setAttribute("aria-pressed", String(device === on!.device));
         return pill;
@@ -151,13 +150,14 @@ function buildPhotos(container: HTMLElement, _section: PanelSection, ctx: Widget
       cell.append(show, away);
       cells.push(cell);
     });
-    const full = list.length >= MAX_PHOTOS;
-    add.disabled = camera.disabled = full;
     const on = list.find((photo) => photo.kind === "camera");
+    add.disabled = list.length - (on ? 1 : 0) >= MAX_PHOTOS;
     grid.replaceChildren(add, ...(on || !hasCameras() ? [] : [camera]), ...cells);
     void nameCameras(on);
+    const noCamera = cameraTrouble();
     says.textContent =
       trouble +
+      (noCamera && `${noCamera} `) +
       (list.length > 0
         ? "They stay on this device, so a TV in the room shows the lake instead."
         : "Press + to add photos and clips, or drop or paste them anywhere on this page. They stay on this device.");

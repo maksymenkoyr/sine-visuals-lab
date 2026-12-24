@@ -10,7 +10,7 @@ import { getUserPhotos, removeUserPhoto, userPhotoFile, type UserPhoto } from ".
 
 /** Null for a photo that is gone from the browser's database, or can't be opened, and for a camera this window may not use. */
 async function loadPhotoTexture(gl: WebGL2RenderingContext, photo: UserPhoto, longSide: number): Promise<PhotoTexture | null> {
-  if (photo.kind === "camera") return loadCamera(gl, photo.device ?? "", () => removeUserPhoto(photo.id));
+  if (photo.kind === "camera") return loadCamera(gl, photo.device ?? "", (why) => removeUserPhoto(photo.id, why));
   const file = await userPhotoFile(photo.id);
   if (!file || gl.isContextLost()) return null;
   if (photo.kind === "clip") return loadClip(gl, file);

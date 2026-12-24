@@ -21,6 +21,10 @@
  * applied. A store that forgets still gets its text mirrored, and re-reads it
  * at the next output reload; the hook is what makes it live.
  *
+ * A text that only its own page may have is given to `registerSyncedStore` and
+ * not stored, since every tab of the app reads the same localStorage: it is
+ * mirrored under its key like the others.
+ *
  * Text a hook cannot read must not reset its store. The hook reads and
  * validates first, and swaps its cache only on success, using
  * parseSyncedObject / parseSyncedNumber (they throw on unreadable text; a
@@ -86,7 +90,7 @@ export const VOLATILE_PREFIXES: readonly string[] = ["vibe.silenceGate", "vibe.a
  *  Mirrored like any key, but outputSync.ts's stateKey leaves them out, so
  *  filling a shelf never reads as a difference between preview and output.
  *  Exact keys, not prefixes: "vibe.set" is a prefix of unrelated keys. */
-export const SHELF_KEYS: ReadonlySet<string> = new Set(["vibe.looks", "vibe.set", "vibe.transition", "vibe.photos"]);
+export const SHELF_KEYS: ReadonlySet<string> = new Set(["vibe.looks", "vibe.set", "vibe.transition", "vibe.photos", "vibe.photoCamera"]);
 
 /** Stores held as `{ scope: { setting: value } }`, the scope being a scene's id
  *  or `<id>@<variant>` (render/sceneSettings.ts's settingScope). Only the scene
@@ -117,8 +121,9 @@ export const ROOM_EXCLUDED_PREFIXES: readonly string[] = [
   // A logo too detailed for a room's look (render/overlayStore.ts): shown on
   // this device and its pop-out only. The room-sized logo key is a look key.
   "vibe.overlayLogoLocal",
-  // The visitor's own photos (render/userPhotos.ts) and which is up: the pictures stay in this browser.
+  // The visitor's own photos and camera (render/userPhotos.ts) and which is up: the pictures stay in this browser.
   "vibe.photos",
+  "vibe.photoCamera",
   "vibe.photoUp",
   // A dev build's Smoothness formula pick (render/gateFormulas.ts): a
   // temporary test on this machine, never part of a room's look.
@@ -135,11 +140,14 @@ export function isRoomKey(key: string): boolean {
 }
 
 const hooks: Array<() => void> = [];
+const ownTexts = new Map<string, () => string | null>();
 
-/** Runs after a snapshot is applied, once per distinct function. `key` only
- *  documents which store the hook belongs to. */
-export function registerSyncedStore(_key: string, reload: () => void): void {
+/** `reload` runs after a snapshot is applied, once per distinct function. `key`
+ *  only documents which store the hook belongs to, unless there is `own`: the
+ *  text to mirror under it, null for none, of a store that never stores it. */
+export function registerSyncedStore(key: string, reload: () => void, own?: () => string | null): void {
   if (!hooks.includes(reload)) hooks.push(reload);
+  if (own) ownTexts.set(key, own);
 }
 
 /** A mirrored key's JSON object. Null when the key is absent (or empty): the
@@ -169,12 +177,16 @@ export function captureSyncedStorage(storage: Keyed, scope?: (key: string) => bo
   try {
     for (let i = 0; i < storage.length; i++) {
       const key = storage.key(i);
-      if (key === null || PRIVATE_KEYS.has(key) || (scope && !scope(key))) continue;
+      if (key === null || PRIVATE_KEYS.has(key) || ownTexts.has(key) || (scope && !scope(key))) continue;
       const raw = storage.getItem(key);
       if (raw !== null) out[key] = raw;
     }
   } catch {
     // Unreadable storage reads as "nothing stored" — the defaults.
+  }
+  for (const [key, own] of ownTexts) {
+    const raw = !scope || scope(key) ? own() : null;
+    if (raw !== null) out[key] = raw;
   }
   return out;
 }

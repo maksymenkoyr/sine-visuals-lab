@@ -1,6 +1,6 @@
 /**
  * The visitor's own photos (scenes/photo), and what hangs among them: clips,
- * and this device's cameras. They stay in this browser: the files in its
+ * and one of this device's cameras. They stay in this browser: the files in its
  * database (IndexedDB), and which ones there are and which one is up in
  * localStorage. Nothing here sends them anywhere. Below, "photo" is any of them.
  *
@@ -19,15 +19,21 @@
  * full, or blocked) a photo lasts until the page closes, and the pop-out
  * doesn't have it.
  *
- * A camera is on the list for as long as it is turned on. A page never opens
- * one that was on before it loaded: somebody has to turn it on again.
+ * The camera is last on the list for as long as it is turned on, and on the
+ * page that turned it on alone. It is stored nowhere, so neither another tab nor
+ * the next visit opens it by itself. The pop-out gets it like the rest, with the
+ * look that shows it, but hears at once that it went off (OFF_CHANNEL): that
+ * can't wait for the next Play.
  */
 
 import { parseSyncedObject, registerSyncedStore } from "../net/syncedStores.ts";
+import { stopCamera } from "./camera.ts";
 import { indexFirst } from "./clipIndex.ts";
 
 const LIST_KEY = "vibe.photos";
 const UP_KEY = "vibe.photoUp";
+/** Only the pop-out ever finds a text under this one. */
+const CAMERA_KEY = "vibe.photoCamera";
 const DB_NAME = "svl-photos";
 const TABLE = "photos";
 
@@ -52,6 +58,8 @@ export interface UserPhotos {
    *  same photo, and a clip is as far on in every window as the time since says. */
   at: number;
   list: readonly UserPhoto[];
+  /** Until the next change, what the camera went off for or didn't come on for: an error's name, or CAMERA_ENDED (camera.ts). */
+  cameraTrouble?: string;
 }
 
 const NONE: UserPhotos = { up: null, at: 0, list: [] };
@@ -61,6 +69,18 @@ let photos: UserPhotos = NONE;
 let unsaved = false;
 /** The photos its database refused. They are this window's alone. */
 const unkept = new Set<string>();
+let camera: UserPhoto | null = null;
+/** Cameras that are off for good. On the pop-out the look it was last sent may still name one. */
+const off = new Set<string>();
+
+/** The pop-out's storage is a stand-in with what the main window has sent (net/outputStorage.ts). */
+function isPopOut(): boolean {
+  try {
+    return !(localStorage instanceof Storage);
+  } catch {
+    return false;
+  }
+}
 
 /** Null for text that isn't this store's, or none that can be read. */
 function read<T>(key: string, from: (stored: Record<string, unknown> | null) => T | null): T | null {
@@ -71,23 +91,37 @@ function read<T>(key: string, from: (stored: Record<string, unknown> | null) => 
   }
 }
 
+function photoFrom(entry: unknown): UserPhoto | null {
+  const { id, w, h, kind, device } = (entry ?? {}) as Partial<UserPhoto>;
+  if (typeof id !== "string" || !(Number(w) > 0) || !(Number(h) > 0)) return null;
+  const photo: UserPhoto = { id, w: Number(w), h: Number(h) };
+  if (kind === "clip" || kind === "camera") photo.kind = kind;
+  if (typeof device === "string") photo.device = device;
+  return photo;
+}
+const isCamera = (photo: UserPhoto): boolean => photo.kind === "camera";
+
 const readList = (): UserPhoto[] | null =>
   read(LIST_KEY, (stored) => {
     if (!stored) return [];
     if (!Array.isArray(stored.list)) return null;
-    return (stored.list as unknown[]).flatMap((entry): UserPhoto[] => {
-      const { id, w, h, kind, device } = (entry ?? {}) as Partial<UserPhoto>;
-      if (typeof id !== "string" || !(Number(w) > 0) || !(Number(h) > 0)) return [];
-      const photo = { id, w: Number(w), h: Number(h) };
-      if (kind === "camera") return [{ ...photo, kind, device: typeof device === "string" ? device : "" }];
-      return [kind === "clip" ? { ...photo, kind } : photo];
-    });
+    return (stored.list as unknown[]).map(photoFrom).filter((p): p is UserPhoto => p !== null && !isCamera(p));
   });
+
+/** The main window's camera, on the pop-out. */
+function readCamera(): UserPhoto | null {
+  const sent = read(CAMERA_KEY, photoFrom);
+  if (!sent || off.has(sent.id)) return null;
+  if (sent.id !== camera?.id) askWhetherOff(sent.id);
+  return sent;
+}
+
+const withCamera = (own: readonly UserPhoto[]): UserPhoto[] => [...own.filter((p) => !isCamera(p)), ...(camera ? [camera] : [])];
 
 /** The photos as they are now: another tab of the app may have changed them since. */
 function latest(): UserPhotos {
   const kept = unsaved ? null : readList();
-  const list = kept ? [...kept, ...photos.list.filter((p) => unkept.has(p.id))] : photos.list;
+  const list = withCamera(kept ? [...kept, ...photos.list.filter((p) => unkept.has(p.id))] : photos.list);
   const pick = unsaved ? null : read(UP_KEY, (stored) => ({ id: stored?.id ?? null, at: Number(stored?.at) || 0 }));
   const { id, at } = pick ?? { id: photos.up, at: photos.at };
   const [first] = list;
@@ -95,12 +129,13 @@ function latest(): UserPhotos {
   return { up: id === null ? null : (list.find((p) => p.id === id) ?? first).id, at, list };
 }
 
-photos = latest();
-
-registerSyncedStore(LIST_KEY, () => {
+/** What the pop-out was last sent, once it has that. */
+function readAgain(): void {
+  if (isPopOut()) camera = readCamera();
   const next = latest();
-  if (JSON.stringify(next) !== JSON.stringify(photos)) set(next);
-});
+  if (JSON.stringify({ ...next, cameraTrouble: photos.cameraTrouble }) !== JSON.stringify(photos)) set(next);
+}
+registerSyncedStore(CAMERA_KEY, readAgain, () => camera && JSON.stringify(camera));
 
 const listeners = new Set<() => void>();
 
@@ -119,7 +154,7 @@ export const getUserPhotos = (): UserPhotos => photos;
 
 function save(next: UserPhotos): void {
   const texts = [
-    [LIST_KEY, { list: next.list.filter((p) => !unkept.has(p.id)) }],
+    [LIST_KEY, { list: next.list.filter((p) => !unkept.has(p.id) && !isCamera(p)) }],
     [UP_KEY, { id: next.up, at: next.at }],
   ] as const;
   const empty = next.list.length === 0;
@@ -132,10 +167,10 @@ function save(next: UserPhotos): void {
   } catch {
     unsaved = true;
   }
-  set(empty ? NONE : next);
+  set(empty ? { ...NONE, cameraTrouble: next.cameraTrouble } : next);
 }
 
-/** Bytes this window has added, or could not put into the database. */
+/** Photos this window has added, and clips it could not put into the database. */
 const inHand = new Map<string, Blob>();
 
 let database: Promise<IDBDatabase | null> | null = null;
@@ -200,7 +235,7 @@ export async function userPhotoFile(id: string): Promise<Blob | null> {
   return new Blob(parts, { type: kept.type });
 }
 
-/** Whether the whole file is in the database. The first part goes last, so an id that is there has all of them. */
+/** Whether the whole file is in the database. The first part goes last, so an id that is there has all of them. Throws when the file can't be read. */
 async function keep(id: string, file: Blob): Promise<boolean> {
   if (file.size > KEEP_BYTES) return false;
   const parts = Math.max(1, Math.ceil(file.size / PART_BYTES));
@@ -212,36 +247,96 @@ async function keep(id: string, file: Blob): Promise<boolean> {
   return true;
 }
 
+/** An id begins with when it was made, as eight digits (until 2059). */
 const newId = (): string => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const madeAt = (id: string): number => parseInt(id.slice(0, 8), 36);
+
+/** A clip that takes longer than this to save won't be saved. */
+const SAVING_MS = 3600e3;
+/** Frees what a page left behind that was closed while it saved a clip: parts of it, on no list. A young one may be another tab's, still being saved. */
+async function sweep(): Promise<void> {
+  const keys = await ask("readonly", (table) => table.getAllKeys());
+  const listed = readList();
+  if (!keys || !listed) return;
+  const lost = new Set(keys.map((key) => String(key).split(":")[0]!));
+  for (const { id } of listed) lost.delete(id);
+  for (const id of lost) if (Date.now() - madeAt(id) > SAVING_MS) drop(id);
+}
+
 /** Later than the pick before it, whatever the clock does. */
 const pickedNow = (now: UserPhotos): number => Math.max(Date.now(), now.at + 1);
 
-/** Puts a photo at the end of the list, and up on screen unless `up` is false. Whether the browser kept it. */
-export async function addUserPhoto(photo: { file: Blob; w: number; h: number; kind?: "clip" }, up = true): Promise<boolean> {
+/** Puts a photo at the end of the list, and up on screen unless `up` is false.
+ *  Tells whether the browser kept it, has it only until the page closes, or can't read it to its end. */
+export async function addUserPhoto(photo: { file: Blob; w: number; h: number; kind?: "clip" }, up = true): Promise<"kept" | "brief" | "unreadable"> {
   const id = newId();
-  inHand.set(id, photo.file);
-  const kept = await keep(id, photo.kind ? await indexFirst(photo.file) : photo.file);
+  const { w, h, kind } = photo;
+  let kept: boolean;
+  try {
+    kept = await keep(id, kind ? await indexFirst(photo.file) : photo.file);
+  } catch {
+    drop(id);
+    return "unreadable";
+  }
   if (!kept) {
     drop(id);
     unkept.add(id);
   }
-  const { w, h, kind } = photo;
+  // A clip is the visitor's own file, whose disk may be unplugged: once there is a copy, that is played.
+  if (!kept || !kind) inHand.set(id, photo.file);
   hang(kind ? { id, w, h, kind } : { id, w, h }, up);
-  return kept;
+  return kept ? "kept" : "brief";
 }
 
-/** Puts a camera that is on up on screen, where the one called `instead` hung if there is one. */
-export function addUserCamera(camera: { device: string; w: number; h: number }, instead?: string): void {
-  const photo: UserPhoto = { id: newId(), kind: "camera", ...camera };
+/** Puts a camera that has just been turned on up on screen, in the place of the one before it. */
+export function cameraOn(on: { device: string; w: number; h: number }): void {
   const now = latest();
-  if (!now.list.some((p) => p.id === instead)) hang(photo, true);
-  else save({ up: photo.id, at: pickedNow(now), list: now.list.map((p) => (p.id === instead ? photo : p)) });
+  camera = { id: newId(), kind: "camera", ...on };
+  turnedOn.push(camera.id);
+  hear();
+  save({ up: camera.id, at: pickedNow(now), list: withCamera(now.list) });
+}
+
+/** Turns the camera off, on the pop-out too. `why`: nobody asked for it (`cameraTrouble`). */
+export function cameraOff(why?: string): void {
+  const now = latest();
+  const gone = camera;
+  camera = null;
+  if (gone) stopCamera(gone.device ?? "");
+  if (gone && !isPopOut()) {
+    for (const id of turnedOn) off.add(id);
+    hear().postMessage([...off]);
+  }
+  save({ ...(gone ? without(now, gone.id) : now), cameraTrouble: why });
+}
+
+const OFF_CHANNEL = "svl-camera-off";
+/** Every camera this page has turned on. The pop-out may still show one from before the last. */
+const turnedOn: string[] = [];
+let channel: BroadcastChannel | null = null;
+/** The main window says which cameras are off, and says it again to a pop-out that asks about one of them: it may not have been listening yet. */
+function hear(): BroadcastChannel {
+  if (channel) return channel;
+  channel = new BroadcastChannel(OFF_CHANNEL);
+  channel.onmessage = ({ data }: MessageEvent<string[] | { on: string }>) => {
+    if (!isPopOut()) {
+      if (!Array.isArray(data) && off.has(data.on)) channel!.postMessage([...off]);
+    } else if (Array.isArray(data)) {
+      for (const id of data) off.add(id);
+      if (camera && off.has(camera.id)) cameraOff();
+    }
+  };
+  return channel;
+}
+function askWhetherOff(id: string): void {
+  hear().postMessage({ on: id });
 }
 
 function hang(photo: UserPhoto, up: boolean): void {
   const now = latest();
-  const gone = now.list.slice(0, Math.max(0, now.list.length + 1 - MAX_PHOTOS));
-  const list = [...now.list.slice(gone.length), photo];
+  const own = now.list.filter((p) => !isCamera(p));
+  const gone = own.slice(0, Math.max(0, own.length + 1 - MAX_PHOTOS));
+  const list = withCamera([...own.slice(gone.length), photo]);
   if (up || !list.some((p) => p.id === now.up)) save({ up: photo.id, at: pickedNow(now), list });
   else save({ ...now, list });
   for (const { id } of gone) forget(id);
@@ -252,14 +347,27 @@ export function showUserPhoto(id: string): void {
   if (now.list.some((p) => p.id === id)) save({ ...now, up: id, at: pickedNow(now) });
 }
 
-/** Takes a photo away for good; the one after it comes up in its place. */
-export function removeUserPhoto(id: string): void {
+/** The same pick once more. Only a pick makes the pop-out differ from this window, so
+ *  Play can then send it photos that came in behind the one that is up. */
+export function pickAgain(): void {
   const now = latest();
-  const at = now.list.findIndex((p) => p.id === id);
-  if (at < 0) return;
-  const list = now.list.filter((p) => p.id !== id);
-  save({ ...now, up: now.up === id ? (list[at % Math.max(1, list.length)]?.id ?? null) : now.up, list });
+  if (now.up !== null) save({ ...now, at: now.at + 1 });
+}
+
+/** Takes a photo away for good, or turns the camera off (`why`: cameraOff). */
+export function removeUserPhoto(id: string, why?: string): void {
+  if (id === camera?.id) return cameraOff(why);
+  const now = latest();
+  if (!now.list.some((p) => p.id === id)) return;
+  save(without(now, id));
   forget(id);
+}
+
+/** The photo after it comes up in its place. */
+function without(now: UserPhotos, id: string): UserPhotos {
+  const at = now.list.findIndex((p) => p.id === id);
+  const list = now.list.filter((p) => p.id !== id);
+  return { ...now, up: now.up === id ? (list[at % Math.max(1, list.length)]?.id ?? null) : now.up, list };
 }
 
 function forget(id: string): void {
@@ -273,6 +381,5 @@ function drop(id: string): void {
   void ask("readwrite", (table) => table.delete(IDBKeyRange.bound(partKey(id, 1), partKey(id, 9999))));
 }
 
-// A pop-out's storage is a stand-in with what the main window has just sent (net/outputStorage.ts).
-// In the browser's own, a camera is left over from an earlier page.
-for (const { id, kind } of photos.list) if (kind === "camera" && localStorage instanceof Storage) removeUserPhoto(id);
+readAgain();
+if (!isPopOut()) void sweep();

@@ -1,4 +1,4 @@
-import { openCamera } from "./camera.ts";
+import { CAMERA_ENDED, openCamera } from "./camera.ts";
 import { openFilm, type Film } from "./film.ts";
 import { RELIEF_SIDE } from "./photoRelief.ts";
 import { paintPicture, uploadPhoto, type PhotoTexture } from "./photoTexture.ts";
@@ -15,25 +15,28 @@ export async function loadClip(gl: WebGL2RenderingContext, file: Blob): Promise<
   return film && hangFilm(gl, film, film.close);
 }
 
-/** Null when there is no such camera, or this window may not use it. `onGone`: it was unplugged, or the permission taken back. */
-export async function loadCamera(gl: WebGL2RenderingContext, device: string, onGone: () => void): Promise<PhotoTexture | null> {
+/** Null when there is no such camera, or this window may not use it. `onGone` says why, as the error's name: now, or once it goes off by itself (CAMERA_ENDED). */
+export async function loadCamera(gl: WebGL2RenderingContext, device: string, onGone: (why: string) => void): Promise<PhotoTexture | null> {
   try {
     const camera = await openCamera(device);
     const film = await openFilm(camera.stream);
     if (!film) {
       camera.letGo();
+      onGone("no picture");
       return null;
     }
     const [track] = camera.stream.getVideoTracks();
-    track?.addEventListener("ended", onGone);
+    const onEnd = (): void => onGone(CAMERA_ENDED);
+    track?.addEventListener("ended", onEnd);
     const texture = hangFilm(gl, film, () => {
-      track?.removeEventListener("ended", onGone);
+      track?.removeEventListener("ended", onEnd);
       film.close();
       camera.letGo();
     });
     if (texture) texture.mirrored = camera.mirrored;
     return texture;
-  } catch {
+  } catch (err) {
+    onGone(String((err as { name?: unknown } | null)?.name));
     return null;
   }
 }
@@ -42,6 +45,8 @@ export async function loadCamera(gl: WebGL2RenderingContext, device: string, onG
 const TRY_AGAIN_SEC = 1;
 /** After a picture that took long to hand over, the page has this many times as long for everything else. */
 const REST_AFTER_UPLOAD = 4;
+/** A clip this close to where it should be stays there: a jump stops the picture for a moment. */
+const NEAR_SEC = 0.3;
 
 function hangFilm(gl: WebGL2RenderingContext, { video }: Film, end: () => void): PhotoTexture | null {
   if (gl.isContextLost() || Math.max(video.videoWidth, video.videoHeight) > (gl.getParameter(gl.MAX_TEXTURE_SIZE) as number)) {
@@ -59,15 +64,18 @@ function hangFilm(gl: WebGL2RenderingContext, { video }: Film, end: () => void):
   if (tells) video.requestVideoFrameCallback(onPicture);
   video.pause();
   let running = false;
+  let begun = 0;
   let triedAt = -Infinity;
   let nextAt = 0;
   texture.live = {
     run(since) {
-      if (!running) {
-        running = true;
-        // Every window is as far on in a clip as every other. A camera has no length.
-        if (Number.isFinite(video.duration)) video.currentTime = since > 0 ? ((Date.now() - since) / 1000) % video.duration : 0;
+      // Every window is as far on in a clip as every other, also in one picked again while it runs. A camera has no length.
+      if ((!running || (since > 0 && since !== begun)) && Number.isFinite(video.duration)) {
+        const place = since > 0 ? ((Date.now() - since) / 1000) % video.duration : 0;
+        if (Math.abs(video.currentTime - place) > NEAR_SEC) video.currentTime = place;
+        begun = since;
       }
+      running = true;
       const now = performance.now();
       if (video.paused && now - triedAt > TRY_AGAIN_SEC * 1000) {
         triedAt = now;

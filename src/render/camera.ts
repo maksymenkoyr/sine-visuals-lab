@@ -28,6 +28,9 @@ const forget = (shared: Shared): void => {
   for (const [name, value] of open) if (value === shared) open.delete(name);
 };
 
+/** Why a camera is gone that nobody here turned off: it was unplugged, or is no longer allowed. The other reasons are getUserMedia's errors, by name. */
+export const CAMERA_ENDED = "ended";
+
 export const hasCameras = (): boolean => typeof navigator !== "undefined" && !!navigator.mediaDevices?.getUserMedia;
 
 /** `device` "" is the one the browser picks. Asks for permission where there is none yet, and throws what getUserMedia throws. */

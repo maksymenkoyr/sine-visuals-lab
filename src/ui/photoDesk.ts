@@ -1,6 +1,6 @@
-import { hasCameras, openCamera, stopCamera } from "../render/camera.ts";
+import { CAMERA_ENDED, hasCameras, openCamera, stopCamera } from "../render/camera.ts";
 import { isClipFile, readClipFile, readPhotoFile } from "../render/photoFile.ts";
-import { addUserCamera, addUserPhoto, getUserPhotos, onUserPhotos, removeUserPhoto, showUserPhoto, type UserPhoto } from "../render/userPhotos.ts";
+import { addUserPhoto, cameraOff, cameraOn, getUserPhotos, onUserPhotos, pickAgain, showUserPhoto, type UserPhoto } from "../render/userPhotos.ts";
 import { FONT_LABEL, FONT_MONO } from "./controlsTheme.ts";
 
 /**
@@ -44,29 +44,51 @@ export async function addPhotos(files: readonly File[]): Promise<{ added: number
   const brief: string[] = [];
   for (const file of files) {
     const photo = await (isClipFile(file) ? readClipFile(file) : readPhotoFile(file));
-    if (!photo) refused.push(file.name);
-    else if (!(await addUserPhoto(photo, added++ === 0))) brief.push(file.name);
+    const how = photo ? await addUserPhoto(photo, added === 0) : "unreadable";
+    if (how === "unreadable") refused.push(file.name);
+    else added++;
+    if (how === "brief") brief.push(file.name);
   }
-  // Only which photo is up makes the pop-out differ, so a Play pressed while
-  // the others were still coming in can be pressed again for them.
-  const { up } = getUserPhotos();
-  if (added > 1 && up) showUserPhoto(up);
+  // A Play pressed while the others were still coming in can be pressed again for them.
+  if (added > 1) pickAgain();
   return { added, refused, brief };
 }
 
-/** Turns a camera on and puts it up: `device`, or the one the browser picks, in the place of `instead`. Gives what went wrong, in words, or "". */
-export async function turnCameraOn(device = "", instead?: UserPhoto): Promise<string> {
-  if (instead?.device) stopCamera(instead.device);
+const cameraHere = (): UserPhoto | undefined => getUserPhotos().list.find((photo) => photo.kind === "camera");
+let lastTurn: Promise<void> = Promise.resolve();
+let turns = 0;
+
+/** Turns a camera on and puts it up: `device`, or the one the browser picks. One
+ *  after the other, since a phone opens no second camera beside a first; of
+ *  several asked for meanwhile, only the last. */
+export function turnCameraOn(device = ""): Promise<void> {
+  const turn = ++turns;
+  return (lastTurn = lastTurn.then(() => {
+    if (turn !== turns) return;
+    const before = cameraHere();
+    if (before && (device === "" || device === before.device)) return showUserPhoto(before.id);
+    return switchCamera(device, before);
+  }));
+}
+
+async function switchCamera(device: string, before: UserPhoto | undefined): Promise<void> {
+  if (before) stopCamera(before.device ?? "");
   try {
     const camera = await openCamera(device);
+    // Turned off while the next one was still coming on.
+    if (before && cameraHere()?.id !== before.id) return stopCamera(camera.device);
     const { width = 16, height = 9 } = camera.stream.getVideoTracks()[0]!.getSettings();
-    addUserCamera({ device: camera.device, w: width, h: height }, instead?.id);
+    cameraOn({ device: camera.device, w: width, h: height });
     camera.letGo(); // the scene has taken it before it goes off
-    return "";
   } catch (err) {
-    if (instead) removeUserPhoto(instead.id);
-    return CAMERA_TROUBLE[(err as { name?: string } | null)?.name ?? ""] ?? "The camera doesn't start.";
+    cameraOff(String((err as { name?: unknown } | null)?.name));
   }
+}
+
+/** Why there is no camera, in words, or "". */
+export function cameraTrouble(): string {
+  const why = getUserPhotos().cameraTrouble;
+  return why === undefined ? "" : (CAMERA_TROUBLE[why] ?? "The camera doesn't start.");
 }
 
 const BLOCKED = "The camera is blocked. Allow it for this page in the browser, and for the browser in this device's privacy settings.";
@@ -79,6 +101,7 @@ const CAMERA_TROUBLE: Record<string, string> = {
   OverconstrainedError: NO_CAMERA,
   NotReadableError: TAKEN,
   AbortError: TAKEN,
+  [CAMERA_ENDED]: "The camera went off: it was unplugged, or this page may no longer use it.",
 };
 
 let picker: HTMLInputElement | null = null;
@@ -120,14 +143,13 @@ export function invitePhotos(on: boolean, onFiles: (files: File[]) => void): voi
     const small = document.createElement("small");
     small.append(Object.assign(document.createElement("span"), { textContent: "or drop one here, or paste it. " }), "It stays on this device.");
     buttons.append(button("Pick a photo or clip", () => pickPhotos(onFiles)));
-    const useCamera = async (): Promise<void> => {
-      const trouble = await turnCameraOn();
-      if (trouble) small.textContent = trouble;
-    };
-    if (hasCameras()) buttons.append(button("Use the camera", () => void useCamera()));
+    if (hasCameras()) buttons.append(button("Use the camera", () => void turnCameraOn()));
     invite.append(buttons, small);
     document.body.append(invite);
-    onUserPhotos(paint);
+    onUserPhotos(() => {
+      small.textContent = cameraTrouble() || small.textContent;
+      paint();
+    });
   }
   paint();
 }

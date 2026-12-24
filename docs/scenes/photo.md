@@ -13,7 +13,7 @@ there is one, a lake in the evening hangs in its place. In development.
   (the lake).
 - `src/render/photoRelief.ts`: the guess at what is near in a photo.
 - `src/render/userPhotos.ts`: where the photos and clips are kept, and which
-  cameras are on. `src/render/photoFile.ts` reads a file,
+  camera is on. `src/render/photoFile.ts` reads a file,
   `src/render/clipIndex.ts` readies a clip for keeping,
   `src/render/photoTexture.ts` puts a picture on the graphics card, and
   `src/render/photoRoll.ts` steps through them.
@@ -25,8 +25,8 @@ there is one, a lake in the evening hangs in its place. In development.
   the panel. Dropping and
   pasting are `src/ui/songBar.ts`'s, for songs and photos alike;
   `hangPhotos` in `src/app.ts` then opens this scene.
-- Tests: `tests/userPhotos.test.ts`, `tests/photoScene.test.ts`,
-  `tests/camera.test.ts`, `tests/clipIndex.test.ts`.
+- Tests: `tests/userPhotos.test.ts`, `tests/photoDesk.test.ts`,
+  `tests/photoScene.test.ts`, `tests/camera.test.ts`, `tests/clipIndex.test.ts`.
 
 None of them ever leaves the visitor's browser. They aren't part of a room's
 look or of a saved look: a TV, or another device with the same look, shows the
@@ -75,11 +75,16 @@ sweep past a place make it flash: with every setting at its highest it reaches
 - 2026-12-24: the depth of a clip and of the camera is one fixed relief, the
   middle and the ground, not a guess from their frames: a guess would jump
   about with them, and reading each frame back stops the page for up to 20 ms.
-- 2026-12-24: a camera stays off after a reload until somebody turns it on
-  again. No page opens one by itself.
+- 2026-12-24: no page opens a camera by itself. Only the page that turned it on
+  knows of it, so it stays off after a reload and in another tab. It comes to
+  the pop-out with Play, like everything, but goes off there at once: whoever
+  presses × means the audience's screen too.
+- 2026-12-24: one camera at a time. A phone opens no second one beside a first,
+  and the row of tiles stays short.
 - 2026-12-24: a clip is kept with its index in front of its pictures. A phone
   writes it last, and Firefox plays no such file out of memory: the clip was
-  black in the pop-out and after a reload.
+  black in the pop-out and after a reload. The copy is what plays from then on,
+  so the stick the clip came from can be pulled out.
 - 2026-12-24: a clip has no sound here. The music comes from the source the
   visitor picked.
 
