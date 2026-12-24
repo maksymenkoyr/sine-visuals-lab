@@ -1,3 +1,5 @@
+import { withHelpText } from "./helpTexts.ts";
+
 /**
  * Colour swatches in hint text: every hint that names a colour ("Green
  * ticks are beats that fired", "glows hot red instead of ice blue") shows
@@ -23,7 +25,8 @@
  * ("sky" above a terrain, "neon" as a style) are deliberately left out.
  *
  * `splitHintText` is the pure half (text → runs), tested in
- * tests/hintSwatches.test.ts; `setHintText` only turns runs into DOM.
+ * tests/hintSwatches.test.ts; `setHintText` only turns runs into DOM, and
+ * takes a setting's `description` as it stands (helpTexts.ts).
  */
 
 /** Longer phrases first, so "ice blue" wins over "blue" and "white-hot"
@@ -88,8 +91,19 @@ export function splitHintText(text: string, colors?: Readonly<Record<string, str
   return runs;
 }
 
+/** The text an element was last given, so that a help text which comes late
+ *  (helpTexts.ts) can't overwrite a newer one. */
+const lastGiven = new WeakMap<HTMLElement, string>();
+
 /** Fills `el` with `text`, a swatch before each colour word. */
 export function setHintText(el: HTMLElement, text: string, colors?: Readonly<Record<string, string>>): void {
+  lastGiven.set(el, text);
+  withHelpText(text, (words) => {
+    if (lastGiven.get(el) === text) fill(el, words, colors);
+  });
+}
+
+function fill(el: HTMLElement, text: string, colors?: Readonly<Record<string, string>>): void {
   el.replaceChildren(
     ...splitHintText(text, colors).map((run) => {
       if (!("color" in run)) return document.createTextNode(run.text);
