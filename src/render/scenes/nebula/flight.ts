@@ -96,8 +96,24 @@ export interface Flight {
   churnClock: number;
 }
 
-export function createFlight(): Flight {
-  return { travel: 0, hueClock: 0, churnClock: 0 };
+/** Where a flight may start, as `travel`: each opens on a near cloud beside black sky and holds it for the
+ *  next half-minute. Picked by eye, listed one by one in docs/scenes/nebula.md (2026-12-22); the gas
+ *  repeats every PERIOD_Z, so two starts the same distance into a repeat open on much the same clouds.
+ *  Anything that moves the gas or the path (volume.ts, PATH_*) needs a new look at them. */
+export const OPENINGS: readonly number[] = [0, 35, 50, 80, 160, 205, 215, 230, 255, 275];
+
+/** How long one opening is the current one. The preview, the output window and a room's TV each mount
+ *  their own copy of the scene, and only the wall clock is common to all three: long enough that a look
+ *  cued and then played opens on the same sky, except across a change. */
+export const OPENING_HOLD_MS = 5 * 60_000;
+
+/** Where a flight mounted at `nowMs` of wall time starts, as `travel`. */
+export function openingAt(nowMs: number): number {
+  return OPENINGS[Math.floor(nowMs / OPENING_HOLD_MS) % OPENINGS.length];
+}
+
+export function createFlight(travel = 0): Flight {
+  return { travel, hueClock: 0, churnClock: 0 };
 }
 
 /** Moves the camera on by one frame: `speed` world units per second along
