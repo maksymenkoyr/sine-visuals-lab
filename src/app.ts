@@ -1087,7 +1087,7 @@ function updateSceneVersionLabel(next: Scene): void {
   const isDev = sceneVer.endsWith("+dev");
   const base = isDev ? sceneVer.slice(0, -"+dev".length) : sceneVer;
   const nameEl = document.createElement("span");
-  nameEl.className = "svScene";
+  nameEl.className = bypassGallery ? "svScene svNamed" : "svScene";
   nameEl.textContent = bypassGallery ? `${next.name} ${base}` : base;
   if (isDev) {
     const dev = document.createElement("span");
