@@ -13,7 +13,7 @@ import {
 } from "../render/signals.ts";
 import { isStemSignal } from "../render/stemReaders.ts";
 import type { SongMarks } from "../audio/song/songLayer.ts";
-import type { FeatureFrame } from "../audio/types.ts";
+import { MAX_BPM, MIN_BPM, type FeatureFrame } from "../audio/types.ts";
 import type { DriveSourceChoice } from "../render/drives.ts";
 import { driveSourceColor, driveSourceDescription, driveSourceLabel, jackKey } from "./driveSources.ts";
 import { createJack, setRowFed, type JackHandle } from "./jack.ts";
@@ -80,6 +80,12 @@ import { isBandPicked, toggleBandPick } from "./bandPicks.ts";
  * what this device measures before any beat/tempo logic runs, Beat is
  * everything about *when*, Song is the slow trend over a whole track.
  *
+ * A row is brief until its name is pressed, which opens it tall
+ * (createTallRow): a higher lane with the ends of its scale and the row's
+ * description, and on a Hits track notes as high as each hit stood out. One
+ * row at a time; pressing the name again or Escape closes it. The Song dials
+ * have no trace, so nothing to open.
+ *
  *  - Heat history: the last card, folded by default (its own span chip), a
  *    strip per wired setting and per signal jack.
  *  - Sound: a thin live spectrum (spectrumStrip.ts's second instance, fed by
@@ -119,7 +125,8 @@ import { isBandPicked, toggleBandPick } from "./bandPicks.ts";
  *    Lock (how sure the tracker is of the tempo) drawn as a ring around a
  *    beat dot whose resting tint follows it too, so an unlocked guess reads
  *    as unconfident rather than as a confident wrong number, and the BPM
- *    digits dim the same way; the Tempo and Lock jacks. Bar, the bar ruler
+ *    digits dim the same way; the Tempo and Lock jacks. Open tall, it adds
+ *    the tempo's trace. Bar, the bar ruler
  *    (createBarRuler): one cell per beat of the metronome's bar, the current
  *    one lit and the downbeat in its own colour, with beatWave/barWave's
  *    smooth swing swept over the cells by bar position; the Metronome,
@@ -153,7 +160,7 @@ import { isBandPicked, toggleBandPick } from "./bandPicks.ts";
  * drawing and DOM writes — folding buys back the per-frame cost, not just
  * the screen space.
  *
- * Every time-axis trace (the Sound and Stems rows, the Hits tracks,
+ * Every time-axis trace (the Sound and Stems rows, the Hits tracks, Tempo,
  * Section) records into a time store (createColumnRing) on every tick,
  * folded card or closed panel alike, so opening a card shows what it
  * missed; the Bar row's sweep records every tick the same way. A span chip
@@ -264,6 +271,8 @@ export interface AudioMeters {
   soundSpectrumShown(): boolean;
   /** The Stems card is unfolded and on screen: app.ts runs the stem split for it. */
   stemRowsOnScreen(): boolean;
+  /** Escape (deviceMenu.ts): shuts the row that is open tall. False when none is. */
+  closeTallRow(): boolean;
 }
 
 export interface AudioMetersDeps {
@@ -354,6 +363,8 @@ const SOUND_SPECTRUM_HEIGHT_CSS_PX = 30;
 const LINE_LABEL_WIDTH_PX = 66;
 const LINE_TRACE_HEIGHT_PX = 19;
 const LINE_READOUT_WIDTH_PX = 38;
+// The lane of the row that is open tall (createTallRow).
+const TALL_LANE_HEIGHT_PX = 56;
 // The gate floor: the share of Level's height the shade takes, and its alpha at
 // a fully closed gate.
 const SOUND_GATE_FLOOR_FRAC = 0.15;
@@ -442,6 +453,11 @@ function createColumnRing(
     /** One sample per series, `null` for no reading. Call every tick, drawn or not. */
     push: store.push,
     resetColumn: store.resetColumn,
+    /** The plot's height; what's recorded stays, since the store keeps values. */
+    setHeight(px: number): void {
+      canvas.style.height = `${px}px`;
+      sizer.setHeight(px);
+    },
     prepare(): boolean {
       if (!sizer.ensure()) return false;
       const w = sizer.width;
@@ -539,6 +555,89 @@ function createLineReadout() {
   };
 }
 
+/** A row's name, the button that opens it tall (createTallRow). */
+function createRowName(text: string, style: string): HTMLButtonElement {
+  const el = document.createElement("button");
+  el.type = "button";
+  el.className = "vc-label vc-row-name";
+  el.style.cssText = style;
+  el.setAttribute("aria-expanded", "false");
+  el.textContent = text;
+  // As on a jack (jack.ts): a mouse press leaves no focus, and so no ring, behind.
+  el.addEventListener("mousedown", (e) => e.preventDefault());
+  return el;
+}
+
+/** What scrolls a monitor row: the meters column, or in the narrow layout, where
+ *  that column has no scrolling of its own (controlsTheme.ts), the whole panel. */
+function scrollerOf(el: HTMLElement): HTMLElement {
+  const column = el.closest<HTMLElement>(".vc-scroll")!;
+  if (getComputedStyle(column).overflowY !== "visible") return column;
+  return column.parentElement?.closest<HTMLElement>(".vc-scroll") ?? column;
+}
+
+interface TallRow {
+  el: HTMLElement;
+  name: HTMLButtonElement;
+  setTall(on: boolean): void;
+}
+
+/** Makes a row one that opens tall: `resize` sizes what `canvas` shows, and the
+ *  row prints what its brief form leaves out, the two ends of the lane's scale
+ *  and `note`, its description, so the hint beside the panel is off meanwhile.
+ *  No live numbers in `note`: they would rewrap it and push the rows below up
+ *  and down. */
+function createTallRow(o: {
+  el: HTMLElement;
+  name: HTMLButtonElement;
+  canvas: HTMLCanvasElement;
+  /** The row's other parts beside the lane. */
+  aside: readonly HTMLElement[];
+  hint: HTMLElement;
+  note: string;
+  noteColors?: Readonly<Record<string, string>>;
+  ends?: readonly [top: string, bottom: string];
+  resize(on: boolean): void;
+}): TallRow {
+  const { el, name, canvas } = o;
+  const ends = (o.ends ?? ["100%", "0%"]).map((text) => {
+    const end = document.createElement("span");
+    end.className = "vc-tall-end";
+    end.textContent = text;
+    return end;
+  });
+  const note = document.createElement("div");
+  note.className = "vc-tall-note";
+  setHintText(note, o.note, o.noteColors);
+  // Held where they are in the brief row: the name stays under the pointer that
+  // pressed it, and a cable's jack stays put.
+  const held = [name, ...o.aside];
+  return {
+    el,
+    name,
+    setTall(on) {
+      const top = el.getBoundingClientRect().top + parseFloat(getComputedStyle(el).paddingTop);
+      const boxes = on ? held.map((k) => k.getBoundingClientRect()) : null;
+      held.forEach((k, i) => {
+        k.style.marginTop = boxes ? `${boxes[i]!.top - top}px` : "";
+        k.style.height = boxes ? `${boxes[i]!.height}px` : "";
+      });
+      el.classList.toggle("vc-row-tall", on);
+      name.setAttribute("aria-expanded", String(on));
+      o.hint.hidden = on;
+      o.resize(on);
+      if (on) {
+        ends[0]!.style.top = `${canvas.offsetTop + 1}px`;
+        ends[1]!.style.top = `${canvas.offsetTop + TALL_LANE_HEIGHT_PX - 12}px`;
+        canvas.after(...ends);
+        el.append(note);
+      } else {
+        for (const part of [...ends, note]) part.remove();
+      }
+    },
+  };
+}
+
 /** A one-line row (Sound, Stems): name | trace | % readout | jack, with the
  *  trace on a fixed 0..1 scale that never rescales. `gateFloor` adds a second
  *  series, 0..1 for how closed the silence gate was, shaded along the bottom.
@@ -560,16 +659,11 @@ function createLineRow(opts: {
   el.style.cssText = lineRowStyle;
   el.style.setProperty("--vc-accent", color);
 
-  const labelEl = document.createElement("div");
-  labelEl.className = "vc-label";
-  labelEl.style.cssText = lineLabelStyle;
-  const labelText = document.createElement("span");
-  labelText.textContent = label;
-  labelEl.append(labelText);
+  const name = createRowName(label, lineLabelStyle);
 
   const lane = document.createElement("div");
   lane.style.cssText = lineLaneStyle;
-  const h = LINE_TRACE_HEIGHT_PX;
+  let h = LINE_TRACE_HEIGHT_PX;
   const ring = createColumnRing(gateFloor ? 2 : 1, h, `${driveSourceLabel(choice)} over the card's span`, span.sec, span.max);
   ring.canvas.style.marginTop = "0";
   const floor = document.createElement("div");
@@ -584,11 +678,18 @@ function createLineRow(opts: {
   hint.className = "vc-hint";
   setHintText(hint, description);
 
-  el.append(labelEl, lane, readout.el, right, hint);
+  el.append(name, lane, readout.el, right, hint);
   mountJack(choice, right, el);
 
+  const tall = createTallRow({
+    el, name, canvas: ring.canvas, aside: [readout.el, right], hint, note: description,
+    resize(on) {
+      h = on ? TALL_LANE_HEIGHT_PX : LINE_TRACE_HEIGHT_PX;
+      ring.setHeight(h);
+    },
+  });
+
   const fill = withAlpha(color, SOUND_FILL_ALPHA);
-  const floorH = h * SOUND_GATE_FLOOR_FRAC;
   const yOf = (v: number) => 1 + (1 - clamp(v, 0, 1)) * (h - 2);
 
   function draw(): void {
@@ -600,6 +701,7 @@ function createLineRow(opts: {
     ctx.fillStyle = "rgba(255,255,255,0.18)";
     ctx.fillRect(0, h - 1, w, 1);
     if (gateFloor) {
+      const floorH = h * SOUND_GATE_FLOOR_FRAC;
       ctx.fillStyle = "#fff";
       for (let x = 0; x <= len; x++) {
         const a = x === len ? ring.live(1) : ring.at(x, 1);
@@ -623,6 +725,7 @@ function createLineRow(opts: {
   return {
     el,
     floor,
+    tall,
     setReadout: readout.set,
     push: ring.push,
     resetColumn: ring.resetColumn,
@@ -631,7 +734,7 @@ function createLineRow(opts: {
     setLabel(text: string): void {
       if (text === shownLabel) return;
       shownLabel = text;
-      labelText.textContent = text;
+      name.textContent = text;
     },
   };
 }
@@ -654,10 +757,7 @@ function createBeatRow(
   el.style.cssText = lineRowStyle;
   el.style.setProperty("--vc-accent", NEUTRAL_ACCENT);
 
-  const labelEl = document.createElement("div");
-  labelEl.className = "vc-label";
-  labelEl.style.cssText = lineLabelStyle;
-  labelEl.textContent = label;
+  const name = createRowName(label, lineLabelStyle);
 
   const lane = document.createElement("div");
   lane.style.cssText = lineLaneStyle;
@@ -672,13 +772,14 @@ function createBeatRow(
   hintEl.className = "vc-hint";
   setHintText(hintEl, hint, hintColors);
 
-  el.append(labelEl, lane, readout, right, hintEl);
-  return { el, floor, right };
+  el.append(name, lane, readout, right, hintEl);
+  return { el, name, floor, right, hint: hintEl };
 }
 
 /** The Beat card's first row: the BPM with Lock drawn as a ring around the
- *  beat dot. The anim.tempo and anim.tempoLock jacks mount on `right`. */
-function createTempoRow() {
+ *  beat dot. The anim.tempo and anim.tempoLock jacks mount on `right`. Open
+ *  tall, it also shows the tempo over the card's span. */
+function createTempoRow(span: TraceSpan) {
   const body = document.createElement("div");
   body.style.cssText = tempoBodyStyle;
 
@@ -720,11 +821,31 @@ function createTempoRow() {
   lockText.style.cssText = tempoLockStyle;
   body.append(ringBox, digits, caption, lockText);
 
+  // One line, on the tempo's scale; Lock is its brightness, as on the digits.
+  const trace = createColumnRing(2, TALL_LANE_HEIGHT_PX, "Tempo over the card's span", span.sec, span.max);
+  trace.canvas.style.display = "none";
+  const content = document.createElement("div");
+  content.append(body, trace.canvas);
+
   // Lock reads in the body, beside the BPM it qualifies; the empty readout
   // column keeps the jacks where the line rows' are.
   const readout = document.createElement("div");
   readout.style.cssText = lineReadoutStyle;
-  const row = createBeatRow("Tempo", TEMPO_HINT, body, readout);
+  const row = createBeatRow("Tempo", TEMPO_HINT, content, readout);
+  let isTall = false;
+  const tall = createTallRow({
+    el: row.el, name: row.name, canvas: trace.canvas, aside: [readout, row.right], hint: row.hint,
+    note: "The line is the tempo over the card's span, fainter where the tracker was less sure of it. The ring is how sure it is right now, and the dot in it flashes on every beat.",
+    ends: [`${MAX_BPM} BPM`, `${MIN_BPM} BPM`],
+    resize(on) {
+      isTall = on;
+      trace.canvas.style.display = on ? "block" : "none";
+    },
+  });
+  const traceVals: (number | null)[] = [null, null];
+  const yOf = (v: number) => 1 + (1 - clamp(v, 0, 1)) * (TALL_LANE_HEIGHT_PX - 2);
+  // How bright the digits and the line are at a Lock of `f`.
+  const lockAlpha = (f: number) => 0.45 + 0.55 * f;
 
   let restColor = withAlpha(BEAT_COLOR, 0.25);
   let dotAnim: Animation | null = null;
@@ -737,6 +858,35 @@ function createTempoRow() {
 
   return {
     ...row,
+    tall,
+    /** Every tick, on screen or not. Both 0..1 as the row's two signals read
+     *  them, null for none. */
+    record(tempo: number | null, lock: number | null, nowMs: number): void {
+      traceVals[0] = tempo;
+      traceVals[1] = lock;
+      trace.push(traceVals, nowMs);
+    },
+    /** Only while on screen; the brief row has no trace to draw. */
+    drawTrace(): void {
+      if (!isTall || !trace.prepare()) return;
+      const { ctx } = trace;
+      ctx.clearRect(0, 0, trace.width, TALL_LANE_HEIGHT_PX);
+      ctx.fillStyle = "rgba(255,255,255,0.18)";
+      ctx.fillRect(0, TALL_LANE_HEIGHT_PX - 1, trace.width, 1);
+      ctx.strokeStyle = "#fff";
+      ctx.lineWidth = 1.5;
+      for (let x = 1; x <= trace.length; x++) {
+        const from = colAt(trace, x - 1, 0);
+        const to = colAt(trace, x, 0);
+        if (Number.isNaN(from) || Number.isNaN(to)) continue;
+        ctx.globalAlpha = lockAlpha(clamp(colAt(trace, x, 1) || 0, 0, 1));
+        ctx.beginPath();
+        ctx.moveTo(x - 1, yOf(from));
+        ctx.lineTo(x, yOf(to));
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+    },
     /** Per frame. `lock` (0..1) sets the ring and the resting tint; `beat` is
      *  anim.metronomeBeat, not a raw hit. */
     update(lock: number, beat: boolean): void {
@@ -745,7 +895,7 @@ function createTempoRow() {
         lastLockStep = step;
         const f = step / LOCK_STEPS;
         restColor = withAlpha(BEAT_COLOR, 0.25 + 0.6 * f);
-        digits.style.color = `rgba(255,255,255,${(0.45 + 0.55 * f).toFixed(3)})`;
+        digits.style.color = `rgba(255,255,255,${lockAlpha(f).toFixed(3)})`;
         dot.style.backgroundColor = restColor;
         lockArc.setAttribute("stroke-dasharray", `${f} 1`);
         svg.setAttribute("aria-label", `Tempo lock: ${Math.round(f * 100)}%`);
@@ -799,6 +949,7 @@ const HIT_FLASH_MS = 250;
 // stand-out of 1; HIT_STANDOUT_UNKNOWN stands in where none was recorded.
 const HIT_NOTE_ALPHA_MIN = 0.35;
 const HIT_STANDOUT_UNKNOWN = 0.6;
+const HIT_STUB_HEIGHT_PX = 8;
 // Fills are cached per step, so a frame of notes builds no colour strings.
 const HIT_STANDOUT_STEPS = 20;
 
@@ -841,7 +992,7 @@ const HT_SERIES = 5;
 const NULL_DIAG: OnsetDiag = { ratio: 0, gated: false, blocked: false, sinceOnsetSec: Infinity };
 const CODE_OF_VERDICT: Record<OnsetVerdict, number> = { fired: 3, blocked: 2, gated: 1, miss: 0 };
 
-const hitTrackStyle = `display: flex; align-items: center; gap: 6px; height: ${HIT_TRACK_HEIGHT_PX}px; padding: 0 8px; margin: 0 -8px;`;
+const hitTrackStyle = `display: flex; align-items: center; gap: 6px; padding: 0 8px; margin: 0 -8px;`;
 const hitNameStyle = `${lineLabelStyle} font-size: 11px; line-height: 1;`;
 // The Bands caption's look, as a row so it can carry the hit rule's hint.
 const hitsCaptionStyle = `${bandsLabelStyle} padding: 2px 8px; margin: 6px -8px 0;`;
@@ -932,15 +1083,13 @@ function createHitTrack<S extends HitTrackSpec>(spec: S, index: number, mountJac
   el.style.cssText = hitTrackStyle;
   el.style.setProperty("--vc-accent", color);
 
-  const nameEl = document.createElement("div");
-  nameEl.className = "vc-label";
-  nameEl.style.cssText = hitNameStyle;
+  const nameEl = createRowName(spec.name, hitNameStyle);
   nameEl.style.color = color;
-  nameEl.textContent = spec.name;
 
   const lane = document.createElement("div");
   lane.style.cssText = lineLaneStyle;
-  const h = HIT_TRACK_HEIGHT_PX - HIT_TRACK_FLOOR_PX;
+  const briefH = HIT_TRACK_HEIGHT_PX - HIT_TRACK_FLOOR_PX;
+  let h = briefH;
   const ring = createColumnRing(HT_SERIES, h, `${driveSourceLabel(spec.choice)} over the card's span`, span.sec, span.max);
   ring.canvas.style.marginTop = "0";
   const floor = document.createElement("div");
@@ -956,24 +1105,39 @@ function createHitTrack<S extends HitTrackSpec>(spec: S, index: number, mountJac
   const jack = mountJack(spec.choice, right, el);
   if (spec.level) mountJack(spec.level, right, el);
 
+  let isTall = false;
+  const tall = createTallRow({
+    el, name: nameEl, canvas: ring.canvas, aside: [readout.el, right], hint, note: hitTrackNote(spec),
+    resize(on) {
+      isTall = on;
+      h = on ? TALL_LANE_HEIGHT_PX : briefH;
+      ring.setHeight(h);
+    },
+  });
+
   const background = index % 2 ? "rgba(255,255,255,0.025)" : "rgba(255,255,255,0.05)";
   const anyGuide = withAlpha(driveSourceColor("feature.onset"), 0.38);
-  const noteTop = 2;
-  const noteH = h - 3;
   const noteHalf = Math.floor(HIT_NOTE_WIDTH_PX / 2);
   const yOf = (v: number) => 1 + (1 - clamp(v, 0, 1)) * (h - 2);
-  // The newest counted note's left edge this draw (NaN: none), for the flash.
+  // The newest counted note this draw: its left edge (NaN: none) and top, for the flash.
   let newestFiredX = Number.NaN;
+  let newestFiredTop = 0;
   const noteFills: string[] = [];
 
+  // A counted note says how far its hit stood out by its brightness, and in a
+  // tall lane by its height; one that didn't count is a stub there.
   function drawNote(x: number, code: number, standout: number): void {
     const { ctx } = ring;
     const nx = x - noteHalf;
+    const stood = clamp(Number.isNaN(standout) ? HIT_STANDOUT_UNKNOWN : standout, 0, 1);
+    const noteTop = !isTall ? 2 : code === 3 ? Math.min(Math.round(yOf(stood)), h - 4) : h - 1 - HIT_STUB_HEIGHT_PX;
+    const noteH = h - 1 - noteTop;
     if (code === 3) {
-      const q = Math.round(clamp(Number.isNaN(standout) ? HIT_STANDOUT_UNKNOWN : standout, 0, 1) * HIT_STANDOUT_STEPS);
+      const q = isTall ? HIT_STANDOUT_STEPS : Math.round(stood * HIT_STANDOUT_STEPS);
       ctx.fillStyle = noteFills[q] ??= withAlpha(color, HIT_NOTE_ALPHA_MIN + ((1 - HIT_NOTE_ALPHA_MIN) * q) / HIT_STANDOUT_STEPS);
       ctx.fillRect(nx, noteTop, HIT_NOTE_WIDTH_PX, noteH);
       newestFiredX = nx;
+      newestFiredTop = noteTop;
     } else if (code === 2) {
       ctx.strokeStyle = color;
       ctx.lineWidth = 1;
@@ -1127,7 +1291,7 @@ function createHitTrack<S extends HitTrackSpec>(spec: S, index: number, mountJac
     }
     if (flash > 0 && !Number.isNaN(newestFiredX)) {
       ctx.fillStyle = `rgba(255,255,255,${flash.toFixed(2)})`;
-      ctx.fillRect(newestFiredX, noteTop, HIT_NOTE_WIDTH_PX, noteH);
+      ctx.fillRect(newestFiredX, newestFiredTop, HIT_NOTE_WIDTH_PX, h - 1 - newestFiredTop);
     }
   }
 
@@ -1140,6 +1304,7 @@ function createHitTrack<S extends HitTrackSpec>(spec: S, index: number, mountJac
     el,
     /** The strip under the lane where the caller puts the signal's heat. */
     floor,
+    tall,
     draw,
     setReadout: readout.set,
     /** Keyed, so a text-tick call is free. */
@@ -1173,6 +1338,19 @@ function createHitTrack<S extends HitTrackSpec>(spec: S, index: number, mountJac
 }
 
 type HitTrack = ReturnType<typeof createHitTrack>;
+
+/** What a track open tall says under its lane. */
+function hitTrackNote(spec: HitTrackSpec): string {
+  const what = capitalise(driveSourceDescription(spec.choice));
+  if (!spec.lane) return `${what} The line across is where an Any hit fires.`;
+  if (spec.lane === "beat") {
+    return `${what} The higher a note, the further the hit cleared its line. Short and hollow: too soon after the last one. Short and faint: the room was too quiet.`;
+  }
+  // Drop's mark is a constant; the song layer's follow the music (songLayer.ts markOf).
+  return spec.song
+    ? `${what} It fires when its level, the filled floor, climbs past a mark (the dashed line, on the device that hears the music). A note is as high as the level was then; the mark moves, so older notes can stand under it.`
+    : `${what} The filled floor is its level, the dashed line its mark, and the note is as high as the level was then.`;
+}
 
 /** An instrument track's hint: its hits, its level (the second jack), what
  *  fires it, and its notes over the span. */
@@ -1339,6 +1517,7 @@ function createDropTrack(mountJack: MountJack, span: TraceSpan) {
     el: t.el,
     /** The strip under the lane where the caller puts the signal's heat. */
     floor: t.floor,
+    tall: t.tall,
     /** Every tick, on screen or not. */
     record(frame: FeatureFrame | null, anim: AnimFrame | null, nowMs: number): void {
       if (!anim) {
@@ -1379,23 +1558,30 @@ const BAR_SWEEP_CELLS = 96;
 // The ticks over the waves, two jacks wide like the Tempo row's pair, so both
 // Beat lanes end at the same x.
 const barJacksStyle = `display: grid; grid-template-columns: repeat(2, auto); gap: 3px 7px; flex-shrink: 0;`;
+const BAR_HINT =
+  "Where the metronome is in the bar: one cell per beat, the current beat lit, the first beat of the bar in blue, and the thin line is the exact spot. Over it, Beat wave (red) and Bar wave (blue): a smooth swing that peaks on every beat, or once a bar, fading out with the metronome rather than the live tempo lock. Plug Metronome or Metronome bar into a setting to pulse it in time, or a wave to make it sway. The heat under it is Metronome's, Metronome bar's, Beat wave's, then Bar wave's.";
+const BAR_HINT_COLORS = { red: BEAT_COLOR, blue: BEAT_GRID_COLOR };
 
 function createBarRuler() {
-  const h = LINE_TRACE_HEIGHT_PX;
+  let h = LINE_TRACE_HEIGHT_PX;
   const canvas = document.createElement("canvas");
   nameGraph(canvas, "Where the metronome is in the bar, one cell per beat, with the beat and bar waves over it");
   canvas.style.cssText = `display: block; width: 100%; height: ${h}px;`;
   const ctx = canvas.getContext("2d")!;
   const sizer = createCanvasSizer(canvas, ctx, { heightCssPx: h });
   const readout = createLineReadout();
-  const row = createBeatRow(
-    "Bar",
-    "Where the metronome is in the bar: one cell per beat, the current beat lit, the first beat of the bar in blue, and the thin line is the exact spot. Over it, Beat wave (red) and Bar wave (blue): a smooth swing that peaks on every beat, or once a bar, fading out with the metronome rather than the live tempo lock. Plug Metronome or Metronome bar into a setting to pulse it in time, or a wave to make it sway. The heat under it is Metronome's, Metronome bar's, Beat wave's, then Bar wave's.",
-    canvas,
-    readout.el,
-    { red: BEAT_COLOR, blue: BEAT_GRID_COLOR },
-  );
+  const row = createBeatRow("Bar", BAR_HINT, canvas, readout.el, BAR_HINT_COLORS);
   row.right.style.cssText = barJacksStyle;
+  const tall = createTallRow({
+    el: row.el, name: row.name, canvas, aside: [readout.el, row.right], hint: row.hint,
+    note: "One cell per beat of the bar; the thin line is where the metronome is now. Over them the two waves a setting can sway to: Beat wave (red) peaks on every beat, Bar wave (blue) once a bar.",
+    noteColors: BAR_HINT_COLORS,
+    resize(on) {
+      h = on ? TALL_LANE_HEIGHT_PX : LINE_TRACE_HEIGHT_PX;
+      canvas.style.height = `${h}px`;
+      sizer.setHeight(h);
+    },
+  });
   const beatColor = driveSourceColor("anim.metronome");
   const barColor = BEAT_GRID_COLOR;
   const sweep = [new Float32Array(BAR_SWEEP_CELLS).fill(Number.NaN), new Float32Array(BAR_SWEEP_CELLS).fill(Number.NaN)];
@@ -1425,6 +1611,7 @@ function createBarRuler() {
   return {
     el: row.el,
     floor: row.floor,
+    tall,
     /** The metronome and wave jacks mount here. */
     right: row.right,
     /** Every tick, on screen or not, so the sweep is whole when the card opens.
@@ -1666,13 +1853,32 @@ export function createAudioMeters(deps: AudioMetersDeps): AudioMeters {
   }
   const soundSpan = cardSpan("sound");
   const stemsSpan = cardSpan("stems");
+  const beatSpan = cardSpan("beat");
   const songSpan = cardSpan("song");
 
   // Where each row's heat goes, keyed by the row its jacks feed.
   const heatFloorHosts = new Map<HTMLElement, HTMLElement>();
+
+  // The one row open tall, forgotten on a reload.
+  let tallRow: TallRow | null = null;
+  function openTall(row: TallRow | null): void {
+    const top = row?.name.getBoundingClientRect().top ?? 0;
+    tallRow?.setTall(false);
+    tallRow = row;
+    if (!row) return;
+    row.setTall(true);
+    // An open row above has just shut: as far as the column can scroll, keep the pressed name under the pointer.
+    scrollerOf(row.el).scrollTop += row.name.getBoundingClientRect().top - top;
+    row.el.scrollIntoView({ block: "nearest" });
+  }
+  /** Every monitor row goes through here: its floor takes its heat, its name opens it. */
+  function addRow(row: { el: HTMLElement; floor: HTMLElement; tall: TallRow }): void {
+    heatFloorHosts.set(row.el, row.floor);
+    row.tall.name.addEventListener("click", () => openTall(tallRow === row.tall ? null : row.tall));
+  }
   function lineRow(spec: Omit<Parameters<typeof createLineRow>[0], "mountJack">): LineRow {
     const row = createLineRow({ ...spec, mountJack });
-    heatFloorHosts.set(row.el, row.floor);
+    addRow(row);
     return row;
   }
   const bandLabel = (id: SignalId) => driveSourceLabel(id).replace(/ level$/, "");
@@ -1723,7 +1929,7 @@ export function createAudioMeters(deps: AudioMetersDeps): AudioMeters {
     gateFloor: true,
   });
   const hitsRoll = createHitsRoll(deps.getSilenceGate, deps.getSongMarks, mountJack, soundSpan);
-  for (const t of hitsRoll.tracks) heatFloorHosts.set(t.el, t.floor);
+  hitsRoll.tracks.forEach(addRow);
   // Single-series rows, recorded and drawn the same way every tick.
   const soundRows: readonly { row: LineRow; id: SignalId }[] = [
     { row: soundBass, id: "anim.low" },
@@ -1769,17 +1975,17 @@ export function createAudioMeters(deps: AudioMetersDeps): AudioMeters {
   const sectionVal: (number | null)[] = [null];
 
   // ---- Beat ----
-  const tempo = createTempoRow();
+  const tempo = createTempoRow(beatSpan);
   mountJack("anim.tempo", tempo.right, tempo.el);
   mountJack("anim.tempoLock", tempo.right, tempo.el);
-  heatFloorHosts.set(tempo.el, tempo.floor);
+  addRow(tempo);
 
   const barRuler = createBarRuler();
   mountJack("anim.metronome", barRuler.right, barRuler.el);
   mountJack("anim.metronomeBar", barRuler.right, barRuler.el);
   mountJack("anim.beatWave", barRuler.right, barRuler.el);
   mountJack("anim.barWave", barRuler.right, barRuler.el);
-  heatFloorHosts.set(barRuler.el, barRuler.floor);
+  addRow(barRuler);
 
   // See tapStatusStyle. Built by hand: it taps on pointerdown, not click, and
   // its hover hint is keyHints.ts's (data-key), not a title.
@@ -1816,7 +2022,7 @@ export function createAudioMeters(deps: AudioMetersDeps): AudioMeters {
     span: songSpan,
   });
   const dropTrack = createDropTrack(mountJack, songSpan);
-  heatFloorHosts.set(dropTrack.el, dropTrack.floor);
+  addRow(dropTrack);
   // Every MUSIC_DIALS entry, so a new dial gets a cell by construction.
   const dialCells = MUSIC_DIALS.map((dial) => ({ dial, cell: createDialCell(dial) }));
   const dialStrip = document.createElement("div");
@@ -2014,6 +2220,7 @@ export function createAudioMeters(deps: AudioMetersDeps): AudioMeters {
       if (shown === b.shown) continue;
       b.shown = shown;
       b.row.el.style.display = shown ? b.display : "none";
+      if (!shown && tallRow === b.row.tall) openTall(null);
       const display = shown ? "" : "none";
       const cells = bandHeatCells.get(b.id);
       if (cells) {
@@ -2065,8 +2272,11 @@ export function createAudioMeters(deps: AudioMetersDeps): AudioMeters {
       // setting driven by the signal agree.
       if (frame && anim) {
         barRuler.record(anim, SIGNALS["anim.beatWave"].read(frame, anim), SIGNALS["anim.barWave"].read(frame, anim), nowMs);
+        // No tempo reads as a gap, not as the slowest one.
+        tempo.record(anim.metronomeBpm > 0 ? SIGNALS["anim.tempo"].read(frame, anim) : null, SIGNALS["anim.tempoLock"].read(frame, anim), nowMs);
       } else {
         barRuler.record(null, 0, 0, nowMs);
+        tempo.record(null, null, nowMs);
       }
       dropTrack.record(frame, anim, nowMs);
       sectionVal[0] = anim ? (raw ? anim.raw.sectionIntensity : anim.sectionIntensity) : null;
@@ -2236,6 +2446,7 @@ export function createAudioMeters(deps: AudioMetersDeps): AudioMeters {
           tempo.setTapped(!raw && !smoothingOff && !!anim?.tapGuided);
           tempo.setLock(lockNow);
         }
+        tempo.drawTrace();
         barRuler.draw(anim, text);
       }
 
@@ -2325,5 +2536,14 @@ export function createAudioMeters(deps: AudioMetersDeps): AudioMeters {
     soundSpectrum,
     soundSpectrumShown: () => !soundCard.fold?.isFolded() && soundOnScreen(),
     stemRowsOnScreen: () => !stemsCard.fold?.isFolded() && stemsOnScreen(),
+    closeTallRow() {
+      if (!tallRow) return false;
+      // Folded away, hidden or scrolled off, it isn't what Escape means.
+      const row = tallRow.el.getBoundingClientRect();
+      const view = scrollerOf(tallRow.el).getBoundingClientRect();
+      if (row.height === 0 || row.bottom <= view.top || row.top >= view.bottom) return false;
+      openTall(null);
+      return true;
+    },
   };
 }

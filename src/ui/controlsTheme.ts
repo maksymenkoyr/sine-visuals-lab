@@ -521,6 +521,26 @@ body.vc-keys-reveal [data-keycap]::after {
   color: var(--vc-accent);
   text-shadow: 0 0 10px color-mix(in srgb, var(--vc-accent) 35%, transparent);
 }
+/* A monitor row's name (audioMeters.ts createRowName): a button that opens the row tall.
+ * Its chevron comes with the row's hover and focus ring, and stays while the row is open. */
+.vc-row-name { align-self: stretch; padding: 0; border: 0; background: none; text-align: left; cursor: pointer; }
+.vc-row-name:focus-visible { outline: none; }
+.vc-row-name::after {
+  content: ""; display: inline-block; width: 4px; height: 4px; margin-left: 6px; vertical-align: 3px;
+  border-right: 1px solid currentColor; border-bottom: 1px solid currentColor;
+  transform: rotate(45deg); opacity: 0; transition: opacity 0.15s ease;
+}
+.vc-row:hover > .vc-row-name::after, .vc-row:focus-within > .vc-row-name::after { opacity: 0.75; }
+.vc-row-tall > .vc-row-name::after { opacity: 0.9; transform: translateY(2px) rotate(-135deg); }
+@media (hover: none) { .vc-row:not(.vc-row-tall) > .vc-row-name::after { opacity: 0.45; } }
+/* The row open tall (audioMeters.ts createTallRow): its lane grown, the two ends of its
+ * scale in the lane, its description under it. */
+.vc-row-tall { flex-wrap: wrap; align-items: flex-start !important; }
+.vc-tall-end {
+  position: absolute; left: 1px; padding: 1px 2px; border-radius: 2px; background: rgba(8, 11, 10, 0.72);
+  font: 400 8.5px/1 ${FONT_MONO}; color: rgba(255,255,255,0.75); pointer-events: none;
+}
+.vc-tall-note { flex: 0 0 100%; margin: 0 0 8px; font: 400 11px/1.45 ${FONT_LABEL}; color: rgba(255,255,255,0.72); }
 /* A row's own hint never unfolds in the row: src/ui/rowHints.ts shows a copy
  * of it beside the panel (.vc-row-hint, below), so nothing in the column
  * moves on hover. Kept in the row, visually hidden, so a screen reader still
