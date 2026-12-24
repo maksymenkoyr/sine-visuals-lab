@@ -1352,10 +1352,17 @@ body.vc-keys-reveal [data-keycap]::after {
 }
 .vc-photo:hover, .vc-photo:focus-visible { outline: 1px solid rgba(255, 255, 255, 0.5); }
 .vc-photo[aria-pressed="true"] { outline: 2px solid ${SCENE_VIOLET}; }
+.vc-photo svg { display: block; width: 20px; height: 20px; margin: auto; fill: currentColor; }
+.vc-photo[data-kind="clip"] { position: relative; }
+.vc-photo[data-kind="clip"]::after {
+  content: ""; position: absolute; left: 5px; bottom: 5px; width: 8px; height: 10px; background: #fff;
+  clip-path: polygon(0 0, 100% 50%, 0 100%); filter: drop-shadow(0 0 2px #000);
+}
 .vc-photo-add { border: 1px dashed rgba(255, 255, 255, 0.35); background: none; }
 .vc-photo-add:hover { color: #fff; border-color: #fff; outline: none; }
 .vc-photo-add:disabled { opacity: 0.35; cursor: default; }
-.vc-photos + .vc-exp-hyp { margin-bottom: 12px; }
+.vc-photos + .vc-exp-pills:not(:empty) { margin-top: 8px; }
+.vc-photos ~ .vc-exp-hyp { margin-bottom: 12px; }
 .vc-photo-cell { position: relative; }
 .vc-photo-away {
   position: absolute; right: 0; top: 0; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 0 4px 0 4px;

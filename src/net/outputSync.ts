@@ -16,6 +16,8 @@ import { SHELF_KEYS, VOLATILE_PREFIXES } from "./syncedStores.ts";
  * BroadcastChannel, and the pop-out still does. They are all there is between
  * the two windows: the output is opened `noopener` (outputBridge.ts), in a
  * renderer process of its own, and neither window holds the other's Window.
+ * One thing goes past them: a camera turned off (render/userPhotos.ts), which
+ * must not wait for Play.
  * The room connection
  * (net/room.ts) carries a different, narrower thing — the room's look
  * document, kept in step by net/lookSync.ts — not these messages. A TV in the

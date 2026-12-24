@@ -12,7 +12,7 @@ uniform sampler2D uPhoto;
 uniform sampler2D uRelief;
 uniform sampler2D uPhotoFrom;
 uniform sampler2D uReliefFrom;
-uniform vec4 uSheet;      // the photo's width and height on screen, its shift
+uniform vec4 uSheet;      // the photo's width and height on screen, its shift. A width below 0 shows it as a mirror would
 uniform vec4 uSheetFrom;
 uniform vec2 uWholeOf;    // 1 where the photo is shown whole: now, before
 uniform float uArrived;   // 0 the photo before, 1 this one
@@ -91,13 +91,14 @@ vec3 photoAt(vec2 p, sampler2D photo, sampler2D relief, vec4 sheet, float whole,
   if (whole < 0.5) return col.rgb + uPalGround * (1.0 - col.a);
 
   // Shown whole: the sheet in front of its own soft copy, which fills the screen.
-  vec2 past = (abs(uv - 0.5) - 0.5) * sheet.xy;
+  vec2 size = abs(sheet.xy);
+  vec2 past = (abs(uv - 0.5) - 0.5) * size;
   float outside = length(max(past, 0.0)) + min(max(past.x, past.y), 0.0);
   float edge = 1.5 / uResolution.y;
   float cover = 1.0 - smoothstep(-edge, edge, outside);
-  float shape = sheet.x / sheet.y;
+  float shape = size.x / size.y;
   vec2 behind = aspect > shape ? vec2(1.0, shape / aspect) : vec2(aspect / shape, 1.0);
-  vec2 back = vec2(p.x / aspect, p.y) * behind * 0.86 + 0.5 - vec2(uEye.x, -uEye.y) * 0.1;
+  vec2 back = (vec2(p.x / aspect, p.y) * behind * 0.86 - vec2(uEye.x, -uEye.y) * 0.1) * sign(sheet.xy) + 0.5;
   vec3 far = soft(photo, back, vec2(max(aspect, shape)), 0.16);
   far = mix(vec3(brightness(far)), far, 1.4) * (0.62 + 0.3 * uHit.x);
   far *= 1.0 - 0.55 * exp(-max(outside, 0.0) * 9.0);
