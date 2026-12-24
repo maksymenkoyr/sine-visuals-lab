@@ -12,6 +12,8 @@ export type Look = [name: string, value: number][];
 export interface RunMetrics {
   used: number;
   light: number;
+  /** The light of the darkest moments. */
+  lightLow: number;
   dark: number;
   clip: number;
   chroma: number;
@@ -71,20 +73,24 @@ export function compareRuns(a: Sample[], b: Sample[]): { share: number; peak: nu
 export function lookOf(samples: Sample[], o: { hz: number; kicks?: number[] }): Look;
 export function lookDistance(a: Look, b: Look, floor?: number[]): { distance: number; moved: string[] };
 export function lookNoise(looks: Look[]): number[];
+export function changeOver(looks: Look[], apart: number): number;
 export function miniOf(samples: Sample[], hz: number): Uint8Array;
 export function energyOf(o: { motion: number; light: number }): number;
 export function sceneVerdict(o: {
   songs: object[];
   quiet: object | null;
   shapes?: object[];
+  fast?: object | null;
   calm?: boolean;
   errors?: string[];
+  later?: number | null;
 }): { pass: boolean; faults: string[]; notes: string[]; numbers: Record<string, number | null> };
 export function songIds(bpms: number[]): string[];
 export function controlsNow<C extends { key: string }>(keys: string[], fresh: C[], last?: C[]): C[];
 export function pickWindow(entry: { frames: number; loud: number[]; kicks: number[] }, sec: number, fps: number, from?: number): number;
 export function settleOf(looks: Look[], step: number): number;
 export function sweepValues(spec: SweptSetting, count?: number): SweepRow[];
+export function strongWireFault(m: Partial<RunMetrics> | null, plain: Partial<RunMetrics>): string | null;
 export function isPlugged(spec: { drive?: { default: unknown } }): boolean;
 export function effectOf(cmp: Compared, o?: { used?: number; chaotic?: boolean }): number;
 export function wireWindow(

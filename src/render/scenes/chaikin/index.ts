@@ -1,7 +1,7 @@
-// Chaikin Curves — a field of black, round-cornered Voronoi cells on white,
-// a dot on every seed and faint lines between neighbours, flying outward
-// from a white core. Built from `/ref` on "Dann hebt er ab und…" by
-// u/BennyPendentes (r/creativecoding, 2020, silent; bundle
+// Chaikin Curves — round-cornered Voronoi cells with lit walls streaming
+// outward from a small dark eye, a dot with a short trail on every seed and
+// faint threads between neighbours. Built from `/ref` on "Dann hebt er ab
+// und…" by u/BennyPendentes (r/creativecoding, 2020, silent; bundle
 // tools/.cache/refs/hebt-ab/, the record is docs/scenes/chaikin.md), whose
 // author made it in Processing from Voronoi cells smoothed with Chaikin's
 // corner cutting. This is written independently: the seeds are laid out on
@@ -9,27 +9,30 @@
 // (glsl.ts) and the corners rounded with a tangent circle, not by Chaikin's
 // algorithm.
 //
-// The reference opens on one cell; births fill in from a ring toward the
-// centre while the whole field starts to zoom, until the centre is a white
-// blob of cells too small to see. launch.ts owns that clock (zoom, birth
-// front, relaunch, kick ring buffer); this file resolves settings and drives
-// into it, fills the seed texture from it once a frame and uploads both.
+// The scene opens on that eye, about a third of the frame high; births fill in
+// from a ring toward the centre while the field speeds up. launch.ts owns that
+// clock (zoom, birth front, relaunch, kicks and their rings, where the eye is);
+// this file resolves settings and drives into it, fills the seed texture from
+// it once a frame and uploads both.
 //
 // Sync, as drives (drives.ts's header) — the reference is silent, so these
 // are design choices on top of its measured motion:
 // - Speed: the zoom rate rides the overall level (All level), over a floor
-//   so a quiet passage still drifts (launch.ts's SPEED_FLOOR).
-// - Births: a kick stamps a band of extra seeds near the centre that
-//   grow in, ride outward with the zoom and merge back within about a
-//   second (launch.ts's KICK_LIFE_SEC).
+//   so silence still drifts (launch.ts's SPEED_FLOOR). The same reading runs
+//   the opening's clock, and the rate sets the light streaming from the eye.
+// - Ring (`births`): a kick sends a ring of light outward that lights and
+//   pushes the cells it crosses, flares the eye, throws the zoom forward
+//   (as far as Speed allows) and stamps a band of extra seeds near the centre
+//   that merge back within about a second (launch.ts's KICK_LIFE_SEC).
 // - Relaunch: a drop pulls the birth front back out, swallowing the inner
-//   cells into one central cell and replaying the opening from there.
-// - Lines: the lines between seeds brighten with the treble level.
-// - Swell: the waves' height rides the overall level (All level).
-// - Pull: how strongly the fireflies pull each other into step rides the
-//   overall level, squared — scattered in a quiet intro, in step in a loud
-//   section.
-// - Drop sync: a drop pulls every firefly's clock toward the beat.
+//   cells into the eye and replaying the opening from there. The same drop
+//   puts every firefly on the beat, whatever Relaunch is set to.
+// - Threads (`lines`): they brighten with the treble level.
+// - Swell: the waves' height, and how lit the whole field is, ride the
+//   overall level (All level).
+// - Fireflies: their light and size ride the overall level; squared, it also
+//   sets how strongly they pull each other into step (In step) — scattered in
+//   a quiet intro, together in a loud section.
 //
 // Motion on top of the zoom, in two layers mixed by their own amounts
 // (Swell, Fireflies): motion.ts steps them, and seeds.ts moves each seed by
@@ -42,12 +45,20 @@ import type { GLProgram } from "../../gl.ts";
 import { CHAIKIN_FRAG, CHAIKIN_UNIFORMS_GLSL } from "./glsl.ts";
 import {
   createLaunchState,
+  createRings,
+  eyeAt,
   kickDeltaZ,
+  kickFlare,
+  kickRing,
+  ringsNow,
   latticeU,
   KICK_SLOTS,
   splitZoom,
   stepLaunch,
   FRONT_START,
+  K_CRUISE,
+  CORE_R,
+  SPEED_REST,
   type LaunchState,
 } from "./launch.ts";
 import { CHILD_BAND_HI, CHILD_BAND_LO, CHILD_BAND_SOFT, fillSeeds, PHASE_COL, rowsFor, TEX_H, TEX_W, type SeedMove } from "./seeds.ts";
@@ -56,6 +67,7 @@ import {
   addSwell,
   createFireflies,
   fireOrder,
+  flyPull,
   resetFireflies,
   stepFireflies,
   swellBar,
@@ -78,18 +90,43 @@ let frontU = latticeU(Math.exp(FRONT_START));
 let rate = 0;
 let lastTimeSec = -1;
 let timeSec = 0;
+const rings = createRings();
 const kickDZ = new Float32Array(KICK_SLOTS);
+
+/** The swell's shape: cells between crests, crests per bar, every cell on the
+ *  one wave, and how hard it surges on each beat (motion.ts). */
+const SWELL_LENGTH = 9;
+const SWELL_TRAVEL = 1;
+const SWELL_ORDER = 1;
+const SWELL_PUNCH = 0.7;
+/** How far apart the fireflies' own tempos lie (motion.ts's SPREAD_RANGE). */
+const FLY_SPREAD = 0.6;
+/** The beat's pull on every firefly with In step at 1. */
+const FLY_LOCK = 0.4;
+/** What is left of the fireflies in silence. */
+const FLY_FLOOR = 0.1;
+/** A kick ring's push on the cells it crosses: weight in cell areas, offset in
+ *  cells. */
+const RING_WEIGHT = 0.6;
+const RING_PUSH = 0.6;
 
 // Motion (motion.ts): this frame's swell, the fireflies' phases, and what
 // step() read for them from the settings and drives, for beforeDraw to use.
 let swell: Swell | null = null;
 const flies = createFireflies();
-const fly = { dt: 0, pull: 0, lock: 0, spread: 0, bpm: 0, beatPhase: 0, snap: 0 };
+const fly = { dt: 0, pull: 0, lock: 0, spread: FLY_SPREAD, bpm: 0, beatPhase: 0, snap: 0 };
 let popAmount = 0;
+/** How awake the light is: the Swell drive, smoothed over AWAKE_SEC so a beat
+ *  doesn't pump it. */
+let awake = 0;
+const AWAKE_SEC = 0.8;
 
 function moveSeed(u: number, th: number, g: number, t: number, c: number, out: SeedMove): void {
   if (swell) addSwell(swell, u, th, g, c, out);
-  addPop(flies, popAmount, t, c, out);
+  addPop(flies, popAmount, g, t, c, out);
+  const ring = kickRing(rings, CORE_R * Math.sinh(u));
+  out.dw += RING_WEIGHT * ring;
+  out.du += RING_PUSH * ring;
 }
 
 // The seed texture: filled once a frame (or again if a later viewport of
@@ -107,6 +144,7 @@ function reset(): void {
   front = FRONT_START;
   frontU = latticeU(Math.exp(FRONT_START));
   rate = 0;
+  awake = 0;
   lastTimeSec = -1;
   filledAt = -1;
   resetFireflies(flies);
@@ -137,39 +175,41 @@ function step(frame: Frame, anim: Anim, get: (key: string) => number, drives: Dr
     timeSec: anim.timeSec,
     dtSec: Math.min(anim.dtSec, MAX_STEP_SEC),
     speed: get("speed"),
-    speedDrive: drives.value("speed", levelOf(frame)),
+    speedDrive: drives.value("speed", levelOf(frame), SPEED_REST),
     relaunch: drop,
     kick,
   });
   front = out.front;
   frontU = out.frontU;
   rate = out.k;
+  ringsNow(state, rings);
 
-  const height = get("swell") * (SWELL_FLOOR + SWELL_GAIN * drives.value("swell", levelOf(frame), SWELL_REST));
+  const level = drives.value("swell", levelOf(frame), SWELL_REST);
+  awake += (Math.min(1, level) - awake) * (1 - Math.exp(-Math.min(anim.dtSec, MAX_STEP_SEC) / AWAKE_SEC));
+  const height = get("swell") * (SWELL_FLOOR + SWELL_GAIN * level);
   swell =
     height > 0
       ? swellFrame({
           height,
-          wavelength: get("swellLength"),
+          wavelength: SWELL_LENGTH,
           arms: get("swellArms"),
-          travel: get("swellTravel"),
-          order: get("swellOrder"),
-          bar: swellBar(anim.barPhase, anim.beatPhase, get("swellPunch")),
+          travel: SWELL_TRAVEL,
+          order: SWELL_ORDER,
+          bar: swellBar(anim.barPhase, anim.beatPhase, SWELL_PUNCH),
           delta: deltaFor(get("cells")),
         })
       : null;
-  // Pull's drive rests at 1, so with nothing plugged in the slider alone
-  // sets the pull.
-  const pullDrive = drives.value("fliesPull", levelOf(frame), 1);
+  // Rests at 1, so with nothing plugged in the slider alone sets the pops.
+  const flyDrive = drives.value("fireflies", levelOf(frame), 1);
+  popAmount = get("fireflies") * (FLY_FLOOR + (1 - FLY_FLOOR) * flyDrive);
+  const inStep = get("fliesPull");
   fly.dt = Math.min(anim.dtSec, MAX_STEP_SEC);
-  fly.pull = get("fliesPull") * pullDrive * pullDrive;
-  fly.lock = get("fliesLock");
-  fly.spread = get("fliesSpread");
+  fly.pull = flyPull(inStep, flyDrive);
+  fly.lock = FLY_LOCK * inStep * inStep;
   fly.bpm = anim.tempoBpm;
   fly.beatPhase = anim.beatPhase;
-  const snap = get("fliesSnap");
-  const snapFired = drives.fired("fliesSnap", anim.dropOnset);
-  if (snap > 0 && snapFired) fly.snap = Math.max(fly.snap, snap * drives.hitSize("fliesSnap"));
+  if (popAmount <= 0) fly.snap = 0;
+  else if (relaunchFired) fly.snap = 1;
 }
 
 /** The span of U where a live kick's children can be, padded by two rows —
@@ -211,15 +251,15 @@ function beforeDraw(ctx: SceneContext, prog: GLProgram, viewport: Viewport): voi
   gl.activeTexture(gl.TEXTURE0);
   gl.bindTexture(gl.TEXTURE_2D, tex);
   const cells = getSetting("cells");
-  // The room's farthest point from the centre, in half-heights.
   const roomAspect = gl.drawingBufferWidth / Math.max(viewport.w, 1e-4) / (gl.drawingBufferHeight / Math.max(viewport.h, 1e-4));
-  const rows = rowsFor(Math.hypot(roomAspect, 1), cells);
+  const eye = eyeAt(state.z, roomAspect);
+  // The room's farthest point from the eye, in half-heights.
+  const rows = rowsFor(Math.hypot(roomAspect + Math.abs(eye[0]), 1 + Math.abs(eye[1])), cells);
   if (filledAt !== timeSec || rows > filledRows) {
     const zoom = splitZoom(state.z, deltaFor(cells));
     const kicks = { dz: kickDeltaZ(state, kickDZ), age: state.kickAge, amp: state.kickAmp };
     // The fireflies step once a frame; a later viewport that needs more rows
     // only brings the new rows in.
-    popAmount = getSetting("fireflies");
     if (popAmount > 0) {
       const newFrame = filledAt !== timeSec;
       stepFireflies(flies, {
@@ -232,13 +272,13 @@ function beforeDraw(ctx: SceneContext, prog: GLProgram, viewport: Viewport): voi
       });
       if (newFrame) fly.snap = 0;
     }
-    const move = swell || popAmount > 0 ? moveSeed : undefined;
-    fillSeeds(seedData, { cols: cells, jitter: getSetting("jitter"), zRow: zoom.row, zFrac: zoom.frac, frontU, rows, kicks, move });
+    fillSeeds(seedData, { cols: cells, jitter: getSetting("jitter"), zRow: zoom.row, zFrac: zoom.frac, frontU, rows, kicks, move: moveSeed });
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, TEX_W, TEX_H, gl.RGBA, gl.FLOAT, seedData);
     filledAt = timeSec;
     filledRows = rows;
   }
   prog.setI("uSeeds", 0);
+  prog.setV2("uEye", eye[0], eye[1]);
   gl.uniform1f(gl.getUniformLocation(prog.program, "uRows"), filledRows);
   gl.uniform1f(gl.getUniformLocation(prog.program, "uKidLo"), kidLo);
   gl.uniform1f(gl.getUniformLocation(prog.program, "uKidHi"), kidHi);
@@ -262,6 +302,12 @@ const inner = createFullscreenScene(card.id, card.name, CHAIKIN_FRAG, {
     return {
       uZFrac: splitZoom(state.z, delta).frac,
       uFront: frontU,
+      uAwake: awake,
+      uTrail: state.trail,
+      uFlow: rate / K_CRUISE,
+      uFlare: kickFlare(state),
+      uRingR: rings.r,
+      uRingAmp: rings.amp,
     };
   },
   beforeDraw,

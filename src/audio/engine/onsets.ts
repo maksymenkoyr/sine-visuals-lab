@@ -22,8 +22,8 @@ const FRAME = 1024;
 const HOP = 256;
 
 export interface OnsetSink {
-  /** One envelope sample: total flux plus the lows' share of it, stamped on the audio clock. */
-  envelope(time: number, flux: number, low: number): void;
+  /** One envelope sample: total flux plus the lows' and the hats' share of it, stamped on the audio clock. */
+  envelope(time: number, flux: number, low: number, hats: number): void;
   hit(time: number, kind: HitKind, strength: number): void;
   /**
    * Every hop: its rise over the threshold (1 = at it), the kind that rise is
@@ -38,6 +38,8 @@ const LOWEST_HZ = 30;
 const HIGHEST_HZ = 16000;
 /** Bands whose centre is below this count as lows, for downbeats. */
 const LOW_HZ = 160;
+/** Bands whose centre is above this count as hats, which say nothing about where the beats are. */
+const HATS_HZ = 4000;
 /** Input level is a LEVEL_SHORT_S power average, held with a LEVEL_RELEASE_S fall. */
 const LEVEL_SHORT_S = 0.3;
 const LEVEL_RELEASE_S = 10;
@@ -135,6 +137,7 @@ interface Band {
   /** Band power over the same hops as `prev`. */
   prevPower: Float64Array;
   isLow: boolean;
+  isHats: boolean;
   /** log2 of the band's centre frequency. */
   octave: number;
 }
@@ -194,6 +197,7 @@ export class OnsetDetector {
         prev: new Float64Array(FLUX_REF_HOPS),
         prevPower: new Float64Array(FLUX_REF_HOPS),
         isLow: centre < LOW_HZ,
+        isHats: centre > HATS_HZ,
         octave: Math.log2(centre),
       });
       lo = hi;
@@ -260,6 +264,7 @@ export class OnsetDetector {
     const scale = 4 / FRAME;
     let flux = 0;
     let low = 0;
+    let hats = 0;
     let rises = 0;
     let energy = 0;
     let weighted = 0;
@@ -296,12 +301,13 @@ export class OnsetDetector {
       energy += gained;
       weighted += gained * b.octave;
       if (b.isLow) low += d;
+      else if (b.isHats) hats += d;
     }
     this.prevPos = (this.prevPos + 1) % FLUX_REF_HOPS;
 
     const centre = this.samplesIn - FRAME / 2;
     const time = this.timeOfSample(centre) + STAMP_OFFSET_S;
-    this.sink.envelope(time, flux, flux > 0 ? low / flux : 0);
+    this.sink.envelope(time, flux, flux > 0 ? low / flux : 0, flux > 0 ? hats / flux : 0);
     // The picker reports the previous hop, so that hop's centre is the one named.
     this.prevCentre = this.centre;
     this.centre = energy > 0 ? weighted / energy : 0;

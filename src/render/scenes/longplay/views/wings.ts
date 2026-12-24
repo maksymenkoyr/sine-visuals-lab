@@ -14,11 +14,11 @@
 // small); brightness and colour change at phrase starts, so each phrase
 // start lifts the mesh, turns its hue and glides to its own composition
 // (wings shown or not, their size and height — wPick) over a couple of
-// seconds. Flicker blinks only the faint background bands (layer 3): any
+// seconds. Flicker dips only the faint background bands (layer 3): any
 // bigger blink reads as the hard cut the reference never makes.
 
 export const WINGS_GLSL = `
-const float FLASH_W = 0.1;
+const float FLASH_W = 0.3;
 const float STROBE_W = 0.3;
 const vec3 W_MAG = vec3(0.95, 0.20, 1.0);
 const vec3 W_VIO = vec3(0.60, 0.28, 1.0);
@@ -59,9 +59,9 @@ vec3 wPick(float n) {
 
 vec3 viewColor(vec2 p) {
   vec2 q = vec2(abs(p.x), p.y);
-  // Continuous across a phrase start (uPhraseN steps up as uPhraseAge
+  // Continuous across a phrase start (uPhraseN steps up as uPhraseSec
   // resets), then glides one whole step.
-  float morph = uPhraseN - 1.0 + smoothstep(0.0, W_MORPH_SEC, uPhraseAge);
+  float morph = uPhraseN - 1.0 + smoothstep(0.0, W_MORPH_SEC, uPhraseSec);
 
   // The silhouette, like a moth or a ribcage: a centre column with a dark
   // dome rising from the bottom, a dark channel either side, then a rounded
@@ -74,7 +74,7 @@ vec3 viewColor(vec2 p) {
   // Each phrase picks how much of the wings shows — full, small and high,
   // or the centre column alone on black — and glides there from the last
   // phrase's pick; the reference swings that far between phrases.
-  float km = smoothstep(0.0, W_MORPH_SEC, uPhraseAge);
+  float km = smoothstep(0.0, W_MORPH_SEC, uPhraseSec);
   vec3 pick = mix(wPick(uPhraseN - 1.0), wPick(uPhraseN), km);
   vec2 lc = vec2(0.42 + 0.54 * pick.y, 0.08 + pick.z);
   vec2 lr = vec2(0.57, 0.98) * pick.y;

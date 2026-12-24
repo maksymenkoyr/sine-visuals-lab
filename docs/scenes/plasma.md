@@ -1,10 +1,10 @@
 # Plasma (`plasma`)
 
-A crimson field of folded, marbled noise with thin neon contour lines tracing
-its plateaus and the rims of its dark holes, a violet haze in some of the
-darks, churning in place with no pan, zoom, spin or cut. Loudness speeds the
-churn, bass deepens the folds, a kick sends every line sweeping across the
-field and back, and hits flash the lines. In development, not yet on main.
+Folded, marbled noise as heat: one large glowing body and a small one drift
+through cold violet-blue ground, traced by thin glowing contour lines, churning
+in place with no pan, zoom, spin or cut. Loudness speeds the churn and sets the
+bodies alight, bass deepens the folds, a kick swells the bodies and runs a lit
+front from their cores to the cold rims, and hits heat the lines. Released.
 
 ## Where the code is
 
@@ -18,7 +18,13 @@ field and back, and hits flash the lines. In development, not yet on main.
     and are scaled by the lace mask (`detail`).
   - The tone curve is a histogram match: `TONE_Z`/`TONE_V`, a monotone cubic
     (`monotoneTangents`, `plasmaTone` in JS, `tone` in GLSL).
-  - `crimson` turns a value into the measured colour.
+  - The heat ramp (`HEAT_V`/`HEAT_RGB`, `heat` in GLSL) turns a value into
+    colour. `cubicGlsl` writes it and the tone curve into the shader.
+  - The two bodies: `bodyCentres` places them on their own phase, which stops
+    speeding up at `BODY_RATE_MAX`; their sizes are in halves of the frame's
+    short side, and a portrait frame turns their orbit upright. `BODY_*` and
+    `GROUND_DROP` lean the field on them before the tone curve, `SURFACE_KNEE`
+    keeps the surface out of the ramp's white end.
   - The lines: evenly spaced levels of the line field (`LINE_DENSITY`,
     `LINE_PHASE`), a screen-space width (`LINE_EFOLD_HH`) with a cut tail, and
     a brightness that wanders along each line.
@@ -27,7 +33,8 @@ field and back, and hits flash the lines. In development, not yet on main.
     field's time axis, faster per finer octave). `START_PHASE_SPAN` starts each
     mount at a random phase.
   - Envelopes: `advanceChurn`, `advanceSweep` (two stages, so a line travels
-    rather than jumps), `advanceFlash`.
+    rather than jumps), `advanceFront` and `frontLight` (the
+    kick's lit front), `advanceFlash`, and `followLoudness` with `loudnessLight` (Rush's light).
 - `tests/plasma.test.ts` covers the pure helpers.
 - Shared systems:
   - `noiseHash.ts`: `NOISE_HASH_GLSL` and `wrapFlow`.
@@ -91,7 +98,7 @@ measured at 640×360 unless noted.
 | global shift, zoom, spin | none | none by construction |
 | frame-mean value over time | 0.382 ± 0.012 | 0.358 ± 0.014 |
 
-2026-11-08, `tools/tune-real.mjs plasma` (around-the-world, then silence; 30
+2026-11-08, `tools/tune-real.mjs plasma` (a tempo-121 song, then silence; 30
 s from 4 s; change = % of full scale per 100 ms):
 
 | source | change med | change p95 | hits/min | kick/min | clap/min | hats/min | chord/min | drops/min | energy |
@@ -135,6 +142,58 @@ bpm, dev pin cleared):
   starts at a random phase, so a visit doesn't always open on the same
   picture.
 
+- 2026-12-22 (#904), the scene factory's round. The owner: "delete useles controls.
+  some have bad range either to narrow or to wide and default setup is behind."
+  From here the look leaves the reference's colours and even spread on purpose,
+  so the gaps to it measured above are no longer faults.
+  - Before:
+
+    | Scene | Frame used | Song against silence | After a kick | Lightness | Flashes/s | Verdict |
+    |---|---|---|---|---|---|---|
+    | plasma | 96% | 3.5x | +21% | 29% | 0 | pass |
+
+    After:
+
+    | Scene | Frame used | Song against silence | After a kick | Lightness | Flashes/s | Verdict |
+    |---|---|---|---|---|---|---|
+    | plasma | 97% | 4.5x | +21% | 35% | 0 | pass |
+
+  - Lightness in silence is 27 %, 7 points under a song (it was 1 point).
+  - Cut: Violet (0 % change over its range; violet is now the ramp's cold end)
+    and Glow (its low end drew the same as Lines at 0; Lines now fades the
+    outlines in up to `LINES_FULL`, then adds more).
+  - Ranges: Size 0.7 to 1.8 (gravel below, soft round blobs above), Folds 0 to
+    1.6 and Lines 0 to 1.5 (scribble past those). Defaults: Size 1.3, Folds 0.8.
+  - Picture: a heat ramp instead of one red; heat gathered in two bodies.
+    Loudness lights them through Rush, so there is no new control.
+  - The loudness light only adds to a dim resting picture. Centring it on the
+    songs' median Level would have dimmed the scene whenever Rush is unplugged.
+  - Sweep moves the lines half as far as before and adds the front and the
+    swell. Flash heats the lines and widens them less.
+  - Tried and taken out: light on the whole ground as well as on the bodies (a
+    red frame with no dark); the surface running up to white (large pale areas,
+    the lines lost in them); a hard stop below it (flat orange fill, so the
+    field's relief is laid back over it); the front without the swell (movement
+    after a kick fell to +18 %).
+  - Finish rests at 0.8. At 0.4 two blind judges saw no difference from none; at
+    0.9 both preferred it (60 % and 72 % sure), because the lines glow and the
+    darker corners hold the eye on the hot bodies.
+  - Two blind judges chose the new look (92 % and 88 % sure); a third scored it
+    28 of 32 on the bar in `docs/scene-factory.md`, against 15. What the old one
+    did better: it was fuller, and brighter in silence.
+  - Real song (tempo 121) then silence, `tools/tune-real.mjs`, 20 s from 4 s:
+
+    | source | change med | change p95 | hits/min | kick/min | clap/min | hats/min | chord/min | drops/min | energy |
+    |---|---|---|---|---|---|---|---|---|---|
+    | song | 5.05 | 8.24 | 459 | 105 | 57 | 303 | 138 | 0 | 0.61 |
+    | silence | 1.09 | 1.29 | 0 | 0 | 0 | 0 | 0 | 0 | 0.00 |
+
+  - Review, 2026-12-23: the bodies' pace is capped, and they stay two on a
+    portrait screen. The kick's front starts in the cores at every loudness, is
+    done before the next kick up to tempo 130, and outlasts a weaker one. Rush
+    and Swell bend over past a full reading. Scene check: +21 % after a kick,
+    song 3.9x silence. Old saved looks may open as a different picture.
+
 ## Tuning notes
 
 - Judge a still over many mounts (`shoot.mjs --mounts 16`), never one: the
@@ -146,19 +205,24 @@ bpm, dev pin cleared):
   - put `TONE_Z` at our field's quantiles for the reference's value breakpoints.
   The same raw render gives `FIELD_SPREAD`, `SOFT_SPREAD`, `LINE_SPREAD` and
   `FINE_RESIDUAL_SPREAD`.
+- The knots still map the plain field; the bodies' lean comes after them, so a
+  re-fit is made with `BODY_LIFT`, `GROUND_DROP` and the loudness light at 0.
+- If a body reads as a spotlight, raise `BODY_TEAR` or lower `BODY_FILL` before
+  touching `BODY_LIFT`. If it goes out while it crosses a hole, raise
+  `BODY_FILL`.
+- Songs keep Level between about 0.7 and 1, which is why `LIT_CURVE` is steep.
 - `LINE_DENSITY` and `LINE_PHASE` decide where the levels sit: one on the rim
   of the dark holes, one across the mid-crimson ground, one on the lit zones.
 
 ## Known issues and next steps
 
-- The look waits for the owner's verdict, side by side with the reference.
-- Middle-sized detail turns over a little slower than the reference's (0.81
-  vs 0.71 at 1 s).
-- Our lines are rounder, more even outlines than the reference's ragged ones,
-  and run redder (rose share 12 % vs 16 %). The reference has rare
-  lavender-white filaments (0.01 % of pixels); ours has none.
-- Sweep and Flash are not yet checked frame by frame on a real kick. The song
-  row above only shows the picture moving 5.6× more than in silence.
+- The look of 2026-12-22 waits for the owner's verdict.
+- The two bodies can meet a hole in the field and dim for some seconds, most
+  often in silence.
+- Colour = Room colours almost all of the lit ground at one strength, so its
+  bodies stand out less than in Crimson.
+- The kick reads weakest where any hit already flashes the lines (+10 % at tempo
+  103, +12 % at tempo 174).
 
 ## Materials
 
@@ -179,8 +243,10 @@ bpm, dev pin cleared):
 
 ## Resume here
 
-- `npm run dev`, then `/#/v/plasma`: in silence it shows the reference's look;
-  with a song, the reactions.
+- `npm run dev`, then `/#/v/plasma`: in silence it shows the dim resting
+  picture; with a song, the bodies light up and the reactions run.
+- `node tools/scene-check.mjs plasma`, then its `moments.jpg` beside the
+  numbers under 2026-12-22.
 - Stills: `node docs/scenes/plasma/scripts/shoot.mjs <out> --repo <checkout>
   --port <p> --wav <silent wav> --mounts 16 --frames 1`. Then `uv run --with
   numpy --with opencv-python-headless python -I

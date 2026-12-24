@@ -114,11 +114,18 @@ Changed:
   step per update, and the held tempo changes only when a rival leads by
   `SWITCH_MARGIN`. One noisy window cannot move the tempo; a real change wins
   within a couple of seconds.
-- If the half-beat positions hold nearly as many onsets as the beats
-  (`OFFBEAT_ON`), the tempo is reported doubled. Drum & bass puts its snares
-  between the beats of the half tempo the autocorrelation prefers. A lower
-  threshold fixed more drum & bass but doubled hip-hop, pop and ambient through
-  laptop speakers, whose missing bass makes the off-beat hats look strong.
+- The autocorrelation often prefers half the tempo of fast music, whose kicks and
+  snares repeat every two beats at least as clearly as every beat. What is played
+  halfway between those long beats decides (`offbeatShare`): over `OFFBEAT_ON` the
+  tempo is reported doubled. Hats are left out of it (`HATS_HZ` in `onsets.ts`):
+  they fill the middles in slow music too, and through a laptop speaker they
+  outweigh the drums. Of two neighbouring middles the weaker counts twice, since
+  hip-hop, reggae and dembow fill only one of them. The share is averaged over
+  `OFFBEAT_S`, so a half-speed section doesn't halve a fast song. That also means a
+  slow song mixed straight out of a fast one at exactly twice its tempo reads fast
+  for about as long. From `RARE_BPM` on a doubled tempo takes a larger share, since
+  music around 100 BPM is far more common than music at 200; the line rises to it
+  from `COMMON_BPM`, or a song right on a step would flip with every small drift.
 - Music is "present" once the periodicity has stayed above `MUSIC_ON` for
   `MUSIC_ON_HOLD_S`, and until it stays under `MUSIC_OFF` for `MUSIC_OFF_HOLD_S`.
   Without presence there are no beats and the tempo reads 0. Talking with no
@@ -372,10 +379,15 @@ nothing on a frame whose gate-off bit is set (`src/net/protocol.ts`).
 Measured in the tempo eval (`npm run eval:tempo`) and the v5 bench, on these
 dates and tracks. They are facts about this build, not promises.
 
-- Drum & bass reads at half its tempo. The eval's `dnb` track settles on half
-  tempo from its first reading to the end, on every path. Its beats still land on
+- Drum & bass with a bare beat reads at half its tempo: one kick on the beat in a
+  bar and one off it leave every other middle empty, exactly as hip-hop at half the
+  speed does. The eval's `dnb` track is such a beat, so it settles on half tempo
+  from its first reading to the end, on every path. Its beats still land on
   true beats (every other one), so the metronome ticks on every other beat.
   The tempo targets leave `dnb` out for this reason.
+- Slow music with something loud on every half-beat can read at twice its tempo
+  (measured 2026-12-22): slow rock on eighth notes, and one 86 BPM hip-hop song for
+  a fifth to a third of its recordings.
 - The first tempo takes about 4 s on a strong beat. Weaker pulses go through the
   slower presence path.
 - Soft hats under loud kicks and snares are rarely named as hats. Treble finds
@@ -427,6 +439,12 @@ v5 ranks first in all 1000 resamples of each set. In the simulated rooms:
 | fake beats a minute with no music | 4 | 89 (v3) |
 | share of time a tempo is shown with no music | 5% | 73% (v2) |
 | CPU per second of audio | 11 ms | 12 ms (v3) |
+
+The rule for fast music (`offbeatShare`, 2026-12-22) moved the exact tempo from 0.75
+to 1.00 on the six real drops, heard clean, in a room and through a small speaker,
+and from 0.84 to 0.86 on the synthetic tracks. Drum & bass went from 0.51 to 0.85
+there and hip-hop from 0.88 to 0.75 (read doubled in one of three takes, in two of
+the six conditions). Nothing but tempo and beats moved.
 
 Where it is not first: quiet passages at -24 dB (0.75; v1 0.94), usable level
 (0.90; v2 0.97), band separation on isolated hits (0.54; v3 0.59), exact tempo on

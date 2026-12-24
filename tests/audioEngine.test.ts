@@ -2,10 +2,34 @@ import { describe, expect, it } from "vitest";
 import { BeatClock } from "../src/audio/engine/clock.ts";
 import { Fft } from "../src/audio/engine/fft.ts";
 import { linkwitzRiley, runChain } from "../src/audio/engine/filters.ts";
-import { addHat, addKick, between, concat, drive, groove, noise, SR, silence } from "./engine/signals.ts";
+import { TempoTracker } from "../src/audio/engine/tempo.ts";
+import { addHat, addKick, between, concat, drive, drumBars, groove, noise, SR, silence } from "./engine/signals.ts";
 
 const max = (xs: number[]) => xs.reduce((a, b) => Math.max(a, b), 0);
 const nearest = (xs: number[], t: number) => xs.reduce((a, b) => (Math.abs(b - t) < Math.abs(a - t) ? b : a), Infinity);
+
+/** What the tracker reads, at every update, from beats of strength 1 with hits `between` as strong halfway between them. */
+function readTempo(parts: { s: number; bpm: (t: number) => number; between: number }[]): { t: number; bpm: number }[] {
+  const RATE = 187.5;
+  const flux = new Float32Array(Math.ceil(parts.reduce((sum, p) => sum + p.s, 0) * RATE) + 1);
+  let from = 0;
+  for (const { s, bpm, between } of parts) {
+    for (let t = from, n = 0; t < from + s; n++) {
+      const i = Math.floor(t * RATE);
+      const strength = n % 2 ? between : 1;
+      flux[i] += strength * (i + 1 - t * RATE);
+      flux[i + 1] += strength * (t * RATE - i);
+      t += 30 / bpm(t);
+    }
+    from += s;
+  }
+  const tracker = new TempoTracker(RATE);
+  const read: { t: number; bpm: number }[] = [];
+  flux.forEach((v, i) => {
+    if (tracker.push(i / RATE, v, 0, 0)) read.push({ t: i / RATE, bpm: tracker.state.bpm });
+  });
+  return read;
+}
 
 /** Steady-state gain of a chain at `hz`, in dB. */
 function gainDb(kind: "lowpass" | "highpass", fc: number, hz: number): number {
@@ -114,6 +138,36 @@ describe("audio engine: hits, tempo and the beat clock", () => {
   it("a tempo change is followed within four seconds", () => {
     const after = drive(concat(groove(14, 120), groove(14, 128))).frames.filter((f) => f.t > 18);
     expect(after.every((f) => Math.abs(f.bpm - 128) < 1.5), `bpm ${after[0].bpm}`).toBe(true);
+  });
+
+  // Both sides of tempo.ts's OFFBEAT_ON: the snares halfway between a fast
+  // song's long beats double its tempo, hip-hop's lone kick there doesn't.
+  it.each([
+    ["drum & bass", 174, "x.......o.x....."],
+    ["punk", 180, "x...x...x...x..."],
+    ["hip-hop", 90, "x.........x....."],
+    ["pop", 100, "x.......x.x....."],
+  ])("%s at %i BPM reads neither half nor double", (_name, bpm, kick) => {
+    const late = drive(drumBars(20, bpm, kick, "....x.......x..."), 30).frames.filter((f) => f.t > 12);
+    expect(late.every((f) => Math.abs(f.bpm - bpm) < 1.5), `${late.at(-1)!.bpm}`).toBe(true);
+  });
+
+  it.each([0.5, 0.65])("a tempo drifting around 185 BPM keeps one reading, half-beats %f as strong", (between) => {
+    // Between tempo.ts's COMMON_BPM and RARE_BPM once doubled, where the line rises.
+    const read = readTempo([{ s: 40, bpm: (t) => 92.5 + 0.6 * Math.sin(t / 2), between }]).filter((r) => r.t > 8);
+    const jumps = read.filter((r, i) => i > 0 && Math.abs(Math.log2(r.bpm / read[i - 1].bpm)) > 0.5);
+    expect(jumps).toEqual([]);
+  });
+
+  it("a slow song isn't doubled because the one mixed into it was", () => {
+    // Half-beats just under OFFBEAT_ON: not enough to double a tempo, enough to keep one doubled.
+    const slow = { s: 20, bpm: () => 82, between: 0.4 };
+    expect(readTempo([slow]).at(-1)!.bpm).toBeCloseTo(82, 0);
+    for (const s of [12, 12.15, 12.3, 12.45]) {
+      const fast = { s, bpm: () => 64, between: 0.9 };
+      expect(readTempo([fast]).at(-1)!.bpm).toBeCloseTo(128, 0);
+      expect(readTempo([fast, slow]).at(-1)!.bpm, `mixed in at ${s} s`).toBeCloseTo(82, 0);
+    }
   });
 
   it("drum hits are reported, named, and on time", () => {

@@ -20,8 +20,9 @@ rules before adding a note here; this file doesn't restate them.
   contact sheet, A/B.
 - [Scene factory](scene-factory.md) — how a scene is brought to a finished
   state: the fast check that sweeps every control, the agents that read it, the
-  rules for controls, and the bar a finished scene holds. Run by
-  `/scene-factory`.
+  rules for controls, and how close it got. Run by `/scene-factory`.
+- [Scene bar](scene-bar.md) — sixteen points finished scenes have in common, as
+  the factory's agents score a picture on them.
 - [Performance](performance.md) — `npm run perf`: the dated snapshots of what
   the app costs (download, GPU per scene, frame pacing and main thread), how
   far to trust each number, and what was found.
