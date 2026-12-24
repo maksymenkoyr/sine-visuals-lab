@@ -3,15 +3,15 @@ import { card } from "./cloud.card.ts";
 import { NOISE_HASH_GLSL, NOISE_MASK, wrapFlow } from "../noiseHash.ts";
 
 /**
- * Cosmic Cloud — saturated blue cloud on near-black, soft blobs a third of
- * the screen tall with fine curling filaments through them, churning in
- * place: no pan, no zoom, no spin, no cuts.
+ * Cosmic Cloud — a night storm lit from inside: blue cloud with fine curling
+ * filaments, one bright heart wandering slowly behind it, and threads of light
+ * a kick sends running outward. The cloud churns in place: no pan, no zoom, no
+ * spin, no cuts. Only the light travels.
  *
  * Built from `/ref` on a silent screensaver loop (bundle
- * `tools/.cache/refs/bo8_Igv-Lyg/`, record `docs/scenes/cloud.md`). The
- * reference has no audio, so every reaction here is our own mapping, chosen
- * so silence reproduces the reference: it keeps churning at `churn`'s rate
- * and nothing else moves.
+ * `tools/.cache/refs/bo8_Igv-Lyg/`, record `docs/scenes/cloud.md`), which gave
+ * the structure, the churn and the blue. The light, the violet and every
+ * reaction are our own.
  *
  * The picture is a noise field read through two nested domain warps, plus a
  * ridged high-frequency layer for the filaments, weighted toward the cloud
@@ -24,31 +24,32 @@ import { NOISE_HASH_GLSL, NOISE_MASK, wrapFlow } from "../noiseHash.ts";
  * does. The offsets are bounded and computed in JS (`churnOffsets`), so the
  * noise hash never sees a growing coordinate (noiseHash.ts's header).
  *
- * Reactions, each on a drive (drives.ts): `surge` speeds the churn up
- * (energy), `glow` lifts the whole cloud on a kick, `flare` brightens
- * the filaments on a hit and lets them fade at FLARE_DECAY_PER_SEC.
+ * Light: brightness falls off with the distance from the heart (`heartAt`),
+ * bent by the outer warp so no disc shows. A far, soft layer of violet haze
+ * sits behind the holes near the heart.
  *
- * Colour: the cloud's value maps to blue alone, with the ramp's ends set
- * so the blue channel's spread matches the reference's measured
- * percentiles; `colours` blends toward the room palette's ramp instead.
+ * Reactions, each on a drive (drives.ts): `surge` speeds the churn up and
+ * swells the heart (energy), `wave` starts a light wave at the heart on a kick
+ * (`advanceWaves`), which lights the threads most and the cloud less.
+ *
+ * Colour: `cloudRamp`, black through violet and blue to ice. `colours` blends
+ * toward the room palette's ramp instead, with the same darks.
  */
 
 /** Per noise call site in FRAG (the outer warp, the inner warp, the
- *  filaments), the radius of its offset path in noise cells and its angular
+ *  filaments, the far haze), the radius of its offset path in noise cells and its angular
  *  rates along x and y, in radians per unit of churn phase. */
 export const CHURN_PATHS: ReadonlyArray<{ radius: number; wx: number; wy: number }> = [
   { radius: 1.3, wx: 0.31, wy: 0.23 },
   { radius: 1.1, wx: -0.41, wy: 0.37 },
   { radius: 0.9, wx: 0.53, wy: -0.47 },
+  { radius: 1.6, wx: 0.11, wy: -0.09 },
 ];
 const SITE_WARP_OUTER = 0;
 const SITE_WARP_INNER = 1;
 const SITE_FILAMENT = 2;
+const SITE_FAR = 3;
 export const CHURN_LEN = CHURN_PATHS.length * 2;
-
-/** A flare relaxes to ~5 % in under half a second: a slower one never
- *  fell back between hits on a busy song and kept the cloud lit. */
-export const FLARE_DECAY_PER_SEC = 8;
 
 /** Longest frame step that still counts as motion — a hidden tab hands in
  *  seconds of dt, and the cloud should resume, not lurch. */
@@ -98,17 +99,93 @@ export function boilDepths(ph: number, out: Float32Array = new Float32Array(FBM_
   return out;
 }
 
-/** One frame of the churn phase: `rate` is churn × (1 + surge reading). */
-export function advanceChurn(ph: number, dtSec: number, rate: number): number {
+/** The churn rate with Churn and Surge at their tops and a full reading on the
+ *  wire. A stronger wire churns no faster: beyond this the cloud flickers. */
+export const CHURN_RATE_MAX = 8.75;
+/** The heart keeps the churn's pace up to here, just above what the default
+ *  settings reach on loud music. The waves are drawn around the heart, so a
+ *  faster one would drag them sideways while they are still bright. */
+export const HEART_RATE_MAX = 3;
+
+/** One frame of a phase that runs at `rate`, at most `maxRate`. */
+export function advanceChurn(ph: number, dtSec: number, rate: number, maxRate = CHURN_RATE_MAX): number {
   if (!(dtSec > 0) || !Number.isFinite(rate)) return ph;
-  return ph + Math.min(dtSec, MAX_STEP_SEC) * Math.max(0, rate);
+  return ph + Math.min(dtSec, MAX_STEP_SEC) * Math.min(maxRate, Math.max(0, rate));
 }
 
-/** The flare envelope: `hit` is 0 for no hit, else the hit's size. A hit
- *  lifts the envelope to its size (never lowers it), then it relaxes. */
-export function advanceFlare(env: number, dtSec: number, hit: number): number {
-  const decayed = env * Math.exp(-Math.max(0, dtSec) * FLARE_DECAY_PER_SEC);
-  return hit > 0 ? Math.max(decayed, hit) : decayed;
+/** Where the heart sits at its phase `ph`, as a share of the half-width
+ *  and half-height: a slow wander that starts off-centre. Reduced in float64
+ *  like the churn paths. */
+export function heartAt(ph: number, out: Float32Array = new Float32Array(2)): Float32Array {
+  out[0] = 0.42 * Math.cos(((ph * 0.07) % TWO_PI) + 2.4);
+  out[1] = 0.3 * Math.sin(((ph * 0.11) % TWO_PI) + 0.6);
+  return out;
+}
+
+/** Light waves alive at once. A new wave takes the oldest slot, so WAVE_SLOTS
+ *  times WAVE_GAP_SEC has to outlast a wave (WAVE_FADE_SEC). */
+export const WAVE_SLOTS = 8;
+/** A hit this soon after a wave started joins that wave. */
+export const WAVE_GAP_SEC = 0.14;
+/** The shader skips a wave weaker than this; its light no longer shows. */
+const WAVE_UNSEEN = 0.01;
+/** How far a wave runs from the heart, in half-heights: past the far corner
+ *  of a wide screen it would only be wasted light. */
+const WAVE_REACH = 2.6;
+const WAVE_SPREAD_SEC = 0.35;
+const WAVE_FADE_SEC = 0.45;
+
+interface LightWaves {
+  age: Float32Array;
+  size: Float32Array;
+  radius: Float32Array;
+  strength: Float32Array;
+}
+
+export function createWaves(): LightWaves {
+  return {
+    age: new Float32Array(WAVE_SLOTS).fill(1e3),
+    size: new Float32Array(WAVE_SLOTS),
+    radius: new Float32Array(WAVE_SLOTS),
+    strength: new Float32Array(WAVE_SLOTS),
+  };
+}
+
+/** One frame of the waves, in place: `hit` is 0 for no hit, else its size.
+ *  A wave starts fast and slows as it runs out, fading as it goes. */
+export function advanceWaves(w: LightWaves, dtSec: number, hit: number): void {
+  const dt = Math.min(Math.max(0, dtSec), MAX_STEP_SEC);
+  let oldest = 0;
+  let newest = 0;
+  for (let i = 0; i < WAVE_SLOTS; i++) {
+    w.age[i] += dt;
+    if (w.age[i] > w.age[oldest]) oldest = i;
+    if (w.age[i] < w.age[newest]) newest = i;
+  }
+  if (hit > 0) {
+    const size = Math.min(hit, 1);
+    if (w.age[newest] < WAVE_GAP_SEC) {
+      w.size[newest] = Math.max(w.size[newest], size);
+    } else {
+      w.age[oldest] = 0;
+      w.size[oldest] = size;
+    }
+  }
+  for (let i = 0; i < WAVE_SLOTS; i++) {
+    w.radius[i] = WAVE_REACH * (1 - Math.exp(-w.age[i] / WAVE_SPREAD_SEC));
+    w.strength[i] = w.size[i] * Math.exp(-w.age[i] / WAVE_FADE_SEC);
+  }
+}
+
+/** The heart swells with the loudness over about this long, so it follows
+ *  the song's sections and leaves the single hits to the waves. */
+const HEART_SMOOTH_SEC = 1.5;
+const HEART_MAX = 1.5;
+
+export function advanceHeart(level: number, dtSec: number, target: number): number {
+  const dt = Math.min(Math.max(0, dtSec), MAX_STEP_SEC);
+  const to = Math.min(Math.max(0, target), HEART_MAX);
+  return level + (to - level) * (1 - Math.exp(-dt / HEART_SMOOTH_SEC));
 }
 
 /** One standard deviation of the warped fbm FRAG reads as the cloud,
@@ -194,11 +271,29 @@ vec2 churn(int site) {
   return vec2(uChurnOffset[site * 2], uChurnOffset[site * 2 + 1]);
 }
 
+// The scene's own colours: black, violet in thin cloud, blue through the
+// body, ice only in the densest lit cores. Every lit stop carries green:
+// pure display blue has almost no luminance, on a projector least of all.
+// Straight between its stops: an eased step goes flat at each stop, which
+// drew the cloud as plates with contours round them.
+float seg(float a, float b, float v) {
+  return clamp((v - a) / (b - a), 0.0, 1.0);
+}
+
+vec3 cloudRamp(float v) {
+  vec3 c = mix(vec3(0.004, 0.002, 0.02), vec3(0.09, 0.02, 0.26), seg(0.03, 0.25, v));
+  c = mix(c, vec3(0.03, 0.10, 0.72), seg(0.25, 0.50, v));
+  c = mix(c, vec3(0.10, 0.36, 1.0), seg(0.50, 0.74, v));
+  c = mix(c, vec3(0.50, 0.78, 1.0), seg(0.74, 0.90, v));
+  return mix(c, vec3(0.93, 0.98, 1.0), seg(0.90, 1.0, v));
+}
+
 void main() {
   vec2 uv = roomUv(vUv);
   float aspect = uResolution.x / uResolution.y;
   // Half-height units, centred.
-  vec2 p = (uv - 0.5) * vec2(aspect, 1.0) * 2.0 / max(uScale, 0.05);
+  vec2 s = (uv - 0.5) * vec2(aspect, 1.0) * 2.0;
+  vec2 p = s / max(uScale, 0.05);
   // Keeps the noise coordinate positive and away from the lattice origin.
   p += vec2(37.0, 61.0);
 
@@ -206,6 +301,21 @@ void main() {
   vec2 q = p + uWarp * 0.55 * w1;
   vec2 w2 = fbm2(q * 1.6 + vec2(2.3, 7.1) + churn(${SITE_WARP_INNER})) - 0.5;
   vec2 r = q + uWarp * 0.35 * w2;
+
+  // Distance from the heart, bent by the cloud's own warp so neither the
+  // light nor a wave shows as a disc.
+  vec2 toHeart = s - vec2(uHeartX * aspect, uHeartY);
+  float d = length(toHeart * vec2(0.8, 1.0) + 0.9 * w1);
+  float fall = exp(-0.9 / (1.0 + 0.35 * uHeartLevel) * d * d);
+  float lit = mix(0.38, 1.12 + 0.26 * uHeartLevel, fall);
+
+  float wave = 0.0;
+  for (int i = 0; i < ${WAVE_SLOTS}; i++) {
+    if (uWaveStrength[i] < ${WAVE_UNSEEN}) continue;
+    float k = (d - uWaveRadius[i]) / 0.42;
+    wave += uWaveStrength[i] * exp(-k * k);
+  }
+  wave = clamp(wave * uWave, 0.0, 2.0);
 
   // The warped fbm is near-normal around 0.5 with a spread of CLOUD_SPREAD;
   // z puts it in standard units so the tone curve below can be fitted to
@@ -217,41 +327,71 @@ void main() {
   // Ridged noise on the warped coordinate: thin bright creases that curl
   // with the cloud. Weighted toward the cloud's edges, where the reference
   // draws its threads.
-  // A flare widens the threads as well as brightening them: brightening
+  // A wave widens the threads as well as brightening them: brightening
   // alone barely showed, the ridges being so thin.
-  float flare = clamp(uFlareEnv * uFlare, 0.0, 2.0);
   float n = fbm(r * 4.5 + vec2(9.4, 3.3) + churn(${SITE_FILAMENT}));
-  float ridge = pow(1.0 - abs(2.0 * n - 1.0), mix(7.0, 4.5, min(flare, 1.0)));
+  float ridge = pow(1.0 - abs(2.0 * n - 1.0), mix(7.0, 4.5, min(wave, 1.0)));
   float edge = smoothstep(-1.2, 0.0, z) * (1.0 - smoothstep(1.0, 2.2, z));
-  float threads = ridge * edge * uFilaments * (1.0 + 1.2 * flare);
+  float threads = ridge * edge * uFilaments;
 
-  float lift = 1.0 + 0.35 * uGlow * glowDrive(uKickPulse);
-  float x = max((0.385 + 0.183 * z + 0.036 * z * z + 0.35 * threads) * uLight * lift, 0.0);
-  // A soft shoulder instead of a clip, so Glow brightens without flattening
-  // the bright half into solid blue. It starts above the reference's 95th
-  // percentile, so the resting look is untouched.
-  float v = x < 0.8 ? x : 0.8 + 0.2 * (1.0 - exp(-(x - 0.8) / 0.2));
+  // The heart is already bright: lifted as much as the rest, a kick turned
+  // it into one white sheet.
+  float light = uLight * lit;
+  float lift = 1.0 + 0.9 * wave * (1.0 - 0.75 * fall);
+  float body = max((0.385 + 0.183 * z + 0.036 * z * z) * light * lift, 0.0);
+  // A soft shoulder instead of a clip. The body tops out short of white, which
+  // is left to the threads, so the lit part keeps its shading under a hit.
+  body = body < 0.62 ? body : 0.62 + 0.33 * (1.0 - exp(-(body - 0.62) / 0.33));
+  // A wave lights the threads by itself, not only as far as the heart does:
+  // that is what carries it out into the dark.
+  float v = body + (1.0 - body) * (1.0 - exp(-threads * (0.8 * light + 2.4 * wave * uLight)));
 
-  vec3 blue = vec3(0.0, 0.0, v);
-  vec3 room = mix(uPalGround, palRamp(v), smoothstep(0.0, 0.2, v));
-  outColor = vec4(mix(blue, room, uColours), 1.0);
+  // A second cloud far behind, soft and slower, seen only through the holes
+  // and only where the heart's light reaches: holes elsewhere stay black. The
+  // bit of near warp hides the noise lattice, which showed as upright lines.
+  float far = fbm(s * 0.9 / max(uScale, 0.05) + vec2(71.0, 23.0) + churn(${SITE_FAR}) + 0.6 * w1);
+  float haze = smoothstep(0.40, 0.68, far) * pow(fall, 0.7) * (1.0 - smoothstep(0.15, 0.62, v)) * uLight;
+
+  vec3 own = cloudRamp(v) + vec3(0.25, 0.06, 0.52) * haze;
+  vec3 room = mix(uPalGround, palRamp(v), smoothstep(0.08, 0.62, v)) + palRamp(0.2) * 0.3 * haze;
+  outColor = vec4(mix(own, room, uColours), 1.0);
 }
 `;
 
 export const cloudScene = createFullscreenScene(card.id, card.name, FRAG, {
   settings: card.settings,
-  extraUniformDecls: `uniform float uChurnOffset[${CHURN_LEN}];\nuniform float uBoilDepth[${FBM_OCTAVES}];\nuniform float uFlareEnv;`,
+  extraUniformDecls: `uniform float uChurnOffset[${CHURN_LEN}];
+uniform float uBoilDepth[${FBM_OCTAVES}];
+uniform float uHeartX;
+uniform float uHeartY;
+uniform float uHeartLevel;
+uniform float uWaveRadius[${WAVE_SLOTS}];
+uniform float uWaveStrength[${WAVE_SLOTS}];`,
   extraUniforms: (() => {
     const offsets = new Float32Array(CHURN_LEN);
     const depths = new Float32Array(FBM_OCTAVES);
+    const heart = new Float32Array(2);
+    const waves = createWaves();
     let ph = 0;
-    let flareEnv = 0;
+    let heartPh = 0;
+    let heartLevel = 0;
     return (frame, anim, getSetting, drives) => {
       const surge = getSetting("surge") * drives.value("surge", frame.energy);
-      ph = advanceChurn(ph, anim.dtSec, getSetting("churn") * (1 + surge));
-      const hit = drives.fired("flare", anim.onset) ? drives.hitSize("flare") : 0;
-      flareEnv = advanceFlare(flareEnv, anim.dtSec, hit);
-      return { uChurnOffset: churnOffsets(ph, offsets), uBoilDepth: boilDepths(ph, depths), uFlareEnv: flareEnv };
+      const rate = getSetting("churn") * (1 + surge);
+      ph = advanceChurn(ph, anim.dtSec, rate);
+      heartPh = advanceChurn(heartPh, anim.dtSec, rate, HEART_RATE_MAX);
+      heartLevel = advanceHeart(heartLevel, anim.dtSec, surge);
+      advanceWaves(waves, anim.dtSec, drives.fired("wave", anim.song.kickOnset) ? drives.hitSize("wave") : 0);
+      heartAt(heartPh, heart);
+      return {
+        uChurnOffset: churnOffsets(ph, offsets),
+        uBoilDepth: boilDepths(ph, depths),
+        uHeartX: heart[0],
+        uHeartY: heart[1],
+        uHeartLevel: heartLevel,
+        uWaveRadius: waves.radius,
+        uWaveStrength: waves.strength,
+      };
     };
   })(),
 });
