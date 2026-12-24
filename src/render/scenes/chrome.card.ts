@@ -103,7 +103,7 @@ const SETTINGS: SceneSetting[] = [
 export const card: SceneCard = {
   id: "chrome",
   name: "Liquid Chrome",
-  energy: 1,
+  energy: 0.4,
   settings: SETTINGS,
   finish: 0.5,
 };

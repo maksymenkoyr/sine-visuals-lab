@@ -162,7 +162,7 @@ export const CHAIKIN_SETTINGS: SceneSetting[] = [
 export const card: SceneCard = {
   id: "chaikin",
   name: "Chaikin Curves",
-  energy: 0.75,
+  energy: 1,
   settings: CHAIKIN_SETTINGS,
 };
 

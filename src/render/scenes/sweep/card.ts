@@ -276,7 +276,7 @@ export const SETTINGS: SceneSetting[] = [
 export const card: SceneCard = {
   id: "sweep",
   name: "Sweep",
-  energy: 0.2,
+  energy: 0.5,
   settings: SETTINGS,
   panel: [
     {

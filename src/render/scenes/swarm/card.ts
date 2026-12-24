@@ -158,7 +158,7 @@ export const SETTINGS: SceneSetting[] = [
 export const card: SceneCard = {
   id: "swarm",
   name: "Entropic Collapse",
-  energy: 0.35,
+  energy: 0.75,
   settings: SETTINGS,
   finish: 0.2,
 };

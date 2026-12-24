@@ -164,7 +164,7 @@ export const SETTINGS: SceneSetting[] = [
 export const card: SceneCard = {
   id: "nebula",
   name: "Nebula",
-  energy: 0.65,
+  energy: 0.5,
   settings: SETTINGS,
 };
 

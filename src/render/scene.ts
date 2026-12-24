@@ -60,10 +60,10 @@ export interface PanelSection {
 export interface SceneCard {
   id: string;
   name: string;
-  /** 0 calm to 1 peak: how much the picture moves, and less so how bright and
-   *  how full it is, ranked against the other scenes on the same nine seconds
-   *  of a song. Measured, not judged (the table is in the pull request of
-   *  issue #863); measure again when a scene's picture changes. Autopilot
+  /** 0 calm to 1 peak: how much the picture moves with a song, and less so how
+   *  bright it is, as `npm run scene-check -- --all --only scene` measures the
+   *  two, ranked against the other scenes (the table is in the pull request of
+   *  issue #863). Measure again when a scene's picture changes. Autopilot
    *  picks scenes by it (matchAutopilot.ts); a scene without one counts as
    *  SCENE_ENERGY_DEFAULT. A draft needs none. */
   energy?: number;
