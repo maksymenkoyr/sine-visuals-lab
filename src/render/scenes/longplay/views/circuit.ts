@@ -11,11 +11,10 @@
 // 9–11 px; slow mixed drift; zoom direction reverses on phrase starts. The
 // reference is filmed footage, so this is a drawn site in the same filter,
 // not the footage. No hard cuts and no onset flash (FLASH_W small); what
-// it follows is the high band (activity r +0.36, brightness r +0.27), so
-// Lift — wired to the treble by default — brightens the edges and speeds
-// the tearing. Flicker blinks only the small rounded rectangles (layer 2):
-// a blinking court or seat bank reads as the hard cut the reference never
-// makes.
+// it follows is the high band (activity r +0.36, brightness r +0.27). Flash
+// brightens the edges here, not the whole picture. Flicker dips only the
+// small rounded rectangles (layer 2): a blinking court or seat bank reads as
+// the hard cut the reference never makes.
 
 export const CIRCUIT_GLSL = `
 const float FLASH_W = 0.1;
@@ -40,15 +39,15 @@ float cEdge(float d) { return stroke(d, 1.9) + 0.08 * uGlow * glow(d, 10.0); }
 float cDash(float along, float period) { return step(0.45, fract(along / period)); }
 
 vec3 viewColor(vec2 p) {
-  float lift = uLift * liftDrive(uHigh);
+  float lift = flashHit();
   // The camera: zoom runs one way for a phrase, then the other.
-  float s = uPhraseN - 1.0 + smoothstep(0.0, C_ZOOM_SEC, uPhraseAge);
+  float s = uPhraseN - 1.0 + smoothstep(0.0, C_ZOOM_SEC, uPhraseSec);
   float zl = 0.32 * abs(mod(s, 2.0) - 1.0) - 0.12;
   vec2 cam = vec2(0.0, 0.06 * sin(uT * 0.05));
 
   // Tearing: each row slides sideways on its own slow wobble.
   float row = floor(p.y / C_ROW);
-  float tn = vnoise(vec2(row * 0.43, uT * (0.25 + 0.5 * lift)));
+  float tn = vnoise(vec2(row * 0.43, uT * 0.4));
   float tear = 0.1 * (tn - 0.5) * smoothstep(0.55, 0.8, hash11(row * 0.71 + 5.0));
   vec2 q = vec2(abs(p.x + tear), p.y);
   vec2 w = q * exp(-zl) + cam;

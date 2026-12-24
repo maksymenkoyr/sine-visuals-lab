@@ -1,12 +1,16 @@
 # LED Hearts (`ledhearts`)
 
-In development, on main. Glowing magenta hearts on a wall of round LEDs, zooming out from the
-centre forever. Most hearts face the viewer and rock; a few keep turning,
-narrowing and leaning violet but never thinning to a line. Near hearts swell,
-soften to dim red and fade.
-The music speeds the zoom and lifts the glow with its level, kicks push the
-zoom, hits set the hearts spinning, and a drop sends a wave of light out from
-the centre.
+Released. Glowing hearts on a wall of round LEDs, zooming out
+forever from a point that wanders: many small, dim, violet ones far off, a few big hot
+pink ones near, which cover what is behind them, then empty from the middle to
+a red rim and fade. Most hearts face the viewer and rock; a few keep turning,
+narrowing and leaning violet but never thinning to a line. The music speeds the
+zoom and lifts the light with its level. A kick throws the hearts outward, lights
+them for a moment, makes the near ones beat and runs a heart-shaped ring of light
+through the wall, a chord hit swings the hearts, and a drop sends a bigger wave of
+light out. Over a song the field travels between a few giant hearts close by and a
+deep, violet field of small ones. Layout can set the hearts in rings instead, or
+let the song take turns.
 
 ## Where the code is
 
@@ -15,19 +19,27 @@ the centre.
   record; `loadBody` imports the body.
 - `src/render/scenes/ledhearts/index.ts`: the scene module, the body, loaded
   after first paint. `extraUniforms` reads the three hit
-  drivers and the Level rush value every frame, adds up the zoom (`zoomLog`)
-  and the spin clock, and hands each layer's scale, seed and fades to the
+  drivers, Level rush and Level brightness every frame, adds up the zoom
+  (`zoomLog`) and the spin clock, and hands each layer's scale, seed and fades to the
   shader. `onInit` starts it all over on a mount.
 - `src/render/scenes/ledhearts/motion.ts`: the pure part. `layerAt` turns the
-  zoom into the layers (how they wrap and fade, in its header), `wrapSpin`
-  keeps the spin clock small without a visible jump, `decay` the envelopes.
+  zoom into the layers (how they wrap and fade, in its header), `farthestLayer`
+  says where the far-to-near order starts, `wrapSpin`
+  keeps the spin clock small without a visible jump, `advanceTravel`, `nearOf` and
+  `pointOf` are the two slow paths over a song, `advanceLayout` and `layoutIsOver`
+  change the arrangement, `startRing` and
+  `advanceRings` run the kick's rings, `decay` the envelopes, and `levelOff`
+  holds a strong wire back.
 - `src/render/scenes/ledhearts/glsl.ts`: `FRAG`. `layerLight` draws one
-  lattice of hearts (`sdHeart`, the 2×2 lookup, spin, colours, the drop
-  wave); `main` samples it at each LED's centre for the dots and at the pixel
+  lattice of hearts (`heart`, the 2×2 lookup, spin, light and colour by
+  depth); `main` lays the layers far to near and adds the kick's ring and the
+  drop's wave. It samples them at each LED's centre for the dots and at the pixel
   for the haze.
 - `tests/ledheartsMotion.test.ts`: no pop at a layer wrap, a new seed per
-  wrap, the layer spacing, seed range, and the spin wrap.
-- Plugs into: the drive engine (`src/render/drives.ts`; Kick push, Hit spin
+  wrap, the layer spacing, seed range, the spin wrap, rings that outlive the
+  next hit, a strong wire levelling off, the travel and its stop in silence, and
+  the change of layout.
+- Plugs into: the drive engine (`src/render/drives.ts`; Kick, Spin
   and Drop wave are hit drivers, so `tests/hitDrivers.test.ts` covers them),
   and `src/render/noiseHash.ts` (`hash2Cell` on integer cells, with the
   layer seed wrapped in `motion.ts`).
@@ -202,23 +214,174 @@ has by design.
   sharp to fully soft on each kick; Level sits soft on a loud song, so it wants
   a lower weight.
 
+- 2026-12-23 (#908), the scene finished against the bar in `docs/scene-factory.md`, on
+  the owner's word of 2026-12-22 about every scene: delete the controls that do
+  nothing, repair the ranges, bring the defaults up.
+  - What was wrong: near and far differed only in size, all one pink, and the
+    biggest hearts were dim maroon behind the small ones, since overlapping
+    light took the brighter value. A kick could hardly be seen.
+  - Depth: far hearts are dim and violet, near ones hot pink with a white
+    middle. Layers are drawn far to near and a near heart covers what is behind
+    it, with a little shade past its outline (`SHADE`). They stay hot longer
+    (`FADE_OUT`) and grow bigger (`LAYER_STEP`) before they fade.
+  - Kick: a ring of light runs out to the edge of a 16:9 wall, dimming on the
+    way, and the near hearts beat (`BEAT_SWELL`, held under `LOOKUP_REACH` by
+    the test). `RINGS` can be out at once; when hits come too fast for that, the
+    dimmest gives way. The ring also wakes
+    the unlit LEDs it crosses, dots only: there are too few hearts to draw a
+    circle by themselves, and the gaps stay black. The drop's wave does the same.
+  - Controls, 12 to 9 in plain view and 2 advanced. Spin and Hit spin are one
+    Spin (key `turning`; a saved `spin` or `flip` is dropped), and a hit now widens the rock.
+    Level glow is Level brightness: silence is dim, every step shows. Haze is LED
+    glow and moves light from the dots to the gaps. Kick push is Kick. Hearts,
+    Zoom speed, Level rush, LED rows and Blur lost the part of their range that
+    was mush or changed nothing. Level rush now adds to Zoom speed instead of
+    multiplying it, so it works at Zoom speed 0.
+  - Defaults: Hearts 0.3 to 0.2, Drop wave 1 to 1.4.
+  - Tried and taken out: Finish at 0.3 and 0.5 (paler pink, light in the gaps
+    between LEDs, no gain); a Level brightness that pivots on a middling level
+    (the slider did nothing on a steady song); a kick ring that lit only the
+    hearts (it didn't read as a ring); a long tail behind the ring (a filled disc).
+  - The fast check:
+
+    | | Frame used | Song against silence | After a kick | Lightness | Energy | Flashes/s | Verdict |
+    |---|---|---|---|---|---|---|---|
+    | before | 97% | 2.3x | +11% | 27% | 0.82 | 0 | a kick adds 11% movement, wants 20% |
+    | after | 80% | 4.9x | +22% | 20% | 0.69 | 0 | pass |
+
+  - Two blind judges, shown both versions unlabelled, chose the new look (82 %
+    and 90 % sure); a third scored it 24 of 32 on the bar, against 17, short
+    only of a second form. What the old one did better: it was fuller and
+    brighter, had more red and violet, and stayed bright in silence.
+  - `tools/tune-real.mjs` on a real song at 121 BPM, then silence, 40 s from 4 s,
+    change in % of full scale per 100 ms (run before the drop's hearts were
+    kept pinker and LED glow was changed off its default):
+
+    | build | song med | song p95 | silence med | silence p95 | hits/min | drops/min |
+    |---|---:|---:|---:|---:|---:|---:|
+    | before | 18.25 | 23.86 | 8.44 | 9.81 | 419 | 2 |
+    | after | 15.67 | 23.05 | 2.87 | 3.58 | 395 | 2 |
+
+    No hit fired on silence. Two real drops were seen in the captures; one was
+    looked at frame by frame from start to end.
+  - The review: a kick no longer cuts off the ring before it; strong wires on Level
+    brightness and Level rush level off; the LEDs' white bulbs are evener on small
+    tiles; LED glow and Blur past the slider no longer turn inside out. New keys
+    `levelRush`, `turning`, `levelLight`; a look saved before may open as a different
+    picture. Fast check unchanged.
+    The 121 BPM song again, 20 s with that code: median 14.92, p95 24.01, 429 hits a
+    minute; silence 2.59, 3.15 and none. One frame at 1920x1080 takes 7.0 ms, 7.7
+    before the round (`tools/gpu-bench.mjs`, five runs each, old and new in turn).
+
+- 2026-12-23 (#926), second round. Blind agents had called a whole song one field of flat
+  pink hearts: nothing new after half a minute, no other layout, a light that
+  stands still.
+  - Travel: two slow paths, moved on by beats (by time without a tempo) and still
+    in silence. One goes between a few giant hearts and a thick flock of violet ones,
+    fullest at a size that still reads as hearts (`denseOf`), with the near ones
+    pink all the way; the Hearts slider is its middle.
+    The other moves the point the zoom comes out of. Hearts keep their place and
+    stream away from where the point is now, because moving whole layers with it
+    slides the wall sideways. A heart comes and goes by light (`COMES_IN`). A break
+    draws the field deeper. No control of its own.
+  - A break is the kicks stopping: none for `KICKS_GONE_SEC` in a song that had them.
+    Two earlier rules read Section and failed. A low Section came after a minute of
+    most songs and stayed, though they were as loud. A fall of it below where it had
+    just stood missed the breaks: of 29 in 13 whole songs, as an analysis of the
+    finished files marks them, it noticed 1. The kicks stopping noticed 21, and leans
+    hardly at all in the steady parts (0.05 of 1 on average).
+  - Light: a kick lights the hearts and their glow at once and falls within
+    `LIGHT_TAU_SEC`, near hearts most, and the rest went down to make room; the
+    farthest keep more of it (`REST_FAR`). It is on the Kick wire; Level brightness
+    sets how strong it is on a loud song. Without kicks, with Kick at 0 or its wire
+    out, the level lights the wall alone, as before this round.
+  - Blind judges sent it back twice. First: silence nearly died, giants were cut off
+    by the frame, and between two kicks many frames were dim. So the giants grow
+    less, the point stays nearer the middle, both ends keep hearts of every size, and
+    the resting light went up again. Then: a kick blew the near hearts into one mass,
+    and the deep end was specks. So a kick throws less haze, and the deep end is the
+    flock. The kick's ring also got brighter, slower and thinner: they had missed it.
+    Since then both chose the new picture in each of three rounds, 60 to 72 sure; what
+    they still hold against it is the crowd of small hearts at the deep end.
+  - Near hearts are lit from the upper left, with a glint that slides as they turn.
+  - The kick's ring and the drop's wave are hearts (`heartR`).
+  - Layout: Scatter, Rings, or Song, which takes turns by bars and on a drop. Scatter
+    is the default because the owner asked for the original, which has nothing else;
+    whether to open on Song is theirs to say.
+  - Spin now sets how many hearts turn and how far the rest rock. Blur puts the near
+    hearts out of focus and keeps the small ones sharp. LED rows run 30 to 116
+    (40 to 130 before): the top end was blotchy, a saved 130 opens as 116.
+  - Tried and taken out: a faster pair of paths (64 and 44 beats, 72 and 50), which
+    changed less in ten seconds; a Level brightness that moved mostly the resting
+    light, whose upper half then did nothing; near rings hanging back all the way,
+    which piled up on one side.
+  - The review also found that picking Song changed the arrangement at once, that a
+    drop did so only through Drop wave's wire, that a weak kick put out the light of
+    a strong one right after it, that the field ran back when the music stopped, and
+    that at a high Spin a chord turned the rocking hearts violet. All fixed. The
+    kick's ring adds no flash even with a kick every 0.2 s. A steady 172 to 180 BPM
+    lost some of its lights to the rounding of frames; it keeps them now. A last look
+    found that breaks went unnoticed (above), that weak kicks kept the level from
+    lighting the wall while they gave none back, and that the gap kept between two
+    lights let four into a second at a fast frame rate. `limitFlashes`
+    (`src/render/flashLimit.ts`) watches the light itself instead, and a kick it holds
+    down starts no ring and no beat of the near hearts either.
+  - The fast check:
+
+    | | Frame used | Song against silence | After a kick | Light swings | Change in 10 s | Lightness | Energy | Flashes/s | Verdict |
+    |---|---|---|---|---|---|---|---|---|---|
+    | before | 80% | 4.9x | +22% | 1.3x | 2.0 | 20% | 0.69 | 0.5 | pass |
+    | after | 78% | 4.9x | +49% | 2.0x | 3.4 | 21% | 0.73 | 1 | pass |
+    | after, Layout on Song | 78% | 4.9x | +49% | 2.0x | 4.1 | 21% | 0.73 | 1 | pass |
+    | after, Layout on Rings | 96% | 4.5x | +35% | 2.0x | 2.6 | 29% | 0.84 | 3 | pass |
+
+    It calls Song and Scatter the same: its five seconds end before Song's first change.
+  - A frame at 1920x1080 takes 3.7 ms, 4.4 before (`tools/gpu-bench.mjs`, the middle
+    of five runs each, old and new in turn), and 5.0 with Rings on screen. The first
+    build was well over a fifth dearer; it was earned back by drawing near to far,
+    leaving out hearts that can't show at a point and dots in the gaps, and keeping
+    Rings out of the scatter's path (`field`). Rings took 7.5 until a heart was
+    hashed only where it shows; the picture is the same pixel for pixel.
+  - `tools/tune-real.mjs` on a real song at 121 BPM, then silence, 20 s from 4 s,
+    change in % of full scale per 100 ms:
+
+    | source | change med | change p95 | hits/min | kicks/min |
+    |---|---:|---:|---:|---:|
+    | song | 19.31 | 29.57 | 441 | 102 |
+    | silence | 2.61 | 3.45 | 0 | 0 |
+
 ## Tuning notes
 
-- Hearts, Haze and the ground decide the dark share; check it beside the
-  reference, since it is half of the look. Blur is sharper than the
-  reference's glow at its default, so the reference's look sits higher up its
-  slider.
-- Level rush stacks on Zoom speed; on a loud track the zoom runs about 1.4×
-  its rest speed before kicks. Turn Level rush down for calmer music.
-- Hit spin defaults to Mid hit (snares, claps) so it alternates with the
-  kick's push instead of landing on the same beat.
+- Hearts, LED glow and the ground decide the dark share, half of the look: check
+  it when changing any of them. Blur is sharper than the reference's glow at its
+  default, on the owner's ask.
+- The kick's ring has to be gone quickly (`RING_TAU_SEC`): the fast check
+  compares the first moment after a kick with the moment after that, and a
+  lingering ring also reads as a filled disc.
+- Near hearts sit close to the tone curve's top. Light added to them flattens to
+  pastel, so the ring and the drop's wave give them less than the far ones.
+- The light swings only if the wall is dim between two kicks. More resting
+  light (`LEVEL_QUIET`, `LEVEL_SWING`) takes the swing away faster than more kick
+  light brings it back.
+- Flashes: a kick at the near end lights the most of the wall. `limitFlashes` lets
+  three a second through and holds down the fourth. Check the flashes a second when
+  raising `KICK_LIGHT` or `NEAR_GROW`, on a phone's frame too; Rings have
+  `RINGS_LIGHT` for it.
+- Spin is wired to the Chord hit so it alternates with the kick instead of
+  landing on the same beat.
 
 ## Known issues and next steps
 
-- The drop wave was not seen in a capture yet: Levitating's 30 s window may
-  not hold a detected drop. Check it on a track with a clear drop.
-- Ours has more, smaller hearts than the reference (71 vs 53 per frame,
-  p90 size 0.43 vs 0.51); the smallest layer could thin further.
+- Open for the owner: should one large heart stay in the middle and beat with the
+  kick, the others streaming out from behind it? Not built. The reference has no
+  centre heart.
+- Open for the owner: should Layout open on Song? With it, about half of a song shows
+  rings, which the original doesn't have.
+- The travel has no control: nobody can hold the field at one end.
+- With both Hearts and Kick at the top, the glow between two ring hearts has a soft
+  dark spoke in it.
+- Only one drop wave runs at a time: with Drop wave wired to a fast hit, each
+  hit starts it over from the centre.
 - No auto weight tables yet: every setting is manual.
 
 ## Materials
@@ -235,6 +398,7 @@ has by design.
 
 ## Resume here
 
+- `node tools/scene-check.mjs ledhearts --pages 1`, then look at `moments.jpg`; `--stills 13.6,13.9,14.2` is a drop, `--stills 12.12,12.18,12.24,12.3` a kick's ring. `--set layout=0` is Song, `--set layout=2` Rings.
 - `npm run dev`, then `https://localhost:<port>/?audio=synthetic&bpm=120#/v/ledhearts`.
 - Compare: `node tools/ref-shoot.mjs tools/.cache/refs/-TaRL--y9Xc --scene ledhearts --port <port> --max-beats 6`.
 - Real audio: `node tools/tune-real.mjs ledhearts --wav tools/.cache/tempo-tracks/levitating/audio.wav --port <port>`.
@@ -248,3 +412,5 @@ has by design.
 - 2026-10-24 (#682) — Bass and Treble hits also fire on the engine's band-level jumps; no code in this scene changed (see Decisions)
 - 2026-11-04 — a true heart shape; no haze seams, tip stems or edge-on streaks (see Decisions)
 - 2026-11-06 — sharper by default; a Blur setting that takes wires (see Decisions)
+- 2026-12-23 — lit by depth, a kick ring through the wall, 9 controls and 2 advanced (see Decisions)
+- 2026-12-23 — second round: the field travels over a song, a kick lights the hearts, Layout with rings (see Decisions)

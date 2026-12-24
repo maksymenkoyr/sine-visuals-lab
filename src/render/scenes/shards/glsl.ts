@@ -2,14 +2,19 @@
 // layout.ts's header) drawn attribute-less: the corner comes from
 // gl_VertexID with the same arithmetic as layout.ts's faceOf()/cornerOf(),
 // the shard from gl_InstanceID via four vec4 uniform arrays packed by
-// packShards(). Plus a star-field ground, the bloom blur and the composite.
+// packShards(). Plus a star-field ground.
 //
-// Material, from the measured picture: flat colour per face with a pale
-// gradient toward the tip; extrusion sides dark navy, faintly tinted by the
-// face colour; a thin bright rim on every edge, measured in pixels so it
-// stays a line at any distance (edge distance from barycentrics / quad
-// coordinates through fwidth). Lighting is one fixed lamp in view space so
-// faces toward the camera are the bright ones, as in the reference.
+// Material: plates lit as solids. A face runs from the deep end of its hue
+// (DEEP) at the base to full colour at the tip, so the middle of the cluster,
+// where the bases meet, is its dark; one lamp fixed in view space slides over
+// the faces as the view turns; the extruded sides are the same hue, darker; and
+// what lies behind the cluster's middle fades towards the ground. A thin bright
+// rim runs along every edge and flares with a kick. No gloss, texture or
+// reflections: the flat poster shapes are the look.
+//
+// The rim is measured in pixels of a 1080-line picture, so it stays a line at
+// any distance (edge distance from barycentrics / quad coordinates through
+// fwidth) and as wide on a wall as on a laptop.
 //
 // Camera: right/up/forward basis plus eye position as uniforms (no shared
 // mat4 helper exists — ambience.ts and meshGrid.ts each do this in-shader
@@ -21,17 +26,20 @@ import { MAX_SHARDS, PALETTE } from "./layout.ts";
 const FOCAL = 1 / Math.tan((60 * Math.PI) / 180 / 2);
 const NEAR = 0.08;
 const FAR = 80;
-/** Bloom weight at Bloom = 1 — the measured halo sits near 0.2 of the core
- *  a few pixels out, so the blurred layer is added quietly. */
-const BLOOM_WEIGHT = 0.7;
-/** Only what is brighter than this feeds the halo: rims and the lit faces,
- *  not the whole plate. */
-export const BLOOM_THRESHOLD = 0.6;
-/** Full-res pixels per blur tap on the first (downsampling) pass and
- *  half-res texels per tap on the second: both ≈ 8 px reach at full res,
- *  the measured glow e-fold of 5–7 px with a little to spare. */
-export const BLUR_STRIDE_X = 2.0;
-export const BLUR_STRIDE_Y = 1.0;
+/** Stars per cell of the ground's grid. */
+const STAR_SHARE = 0.1;
+
+/** The dark end of each PALETTE colour. Its own hue, not a darker tint: yellow
+ *  scaled down goes olive. */
+const DEEP: readonly [number, number, number][] = [
+  [0.88, 0.4, 0.04],
+  [0.5, 0.03, 0.36],
+  [0.06, 0.1, 0.6],
+  [0.1, 0.3, 0.1],
+  [0.72, 0.67, 0.86],
+  [0.18, 0.08, 0.54],
+  [0.07, 0.01, 0.06],
+];
 
 const HASH_GLSL = `
 float hash21(vec2 p) {
@@ -39,9 +47,11 @@ float hash21(vec2 p) {
 }
 `;
 
-const PALETTE_GLSL = `const vec3 PALETTE[${PALETTE.length}] = vec3[${PALETTE.length}](
-${PALETTE.map(([r, g, b]) => `  vec3(${r.toFixed(3)}, ${g.toFixed(3)}, ${b.toFixed(3)})`).join(",\n")}
+const vec3Array = (name: string, colours: readonly (readonly number[])[]): string =>
+  `const vec3 ${name}[${colours.length}] = vec3[${colours.length}](
+${colours.map((c) => `  vec3(${c.map((v) => v.toFixed(3)).join(", ")})`).join(",\n")}
 );`;
+const PALETTE_GLSL = `${vec3Array("PALETTE", PALETTE)}\n${vec3Array("DEEP", DEEP)}`;
 
 /** Star-field ground: near-black, sparse white points that roll with the
  *  camera (the star arcs in the reference's motion tile). Covers the frame
@@ -70,15 +80,17 @@ void main() {
   vec2 id = floor(g);
   vec2 f = fract(g);
   float h = hash21(id);
-  if (h < uStars * 0.1) {
+  if (h < ${STAR_SHARE.toFixed(3)}) {
     vec2 sp = vec2(hash21(id + 7.1), hash21(id + 3.3));
     // Distance in pixels: p is in room-height units, and this device's
     // uResolution.y pixels cover uViewport.w (the slice's height, GLSL's
     // .w) of the room's height — so one room-height is that many times more.
     float pxPerUnit = uResolution.y / max(uViewport.w, 1e-4);
     float dPx = length(f - sp) / CELLS * pxPerUnit;
-    float b = 0.35 + 0.65 * hash21(id + 9.9);
-    col += b * (1.0 - smoothstep(0.5, 1.4, dPx));
+    float size = hash21(id + 5.7);
+    float radius = mix(0.8, 2.2, size * size * size) * pxPerUnit / 1080.0;
+    float b = mix(0.25, 0.9, hash21(id + 9.9));
+    col += b * (1.0 - smoothstep(radius, radius + 0.9, dPx));
   }
   outColor = vec4(col, 1.0);
 }
@@ -101,9 +113,12 @@ uniform vec3 uCamRight;
 uniform vec3 uCamUp;
 uniform vec3 uCamFwd;
 uniform float uAspect;
+uniform float uCamDist;
 out vec3 vBary;          // cap: barycentric; side: (along edge, across thickness, 0)
 out float vAlong;        // 0 at the base of the triangle, 1 at the tip
+out float vBehind;       // how far behind the cluster's middle
 flat out vec3 vColour;
+flat out vec3 vDeep;
 flat out float vFace;    // 0 cap, 1 side
 flat out float vShade;
 flat out float vKind;
@@ -183,8 +198,10 @@ void main() {
   // One lamp above-left of the camera, on its side of the scene.
   vec3 lightDir = normalize(vec3(-0.45, 0.65, -0.62));
   float lam = max(0.0, dot(fnView, lightDir));
-  vShade = face < 2 ? 0.78 + 0.32 * lam : 0.35 + 0.9 * lam;
+  vShade = lam;
+  vBehind = view.z - uCamDist;
   vColour = PALETTE[int(D.x + 0.5)];
+  vDeep = DEEP[int(D.x + 0.5)];
   vKind = D.w;
 
   float zc = (view.z * (FAR + NEAR) - 2.0 * FAR * NEAR) / (FAR - NEAR);
@@ -199,7 +216,7 @@ void main() {
 `;
 }
 
-/** The prism fragment shader: flat faces, dark sides, pixel-measured rim. */
+/** The prism fragment shader: graded faces, darker sides, pixel-measured rim. */
 export function prismFrag(commonUniforms: string, settingsUniforms: string): string {
   return `#version 300 es
 precision highp float;
@@ -207,10 +224,14 @@ ${commonUniforms}
 ${settingsUniforms}
 in vec3 vBary;
 in float vAlong;
+in float vBehind;
 flat in vec3 vColour;
+flat in vec3 vDeep;
 flat in float vFace;
 flat in float vShade;
 flat in float vKind;
+uniform float uPush;
+uniform float uWarmth;
 out vec4 outColor;
 
 void main() {
@@ -222,73 +243,27 @@ void main() {
   } else {
     dPx = min(min(vBary.x / fw.x, (1.0 - vBary.x) / fw.x), min(vBary.y / fw.y, (1.0 - vBary.y) / fw.y));
   }
-  float rim = 1.0 - smoothstep(0.0, max(uRim, 0.05), dPx);
+  float rimPx = uRim * uResolution.y / max(uViewport.w, 1e-4) / 1080.0;
+  float rim = step(0.01, uRim) * (1.0 - smoothstep(0.0, max(rimPx, 0.6), dPx));
+  bool blade = vKind > 0.5 && vKind < 1.5;
   bool backdrop = vKind > 2.5;
   vec3 col;
   if (vFace < 0.5) {
-    vec3 pale = min(vColour * 1.25 + 0.06, 1.0);
-    col = mix(vColour, pale, 0.5 * smoothstep(0.1, 1.0, vAlong)) * vShade;
-    if (backdrop) col = vColour * (0.55 + 0.45 * vShade);
+    col = mix(vDeep, vColour * 1.08, smoothstep(0.0, 0.85, vAlong)) * (0.68 + 0.42 * vShade);
   } else {
-    vec3 navy = vec3(0.035, 0.045, 0.16);
-    // Thin spikes are lit all round in the reference; only the plates show
-    // a dark extruded side.
-    bool blade = vKind > 0.5 && vKind < 1.5;
-    col = blade ? mix(vColour * 0.8, navy, 0.3) * (0.5 + 0.5 * vShade) : mix(navy, vColour * 0.6, 0.18) * vShade;
+    // Thin spikes are lit all round: a dark side on one reads as a pole.
+    vec3 side = blade ? mix(vDeep, vColour, 0.3 + 0.5 * vAlong) : mix(vDeep, vColour, 0.35);
+    col = side * (blade ? 0.6 + 0.4 * vShade : 0.45 + 0.6 * vShade);
   }
-  float rimGain = vFace < 0.5 ? 0.9 : 0.35;
+  // In its own deep hue, not a darker tint: a dimmed yellow is olive.
+  vec3 ember = vDeep * (0.24 + 0.4 * vAlong) * (vFace < 0.5 ? 1.0 : 0.6);
+  float lit = smoothstep(0.0, 0.5, uWarmth);
+  if (!backdrop) col = mix(ember, col, lit);
+  if (!backdrop) col = mix(col, vec3(0.03, 0.02, 0.08), 0.45 * smoothstep(0.0, 1.8, vBehind));
+  float rimGain = (vFace < 0.5 ? 0.9 : 0.35) * (0.75 + 0.6 * uPush);
   if (backdrop) rimGain *= 0.3;
-  col += rim * rimGain * mix(vec3(1.0), vColour, 0.25);
-  outColor = vec4(col, 1.0);
-}
-`;
-}
-
-/** 9-tap separable Gaussian, as powder.ts's. */
-export const BLUR_FRAG = `#version 300 es
-precision highp float;
-in vec2 vUv;
-out vec4 outColor;
-uniform sampler2D uTex;
-uniform vec2 uBlurStep;
-uniform float uThreshold;
-
-vec3 tap(vec2 uv) {
-  return max(texture(uTex, uv).rgb - uThreshold, 0.0);
-}
-
-void main() {
-  vec3 c = tap(vUv) * 0.2270270;
-  c += (tap(vUv + uBlurStep) + tap(vUv - uBlurStep)) * 0.1945946;
-  c += (tap(vUv + uBlurStep * 2.0) + tap(vUv - uBlurStep * 2.0)) * 0.1216216;
-  c += (tap(vUv + uBlurStep * 3.0) + tap(vUv - uBlurStep * 3.0)) * 0.0540541;
-  c += (tap(vUv + uBlurStep * 4.0) + tap(vUv - uBlurStep * 4.0)) * 0.0162162;
-  outColor = vec4(c, 1.0);
-}
-`;
-
-/** Sharp frame plus its halo. The flat colours are the point of the look,
- *  so the sharp layer is not tone-mapped — only the sum gets a shoulder so
- *  a rim over a bright halo does not clip to a flat white. */
-export function compositeFrag(commonUniforms: string, settingsUniforms: string): string {
-  return `#version 300 es
-precision highp float;
-in vec2 vUv;
-${commonUniforms}
-${settingsUniforms}
-uniform sampler2D uSharpTex;
-uniform sampler2D uBlurTex;
-out vec4 outColor;
-
-void main() {
-  vec3 sharp = texture(uSharpTex, vUv).rgb;
-  vec3 halo = texture(uBlurTex, vUv).rgb;
-  // The halo lands where the frame is dark: outside the plates, not on top
-  // of their flat colour, which is the point of the look.
-  float lum = dot(sharp, vec3(0.3, 0.59, 0.11));
-  vec3 col = sharp + halo * (uBloom * ${BLOOM_WEIGHT.toFixed(3)}) * (1.0 - min(lum, 1.0));
-  vec3 over = max(col - 0.9, 0.0);
-  col = min(col, 0.9) + over / (1.0 + over * 4.0);
+  col += rim * rimGain * mix(vec3(1.0), vColour, mix(0.75, 0.35, lit));
+  col = min(col, 1.0);
   outColor = vec4(col, 1.0);
 }
 `;

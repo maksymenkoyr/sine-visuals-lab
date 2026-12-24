@@ -8,8 +8,8 @@ import { EFFECT_GRAIN, MODE_BASIC, SHAPE_PLUCK, SPARKLE_EFFECTS, SPARKLE_MODES, 
 export const gallery = { stage: "released", added: "2026-08-27" } as const;
 
 // The master sparkle knob. Defined outside SETTINGS so the sub-params
-// further down (the dev-only fine constants at the end of the Look group,
-// and Grain size) can name it directly as their `macro` driver: a spec
+// further down (the dev-only fine constants at the end of the Look group)
+// can name it directly as their `macro` driver: a spec
 // reference costs nothing extra to resolve and can't drift out of sync with
 // a key string. See their own leading comment further down for what each
 // sub-param actually does; this one just carries the auto weights and stays
@@ -63,13 +63,13 @@ const SETTINGS: SceneSetting[] = [
       "How many filaments the pattern resolves into with nothing pushing it — fewer at low values, more at high, each keeping its width. A change eases in rather than snapping.",
     group: "Form",
     min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.35,
+    max: 0.6, // caustics.ts's DENSITY_TOP: past it the mesh closes over the dark water
+    step: 0.02,
+    default: 0.24,
     // Pure framing geometry the user tunes to taste, same reasoning as
     // sparkleGrain's weight: 0 — not something the music profile should
     // silently redecide underneath a chosen look (no `auto` table).
-    // Not wirable: the music's share is densityReach below, so this holds
+    // Not wirable: the music's share is densityReach, so this holds
     // still at any reach of 0 (#453).
   },
   {
@@ -81,171 +81,15 @@ const SETTINGS: SceneSetting[] = [
     min: 0,
     max: 1,
     step: 0.05,
-    // The share of the remaining way to the finest mesh a full reading
-    // covers (densityTargetFor); the default is the fixed lift this scene
-    // had before the split, so existing looks are unchanged.
-    default: 0.15,
+    // The share of the remaining way to caustics.ts's DENSITY_TOP a full
+    // reading covers (densityTargetFor).
+    default: 0.25,
+    advanced: true,
     // Taste, so no auto table (same reasoning as causticDensity).
     // Section by default: the pool resolves into a finer mesh as the song
     // builds. The result is only a target — advanceDensityFlow glides the
     // drawn density toward it, so a source can't snap the field either.
     drive: { default: "anim.sectionIntensity" },
-  },
-  {
-    key: "breathe",
-    label: "Breathe",
-    description: "How far the pool zooms in and out with whatever is wired in — once a bar by default",
-    group: "Motion",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.11,
-    // The depth a wired signal swings the zoom through, not a signal of its
-    // own — pure taste, so no auto table (same reasoning as causticDensity
-    // above): what it reacts to is the patch bay's choice. Bar wave is the
-    // default rather than a Scene composite that reacts to nothing: it's
-    // what the once-per-bar zoom rode before #147 removed Breathe's own
-    // direct beatClock read, brought back here through the drive system.
-    // Identity at drive 0 either way (breatheDrive(0.0) in FRAG), so an
-    // unplugged jack still leaves the pool exactly where its slider sits.
-    drive: { default: "anim.barWave" },
-  },
-  {
-    key: "ripple",
-    label: "Beat ripple",
-    description: "Each hit sends a ring out like a drop on water, from the center or a random spot (Rings start) — a busy driver can't rise as far between hits, so it makes lighter, denser rings instead of stacking full ones",
-    group: "Motion",
-    // One colour for this row and the ring controls under it, so the
-    // ripple's own set reads apart from Breathe above and Drift below.
-    family: "Beat ripple",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.21,
-    // Waves read best against punchy, uncluttered material.
-    auto: { attack: 0.35, pulse: 0.25, density: -0.2 },
-    // A kick onset OR a broadband beat, unconditionally — no single
-    // catalogue source reproduces that union, so the default is Scene (see
-    // the `extraUniforms` closure below, and drives.ts's header for why a
-    // Scene default is still bit-identical to today). Fed to
-    // standout.ts's advanceStandoutAmount as a continuous envelope rather
-    // than read as a one-shot trigger — see that file's header for why: a
-    // busy driver naturally ducks itself there (each rise only launches a
-    // ring for however far the envelope climbed since it last fell back),
-    // where a yes/no trigger stacked a full ring on every tick regardless.
-    // This slider scales the *display* — crest brightening and slope-based
-    // refraction, in FRAG — not a launched ring's own amplitude (see
-    // RIPPLE_REFRACT/RIPPLE_CEIL_KNEE's own comment there): the emitter
-    // always launches a full-strength ring for a full hit no matter this
-    // dial's value, the same split the scene's very first ring pool used. A
-    // drop still emits its own stronger ring on top, independent of this
-    // choice.
-    // No `drive.threshold`: the Threshold row under this graph is the same
-    // engine gate every other drive setting has (drives.ts's header's
-    // threshold paragraph), applied to the signal before the emitter sees
-    // it. What decides whether a climb that got through sends a ring is
-    // Ring threshold, the next setting. The Reaction row (`hit`) starts on
-    // Sized, the amount above; Flat launches one full ring per climb that
-    // earns half a standout instead.
-    drive: {
-      default: "scene",
-      sceneLabel: "Scene: kick or beat hit",
-      sceneSources: ["anim.kickOnset", "feature.onset"],
-      hit: { ownDetector: true, readout: "sized" },
-    },
-  },
-  {
-    key: "ringThreshold",
-    label: "Ring threshold",
-    description:
-      "How far a hit has to stand out from the everyday sounds to send a ring — the \"reach to ring\" line on Beat ripple's graph. Left: more rings, even from quiet sounds. Right: only clear standouts.",
-    group: "Motion",
-    family: "Beat ripple",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: STANDOUT_THRESHOLD_DEFAULT,
-    // The adaptive line's margin over its learned noise floor
-    // (standout.ts's standoutBar), read only by advanceStandoutAmount —
-    // a response-shape, so no `auto` and no `drive`, like Ring width below.
-  },
-  {
-    key: "ringWidth",
-    label: "Ring width",
-    description: "How wide each ring is — wider rings bend the light more softly",
-    group: "Motion",
-    family: "Beat ripple",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.5,
-    // Response-shape, not an amount — same bucket as Wave speed/Wave fade
-    // below (drives.ts's header lists this kind of setting among what's
-    // deliberately not a drive). Read only in rippleEmitter.ts's
-    // rippleWidthFor, never uploaded to FRAG directly — only through the
-    // crest/slope profile it shapes.
-  },
-  {
-    key: "ringStyle",
-    label: "Ring style",
-    description:
-      "Bump: soft rings. Wave: each ring has a crest and a trough, like real ripples — stays visible when rings come fast. Merge: rings that come close together join into one stronger ring.",
-    group: "Motion",
-    family: "Beat ripple",
-    min: 0,
-    max: 2,
-    step: 1,
-    default: 0,
-    type: "enum",
-    options: ["Bump", "Wave", "Merge"],
-    // A shape/combining-rule pick, not an amount or a reactive coupling —
-    // same bucket as Ring width/Wave speed/Wave fade around it (no `auto`,
-    // no `drive`); ringStyleFor (rippleEmitter.ts) maps this setting's own
-    // 0/1/2 to the RingStyle emit()/buildProfile actually take.
-  },
-  {
-    key: "ringOrigin",
-    label: "Rings start",
-    description:
-      "Center: every ring starts in the middle. Random spot: each hit starts its ring somewhere new on the water, the way Physarum 2's Dose drops each colony in a new place.",
-    group: "Motion",
-    family: "Beat ripple",
-    min: 0,
-    max: 1,
-    step: 1,
-    default: 0,
-    type: "enum",
-    options: ["Center", "Random spot"],
-    // A placement pick, like Ring style above — no `auto`, no `drive`;
-    // ringOriginFor (causticsRippleSpots.ts) maps this setting's 0/1 to the
-    // RingOrigin extraUniforms reads.
-  },
-  {
-    key: "waveSpeed",
-    label: "Wave speed",
-    description: "How fast a ring travels outward from where it starts",
-    group: "Motion",
-    family: "Beat ripple",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.5,
-    // Response-shape, not an amount — same bucket as Wave fade/Ring width
-    // above (drives.ts's header lists this kind of setting among what's
-    // deliberately not a drive). Read only in rippleEmitter.ts's
-    // rippleSpeedFor, never uploaded to FRAG.
-  },
-  {
-    key: "waveFade",
-    label: "Wave fade",
-    description: "How fast a ring loses energy as it travels — low keeps it visible all the way to the far edge, high dies out quickly",
-    group: "Motion",
-    family: "Beat ripple",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.3,
-    // Read only in rippleEmitter.ts's rippleDecayFor.
   },
   {
     key: "drift",
@@ -306,16 +150,148 @@ const SETTINGS: SceneSetting[] = [
     drive: { default: "anim.kickOnset" },
   },
   {
+    key: "ripple",
+    label: "Beat ripple",
+    description: "Each hit sends a ring out like a drop on water, from the center or a random spot (Rings start) — a busy driver can't rise as far between hits, so it makes lighter, denser rings instead of stacking full ones",
+    group: "Motion",
+    // One colour for this row and the ring controls under it, so the
+    // ripple's own set reads apart from Breathe above and Drift below.
+    family: "Beat ripple",
+    min: 0,
+    max: 1,
+    step: 0.05,
+    default: 0.3,
+    // Waves read best against punchy, uncluttered material.
+    auto: { attack: 0.35, pulse: 0.25, density: -0.2 },
+    // A kick onset OR a broadband beat, unconditionally — no single
+    // catalogue source reproduces that union, so the default is Scene (see
+    // the `extraUniforms` closure below, and drives.ts's header for why a
+    // Scene default is still bit-identical to today). Fed to
+    // standout.ts's advanceStandoutAmount as a continuous envelope rather
+    // than read as a one-shot trigger — see that file's header for why: a
+    // busy driver naturally ducks itself there (each rise only launches a
+    // ring for however far the envelope climbed since it last fell back),
+    // where a yes/no trigger stacked a full ring on every tick regardless.
+    // This slider scales the *display* — crest brightening and slope-based
+    // refraction, in FRAG — not a launched ring's own amplitude (see
+    // RIPPLE_REFRACT/RIPPLE_CEIL_KNEE's own comment there): the emitter
+    // always launches a full-strength ring for a full hit no matter this
+    // dial's value, the same split the scene's very first ring pool used. A
+    // drop still emits its own stronger ring on top, independent of this
+    // choice.
+    // No `drive.threshold`: the Threshold row under this graph is the same
+    // engine gate every other drive setting has (drives.ts's header's
+    // threshold paragraph), applied to the signal before the emitter sees
+    // it. What decides whether a climb that got through sends a ring is
+    // Ring threshold, the next setting. The Reaction row (`hit`) starts on
+    // Sized, the amount above; Flat launches one full ring per climb that
+    // earns half a standout instead.
+    drive: {
+      default: "scene",
+      sceneLabel: "Scene: kick or beat hit",
+      sceneSources: ["anim.kickOnset", "feature.onset"],
+      hit: { ownDetector: true, readout: "sized" },
+    },
+  },
+  {
+    key: "ringThreshold",
+    label: "Ring threshold",
+    description:
+      "How far a hit has to stand out from the everyday sounds to send a ring — the \"reach to ring\" line on Beat ripple's graph. Left: more rings, even from quiet sounds. Right: only clear standouts.",
+    group: "Motion",
+    family: "Beat ripple",
+    min: 0,
+    max: 1,
+    step: 0.05,
+    default: STANDOUT_THRESHOLD_DEFAULT,
+    advanced: true,
+    // The adaptive line's margin over its learned noise floor
+    // (standout.ts's standoutBar), read only by advanceStandoutAmount —
+    // a response-shape, so no `auto` and no `drive`, like Wave speed.
+  },
+  {
+    key: "ringStyle",
+    label: "Ring style",
+    description:
+      "Bump: soft rings. Wave: each ring has a crest and a trough, like real ripples — stays visible when rings come fast. Merge: rings that come close together join into one stronger ring.",
+    group: "Motion",
+    family: "Beat ripple",
+    min: 0,
+    max: 2,
+    step: 1,
+    default: 0,
+    type: "enum",
+    options: ["Bump", "Wave", "Merge"],
+    advanced: true,
+    // A shape/combining-rule pick, not an amount or a reactive coupling —
+    // same bucket as Wave speed (no `auto`, no `drive`); ringStyleFor (rippleEmitter.ts) maps this setting's own
+    // 0/1/2 to the RingStyle emit()/buildProfile actually take.
+  },
+  {
+    key: "ringOrigin",
+    label: "Rings start",
+    description:
+      "Center: every ring starts in the middle. Random spot: each hit starts its ring somewhere new on the water, the way Physarum 2's Dose drops each colony in a new place.",
+    group: "Motion",
+    family: "Beat ripple",
+    min: 0,
+    max: 1,
+    step: 1,
+    default: 0,
+    type: "enum",
+    options: ["Center", "Random spot"],
+    advanced: true,
+    // A placement pick, like Ring style above — no `auto`, no `drive`;
+    // ringOriginFor (causticsRippleSpots.ts) maps this setting's 0/1 to the
+    // RingOrigin extraUniforms reads.
+  },
+  {
+    key: "waveSpeed",
+    label: "Wave speed",
+    description: "How fast a ring travels outward from where it starts",
+    group: "Motion",
+    family: "Beat ripple",
+    min: 0,
+    max: 1,
+    step: 0.05,
+    default: 0.5,
+    advanced: true,
+    // Response-shape, not an amount: drives.ts's header lists this kind of
+    // setting among what's deliberately not a drive. Read only in
+    // rippleEmitter.ts's rippleSpeedFor, never uploaded to FRAG.
+  },
+  {
+    key: "breathe",
+    label: "Breathe",
+    description: "How far the pool zooms in and out with whatever is wired in — once a bar by default",
+    group: "Motion",
+    min: 0,
+    max: 1,
+    step: 0.05,
+    default: 0.11,
+    advanced: true,
+    // The depth a wired signal swings the zoom through, not a signal of its
+    // own — pure taste, so no auto table (same reasoning as causticDensity
+    // above): what it reacts to is the patch bay's choice. Bar wave is the
+    // default rather than a Scene composite that reacts to nothing: it's
+    // what the once-per-bar zoom rode before #147 removed Breathe's own
+    // direct beatClock read, brought back here through the drive system.
+    // Identity at drive 0 either way (breatheDrive(0.0) in FRAG), so an
+    // unplugged jack still leaves the pool exactly where its slider sits.
+    drive: { default: "anim.barWave" },
+  },
+  {
     key: "bass",
     label: "Bass swell",
     description: "Low end bulges and warms the center",
     group: "Motion",
     min: 0,
-    max: 1,
+    max: 1.5,
     step: 0.05,
-    default: 1,
+    default: 1.2,
+    advanced: true,
     // A dark mix wants the low-end swell emphasized; a bright one doesn't need it.
-    auto: { brightness: -0.4 },
+    auto: { brightness: -0.27 },
     // uKickPulse directly — a plain Kick default.
     drive: { default: "anim.kickOnset" },
   },
@@ -328,138 +304,11 @@ const SETTINGS: SceneSetting[] = [
     max: 1,
     step: 0.05,
     default: 0,
+    advanced: true,
     // Busy mids churn the filaments; a bright mix reads as more mid-heavy too.
     auto: { density: 0.35, brightness: 0.1 },
     // uMid directly (the slewed level, not a hit pulse) — a plain Mid level default.
     drive: { default: "anim.mid" },
-  },
-  {
-    key: "fog",
-    label: "Fog",
-    description: "How hazy and soft the ridges sit at rest, between beats",
-    group: "Look",
-    // Fog, Fog pulse and Tighten all set the ridges' sharpness: how hazy
-    // they sit at rest, how much haze a beat adds on top, and how thin a hat
-    // snaps them — so they render in one shared colour family (see
-    // sceneSettings.ts's `family`).
-    family: "Fog",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.57, // sat near the old fixed resting sharpness/floor-cut this dial replaced
-    // A busy mix wants the filaments legible (less fog); a dark mix reads as
-    // moodier with more haze around them.
-    auto: { density: -0.3, brightness: -0.2 },
-  },
-  {
-    key: "focus",
-    label: "Fog pulse",
-    description: "How much a beat hazes the ridges softer than their resting state; 0 = no pulse at all",
-    group: "Look",
-    family: "Fog",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.86,
-    // Beat-haze only reads as a pulse on music with actual beats to pulse
-    // to. The auto *weights* are kept low (not the ~0.9 that `pulse` alone
-    // would floor near on almost any locked-tempo track — 60% tempoLock
-    // saturates for basically all steady music) so Auto can't walk the
-    // resolved value the rest of the way to sitting near 1 all track, where
-    // every hit would pull the same near-max haze rather than responding to
-    // a specific one — the resting look itself never moves with this slider
-    // (see the Fog setting above and focusSharp below), so the old worry
-    // about pinning the *floor* doesn't apply any more, but a saturated
-    // pulse is just as flat a result. The default itself is a baked look
-    // (Option+D), not a weight choice.
-    auto: { pulse: 0.2, attack: 0.15 },
-    // uBeatPulse directly — a plain Beat default.
-    drive: { default: "feature.onset" },
-  },
-  {
-    key: "tighten",
-    label: "Tighten",
-    description: "How sharp and thin the filaments snap on each hat or cymbal hit, then relax",
-    group: "Look",
-    // The ridge sharpness Fog and Fog pulse set (FRAG's `sharp`), pushed the
-    // other way: a beat hazes it softer, a hat snaps it thinner.
-    family: "Fog",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0, // keeps the default look
-    // Taste, so no auto table (same reasoning as causticDensity).
-    drive: { default: "anim.hats" },
-  },
-  {
-    key: "flash",
-    label: "Beat flash",
-    description: "Overall brightness punch on each beat — pick Level instead of Any hit for a long loud stretch to stay lit rather than flashing once",
-    group: "Look",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.75,
-    // Same reasoning as ripple, for brightness punch instead of ring shape.
-    auto: { attack: 0.3, pulse: 0.2, density: -0.15 },
-    // uBeatPulse directly — a plain Beat default. Used to be a continuous
-    // blend toward uEnergy via a separate "Flash from level" dial; that's
-    // now a discrete alternative source (Level) on this same picker
-    // instead of a second setting.
-    drive: { default: "feature.onset" },
-  },
-  {
-    key: "flare",
-    label: "Flare",
-    description: "How hard the brightest crests burn white on each hat or cymbal hit; dim water stays dim",
-    group: "Look",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0, // keeps the default look
-    // Taste, so no auto table (same reasoning as causticDensity).
-    drive: { default: "anim.hats" },
-  },
-  {
-    key: "contour",
-    label: "Contour",
-    description: "On each new chord or stab the light snaps into flat steps with a bright line along each edge, like a contour map, then melts back",
-    group: "Look",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.8,
-    // Taste, so no auto table (same reasoning as causticDensity).
-    drive: { default: "anim.chordOnset" },
-  },
-  {
-    key: "levelGlow",
-    label: "Level glow",
-    description: "The whole pool brightens with whatever is wired in, Level by default; 0 = loudness no longer brightens it",
-    group: "Look",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.5, // 0.5 on this dial was the scene's old fixed level brightening (LEVEL_GLOW_GAIN)
-    // The brightness that used to ride uEnergy with no setting at all (#449).
-    // A plain Level default reads exactly what uEnergy did (signals.ts
-    // header), so existing looks are unchanged. A multiply, not a lift: this
-    // brightening exists only with music, so an unplugged jack reads 0 and
-    // the glow goes, like Beat flash. No auto table, because this is taste.
-    drive: { default: "anim.energy" },
-  },
-  {
-    key: "centroidHue",
-    label: "Spectral hue",
-    description: "Colours lean one way when the mix is brighter than usual for this track, the other way when it's darker",
-    group: "Look",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.68,
-    // Already music-driven by construction (it reads the live centroid
-    // directly, see FRAG's huePhase) — no auto table needed on top of that.
-    reads: ["anim.centroid"],
   },
   {
     key: "colourStyle",
@@ -475,6 +324,51 @@ const SETTINGS: SceneSetting[] = [
     // Indexes match COLOUR_SHADES / COLOUR_RAINBOW, which FRAG branches on.
     // A taste pick, so no auto table and no drive.
     options: ["Shades", "Shades + accent", "Rainbow"],
+  },
+  {
+    key: "fog",
+    label: "Fog",
+    description: "How hazy and soft the ridges sit at rest, between beats",
+    group: "Look",
+    // Fog, Fog pulse and Tighten all set the ridges' sharpness: how hazy
+    // they sit at rest, how much haze a beat adds on top, and how thin a hat
+    // snaps them — so they render in one shared colour family (see
+    // sceneSettings.ts's `family`).
+    family: "Fog",
+    min: 0,
+    max: 0.75, // past it the haze joins up and no dark water is left
+    step: 0.05,
+    default: 0.3,
+    // A busy mix wants the filaments legible (less fog); a dark mix reads as
+    // moodier with more haze around them.
+    auto: { density: -0.4, brightness: -0.27 },
+  },
+  {
+    key: "flash",
+    label: "Beat flash",
+    description: "How hard the filaments light up on each kick — pick Level instead of Kick for a long loud stretch to stay lit rather than flashing once",
+    group: "Look",
+    min: 0,
+    max: 1,
+    step: 0.05,
+    default: 0.55,
+    // Same reasoning as ripple, for brightness punch instead of ring shape.
+    auto: { attack: 0.3, pulse: 0.2, density: -0.15 },
+    // Kick, not Any hit: only three flashes a second may show (limitFlashes), and
+    // off-beat hits take them from the kicks.
+    drive: { default: "anim.kickOnset" },
+  },
+  {
+    key: "contour",
+    label: "Contour",
+    description: "On each new chord or stab the light snaps into flat steps with a bright line along each edge, like a contour map, then melts back",
+    group: "Look",
+    min: 0,
+    max: 1,
+    step: 0.05,
+    default: 0.5,
+    // Taste, so no auto table (same reasoning as causticDensity).
+    drive: { default: "anim.chordOnset" },
   },
   SPARKLE,
   {
@@ -492,18 +386,75 @@ const SETTINGS: SceneSetting[] = [
     options: SPARKLE_EFFECTS,
   },
   {
-    key: "sparkleGrain",
-    label: "Grain size",
-    description: "How coarse each Grain glint is; Prism and Run don't use it",
+    key: "focus",
+    label: "Fog pulse",
+    description: "How much a beat hazes the ridges softer than their resting state; 0 = no pulse at all",
+    group: "Look",
+    family: "Fog",
+    min: 0,
+    max: 1.5,
+    step: 0.05,
+    default: 0.5,
+    advanced: true,
+    // Beat-haze only reads as a pulse on music with actual beats to pulse
+    // to. The auto *weights* are kept low (not the ~0.9 that `pulse` alone
+    // would floor near on almost any locked-tempo track — 60% tempoLock
+    // saturates for basically all steady music) so Auto can't walk the
+    // resolved value the rest of the way to sitting near 1 all track, where
+    // every hit would pull the same near-max haze rather than responding to
+    // a specific one — the resting look itself never moves with this slider
+    // (see the Fog setting above and focusSharp below), so the old worry
+    // about pinning the *floor* doesn't apply any more, but a saturated
+    // pulse is just as flat a result.
+    auto: { pulse: 0.135, attack: 0.1 },
+    // uBeatPulse directly — a plain Beat default.
+    drive: { default: "feature.onset" },
+  },
+  {
+    key: "tighten",
+    label: "Tighten",
+    description: "How sharp and thin the filaments snap on each hat or cymbal hit, then relax",
+    group: "Look",
+    // The ridge sharpness Fog and Fog pulse set (FRAG's `sharp`), pushed the
+    // other way: a beat hazes it softer, a hat snaps it thinner.
+    family: "Fog",
+    min: 0,
+    max: 1,
+    step: 0.05,
+    default: 0, // keeps the default look
+    advanced: true,
+    // Taste, so no auto table (same reasoning as causticDensity).
+    drive: { default: "anim.hats" },
+  },
+  {
+    key: "flare",
+    label: "Flare",
+    description: "How hard the filaments burn white on each hat or cymbal hit; dark water stays dark",
     group: "Look",
     min: 0,
     max: 1,
     step: 0.05,
-    default: 0.11, // 0.5 on this dial was the old fixed noise scale of 38.0
-    // Left off the master: glint size reads as a taste choice, not an
-    // intensity one, and tying it to SPARKLE would make "stronger" also
-    // silently resize every glint.
-    macro: { driver: SPARKLE, weight: 0 },
+    default: 0, // keeps the default look
+    advanced: true,
+    // Taste, so no auto table (same reasoning as causticDensity).
+    drive: { default: "anim.hats" },
+  },
+  {
+    key: "levelGlow",
+    label: "Level glow",
+    description: "How far the filaments brighten with whatever is wired in, Level by default; 0 = loudness no longer brightens them",
+    group: "Look",
+    min: 0,
+    max: 1,
+    step: 0.05,
+    default: 0.5, // 0.5 on this dial was the scene's old fixed level brightening (LEVEL_GLOW_GAIN)
+    advanced: true,
+    // The brightness that used to ride uEnergy with no setting at all (#449).
+    // A plain Level default reads exactly what uEnergy did (signals.ts
+    // header), so existing looks are unchanged. A multiply, not a lift: this
+    // brightening exists only with music, so an unplugged jack reads 0 and
+    // the glow goes, like Beat flash. No auto table, because this is taste.
+    drive: { default: "anim.energy" },
   },
   {
     key: "sparkleAdapt",
@@ -517,6 +468,7 @@ const SETTINGS: SceneSetting[] = [
     default: MODE_BASIC,
     type: "enum",
     options: SPARKLE_MODES,
+    advanced: true,
   },
   // Dev-only from here (SceneSetting.dev): the Basic shape's pick and dials,
   // then the fine constants under the Sparkle knob. Time and count dials opt
@@ -687,6 +639,22 @@ const SETTINGS: SceneSetting[] = [
     macro: { driver: SPARKLE, weight: 0.35 },
   },
   {
+    key: "sparkleGrain",
+    label: "Grain size",
+    description: "How coarse each Grain glint is; Prism and Run don't use it",
+    group: "Look",
+    min: 0,
+    max: 1,
+    step: 0.05,
+    default: 0.11, // 0.5 on this dial was the old fixed noise scale of 38.0
+    advanced: true,
+    // Left off the master: glint size reads as a taste choice, not an
+    // intensity one, and tying it to SPARKLE would make "stronger" also
+    // silently resize every glint.
+    dev: true,
+    macro: { driver: SPARKLE, weight: 0 },
+  },
+  {
     key: "sparkleWarp",
     label: "Sparkle distortion",
     description: "How curved and warped the glint pattern reads, independent of the ridges' own warp",
@@ -732,6 +700,7 @@ export const card: SceneCard = {
   id: "caustics",
   name: "Caustics",
   settings: SETTINGS,
+  finish: 0.5,
 };
 
 export const loadBody = (): Promise<Scene> => import("./caustics.ts").then((m) => m.causticsScene);
