@@ -95,15 +95,15 @@ const ICONS = {
 const DROP_WORDS = {
   song: ["Drop to play", "The song stays on this device"],
   photo: ["Drop to show", "The photo stays on this device"],
-  any: ["Drop a song or a photo", "It stays on this device"],
+  clip: ["Drop to show", "The clip stays on this device"],
+  any: ["Drop a song, a photo or a clip", "It stays on this device"],
 };
 
 /** Before the drop a browser tells no more than each file's type, and that not always. */
 function dropWords(held: DataTransfer): string[] {
   const types = [...held.items].map((item) => item.type);
-  if (types.length > 0 && types.every((type) => type.startsWith("image/"))) return DROP_WORDS.photo;
-  if (types.length > 0 && types.every((type) => type.startsWith("audio/"))) return DROP_WORDS.song;
-  return DROP_WORDS.any;
+  const all = (kind: string): boolean => types.length > 0 && types.every((type) => type.startsWith(kind));
+  return all("image/") ? DROP_WORDS.photo : all("video/") ? DROP_WORDS.clip : all("audio/") ? DROP_WORDS.song : DROP_WORDS.any;
 }
 
 /** Firefox says only every third of a second that a file is still held over the window. */

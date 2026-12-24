@@ -1,11 +1,13 @@
-import { readPhotoFile } from "../render/photoFile.ts";
-import { addUserPhoto, getUserPhotos, onUserPhotos, showUserPhoto } from "../render/userPhotos.ts";
+import { hasCameras, openCamera, stopCamera } from "../render/camera.ts";
+import { isClipFile, readClipFile, readPhotoFile } from "../render/photoFile.ts";
+import { addUserCamera, addUserPhoto, getUserPhotos, onUserPhotos, removeUserPhoto, showUserPhoto, type UserPhoto } from "../render/userPhotos.ts";
 import { FONT_LABEL, FONT_MONO } from "./controlsTheme.ts";
 
 /**
- * How the visitor's own photos get in: picked here, or handed over by whoever
- * took a drop or a paste (app.ts). And the invitation on the picture while
- * there are none, up only as long as the page's other buttons are.
+ * How the visitor's own photos and clips get in: picked here, or handed over by
+ * whoever took a drop or a paste (app.ts). How a camera is turned on. And the
+ * invitation on the picture while there are none, up only as long as the page's
+ * other buttons are.
  *
  * Loaded after the first picture (src/lateModule.ts).
  */
@@ -25,6 +27,7 @@ body.chrome-idle #photoInvite { opacity: 0; pointer-events: none; }
 @media (hover: none) { #photoInvite small span { display: none; } }
 /* On the desk the scene is the NEXT monitor (desk/deskTheme.ts). */
 body.desk #photoInvite { left: calc(16px + var(--desk-mon-w) / 2); top: calc(54px + var(--desk-mon-h) / 2); max-width: calc(var(--desk-mon-w) - 24px); }
+#photoInvite div { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 #photoInvite button {
   padding: 11px 20px; border: 1px solid rgba(255, 255, 255, 0.32); border-radius: 3px;
   background: rgba(255, 255, 255, 0.08); color: inherit; font: 500 15px/1.2 ${FONT_LABEL}; cursor: pointer;
@@ -33,27 +36,56 @@ body.desk #photoInvite { left: calc(16px + var(--desk-mon-w) / 2); top: calc(54p
 #photoInvite small { font: 400 11px/1.4 ${FONT_MONO}; letter-spacing: 0.04em; text-align: center; color: rgba(255, 255, 255, 0.7); }
 `;
 
-/** Takes picture files in. The first one goes up, the rest behind it. */
-export async function addPhotos(files: readonly File[]): Promise<{ added: number; refused: string[] }> {
+/** Takes picture and video files in. The first one goes up, the rest behind it.
+ *  `refused` can't be opened here, and for `brief` the browser has no room: they are here until the page closes. */
+export async function addPhotos(files: readonly File[]): Promise<{ added: number; refused: string[]; brief: string[] }> {
   let added = 0;
   const refused: string[] = [];
+  const brief: string[] = [];
   for (const file of files) {
-    const photo = await readPhotoFile(file);
-    if (photo) await addUserPhoto(photo, added++ === 0);
-    else refused.push(file.name);
+    const photo = await (isClipFile(file) ? readClipFile(file) : readPhotoFile(file));
+    if (!photo) refused.push(file.name);
+    else if (!(await addUserPhoto(photo, added++ === 0))) brief.push(file.name);
   }
   // Only which photo is up makes the pop-out differ, so a Play pressed while
   // the others were still coming in can be pressed again for them.
   const { up } = getUserPhotos();
   if (added > 1 && up) showUserPhoto(up);
-  return { added, refused };
+  return { added, refused, brief };
 }
+
+/** Turns a camera on and puts it up: `device`, or the one the browser picks, in the place of `instead`. Gives what went wrong, in words, or "". */
+export async function turnCameraOn(device = "", instead?: UserPhoto): Promise<string> {
+  if (instead?.device) stopCamera(instead.device);
+  try {
+    const camera = await openCamera(device);
+    const { width = 16, height = 9 } = camera.stream.getVideoTracks()[0]!.getSettings();
+    addUserCamera({ device: camera.device, w: width, h: height }, instead?.id);
+    camera.letGo(); // the scene has taken it before it goes off
+    return "";
+  } catch (err) {
+    if (instead) removeUserPhoto(instead.id);
+    return CAMERA_TROUBLE[(err as { name?: string } | null)?.name ?? ""] ?? "The camera doesn't start.";
+  }
+}
+
+const BLOCKED = "The camera is blocked. Allow it for this page in the browser, and for the browser in this device's privacy settings.";
+const NO_CAMERA = "The browser finds no camera here.";
+const TAKEN = "Another program has the camera.";
+const CAMERA_TROUBLE: Record<string, string> = {
+  NotAllowedError: BLOCKED,
+  SecurityError: BLOCKED,
+  NotFoundError: NO_CAMERA,
+  OverconstrainedError: NO_CAMERA,
+  NotReadableError: TAKEN,
+  AbortError: TAKEN,
+};
 
 let picker: HTMLInputElement | null = null;
 
-/** Opens the system's picker, where a phone also offers its camera. Call it inside a click. */
+/** Opens the system's picker, where a phone also offers to take one. Call it inside a click. */
 export function pickPhotos(onFiles: (files: File[]) => void): void {
-  picker ??= Object.assign(document.createElement("input"), { type: "file", accept: "image/*", multiple: true });
+  picker ??= Object.assign(document.createElement("input"), { type: "file", accept: "image/*,video/*", multiple: true });
   const input = picker;
   input.onchange = () => {
     const files = [...(input.files ?? [])];
@@ -79,11 +111,21 @@ export function invitePhotos(on: boolean, onFiles: (files: File[]) => void): voi
     document.head.append(style);
     invite = document.createElement("div");
     invite.id = "photoInvite";
-    const button = Object.assign(document.createElement("button"), { type: "button", textContent: "Pick a photo" });
-    button.addEventListener("click", () => pickPhotos(onFiles));
+    const button = (textContent: string, onClick: () => void): HTMLButtonElement => {
+      const el = Object.assign(document.createElement("button"), { type: "button", textContent });
+      el.addEventListener("click", onClick);
+      return el;
+    };
+    const buttons = document.createElement("div");
     const small = document.createElement("small");
     small.append(Object.assign(document.createElement("span"), { textContent: "or drop one here, or paste it. " }), "It stays on this device.");
-    invite.append(button, small);
+    buttons.append(button("Pick a photo or clip", () => pickPhotos(onFiles)));
+    const useCamera = async (): Promise<void> => {
+      const trouble = await turnCameraOn();
+      if (trouble) small.textContent = trouble;
+    };
+    if (hasCameras()) buttons.append(button("Use the camera", () => void useCamera()));
+    invite.append(buttons, small);
     document.body.append(invite);
     onUserPhotos(paint);
   }

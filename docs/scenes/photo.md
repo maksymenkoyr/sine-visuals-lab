@@ -2,8 +2,8 @@
 
 A picture of the visitor's own fills the screen and moves with the music: the
 near parts stand out from the far ones, it sways with the bar and steps closer
-on a kick. Until there is a photo, a lake in the evening hangs in its place.
-In development.
+on a kick. It can be a photo, a clip that plays silently, or the camera. Until
+there is one, a lake in the evening hangs in its place. In development.
 
 ## Where the code is
 
@@ -12,17 +12,24 @@ In development.
   bulges where the photo is near, seen by an eye that moves), `postcard.ts`
   (the lake).
 - `src/render/photoRelief.ts`: the guess at what is near in a photo.
-- `src/render/userPhotos.ts`: where the photos are kept.
-  `src/render/photoFile.ts` reads a file, `src/render/photoTexture.ts` puts
-  photos on the graphics card and steps through them.
-- `src/ui/photoDesk.ts`: picking photos, and the invitation while there are
-  none. `src/ui/widgets/photos.ts`: the Photos rows in the panel. Dropping and
+- `src/render/userPhotos.ts`: where the photos and clips are kept, and which
+  cameras are on. `src/render/photoFile.ts` reads a file,
+  `src/render/photoTexture.ts` puts a picture on the graphics card, and
+  `src/render/photoRoll.ts` steps through them.
+- `src/render/livePicture.ts`: clips and cameras as pictures that move, from
+  `src/render/film.ts` (a video) and `src/render/camera.ts` (this device's
+  cameras).
+- `src/ui/photoDesk.ts`: picking photos and clips, turning a camera on, and the
+  invitation while there are none. `src/ui/widgets/photos.ts`: their rows in
+  the panel. Dropping and
   pasting are `src/ui/songBar.ts`'s, for songs and photos alike;
   `hangPhotos` in `src/app.ts` then opens this scene.
-- Tests: `tests/userPhotos.test.ts`, `tests/photoScene.test.ts`.
+- Tests: `tests/userPhotos.test.ts`, `tests/photoScene.test.ts`,
+  `tests/camera.test.ts`.
 
-A photo never leaves the visitor's browser. It isn't part of a room's look or
-of a saved look: a TV, or another device with the same look, shows the lake.
+None of them ever leaves the visitor's browser. They aren't part of a room's
+look or of a saved look: a TV, or another device with the same look, shows the
+lake.
 
 ## References
 
@@ -64,6 +71,13 @@ sweep past a place make it flash: with every setting at its highest it reaches
   (`createSwing`), not round the middle of the scale. The bar's wave reads 0
   when there is no beat, and the photo hung turned to one side all through a
   silence.
+- 2026-12-24: the depth of a clip and of the camera is one fixed relief, the
+  middle and the ground, not a guess from their frames: a guess would jump
+  about with them, and reading each frame back stops the page for up to 20 ms.
+- 2026-12-24: a camera stays off after a reload until somebody turns it on
+  again. No page opens one by itself.
+- 2026-12-24: a clip has no sound here. The music comes from the source the
+  visitor picked.
 
 ## Tuning notes
 
@@ -74,11 +88,13 @@ sweep past a place make it flash: with every setting at its highest it reaches
 
 ## Known issues and next steps
 
-- A TV in the room can't get the photos yet.
-- Clips and the camera, and a photo laid over another scene, are the next
-  parts of #872.
-- Each window steps through the photos for itself, so this page and the
-  pop-out can drift apart until one is picked by hand.
+- A TV in the room can't get the pictures yet.
+- A photo laid over another scene is the next part of #872.
+- Each window steps through them for itself, so this page and the pop-out can
+  drift apart until one is picked by hand.
+- Firefox and Safari ask for the camera once more in the pop-out.
+- Never tried on a real phone's cameras or on Windows; tried with made-up
+  cameras in Chromium, Firefox and WebKit.
 
 ## Materials
 
@@ -86,10 +102,12 @@ Nothing outside this repo: the lake is drawn by `postcard.ts`.
 
 ## Resume here
 
-`npm run dev`, then `/?audio=synthetic&bpm=120#/v/photo`. Drop a picture on
-the page. To add one from a script, import `/src/render/photoFile.ts` and
-`/src/render/userPhotos.ts` from the dev server in the page.
+`npm run dev`, then `/?audio=synthetic&bpm=120#/v/photo`. Drop a picture or a
+video on the page. To add one from a script, import `/src/render/photoFile.ts`
+and `/src/render/userPhotos.ts` from the dev server in the page. Chromium has a
+made-up camera with `--use-fake-device-for-media-stream`.
 
 ## History
 
 - The pull request that closes the first part of #872: the scene.
+- The second part of #872: clips and the camera.

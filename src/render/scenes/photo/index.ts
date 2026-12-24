@@ -13,7 +13,8 @@
  */
 import { createFullscreenScene } from "../../fullscreenScene.ts";
 import type { GLProgram } from "../../gl.ts";
-import { createPhotoRoll, freePhoto, uploadPhoto, type PhotoRoll, type PhotoTexture } from "../../photoTexture.ts";
+import { createPhotoRoll, type PhotoRoll } from "../../photoRoll.ts";
+import { freePhoto, uploadPhoto, type PhotoTexture } from "../../photoTexture.ts";
 import type { Scene, SceneContext, Viewport } from "../../scene.ts";
 import { card, FIT_FILL, FIT_WHOLE } from "./card.ts";
 import { PHOTO_FRAG } from "./glsl.ts";
@@ -91,7 +92,8 @@ function place(photo: PhotoTexture, screen: number): { sheet: [number, number, n
   // What the screen cuts off comes by in time; a photo shown whole only floats a little.
   const roomX = whole ? 0.02 : (w - screen * spare) / 2;
   const roomY = whole ? 0.01 : (h - spare) / 2;
-  return { sheet: [w, h, roomX * drift * Math.sin(clock * 0.11), roomY * drift * Math.sin(clock * 0.09 + 0.6)], whole };
+  // glsl.ts reads a width below 0 as a mirror.
+  return { sheet: [photo.mirrored ? -w : w, h, roomX * drift * Math.sin(clock * 0.11), roomY * drift * Math.sin(clock * 0.09 + 0.6)], whole };
 }
 
 function hangPostcard(gl: WebGL2RenderingContext): PhotoTexture {
@@ -150,7 +152,8 @@ const drawn = createFullscreenScene(card.id, card.name, PHOTO_FRAG, {
     gl.activeTexture(gl.TEXTURE0);
   },
   onInit() {
-    // After a lost graphics context these belong to the old one, and there is nothing left to free.
+    // After a lost graphics context these belong to the old one. There is nothing left to free there, but clips and cameras still run.
+    roll?.dispose();
     roll = postcard = bare = shown = from = null;
   },
   onDispose({ gl }) {

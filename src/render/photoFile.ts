@@ -1,8 +1,11 @@
+import { openFilm } from "./film.ts";
+
 /**
  * Reads a picture file the way it is meant to be seen (upright, whatever way
  * the phone was held) and makes it small enough to keep and to draw. A photo of
  * 48 megapixels would not fit a phone's graphics memory, and no screen here
- * shows more than KEEP_SIDE of it.
+ * shows more than KEEP_SIDE of it. A clip stays as it is: nothing here could
+ * make it smaller without playing it through.
  *
  * Browser-only (Image, canvas).
  */
@@ -29,6 +32,18 @@ export async function readPhotoFile(file: Blob): Promise<{ file: Blob; w: number
   ctx.drawImage(image, 0, 0, w, h);
   const kept = await encode(canvas, /png|webp|gif|avif|svg/.test(file.type) && hasHoles(ctx, w, h));
   return kept && { file: kept, w, h };
+}
+
+/** Whether a file is a clip, by what the system calls it or how its name ends. */
+export const isClipFile = ({ name, type }: Pick<File, "name" | "type">): boolean => type.startsWith("video/") || /\.(mp4|m4v|mov|webm|mkv|avi|ogv)$/i.test(name);
+
+/** Null for a clip this browser can't play, or that has only sound in it. */
+export async function readClipFile(file: Blob): Promise<{ file: Blob; w: number; h: number; kind: "clip" } | null> {
+  const film = await openFilm(file);
+  if (!film) return null;
+  const { videoWidth: w, videoHeight: h } = film.video;
+  film.close();
+  return { file, w, h, kind: "clip" };
 }
 
 /** An <img> and not createImageBitmap: every browser turns it upright, and it takes SVG. */

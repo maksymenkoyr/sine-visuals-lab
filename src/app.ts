@@ -1979,7 +1979,8 @@ async function hangPhotos(files: File[]): Promise<void> {
   await photoDesk.load();
   const taken = await photoDesk.now()?.addPhotos(files);
   if (!taken) return;
-  if (taken.refused.length > 0) deviceMenu?.say(`Neither a song nor a photo this browser can open: ${taken.refused.join(", ")}`);
+  if (taken.refused.length > 0) deviceMenu?.say(`Not a song, a photo or a clip this browser can open: ${taken.refused.join(", ")}`);
+  else if (taken.brief.length > 0) deviceMenu?.say(`No room to keep ${taken.brief.join(", ")}: it goes when this page closes`);
   const next = getScene(PHOTO_SCENE);
   if (taken.added === 0 || !next) return;
   if (inViz) pickSceneFromList(PHOTO_SCENE);
