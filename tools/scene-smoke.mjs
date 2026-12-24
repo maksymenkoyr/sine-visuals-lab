@@ -21,9 +21,9 @@
 // if that checkout makes them part of a local dist/. --software forces
 // SwiftShader so a Mac behaves like a GitHub runner, which has no GPU.
 //
-// Console allowlist (ALLOWED_CONSOLE): the browser's own "Failed to load
-// resource" line for the pairing Worker, which is not running here and which
-// the app tolerates. Nothing else is allowed.
+// Console allowlist (ALLOWED_CONSOLE): the browser's own lines about the pairing
+// Worker, which is not running here and which the app tolerates: a request and a
+// socket it refused. Nothing else is allowed.
 import { existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -42,11 +42,15 @@ const SETTLE_MS = 2_000;
 const SETTLE_FRAMES = 10;
 const MAX_BLANK_SPREAD = 2;
 const MAX_TEXT = 600;
-const VIEWPORT = { width: 640, height: 360 };
+// Small on purpose: a runner draws without a GPU, so each pixel costs time, and a scene that doesn't
+// compile, throws or stays blank does so at any size.
+const VIEWPORT = { width: 320, height: 180 };
 
-// Matched on the message's own source URL and text, never on the text alone.
+// Each names the address the page couldn't reach, so nothing else gets past: for
+// a request it is the message's own source URL, for a socket it is in the text.
 const ALLOWED_CONSOLE = [
   { urlPrefix: "https://localhost:8787/api/room", text: /Failed to load resource/ },
+  { urlPrefix: "", text: /^WebSocket connection to 'wss:\/\/localhost:8787\/api\/room\// },
 ];
 
 const argv = process.argv.slice(2);

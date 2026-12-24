@@ -266,7 +266,8 @@ export function noteMouseUse(id: string): void {
  *  tip cooldown above (a different message, for a different reason) — a
  *  tip can still land right after it. */
 export function welcomeOnce(): void {
-  if (cache.welcomed) return;
+  // Nothing to press on a phone.
+  if (cache.welcomed || matchMedia("(hover: none)").matches) return;
   cache = { ...cache, welcomed: true };
   persist();
   onTip?.("Press ? for shortcuts · hold Shift to see them all");

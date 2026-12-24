@@ -4832,6 +4832,9 @@ export function createDeviceMenu(deps: DeviceMenuDeps): DeviceMenu {
   let toastTimer: ReturnType<typeof setTimeout> | null = null;
   function showToast(text: string, durationMs = 2200): void {
     toastEl.textContent = text;
+    // Above the card that asks for a sound source while it's up (index.html), so its text stays readable.
+    const sourceCard = document.getElementById("audioPrompt")?.getBoundingClientRect();
+    toastEl.style.bottom = sourceCard?.height ? `${innerHeight - sourceCard.top + 10}px` : "";
     toastEl.classList.add("vc-toast-show");
     if (toastTimer) clearTimeout(toastTimer);
     toastTimer = setTimeout(() => toastEl.classList.remove("vc-toast-show"), durationMs);

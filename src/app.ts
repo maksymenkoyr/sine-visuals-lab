@@ -99,6 +99,7 @@ import {
   setSourceWeight,
   togglePatchSource,
 } from "./render/driveStore.ts";
+import { drawnEntry } from "./render/drawnEntry.ts";
 import { createSyntheticFeed, type SyntheticFeed } from "./audio/synthetic.ts";
 import { createQualityGovernor, type QualityGovernor } from "./render/governor.ts";
 import { createCompositor, type Compositor, type RenderOutcome } from "./render/compositor.ts";
@@ -256,19 +257,20 @@ import {
 } from "./render/autoTune.ts";
 import {
   ControllerConnection,
-  createRoomCode,
   HostConnection,
   RendererConnection,
   type RosterEntry,
   type VisualSample,
 } from "./net/room.ts";
 import { WORKER_ORIGIN } from "./net/config.ts";
+import { clockTime, serverOffText } from "./net/allowance.ts";
 import { earsChange, listensOwn } from "./net/ears.ts";
 import { recordsFromRoster } from "./net/roomMessages.ts";
 import { applyDeviceSet, followersOf, ownerId, type Ears } from "../server/roomDevices.ts";
+import { newRoomCode } from "../server/roomRules.ts";
 import { realStorage } from "./net/realStorage.ts";
 import { captureRoomStorage, applyRoomStorage, applySyncedStorage, reloadSyncedStores } from "./net/syncedStores.ts";
-import { isLookKey, takeRow, type LookRow } from "./net/lookDiff.ts";
+import { isLookKey, pictureKey, takeRow, type LookRow } from "./net/lookDiff.ts";
 import { describeRow, type RowNames } from "./ui/desk/rowWords.ts";
 import { driveSourceColor, driveSourceLabel } from "./ui/driveSources.ts";
 import { createMainPlay, type MainPlay } from "./net/mainPlay.ts";
@@ -745,6 +747,7 @@ function applyDesk(): void {
         bpmText: deskBpmText,
         playList: {
           looks: () => outputBridge?.looks?.() ?? { next: null, live: null },
+          reading: drawnEntry,
           send: (state, glideMs) => {
             outputBridge?.sendState?.(state, glideMs);
           },
@@ -761,12 +764,12 @@ function applyDesk(): void {
             deviceMenu?.sceneChanged();
           },
           dropPalette: (id) => applyCarriedPalette(id),
-          dropScene: (live) => {
+          dropScene: (look) => {
             // Only the look's own keys: the shelves (saved Looks, the Set) are
             // this window's and LIVE holds an older copy of them.
-            applySyncedStorage(live.storage, localStorage, isLookKey);
-            applyCarriedPalette(live.palette);
-            const next = getScene(live.scene);
+            applySyncedStorage(look.storage, localStorage, isLookKey);
+            applyCarriedPalette(look.palette);
+            const next = getScene(look.scene);
             if (next && next.id !== scene.id) {
               if (presetAllows(next, effectivePreset())) applyScene(next);
               else showHud("scene unavailable on this device", true);
@@ -2172,6 +2175,11 @@ function wireRoomControls(conn: AnyConn, invite: () => RoomInvite | null, owner:
         }
       : undefined,
     invite,
+    offText: () => {
+      if (conn.offUntil === null) return null;
+      return serverOffText(conn.offUntil) + (owner ? " Everything on this laptop works as usual." : "");
+    },
+    onConnection: (cb) => conn.onState(cb),
     adoptTv: ownRoomKey ? adoptTvByCode : undefined,
     finish: owner
       ? { label: "Reset room", confirm: "Click again: every device pairs again", run: resetRoom }
@@ -2189,6 +2197,7 @@ function wireRoomControls(conn: AnyConn, invite: () => RoomInvite | null, owner:
   // ignores `deviceSet` without a reply, so its controls would do nothing.
   if (conn.keyed) {
     panelBtn.style.display = "block";
+    document.body.classList.add("has-room-button"); // index.html: where the badge may give way
     panelBtn.addEventListener("click", () => view.toggle());
   }
 
@@ -2244,7 +2253,7 @@ async function openHostRoom(): Promise<HostRoomSession> {
   const lockHeld = await takeHostRoomLock();
   const plan = planHostRoom(readSession("host", realStorage), Date.now(), lockHeld);
   if (plan.kind === "resume") return plan.session;
-  const session: HostRoomSession = { room: await createRoomCode(), hostKey: newKey(), roomKey: newKey(), ts: Date.now() };
+  const session: HostRoomSession = { room: newRoomCode(), hostKey: newKey(), roomKey: newKey(), ts: Date.now() };
   if (lockHeld) writeSession("host", session, realStorage);
   return session;
 }
@@ -2346,7 +2355,7 @@ const SCREEN_JOIN_WAIT_MS = 10_000;
 function showScanLaptopNotice(): void {
   showPairingNotice(
     "Now scan the QR on the laptop",
-    "The screen is waiting. On the laptop, click the room code at the top right to show the QR.",
+    "The screen is waiting. On the laptop, click ROOM (or the room code) to show the QR.",
   );
 }
 
@@ -2407,7 +2416,11 @@ async function adoptScreen(
   if (wait.kind !== "ready") {
     writeSession("pending", { slot, nonce, ts: Date.now() }, realStorage);
     // A refused join has already stopped the page with its own notice (startController).
-    if (wait.kind === "no-host") showScanLaptopNotice();
+    if (wait.kind === "no-host") {
+      // On a used-up day the laptop has no QR to scan either.
+      if (conn.offUntil === null) showScanLaptopNotice();
+      else showHud(serverOffText(conn.offUntil), true);
+    }
     return;
   }
   const known = rendererIds(wait.roster);
@@ -2424,7 +2437,9 @@ async function adoptScreen(
   if (outcome !== "ok") {
     stopWatching();
     showHud(
-      outcome === "no-screen"
+      typeof outcome === "object"
+        ? serverOffText(outcome.offUntil)
+        : outcome === "no-screen"
         ? "That screen isn't waiting.\nCheck it still shows the code,\nthen scan it again."
         : outcome === "throttled"
           ? "Too many tries.\nWait a minute, then scan the screen again."
@@ -2506,10 +2521,44 @@ function startController(
   if (request) void adoptScreen(conn, target.room, target.key, request.slot, request.nonce, adopt !== null);
 }
 
+/** The badge of every member but a phone controller: the room's code, then what
+ *  is wrong with its connection. Only a keyed one dials again after a drop. */
+function paintRoomBadge(code: string, conn: AnyConn): void {
+  let wrong = "";
+  const paint = (): void => {
+    roomCodeEl.textContent = conn.offUntil === null ? `room: ${code}${wrong}` : `pairing is back at ${clockTime(conn.offUntil)}`;
+  };
+  conn.onState((s) => {
+    if (s === "open") wrong = "";
+    else if (s === "closed" && conn.keyed) wrong = " · reconnecting";
+    else if (s === "denied" && conn.keyed) wrong = " · closed";
+    paint();
+  });
+  paint();
+}
+
+/** Says it over the picture too when the server goes off under a room in use:
+ *  the badge alone is easy to miss. A phone can do little without the laptop, so
+ *  there it stays up until the server is back. */
+function announceServerOff(conn: AnyConn): void {
+  let inUse = isController;
+  let shown = false;
+  conn.onState((s) => {
+    if (s === "off" && inUse) {
+      showHud(serverOffText(conn.offUntil!), isController);
+      shown = isController;
+    } else if (s === "open") {
+      inUse = true;
+      if (shown) showHud("Connected again");
+      shown = false;
+    }
+  });
+}
+
 /** The phone controller's room badge (net/controllerPreview.ts has the words). */
 function paintControllerBadge(): void {
   if (!controllerConn || !roomCode) return;
-  roomCodeEl.textContent = controllerBadgeText(roomCode, controllerConn.state, laptopWaiting);
+  roomCodeEl.textContent = controllerBadgeText(roomCode, controllerConn.state, laptopWaiting, controllerConn.offUntil);
 }
 
 function setLaptopWaiting(waiting: boolean): void {
@@ -2690,7 +2739,7 @@ async function boot(): Promise<void> {
   }
   if (plan.kind === "need-pairing") {
     // Never quietly become a second host and ask for the mic.
-    showPairingNotice("Scan the QR on the laptop again", "On the laptop, click the room code at the top right to show it.");
+    showPairingNotice("Scan the QR on the laptop again", "On the laptop, click ROOM (or the room code) to show it.");
     return;
   }
   let controllerTarget: { room: string; key: string; keyFromUrl: boolean } | null = null;
@@ -2714,12 +2763,6 @@ async function boot(): Promise<void> {
   if (plan.kind !== "adopt" && params.get("room") && !("room" in plan)) {
     console.warn("Ignoring a malformed ?room= code:", params.get("room"));
   }
-  // Sent now so its round trip overlaps detectQuality()'s benchmark; awaited (with
-  // the solo fallback) where the room is wired. The catch only silences the
-  // unhandled-rejection warning meanwhile.
-  const hostRoomPromise = plan.kind === "host-new" ? openHostRoom() : null;
-  hostRoomPromise?.catch(() => {});
-
   if (params.get("audio") === "synthetic") {
     const bpm = Number(params.get("bpm"));
     syntheticFeed = createSyntheticFeed({ bpm: Number.isFinite(bpm) && bpm > 0 ? bpm : undefined });
@@ -2782,7 +2825,7 @@ async function boot(): Promise<void> {
           if (s === "denied") showHud(`Room ${plan.room} needs its QR, a code alone can't join it.\nClick the room code to leave it.`, true);
         });
       } else {
-        const hostRoom = await hostRoomPromise!;
+        const hostRoom = await openHostRoom();
         roomCode = hostRoom.room;
         hostRoomKey = hostRoom.roomKey;
         ownRoomKey = hostRoom.roomKey;
@@ -2799,7 +2842,7 @@ async function boot(): Promise<void> {
       }
       mode = "host";
     } catch (err) {
-      console.warn("Room server unreachable, running solo:", err);
+      console.warn("No room, running solo:", err);
       mode = "solo";
       roomCode = null;
     }
@@ -2809,7 +2852,7 @@ async function boot(): Promise<void> {
 
   // A phone controller paints its own badge; every other member gets the room view.
   if ((mode === "host" || mode === "renderer") && roomCode && !isController) {
-    roomCodeEl.textContent = `room: ${roomCode}`;
+    paintRoomBadge(roomCode, activeConn()!);
     roomCodeEl.style.display = "block";
     // A keyed host's badge opens the Room view (wired below). Every other member
     // keeps the pairing overlay: this room's QR + code and a field for another
@@ -2838,6 +2881,7 @@ async function boot(): Promise<void> {
   wireDeviceMenu();
   const conn = activeConn();
   if (conn) wireEars(conn);
+  if (conn) announceServerOff(conn);
   if (conn) pinMediaOncePaired(conn);
   // Same link as the badge overlay: controller link for the laptop's keyed room,
   // plain/watch link for other members.
@@ -2890,6 +2934,7 @@ async function boot(): Promise<void> {
       transport: createBroadcastTransport<ToOutput, ToMain>(),
       look: () => ({ scene: scene.id, palette: palette.id }),
       power: () => outputPower,
+      keyOf: (state) => pictureKey(state, drawnEntry),
     });
     // A pop-out means a show: pin every scene's media for this window's preview
     // too (pinnedAssets.ts header, "Scene media").

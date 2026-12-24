@@ -251,6 +251,9 @@ const stylesheet = `
   /* Panel closed: the root stays up for the Power strip alone, however the card was folded
    * (deviceMenu.ts opens the panel from a click on it). */
   .vc-root:not(.vc-open) { display: flex; }
+  /* Nothing is drawn behind the gallery, so the strip has no frame rate to show, and it would
+   * cover the corner of the source buttons. */
+  body.in-gallery .vc-root:not(.vc-open) { display: none; }
   .vc-root:not(.vc-open) > :not(.vc-cols-wrap),
   .vc-root:not(.vc-open) .vc-cols-wrap > :not(.vc-power-col),
   .vc-root:not(.vc-open) .vc-power-col > :nth-child(n+2) { display: none; }
@@ -288,7 +291,7 @@ const stylesheet = `
   .vc-root {
     flex-direction: column; width: min(320px, 88vw); overflow-y: auto;
     pointer-events: auto;
-    max-height: calc(var(--vc-vh) - 74px);
+    max-height: calc(var(--vc-vh) - 16px - var(--bottom-rows));
   }
   .vc-root > *, .vc-spectrum-col > * { flex-shrink: 0; }
   /* Dissolve the spectrum column so the bands block and the meters become root
@@ -304,6 +307,20 @@ const stylesheet = `
   .vc-cols-wrap.vc-cols-folded > .vc-power-col { display: block; }
   .vc-cols-wrap.vc-cols-folded > .vc-spectrum-col { display: contents; }
   .vc-cols-wrap.vc-cols-folded > .vc-cols-toggle { display: none; }
+}
+/* The glass is see-through, so what the open panel would lie over (index.html) makes way: the card
+ * that asks for a sound source, which the Input card does too; the scene's row of buttons, which
+ * wraps beside the one column and goes away on a phone; beside the meters column the scene's name,
+ * which that row says, and the effect buttons. Each width is where the two would touch. The desk
+ * opens the panel too, but below all of these. */
+@media (max-width: 1250px) { body:not(.desk):has(.vc-root.vc-open) #audioPrompt { display: none !important; } }
+@media (max-width: 920px) { body:not(.desk):has(.vc-root.vc-open) #sceneNav { max-width: calc(100vw - 368px); } }
+@media (max-width: 520px) { body:not(.desk):has(.vc-root.vc-open) #sceneNav { visibility: hidden; } }
+@media (min-width: ${STACK_BELOW_PX + 1}px) {
+  body:not(.desk):has(.vc-root.vc-open) #sceneTag { visibility: hidden; }
+}
+@media (min-width: ${STACK_BELOW_PX + 1}px) and (max-width: 1140px) {
+  body:not(.desk):has(.vc-root.vc-open) #fxBar { left: calc(50% + 75px); }
 }
 
 /* Header margin and pad padding live here, not inline (controlsKit.ts createCard):
@@ -931,7 +948,7 @@ body.vc-keys-reveal [data-keycap]::after {
 
 /* "Pick a setting first": a jack clicked with nothing pinned or previewed (showToast). */
 .vc-toast {
-  position: fixed; left: 50%; bottom: 84px; transform: translate(-50%, 6px);
+  position: fixed; left: 50%; bottom: calc(var(--bottom-rows) + 26px); transform: translate(-50%, 6px);
   background: rgba(8, 11, 10, 0.92); border: 1px solid rgba(255, 255, 255, 0.18); border-radius: 6px;
   padding: 8px 14px; font: 400 12px/1.3 ${FONT_LABEL}; color: #fff; z-index: 32;
   opacity: 0; pointer-events: none; transition: opacity 0.18s ease, transform 0.18s ease;

@@ -1,21 +1,12 @@
 import { Room, type Env } from "./room.ts";
 import { createRateLimiter, rateLimitKey } from "./rateLimit.ts";
+import { newRoomCode } from "./roomRules.ts";
 import { recordUsageBeacon } from "./usage.ts";
 
 export { Room };
 
-// Uppercase letters + digits, minus visually ambiguous ones (0/O, 1/I/L).
-const CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 const ROOM_PATH_RE = /^\/api\/room\/([A-Z2-9]{4})\/ws$/;
 const ADOPT_PATH_RE = /^\/api\/room\/([A-Z2-9]{4})\/adopt$/;
-
-function randomRoomCode(): string {
-  let code = "";
-  for (const b of crypto.getRandomValues(new Uint8Array(4))) {
-    code += CODE_ALPHABET[b % CODE_ALPHABET.length];
-  }
-  return code;
-}
 
 // Permissive CORS: room codes carry no auth/secrets, and in local dev the
 // static site (Vite) and this Worker are necessarily different origins.
@@ -54,6 +45,8 @@ export default {
       return new Response(null, { status: 204, headers: CORS_HEADERS });
     }
 
+    // Pages mint their own codes now (roomRules.ts `newRoomCode`); this stays
+    // for tabs opened before they did, and for tools/room-smoke.mjs.
     if (url.pathname === "/api/room" && request.method === "POST") {
       const ip = rateLimitKey(request.headers.get("CF-Connecting-IP"));
       if (!roomCreateLimiter.allow(ip)) {
@@ -62,7 +55,7 @@ export default {
           headers: { ...CORS_HEADERS, "Retry-After": "60" },
         });
       }
-      return Response.json({ code: randomRoomCode() }, { headers: CORS_HEADERS });
+      return Response.json({ code: newRoomCode() }, { headers: CORS_HEADERS });
     }
 
     // A phone telling the TV waiting in slot {code} which room to join. The
@@ -94,7 +87,8 @@ export default {
     const match = url.pathname.match(ROOM_PATH_RE);
     if (match) {
       // Answer a plain GET here: the Room's own Upgrade check would run only
-      // after a Durable Object was instantiated or woken for it.
+      // after a Durable Object was instantiated or woken for it. It is also how
+      // a page learns why its socket was refused (src/net/allowance.ts).
       if (request.headers.get("Upgrade") !== "websocket") {
         return new Response("expected websocket", { status: 426 });
       }

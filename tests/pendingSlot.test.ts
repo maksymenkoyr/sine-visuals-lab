@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ROOM_CLOSE_DENIED } from "../server/roomRules.ts";
+import type { SlotHandlers, SlotLink } from "../src/net/pendingSlot.ts";
 import type { AdoptMessage } from "../src/net/roomMessages.ts";
 
 // src/net/pendingSlot.ts reaches room.ts (and so config.ts), which read
@@ -23,6 +24,9 @@ class FakeSocket {
     this.closed = true;
   }
 
+  open(): void {
+    for (const cb of this.handlers.open ?? []) cb({});
+  }
   receive(data: unknown): void {
     for (const cb of this.handlers.message ?? []) cb({ data });
   }
@@ -41,6 +45,7 @@ beforeEach(() => {
   FakeSocket.instances = [];
   const noop = { addEventListener: () => undefined, removeEventListener: () => undefined, visibilityState: "visible" };
   vi.stubGlobal("WebSocket", FakeSocket);
+  vi.stubGlobal("fetch", async () => new Response("expected websocket", { status: 426 }));
   vi.stubGlobal("window", { ...noop, localStorage: undefined });
   vi.stubGlobal("document", noop);
   vi.stubGlobal("location", { hostname: "localhost", origin: "https://localhost:5173" });
@@ -55,9 +60,9 @@ function last(): FakeSocket {
   return FakeSocket.instances[FakeSocket.instances.length - 1];
 }
 
-async function open(onAdopt: (m: AdoptMessage) => void = () => undefined, onDenied?: () => void) {
+async function open(on: Partial<SlotHandlers> = {}) {
   const { PendingSlot } = await import("../src/net/pendingSlot.ts");
-  return new PendingSlot("ABCD", "throwaway-device", NONCE, onAdopt, onDenied);
+  return new PendingSlot("ABCD", "throwaway-device", NONCE, { onAdopt: () => undefined, ...on });
 }
 
 describe("PendingSlot", () => {
@@ -77,7 +82,7 @@ describe("PendingSlot", () => {
 
   it("hands a parsed adopt to its caller, and ignores everything else", async () => {
     const got: AdoptMessage[] = [];
-    await open((m) => got.push(m));
+    await open({ onAdopt: (m) => got.push(m) });
     last().receive(new ArrayBuffer(8));
     last().receive("not json");
     last().receive(JSON.stringify({ type: "roster", devices: [] }));
@@ -88,16 +93,41 @@ describe("PendingSlot", () => {
 
   it("reports a denied join once instead of redialling", async () => {
     const denied = vi.fn();
-    await open(undefined, denied);
+    await open({ onDenied: denied });
     last().drop(ROOM_CLOSE_DENIED);
     await vi.advanceTimersByTimeAsync(60_000);
     expect(denied).toHaveBeenCalledTimes(1);
     expect(FakeSocket.instances).toHaveLength(1);
   });
 
+  it("says whether a scan would get through: not for a drop, which the first redial usually mends", async () => {
+    const link: SlotLink[] = [];
+    await open({ onLink: (l) => link.push(l) });
+    last().open();
+    last().drop(1006);
+    expect(link).toEqual([{ kind: "open" }]);
+    await vi.advanceTimersByTimeAsync(2000);
+    last().drop(1006);
+    expect(link).toEqual([{ kind: "open" }, { kind: "lost" }]);
+    await vi.advanceTimersByTimeAsync(5000);
+    last().open();
+    expect(link[link.length - 1]).toEqual({ kind: "open" });
+  });
+
+  it("on a used-up day says until when, and leaves the server alone", async () => {
+    vi.setSystemTime(Date.parse("2026-12-22T22:00:00Z"));
+    vi.stubGlobal("fetch", async () => new Response("Error 1027", { status: 429 }));
+    const link: SlotLink[] = [];
+    await open({ onLink: (l) => link.push(l) });
+    last().drop(1006);
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    expect(link).toEqual([{ kind: "lost" }, { kind: "off", until: Date.parse("2026-12-23T00:00:00Z") }]);
+    expect(FakeSocket.instances).toHaveLength(1);
+  });
+
   it("stays quiet once closed", async () => {
     const got: AdoptMessage[] = [];
-    const slot = await open((m) => got.push(m));
+    const slot = await open({ onAdopt: (m) => got.push(m) });
     const ws = last();
     slot.close();
     expect(ws.closed).toBe(true);
