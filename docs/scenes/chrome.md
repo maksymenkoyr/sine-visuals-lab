@@ -1,10 +1,11 @@
 # Liquid Chrome (`chrome`)
 
-A mirror of liquid metal: tight ribbons wrap into eddies, and between them the
-surface opens into calm pools that reflect a dark room with two lamps. The
-green and cyan are only the tint of the reflections. Loudness speeds the flow,
-bass heaves the surface and twists the ribbons, and a kick sends a bright ripple
-across it. Released.
+A mirror of liquid metal: tight ribbons wrap into eddies around one big smooth
+dome, and between them the surface opens into calm pools. All of it reflects a
+dark room with two slowly swinging lamps; the green and cyan are only their tint.
+Loudness speeds the flow and raises the light, bass winds the ribbons around the
+dome, a loud section splits the dome in two and pulls the view back, and a kick
+sends a bright ripple out from it. Released.
 
 ## Where the code is
 
@@ -15,15 +16,19 @@ across it. Released.
   `createFullscreenScene`. Its header says how the picture is built.
   `cellField` is the ribbons' height field (a smoothed distance to orbiting
   cell points, warped by two `fbm` sites), `bandProfile` turns it into rounded
-  ridges, `swells` curves the whole surface, `lamp` is the room it mirrors.
+  ridges, the dome loop in `main` heaves one or two domes out of it, `swells`
+  curves the whole surface, `lamp` is the room it mirrors.
   Every slope is analytic; `vnoise` says why.
 - The JS side, tested in `tests/chrome.test.ts`: `chromeFlows` and
   `chromeSwells` (wrapped drift), `advanceChromePhase` (Flow times its
-  loudness drive), `advanceSwell` (the smoothed bass), `chromeTwist`
-  (Swirl times that bass, limited) and `advanceRings` (the kicks' ripples).
+  loudness drive), `advanceLoud`, `lampLight` and `advanceBeat` (the light, and
+  how much of it is the kicks'), `chromeLampTurns` (its swing), `chromeDomes` and
+  `advanceSplit` (where the domes are),
+  `advanceSwell` (the smoothed bass), `chromeTwist` (Swirl times that bass,
+  limited) and `advanceRings` (the kicks' ripples).
 - Shared systems: `noiseHash.ts` (`NOISE_HASH_GLSL` and `wrapFlow`; the
   shader never sees a growing phase, and the orbit angle is wrapped to one
-  turn), the drives (`flow`, `swirl`, and `shine` as a hit driver), and the
+  turn), the drives (`flow`, `swirl`, `spread`, and `shine` as a hit driver), and the
   room palette when Colour is Room.
 
 ## References
@@ -141,13 +146,105 @@ The silence row's change is the boil the scene has by design.
     ribbons (Swirl; Lines with Eddies). Looks saved before this version are not
     converted: they open as a different picture.
 
+- 2026-12-23 (#924), second round against the bar, built on the first (the entry above).
+  Blind markers, twice, had given focus, depth, two things moving on their own,
+  light swing, change after half a minute and another layout one point of two each.
+  - Dome: the pool that circled the middle is now a raised dome of bare metal with
+    a highlight always on it. The metal away from it is dimmer and out of focus.
+  - Split, the one new control (`spread`, on the song's section): the dome parts
+    into two, the view pulls back and the second colour spreads. With the wire out,
+    0 is one dome and 1 is two facing ones, all song long. Eight controls now.
+  - Light: the lamps are full only at full loudness, on a curve, and also widen
+    slightly and fill the metal's body when loud. Each swings at its own pace.
+  - Swirl: the bass winds the ribbons around the domes, where before it only
+    shuffled the pattern. Hit ripple starts on the domes in turn, lasts longer and is
+    brighter, and thins as it widens.
+  - Ranges: Eddies 0.1 to 0.6 (was 0.2 to 1; from 0.75 up it was scribble), Lines 3
+    to 10 (was 14), and the cap in FRAG is now on Eddies times Lines, so both at the
+    top still show ribbons. Eddies rests at 0.25 (was 0.4). A saved look with a
+    higher value than the new top is not converted.
+  - Fast check, before then after:
+
+    | Frame used | Song against silence | After a kick | Lightness | Energy | Flashes/s |
+    |---|---|---|---|---|---|
+    | 94% | 11.9x | +36% | 27% | 0.7 | 0 |
+    | 94% | 13.7x | +42% | 29% | 0.71 | 0 |
+
+    Lightness within a song now swings 7 to 12 points (6 to 7 before). The
+    plan asked for 11 or more on every song; one of the six gets there. These
+    windows are loud all through, so the lamps rarely get to sink.
+  - tune-real, a 121 bpm song then silence, 20 s from 4 s: change median 7.25 and
+    p95 14.91 on the song, 0.49 and 0.56 in silence; 114 kicks a minute on the
+    song, no hit in silence.
+  - Cost (`tools/gpu-bench.mjs`, alternating runs): at 1920x1080 median 2.06 ms before,
+    2.09 ms after; at 3840x2160 8.15 and 8.35 ms. The build was dearer until
+    `cellField` skipped cells too far off to matter and took the orbit's cosine
+    and sine from JS.
+  - Tried and taken out: a wider, flatter dome (0.44 screen heights) with the swells
+    left on it, which lost its outline once split; lamps that took over a second to
+    sink, which never sank between beats; a ripple bent by the swells, a narrower
+    one, and one lit more by its own light than by the lamps (each weaker, or
+    counted as a flash).
+
+- 2026-12-23 (#924), third round, on the light and on another layout alone. Blind markers had
+  given both nothing in the two rounds before.
+  - Light: the lamps rest lower and, while kicks land, loudness lifts them only part
+    of the way. The rest is the kick's (`advanceBeat`): up within its frame by its
+    size times Hit ripple, down by e in `BEAT_FALL_SEC`, strongest near the domes.
+    Without kicks, with Hit ripple at 0 or its wire out, loudness has nearly all of
+    the light (`LAMP_ALONE`). No new control.
+  - Layouts: the scene walks through `ARRANGEMENTS` by itself: one big dome off
+    centre over a foot of ribbons, two small domes apart with tight ribbons, a few
+    broad ribbons on a diagonal and no dome, then the same with the dome on the
+    other side and the pair larger. One every 16 beats (9 s without a tempo), 3.5 s to
+    pass, none in silence. Split says how far from `HOME` it goes, and 0 is always
+    one dome. The song's section only leans on it (`SECTION_LEAN`): it stands near 1
+    for the first 40 s of a song and then sinks for good on most, though they stay as
+    loud, so on its own it held the domes parted and then together.
+  - Ripple: only the side facing the big lamp is lit, so a strong kick is an arc on
+    metal and no longer a lit rim around a black disc.
+  - Fast check, before then after:
+
+    | Frame used | Song against silence | After a kick | Light swings | Change in 10 s | Lightness | Energy | Flashes/s |
+    |---|---|---|---|---|---|---|---|
+    | 94% | 13.7x | +42% | 1.4x | 1.6 | 29% | 0.71 | 0 |
+    | 84% | 22.7x | +66% | 1.9x | 4.2 | 25% | 0.65 | 0.5 |
+
+  - tune-real, a 121 bpm song then silence, 20 s from 4 s: change median 5.46 and
+    p95 14.63 on the song, 0.29 and 0.32 in silence; 111 kicks a minute on the
+    song, no hit in silence.
+  - Cost at 1920x1080 (`tools/gpu-bench.mjs`, medians of seven alternating runs on
+    a GPU clocked down by other work, so only the comparison counts): 7.0 ms
+    before; 6.7 with one dome, 6.7 and 6.9 with two, 5.9 with the broad ribbons.
+  - Tried and taken out: fine grooves along the broad ribbons (they cut the
+    highlights into zigzag combs); steeper broad ribbons (thin lines instead of
+    round metal); a first arrangement equal to `HOME` (Split did nothing until the
+    first passage).
+  - The review: after a loud break the lamps stood at full, so the first kicks had no
+    room to flare. Weak kicks took the light from loudness and gave none back. With
+    Flow's wire out a silent room was brighter than a song (now `LAMP_UNPLUGGED`). And
+    the gap kept between two flares let four into a second at a fast frame rate:
+    `limitFlashes` (`src/render/flashLimit.ts`) watches the light itself instead.
+
 ## Tuning notes
 
 - The two `lamp(...)` calls in FRAG set the look: a wider box gives flat pale
   patches in the pools, a narrower one thin streaks. `sky` is the green glow
   behind the big lamp; more of it reads as paint, not metal.
-- `RING_START` and `RING_FADE_SEC` decide how sharply a kick lands.
-- The mask `m` sets how much of the frame is pool.
+- `RING_START` and `RING_FADE_SEC` decide how sharply a kick lands. Much more light
+  on the crest and the fast check counts flashes.
+- The mask `m` sets how much of the frame is pool; on a dome, how far the ribbons
+  run up its flank. The swells are calmed there, or they tear its highlight.
+- The light's swing is the distance from `LAMP_LOUD` to the kick's flare: raise
+  the first and the metal between kicks is no longer dark.
+- `limitFlashes` holds down the fourth flare of a second: much of the frame flashing
+  more often than three times can trigger seizures, and a 190 bpm song has more kicks
+  than that.
+- `ARRANGEMENTS` is drawn at Split's reach, about three quarters of the way from
+  `HOME` by default, so its places lie further out than they look on screen. The
+  kind of ribbons and the domes are not: half of the broad ribbons over half of the
+  eddies is neither.
+- `OPENS_AT` decides when the first passage comes after the scene is picked.
 - `__viz.capture()` sheets (tune-real's `--sheet`) look flatter than
   `page.screenshot()`; judge the look from a screenshot.
 
@@ -155,9 +252,14 @@ The silence row's change is the boil the scene has by design.
 
 - The reference's ribbons carry fine parallel grooves inside them; ours are
   smooth.
-- The whole frame's lightness hardly swings over a song (24% to 31%); the
-  music shows as movement and local light.
-- Eddies and Lines both at the top fill the ribbon areas with very fine lines.
+- The light swings at the low end of what finished scenes do. In a song without
+  kicks it follows loudness, which hardly swings.
+- The pop-out and a TV walk through the layouts on their own, so they may show
+  another one than the laptop.
+- In a passage between layouts the eddies fold into the broad ribbons for a second
+  or two and neither layout reads.
+- In silence the scene keeps the layout it is in, dim; it may look black on a
+  washed-out projector.
 - The new look waits for the owner's eye.
 
 ## Materials
@@ -177,7 +279,8 @@ The silence row's change is the boil the scene has by design.
 - Fetching the reference: `ref-scan.py <url>` pulls the whole 2 h video.
   Cut a section instead with `yt-dlp -g` and `ffmpeg -ss … -t … -c copy`,
   then scan the file.
-- Next: the owner's look at the 2026-12-22 version, then its stage.
+- Next: the owner's look at the three rounds (one on top of the other, from
+  2026-12-22), then its stage.
 - A `flow` setting already owns the `uFlow` uniform, which is why the
   drift array is `uDrift`.
 
