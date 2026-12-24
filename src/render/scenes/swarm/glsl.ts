@@ -35,6 +35,9 @@ vec3 phaseRamp(float o) {
   return mix(white, c, uColours);
 }`;
 
+/** How many steps of the hit's pulse the shaders look back over. */
+export const PULSE_STEPS = 32;
+
 // World (the sim's pixel-like units, origin at the swarm's centroid once
 // uCentre is subtracted) to device pixels. uRoomPx is the whole room's pixel
 // size and uVpOrigin the device viewport's corner in it, so a Panorama slice
@@ -49,18 +52,34 @@ uniform float uScale;
 vec2 worldToPx(vec2 w) {
   return uRoomPx * 0.5 + (w - uCentre) * uScale - uVpOrigin;
 }
+// The hit's pulse leaves the centre and runs out through the net. Part of it
+// lands everywhere at once, or the hit reads as late.
+uniform float uPulse[${PULSE_STEPS}];
+uniform float uWaveStep;
+float waveAt(vec2 w) {
+  float back = min(length(w - uCentre) / uWaveStep, ${(PULSE_STEPS - 1.001).toFixed(3)});
+  int i = int(back);
+  return max(0.7 * uPulse[0], mix(uPulse[i], uPulse[i + 1], back - float(i)));
+}
 vec4 pxToClip(vec2 px) {
   return vec4(px / uRes * 2.0 - 1.0, 0.0, 1.0);
 }`;
 
+// Depth 0 (far) to 1 (near): how thick a line or dot is, and how bright.
+const DEPTH_GLSL = `
+float depthSize(float d) { return mix(0.7, 4.2, d); }
+float depthLight(float d) { return mix(0.5, 2.0, d); }`;
+
 export const EDGE_VERT = `#version 300 es
 precision highp float;
 layout(location = 0) in vec4 aSeg;
-layout(location = 1) in vec3 aCol;
+layout(location = 1) in vec4 aCol;
 uniform float uHalfW;
+${DEPTH_GLSL}
 ${WORLD_TO_PX_GLSL}
 out float vAcross;
 out float vAlong;
+out float vHalfW;
 out vec3 vCol;
 const vec2 CORNER[6] = vec2[6](
   vec2(0.0, -1.0), vec2(1.0, -1.0), vec2(0.0, 1.0),
@@ -73,43 +92,49 @@ void main() {
   float len = max(length(d), 1e-4);
   d /= len;
   vec2 n = vec2(-d.y, d.x);
-  float reach = uHalfW + 1.0;
+  vHalfW = max(0.5, uHalfW * depthSize(aCol.w));
+  float reach = vHalfW + 1.0;
   vec2 px = mix(p0, p1, c.x) + n * c.y * reach;
   vAcross = c.y * reach;
   vAlong = c.x;
-  vCol = aCol;
+  vCol = vec3(aCol.xy, aCol.z * depthLight(aCol.w) * (1.0 + waveAt(mix(aSeg.xy, aSeg.zw, c.x))));
   gl_Position = pxToClip(px);
 }`;
 
 export const EDGE_FRAG = `#version 300 es
 precision highp float;
-uniform float uHalfW;
 uniform float uGain;
 ${RAMP_GLSL}
 in float vAcross;
 in float vAlong;
+in float vHalfW;
 in vec3 vCol;
 out vec4 outColor;
 void main() {
   // One pixel of feather: the context has no MSAA.
-  float cov = clamp(uHalfW + 0.5 - abs(vAcross), 0.0, 1.0);
+  float cov = clamp(vHalfW + 0.5 - abs(vAcross), 0.0, 1.0);
   vec3 c = phaseRamp(mix(vCol.x, vCol.y, vAlong)) * (vCol.z * uGain * cov);
   outColor = vec4(1.0 - exp(-${TONE.toFixed(2)} * c), 1.0);
 }`;
 
 export const NODE_VERT = `#version 300 es
 precision highp float;
-layout(location = 0) in vec3 aNode;
+layout(location = 0) in vec4 aNode;
 uniform float uRadius;
+${DEPTH_GLSL}
 ${WORLD_TO_PX_GLSL}
 out vec2 vLocal;
 out float vO;
+out float vRadius;
+out float vLight;
 const vec2 CORNER[6] = vec2[6](
   vec2(-1.0, -1.0), vec2(1.0, -1.0), vec2(-1.0, 1.0),
   vec2(-1.0, 1.0), vec2(1.0, -1.0), vec2(1.0, 1.0));
 void main() {
   vec2 c = CORNER[gl_VertexID];
-  float reach = uRadius + 1.0;
+  vRadius = max(1.0, uRadius * depthSize(aNode.w));
+  vLight = depthLight(aNode.w) * (1.0 + waveAt(aNode.xy));
+  float reach = vRadius + 1.0;
   vec2 px = worldToPx(aNode.xy) + c * reach;
   vLocal = c * reach;
   vO = aNode.z;
@@ -118,15 +143,16 @@ void main() {
 
 export const NODE_FRAG = `#version 300 es
 precision highp float;
-uniform float uRadius;
 uniform float uNodeGain;
 ${RAMP_GLSL}
 in vec2 vLocal;
 in float vO;
+in float vRadius;
+in float vLight;
 out vec4 outColor;
 void main() {
   float d = length(vLocal);
-  float a = 1.0 - smoothstep(0.0, uRadius + 1.0, d);
-  vec3 c = phaseRamp(vO) * (uNodeGain * a * a);
+  float a = 1.0 - smoothstep(0.0, vRadius + 1.0, d);
+  vec3 c = phaseRamp(vO) * (uNodeGain * vLight * a * a);
   outColor = vec4(1.0 - exp(-${TONE.toFixed(2)} * c), 1.0);
 }`;

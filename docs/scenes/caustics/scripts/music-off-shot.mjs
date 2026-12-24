@@ -4,7 +4,7 @@
 // Run from the repo root against a dev server:
 //   node docs/scenes/caustics/scripts/music-off-shot.mjs <port> <tag> <outDir> ['{"extraSetting":0}']
 // The extra JSON zeroes more settings (the PR also needed focus, sparkle,
-// centroidHue, waveSpeed and the sparkle* settings at 0; causticDensity can't
+// waveSpeed and the sparkle* settings at 0; causticDensity can't
 // be zeroed, which is #453).
 import { chromium } from "playwright";
 
