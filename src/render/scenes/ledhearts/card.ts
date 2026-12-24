@@ -153,6 +153,7 @@ const SETTINGS: SceneSetting[] = [
 export const card: SceneCard = {
   id: "ledhearts",
   name: "LED Hearts",
+  line: "Hearts of light that fly out at you",
   energy: 0.9,
   settings: SETTINGS,
 };

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { isNextVisit, offerHomeScreen } from "../src/ui/homeScreen.ts";
+import { beenHere, offerHomeScreen } from "../src/ui/homeScreen.ts";
 import { homeScreenWay } from "../src/ui/homeScreenCard.ts";
 
 // The card itself needs a page.
@@ -37,30 +37,36 @@ describe("who is offered it", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   /** Whether Chrome's own question, asked right after the page began, is kept for the card. */
-  function keepsTheQuestion({ lastHereMs = 26 * 3_600_000, inApp = false, offered = false }): boolean {
+  function keepsTheQuestion({ inApp = false, offered = false }): boolean {
     const win = new EventTarget();
     vi.stubGlobal("window", win);
     vi.stubGlobal("navigator", ANDROID);
     vi.stubGlobal("matchMedia", () => ({ matches: inApp }));
     vi.stubGlobal("localStorage", { getItem: () => (offered ? "1" : null) });
-    offerHomeScreen(Date.now() - lastHereMs, new Promise(() => {}));
+    offerHomeScreen(new Promise(() => {}));
     const question = new Event("beforeinstallprompt", { cancelable: true });
     win.dispatchEvent(question);
     return question.defaultPrevented;
   }
 
-  it("is somebody who was here before, once, and in a browser", () => {
+  it("is somebody in a browser, once", () => {
     expect(keepsTheQuestion({})).toBe(true);
-    expect(keepsTheQuestion({ lastHereMs: 60_000 })).toBe(false);
     expect(keepsTheQuestion({ offered: true })).toBe(false);
     expect(keepsTheQuestion({ inApp: true })).toBe(false);
   });
 });
 
-describe("another visit", () => {
+describe("somebody who has been here before", () => {
   const now = 1_800_000_000_000;
-  it("finds a room that was saved more than an hour ago", () => {
-    expect(isNextVisit(now - 5 * 60_000, now)).toBe(false);
-    expect(isNextVisit(now - 26 * 3_600_000, now)).toBe(true);
+  const room = (minutesAgo: number, again?: true) => ({ room: "ABCD", hostKey: "h", roomKey: "r", ts: now - minutesAgo * 60_000, ...(again && { again }) });
+
+  it("left a room more than an hour ago", () => {
+    expect(beenHere(null, now)).toBe(false);
+    expect(beenHere(room(5), now)).toBe(false);
+    expect(beenHere(room(26 * 60), now)).toBe(true);
+  });
+
+  it("still has been when the visit has put a new room over the old one", () => {
+    expect(beenHere(room(5, true), now)).toBe(true);
   });
 });

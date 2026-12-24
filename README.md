@@ -21,11 +21,11 @@ Press **F** for fullscreen and **S** for settings.
   contrast and smoothing to the music's character in real time, and every
   control can be taken over by hand.
 
-The gallery has three sections, and each scene picks its own in the `gallery`
-record its card exports (`src/render/scenes/sceneModules.ts`): `released`
-scenes are featured, `development` ones show below them, and `draft` ones sit
-greyed out behind the gallery's draft toggle. Each section lists the newest
-first.
+The home screen opens with one big card, the newest scene, and a row of
+recommended ones; the rest follow in rows, newest first. Each scene says in the
+`gallery` record its card exports (`src/render/scenes/sceneModules.ts`) whether
+it is `released`, in `development`, or a `draft`; drafts sit greyed out behind
+a toggle.
 
 It's early and built by one person. Criticism, device reports, scene ideas and
 pull requests are all welcome: open an issue, start a

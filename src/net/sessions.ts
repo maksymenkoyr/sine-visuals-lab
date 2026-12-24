@@ -48,6 +48,8 @@ export interface HostRoomSession {
   hostKey: string;
   roomKey: string;
   ts: number;
+  /** The browser that made it had been here on an earlier visit (ui/homeScreen.ts `beenHere`). */
+  again?: true;
 }
 
 interface PendingAdopt {
@@ -98,7 +100,7 @@ function parseSession(kind: SessionKind, raw: unknown, now: number): SessionMap[
       return { room: o.room, key: o.key, ts };
     case "host":
       if (!isRoom(o.room) || !validKey(o.hostKey) || !validKey(o.roomKey)) return null;
-      return { room: o.room, hostKey: o.hostKey, roomKey: o.roomKey, ts };
+      return { room: o.room, hostKey: o.hostKey, roomKey: o.roomKey, ts, ...(o.again === true && { again: true }) };
     case "pending":
       if (!isRoom(o.slot) || !validKey(o.nonce)) return null;
       if (now - ts > PENDING_ADOPT_TTL_MS) return null;

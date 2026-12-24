@@ -2,7 +2,7 @@
 // controller it puts the in-memory look overlay over localStorage — see the
 // header of net/controllerStorageBoot.ts. A no-op for every other page.
 import "./net/controllerStorageBoot.ts";
-import { PAID_SCENE_IDS, preloadScenes, sceneStage } from "./render/scenes/index.ts"; // also registers built-in scenes (side effect)
+import { PAID_SCENE_IDS, preloadScenes, sceneAdded, sceneStage } from "./render/scenes/index.ts"; // also registers built-in scenes (side effect)
 import { captureMic, captureDisplayAudio, listAudioInputDevices } from "./audio/capture.ts";
 import {
   getInputDevicePref,
@@ -306,7 +306,7 @@ import { navigate, onRouteChange, seedHistory, currentRoute, type Route } from "
 import { createImmersiveMode, type ImmersiveMode } from "./ui/fullscreen.ts";
 import { createScenePicker, type ScenePickEntry, type ScenePicker } from "./ui/scenePicker.ts";
 import { requestWakeLock } from "./ui/wakeLock.ts";
-import { offerHomeScreen } from "./ui/homeScreen.ts";
+import { beenHere, offerHomeScreen } from "./ui/homeScreen.ts";
 import type { FirstMinute, HeardNow } from "./ui/firstMinute.ts";
 import { noteKeyUse } from "./ui/keyHints.ts";
 import { handleSceneArrows } from "./ui/sceneArrows.ts";
@@ -387,14 +387,14 @@ const handheld = ["phone", "tablet"].includes(thisDevice().kind);
 /** Nobody else needs it. Where it doesn't load, the card every laptop gets asks instead. */
 const firstMinuteLoad = handheld ? import("./ui/firstMinute.ts").catch(() => null) : null;
 const FIRST_MINUTE_WAIT_MS = 1500;
-/** Read before boot() puts a new room over it: it says when this phone was here last (ui/homeScreen.ts). */
-const lastRoomMadeAt = handheld ? readSession("host", realStorage)?.ts : undefined;
+/** Read before boot() puts a new room over the one that says it. */
+const returning = beenHere(readSession("host", realStorage), Date.now());
 let galleryIsUp: (place: (card: HTMLElement) => void) => void = () => {};
-if (lastRoomMadeAt !== undefined) {
+if (handheld && returning) {
   const galleryUp = new Promise<(card: HTMLElement) => void>((resolve) => {
     galleryIsUp = resolve;
   });
-  offerHomeScreen(lastRoomMadeAt, galleryUp);
+  offerHomeScreen(galleryUp);
 }
 /** A controller on a phone or tablet that is one more screen of the room, not a
  *  remote: full quality, controls hidden until a tap (ui/fullscreen.ts
@@ -1091,6 +1091,8 @@ function galleryEntries(): GallerySceneEntry[] {
       scene: s,
       enabled,
       stage: sceneStage(s.id),
+      added: sceneAdded(s.id),
+      paid: PAID_SCENE_IDS.has(s.id),
       reason: enabled ? undefined : "Needs a faster device",
     };
   });
@@ -2509,7 +2511,7 @@ async function openHostRoom(): Promise<HostRoomSession> {
   const lockHeld = await takeHostRoomLock();
   const plan = planHostRoom(readSession("host", realStorage), Date.now(), lockHeld);
   if (plan.kind === "resume") return plan.session;
-  const session: HostRoomSession = { room: newRoomCode(), hostKey: newKey(), roomKey: newKey(), ts: Date.now() };
+  const session: HostRoomSession = { room: newRoomCode(), hostKey: newKey(), roomKey: newKey(), ts: Date.now(), ...(returning && { again: true }) };
   if (lockHeld) writeSession("host", session, realStorage);
   return session;
 }
@@ -3431,6 +3433,7 @@ async function boot(): Promise<void> {
   } else {
     gallery = createGallery({
       scenes: galleryEntries,
+      returning,
       quality: () => quality,
       liveFrame: () => lastVis,
       onPick: (id) => {

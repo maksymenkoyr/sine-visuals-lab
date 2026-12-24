@@ -51,6 +51,8 @@ describe("sessions round trip", () => {
     const v: HostRoomSession = { room: "ABCD", hostKey: K1, roomKey: K2, ts: NOW };
     writeSession("host", v, s);
     expect(readSession("host", s, NOW)).toEqual(v);
+    writeSession("host", { ...v, again: true }, s);
+    expect(readSession("host", s, NOW)).toEqual({ ...v, again: true });
   });
 
   it("pending", () => {

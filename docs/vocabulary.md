@@ -53,7 +53,7 @@ that reshapes an input node's value on its way to that one setting.
 |---|---|---|---|
 | **Autopilot** | The app changes what is on by itself. One switch, in the Set card and on the desk. | auto mode (**Auto** is a setting that tunes itself), show mode | `AutopilotConfig` in `src/render/sceneSet.ts` |
 | **Plays** | What it changes: **Scenes**, when the song changes, or **Pads**, every few bars. | source, mode | `AutopilotPlays` |
-| **From** | The gallery sections its scenes come from: **Released**, or with **In development** added. | pool, unfinished | `AutopilotConfig.unfinished` |
+| **From** | The scenes it may take: **Released**, or with **In development** added. | pool, unfinished | `AutopilotConfig.unfinished` |
 
 ## Why these words
 

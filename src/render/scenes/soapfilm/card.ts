@@ -132,6 +132,7 @@ export const SETTINGS: SceneSetting[] = [
 export const card: SceneCard = {
   id: "soapfilm",
   name: "Soap Film",
+  line: "A soap film in gold and deep blue. Every kick stirs swirls into it.",
   energy: 0.45,
   settings: SETTINGS,
   finish: 0.2,

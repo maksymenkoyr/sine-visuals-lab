@@ -699,6 +699,7 @@ const SETTINGS: SceneSetting[] = [
 export const card: SceneCard = {
   id: "caustics",
   name: "Caustics",
+  line: "Threads of light on dark water",
   energy: 0.95,
   settings: SETTINGS,
   finish: 0.5,
