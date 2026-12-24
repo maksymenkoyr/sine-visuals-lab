@@ -14,6 +14,7 @@ there is one, a lake in the evening hangs in its place. In development.
 - `src/render/photoRelief.ts`: the guess at what is near in a photo.
 - `src/render/userPhotos.ts`: where the photos and clips are kept, and which
   cameras are on. `src/render/photoFile.ts` reads a file,
+  `src/render/clipIndex.ts` readies a clip for keeping,
   `src/render/photoTexture.ts` puts a picture on the graphics card, and
   `src/render/photoRoll.ts` steps through them.
 - `src/render/livePicture.ts`: clips and cameras as pictures that move, from
@@ -25,7 +26,7 @@ there is one, a lake in the evening hangs in its place. In development.
   pasting are `src/ui/songBar.ts`'s, for songs and photos alike;
   `hangPhotos` in `src/app.ts` then opens this scene.
 - Tests: `tests/userPhotos.test.ts`, `tests/photoScene.test.ts`,
-  `tests/camera.test.ts`.
+  `tests/camera.test.ts`, `tests/clipIndex.test.ts`.
 
 None of them ever leaves the visitor's browser. They aren't part of a room's
 look or of a saved look: a TV, or another device with the same look, shows the
@@ -76,6 +77,9 @@ sweep past a place make it flash: with every setting at its highest it reaches
   about with them, and reading each frame back stops the page for up to 20 ms.
 - 2026-12-24: a camera stays off after a reload until somebody turns it on
   again. No page opens one by itself.
+- 2026-12-24: a clip is kept with its index in front of its pictures. A phone
+  writes it last, and Firefox plays no such file out of memory: the clip was
+  black in the pop-out and after a reload.
 - 2026-12-24: a clip has no sound here. The music comes from the source the
   visitor picked.
 
@@ -94,7 +98,9 @@ sweep past a place make it flash: with every setting at its highest it reaches
   drift apart until one is picked by hand.
 - Firefox and Safari ask for the camera once more in the pop-out.
 - Never tried on a real phone's cameras or on Windows; tried with made-up
-  cameras in Chromium, Firefox and WebKit.
+  cameras in Chromium, Firefox and WebKit. With one on in the page and in the
+  pop-out, the WebKit of the tests sometimes stopped answering, so a real
+  Safari comes first.
 
 ## Materials
 
