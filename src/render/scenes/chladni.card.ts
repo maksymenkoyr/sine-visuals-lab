@@ -97,6 +97,8 @@ export const SETTINGS: SceneSetting[] = [
     max: 1,
     step: 0.05,
     default: WEIGHT_REF,
+    // Lighter grains than this drift off the lines and leave a dark plate.
+    random: [0.55, 0.9],
   },
   {
     key: "newness",
