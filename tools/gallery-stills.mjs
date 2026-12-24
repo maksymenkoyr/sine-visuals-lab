@@ -141,6 +141,13 @@ async function shootWebp(page, width, height) {
   return Buffer.from(webpBase64, "base64");
 }
 
+/**
+ * What was shot, by file. Written only once nothing is left to shoot: the app
+ * imports these files, so writing one makes the dev server reload the page
+ * being shot, which brings the app's chrome back.
+ */
+const shots = new Map();
+
 /** The filter tiles' stills: a page each, all at once, so they show the same moment of FILTER_SCENE. */
 async function shootFilters(browser) {
   mkdirSync(FILTER_DIR, { recursive: true });
@@ -150,7 +157,7 @@ async function shootFilters(browser) {
     await page.evaluate((params) => window.__viz.setParams(params), { scene: FILTER_SCENE, autoPin: true, settings });
     await page.waitForTimeout(500);
     const webp = await shootWebp(page, TILE_W, TILE_H);
-    writeFileSync(join(FILTER_DIR, filterFile(name)), webp);
+    shots.set(join(FILTER_DIR, filterFile(name)), webp);
     console.log(`${filterFile(name)}  ${(webp.length / 1024).toFixed(1)} kB`);
   };
   await Promise.all(["None", ...FILTER_NAMES].map(shoot));
@@ -178,15 +185,13 @@ async function shootScenes(browser) {
   }
 
   mkdirSync(OUT_DIR, { recursive: true });
-  let totalKb = 0;
   for (const id of ids) {
     let page = null;
     try {
       const atS = atArg !== null ? Number(atArg) : (AT_BY_SCENE[id] ?? DEFAULT_AT_S);
       page = await openScene(browser, id, STILL_W, STILL_H, atS);
       const webp = await shootWebp(page, STILL_W, STILL_H);
-      writeFileSync(join(OUT_DIR, `${id}.webp`), webp);
-      totalKb += webp.length / 1024;
+      shots.set(join(OUT_DIR, `${id}.webp`), webp);
       console.log(`${id}  ${(webp.length / 1024).toFixed(1)} kB`);
     } catch (err) {
       failed = true;
@@ -195,8 +200,6 @@ async function shootScenes(browser) {
       await page?.context().close();
     }
   }
-  console.log(`gallery-stills: ${ids.length} scene(s), ${totalKb.toFixed(1)} kB`);
-
   if (!idsArg) {
     const free = new Set(ids);
     for (const f of readdirSync(OUT_DIR)) {
@@ -231,6 +234,12 @@ try {
   failed = true;
   console.error(`gallery-stills: ${err?.message ?? err}`);
 } finally {
+  let totalKb = 0;
+  for (const [file, webp] of shots) {
+    writeFileSync(file, webp);
+    totalKb += webp.length / 1024;
+  }
+  console.log(`gallery-stills: ${shots.size} picture(s), ${totalKb.toFixed(1)} kB`);
   await browser?.close();
   server?.kill();
 }

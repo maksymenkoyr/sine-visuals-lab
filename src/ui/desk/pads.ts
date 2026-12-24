@@ -198,9 +198,11 @@ function createTileGroup(
   return { el, tick };
 }
 
-/** The main page's PADS section: a row of the first PADS_ROW_MAX pads, then + Add and ⤢ All pads. */
-export function createPadsRow(deps: PadsDeps): { el: HTMLElement; tick(nowMs: number): void } {
-  const root = elm("div", "desk-pads-row");
+/**
+ * The main page's PADS section: a row of the first PADS_ROW_MAX pads, and + Add and ⤢ All pads as `tools` for the
+ * section's heading. At the row's end they would sit under the corner buttons (index.html's #recRow, #fsBtn).
+ */
+export function createPadsRow(deps: PadsDeps): { el: HTMLElement; tools: HTMLElement; tick(nowMs: number): void } {
   const group = createTileGroup(deps, { limit: PADS_ROW_MAX, withEdit: false, className: "desk-pads-tiles desk-pads-tiles-row" });
   const tools = elm("div", "desk-pads-tools");
   const add = button("desk-pads-btn", "+ Add");
@@ -210,9 +212,8 @@ export function createPadsRow(deps: PadsDeps): { el: HTMLElement; tick(nowMs: nu
   });
   const all = button("desk-pads-btn", "⤢ All pads");
   all.addEventListener("click", () => deps.openAll());
-  tools.append(add, note, all);
-  root.append(group.el, tools);
-  return { el: root, tick: group.tick };
+  tools.append(add, all, note);
+  return { el: group.el, tools, tick: group.tick };
 }
 
 /** The PADS view: launch line, every pad in a grid with ✎, and the side column with Up next and Autopilot. */

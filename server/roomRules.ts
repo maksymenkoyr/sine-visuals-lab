@@ -67,6 +67,18 @@ export type RoomRole = "host" | "controller" | "renderer";
 /** The shape of the room code every room address uses (no look-alike characters). */
 export const ROOM_CODE_RE = /^[A-Z2-9]{4}$/;
 
+// Uppercase letters and digits, minus the look-alikes (0/O, 1/I/L).
+const CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+
+/** A code for a new room. Nothing reserves it and the server needn't hear of it
+ *  first: a room begins when its host joins with a key, and a code another
+ *  host already holds is refused at that join. */
+export function newRoomCode(): string {
+  let code = "";
+  for (const b of crypto.getRandomValues(new Uint8Array(4))) code += CODE_ALPHABET[b % CODE_ALPHABET.length];
+  return code;
+}
+
 /** WebSocket close code for a refused join; every other close code is transient. */
 export const ROOM_CLOSE_DENIED = 4003;
 

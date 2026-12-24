@@ -1,3 +1,4 @@
+import { lateModule } from "../lateModule.ts";
 import { resolveSceneSetting } from "./autoTune.ts";
 import type { SceneDrives } from "./drives.ts";
 import type { FilterStage } from "./filterStage.ts";
@@ -7,8 +8,8 @@ import { FILTER_AMOUNT_KEY, FILTER_KEY, FILTER_NAMES, FILTER_PUNCH_KEY, FILTER_S
 /**
  * Which picture filter a scene has on now: the small half of the filters, the
  * only one a page loads before its first paint. filterStage.ts, which draws
- * them, and all their shaders come after that (`loadFilters`, the end of
- * scenes/index.ts's sweep); until then a scene shows plain.
+ * them, and all their shaders come after that (lateModule.ts); until then a
+ * scene shows plain.
  */
 
 export interface FilterLook {
@@ -21,25 +22,10 @@ export interface FilterLook {
   reading: number;
 }
 
-/** After a failed load, how long until a filter that is on asks again. */
-const RETRY_MS = 10_000;
-
-let drawing: typeof import("./filterStage.ts") | null = null;
-let loading: Promise<void> | null = null;
+const drawing = lateModule("The filters", () => import("./filterStage.ts"));
 
 /** Fetches what draws the filters, once. */
-export function loadFilters(): Promise<void> {
-  loading ??= import("./filterStage.ts").then(
-    (m) => {
-      drawing = m;
-    },
-    (err) => {
-      console.warn("Filters could not be loaded:", err);
-      setTimeout(() => (loading = null), RETRY_MS);
-    },
-  );
-  return loading;
-}
+export const loadFilters = drawing.load;
 
 /** What `scene` is filtered with now, or null for the plain picture. */
 export function filterLook(scene: Scene, drives: () => SceneDrives): FilterLook | null {
@@ -51,16 +37,14 @@ export function filterLook(scene: Scene, drives: () => SceneDrives): FilterLook 
   if (!name) return null;
   const amount = read(FILTER_AMOUNT_KEY);
   if (amount <= 0) return null;
-  if (!drawing) {
-    void loadFilters();
-    return null;
-  }
+  if (!drawing.now()) return null;
   const reading = Math.min(1, Math.max(0, drives().value(FILTER_PUNCH_KEY, 0)));
   return { name, amount, size: read(FILTER_SIZE_KEY), punch: read(FILTER_PUNCH_KEY), reading };
 }
 
 /** The stage that draws a look; there once filterLook has given one. */
 export function createFilterStage(gl: WebGL2RenderingContext): FilterStage {
-  if (!drawing) throw new Error("The filters aren't loaded yet");
-  return drawing.createFilterStage(gl);
+  const loaded = drawing.now();
+  if (!loaded) throw new Error("The filters aren't loaded yet");
+  return loaded.createFilterStage(gl);
 }

@@ -1,0 +1,47 @@
+<!doctype html>
+<!-- What an address that matches no file gets (wrangler.toml [assets]
+     not_found_handling), so a mistyped link or a bot trying doors never runs the
+     Worker and costs none of the day's requests. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>Nothing here · Sine Visuals Lab</title>
+    <style>
+      html {
+        color-scheme: dark;
+      }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 16px;
+        background: #000;
+        color: #fffc;
+        font: 400 16px/1.4 system-ui, sans-serif;
+        text-align: center;
+      }
+      h1 {
+        margin: 0;
+        padding: 0 24px;
+        font-size: 22px;
+        font-weight: 600;
+      }
+      a {
+        color: #fff;
+        padding: 10px 18px;
+        border: 1px solid #fff6;
+        border-radius: 999px;
+        text-decoration: none;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>There's nothing at this address</h1>
+    <a href="/">Open Sine Visuals Lab</a>
+  </body>
+</html>
