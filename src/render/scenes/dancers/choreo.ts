@@ -57,6 +57,8 @@ interface ChoreoFrame {
   pose: Pose;
   /** Name of the clip being danced, or null while swaying. */
   clip: string | null;
+  /** The beat gate, 0..1: how much of the pose is the move, the rest being sway. */
+  danceLock: number;
   /** Camera dolly toward the figure, in world units. */
   camDolly: number;
   /** Camera aim raised, in world units at the target. */
@@ -152,7 +154,7 @@ export function createChoreographer(): Choreographer {
       cam.camTilt = slew(cam.camTilt, bob * bobBeat * TILT_MAX, CAM_SLEW_RATE, dtSec);
       cam.camRoll = slew(cam.camRoll, bob * bobLow * ROLL_MAX, CAM_SLEW_RATE, dtSec);
 
-      return { pose, clip: clip ? clip.name : null, ...cam };
+      return { pose, clip: clip ? clip.name : null, danceLock, ...cam };
     },
   };
 }
