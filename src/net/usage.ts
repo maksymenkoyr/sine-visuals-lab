@@ -3,8 +3,9 @@
  * the wire format and what gets stored.
  *
  * One beacon when a scene first runs on live audio in this page load
- * (`start`), and one per different scene after that (`scene`). Loading the
- * page, browsing the gallery or a crawler rendering it sends nothing.
+ * (`start`), one per different scene after that (`scene`), and one when a
+ * source not heard yet takes over (`source`). Loading the page, browsing the
+ * gallery or a crawler rendering it sends nothing.
  *
  * Never sent from a dev build, localhost, or an automated browser
  * (`navigator.webdriver` — Playwright and the tools/ scripts). The owner's
@@ -58,13 +59,24 @@ let offUntil = 0;
 const from = visitFrom(document.referrer, new URLSearchParams(location.search).get("utm_source"));
 
 let lastSceneId: string | null = null;
+const heard = new Set<UsageSource>();
 
 /** A scene is on screen and live audio (or the phone's stream) is feeding it.
- *  Safe to call repeatedly — only a change of scene sends anything. */
+ *  Safe to call repeatedly: only a change of scene, or a source this page
+ *  hasn't heard yet, sends anything. */
 export function reportSceneRunning(sceneId: string, src: UsageSource): void {
-  if (!enabled || fuseBlown || sceneId === lastSceneId || Date.now() < offUntil) return;
-  const event: UsageEvent = { e: lastSceneId === null ? "start" : "scene", s: sceneId, src, me: isMe ? 1 : 0, from };
-  lastSceneId = sceneId;
+  if (!enabled || fuseBlown || Date.now() < offUntil) return;
+  const started = lastSceneId !== null;
+  if (sceneId !== lastSceneId) {
+    lastSceneId = sceneId;
+    send({ e: started ? "scene" : "start", s: sceneId, src, me: isMe ? 1 : 0, from });
+  }
+  if (heard.has(src)) return;
+  heard.add(src);
+  if (started) send({ e: "source", s: sceneId, src, me: isMe ? 1 : 0, from });
+}
+
+function send(event: UsageEvent): void {
   if (!beaconLimiter.allow("page")) {
     refused++;
     if (refused >= BEACON_LIMIT) {

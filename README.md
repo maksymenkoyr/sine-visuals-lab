@@ -1,9 +1,9 @@
 # Sine Visuals Lab
 
 A free music visualizer that runs in your browser. Share your microphone or a
-tab playing music, and a gallery of GPU simulations follows the beat, tempo
-and tone of whatever is playing: a slime-mould colony, sand on a vibrating
-plate, the light on the floor of a pool.
+tab playing music, or drop in a song, and a gallery of GPU simulations follows
+the beat, tempo and tone of whatever is playing: a slime-mould colony, sand on
+a vibrating plate, the light on the floor of a pool.
 
 **Try it: [sinevisualslab.com](https://www.sinevisualslab.com)** — nothing to
 install, no account, and the audio never leaves your device.
@@ -81,8 +81,8 @@ explained there.
 
 ## Privacy
 
-Audio — from the microphone or a shared tab — is processed entirely on your
-device and never transmitted; see [PRIVACY.md](PRIVACY.md) for the full
+Audio — from the microphone, a shared tab or a song file — is processed
+entirely on your device and never transmitted; see [PRIVACY.md](PRIVACY.md) for the full
 statement, including what pairing sends and what the host sees.
 
 ## License

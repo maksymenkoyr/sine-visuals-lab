@@ -78,6 +78,8 @@ async function sql(query) {
 
 const where = `timestamp >= toStartOfInterval(NOW() - INTERVAL '${days}' DAY, INTERVAL '1' DAY)${includeMe ? "" : " AND blob4 = 'visitor'"}`;
 const who = includeMe ? "everyone, owner included" : "visitors only";
+// A `source` event is a change of source within a scene that is already counted.
+const VIEWS = "SUM(IF(blob1 = 'source', 0, _sample_interval))";
 
 function table(title, rows) {
   console.log(`\n${title}`);
@@ -94,19 +96,19 @@ table(
   "Per day — sessions = first scene started on audio in a page load; views = every scene run",
   await sql(`SELECT toStartOfInterval(timestamp, INTERVAL '1' DAY) AS day,
       SUM(IF(blob1 = 'start', _sample_interval, 0)) AS sessions,
-      SUM(_sample_interval) AS views
+      ${VIEWS} AS views
     FROM ${DATASET} WHERE ${where} GROUP BY day ORDER BY day`),
 );
 
 table(
   "Per country",
-  await sql(`SELECT blob5 AS country, SUM(IF(blob1 = 'start', _sample_interval, 0)) AS sessions, SUM(_sample_interval) AS views
+  await sql(`SELECT blob5 AS country, SUM(IF(blob1 = 'start', _sample_interval, 0)) AS sessions, ${VIEWS} AS views
     FROM ${DATASET} WHERE ${where} GROUP BY country ORDER BY sessions DESC LIMIT 30`),
 );
 
 table(
   "Per scene",
-  await sql(`SELECT blob2 AS scene, SUM(_sample_interval) AS views, SUM(IF(blob1 = 'start', _sample_interval, 0)) AS opened_with
+  await sql(`SELECT blob2 AS scene, ${VIEWS} AS views, SUM(IF(blob1 = 'start', _sample_interval, 0)) AS opened_with
     FROM ${DATASET} WHERE ${where} GROUP BY scene ORDER BY views DESC LIMIT 50`),
 );
 
@@ -117,7 +119,8 @@ table(
 );
 
 table(
-  "Per source and device",
-  await sql(`SELECT blob3 AS source, blob6 AS device, SUM(IF(blob1 = 'start', _sample_interval, 0)) AS sessions
-    FROM ${DATASET} WHERE ${where} GROUP BY source, device ORDER BY sessions DESC`),
+  "Per source and device — sessions = started on it; heard = started on it or changed to it later",
+  await sql(`SELECT blob3 AS source, blob6 AS device, SUM(IF(blob1 = 'start', _sample_interval, 0)) AS sessions,
+      SUM(IF(blob1 IN ('start', 'source'), _sample_interval, 0)) AS heard
+    FROM ${DATASET} WHERE ${where} GROUP BY source, device ORDER BY heard DESC`),
 );
