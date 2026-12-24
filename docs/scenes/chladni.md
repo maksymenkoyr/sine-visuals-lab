@@ -1111,3 +1111,4 @@ hexagon and decagon.
 - 2026-10-24 (#682) — Bass and Treble hits also fire on the engine's band-level jumps; no code in this scene changed (see Decisions)
 - 2026-12-22 (draft) — Scene factory: four controls cut, ranges and defaults
   reset, a kick that opens the lines, and Plate light.
+- 2026-12-24 — The page's picture and clip filmed again, as the scene looks now.

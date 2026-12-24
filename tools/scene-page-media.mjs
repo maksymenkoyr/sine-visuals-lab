@@ -46,8 +46,11 @@ const FADE = 1;
 // the mic starts, and a growing scene (Physarum 2) needs a few beats to
 // fill the screen.
 const LEAD = 6;
-// Measured on Caustics, the busiest picture: CRF 30 made a 3 MB loop.
+// Measured on Caustics: CRF 30 made a 3 MB loop.
 const CRF = 34;
+// The page plays the clip by itself, on a phone too. Fine grain (Chladni's
+// sand) weighs twice as much as Caustics at the same CRF, so the rate has a lid.
+const MAX_KBITS = 1200;
 const date = new Date().toISOString().slice(0, 10);
 const work = mkdtempSync(join(tmpdir(), "scene-page-media-"));
 const dist = join(work, "dist");
@@ -84,7 +87,7 @@ try {
       // stream doesn't declare; it has to come after setpts.
       `[0:v]split[a][b];[a]trim=start=${LEAD + FADE},setpts=PTS-STARTPTS,fps=30[body];[b]trim=start=${LEAD}:end=${LEAD + FADE},setpts=PTS-STARTPTS,fps=30[head];` +
         `[body][head]xfade=transition=fade:duration=${FADE}:offset=${seconds - FADE},scale=${LOOP_SIZE}[v]`,
-      "-map", "[v]", "-c:v", "libx264", "-preset", "slow", "-crf", String(CRF), "-pix_fmt", "yuv420p", "-movflags", "+faststart",
+      "-map", "[v]", "-c:v", "libx264", "-preset", "slow", "-crf", String(CRF), "-maxrate", `${MAX_KBITS}k`, "-bufsize", `${2 * MAX_KBITS}k`, "-pix_fmt", "yuv420p", "-movflags", "+faststart",
       join(dir, `loop-${date}.mp4`),
     ]);
     ffmpeg(["-ss", String(LEAD + stillAt), "-i", clip, "-frames:v", "1", "-q:v", "3", join(dir, `still-${date}.jpg`)]);
