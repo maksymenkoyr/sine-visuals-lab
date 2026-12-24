@@ -2812,6 +2812,7 @@ async function enterViz(next: Scene): Promise<void> {
   if (!mountOrBail(next, prev, fromScene ? getSceneTransition() : null)) return;
   updateSceneVersionLabel(next);
   invitePhotos();
+  if (fromScene) deviceMenu?.sceneChanged();
 
   if (!quietScreen()) {
     const walk = import.meta.env.DEV && next.freeLook && !isController ? "\nclick the picture to walk" : "";

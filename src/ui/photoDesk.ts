@@ -1,5 +1,5 @@
 import { readPhotoFile } from "../render/photoFile.ts";
-import { addUserPhoto, getUserPhotos, onUserPhotos } from "../render/userPhotos.ts";
+import { addUserPhoto, getUserPhotos, onUserPhotos, showUserPhoto } from "../render/userPhotos.ts";
 import { FONT_LABEL, FONT_MONO } from "./controlsTheme.ts";
 
 /**
@@ -23,6 +23,8 @@ body.chrome-idle #photoInvite { opacity: 0; pointer-events: none; }
 /* A low window has no room for both this and the question where the sound comes from (index.html), which is first. */
 @media (max-height: 580px) { body:has(#audioPrompt[style*="flex"]) #photoInvite { display: none; } }
 @media (hover: none) { #photoInvite small span { display: none; } }
+/* On the desk the scene is the NEXT monitor (desk/deskTheme.ts). */
+body.desk #photoInvite { left: calc(16px + var(--desk-mon-w) / 2); top: calc(54px + var(--desk-mon-h) / 2); max-width: calc(var(--desk-mon-w) - 24px); }
 #photoInvite button {
   padding: 11px 20px; border: 1px solid rgba(255, 255, 255, 0.32); border-radius: 3px;
   background: rgba(255, 255, 255, 0.08); color: inherit; font: 500 15px/1.2 ${FONT_LABEL}; cursor: pointer;
@@ -40,6 +42,10 @@ export async function addPhotos(files: readonly File[]): Promise<{ added: number
     if (photo) await addUserPhoto(photo, added++ === 0);
     else refused.push(file.name);
   }
+  // Only which photo is up makes the pop-out differ, so a Play pressed while
+  // the others were still coming in can be pressed again for them.
+  const { up } = getUserPhotos();
+  if (added > 1 && up) showUserPhoto(up);
   return { added, refused };
 }
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { photoRelief } from "../src/render/photoRelief.ts";
 import { FIT_FILL, FIT_WHOLE } from "../src/render/scenes/photo/card.ts";
-import { sheetSize, spareFor } from "../src/render/scenes/photo/index.ts";
+import { createSwing, sheetSize, spareFor } from "../src/render/scenes/photo/index.ts";
 
 const [W, H] = [96, 64];
 
@@ -67,5 +67,31 @@ describe("a photo on the screen", () => {
     expect(spareFor(0.1, 0.2, WIDE)).toBeGreaterThan(1.05);
     expect(spareFor(0.27, 0.4, WIDE)).toBeGreaterThan(spareFor(0.1, 0.4, WIDE));
     expect(spareFor(0.27, 0.72, 2.4)).toBeLessThan(1.5);
+  });
+});
+
+describe("the swing", () => {
+  const DT = 1 / 60;
+  /** Where it swings between, over the last `sec` of `forSec` seconds of a reading. */
+  function between(swing: ReturnType<typeof createSwing>, reading: (t: number) => number, forSec: number, sec: number): [number, number] {
+    const seen: number[] = [];
+    for (let t = 0; t < forSec; t += DT) {
+      const at = swing(reading(t), DT);
+      if (t >= forSec - sec) seen.push(at);
+    }
+    return [Math.min(...seen), Math.max(...seen)];
+  }
+
+  it("goes as far to one side as to the other with a wave over a bar", () => {
+    const [left, right] = between(createSwing(), (t) => 0.5 + 0.5 * Math.cos(Math.PI * t), 20, 4);
+    expect(left).toBeCloseTo(-right, 1);
+    expect(right).toBeGreaterThan(0.9);
+  });
+
+  it("comes to rest in the middle once the wave stops, wherever that was", () => {
+    const swing = createSwing();
+    between(swing, (t) => 0.5 + 0.5 * Math.cos(Math.PI * t), 10, 1);
+    for (const at of between(swing, () => 0, 12, 1)) expect(at).toBeCloseTo(0, 2);
+    for (const at of between(createSwing(), () => 0.5, 1, 1)) expect(at).toBe(0);
   });
 });

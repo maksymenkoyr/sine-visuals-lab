@@ -77,11 +77,12 @@ describe("describeRow", () => {
     expect(describeRow(key("vibe.glowThing", null, null), names).name).toBe("glowThing");
   });
 
-  it("shows a key's value as default, as a number, as itself, or as changed when long", () => {
+  it("shows a key's value as default, as a number, as itself, or without it when long", () => {
     const key = (from: string | null, to: string | null): LookRow => ({ id: "k:vibe.x", kind: "key", storageKey: "vibe.x", from, to });
     expect(describeRow(key(null, "2"), names)).toEqual({ name: "x", from: "default", to: "2.00" });
     expect(describeRow(key("  ", "true"), names)).toEqual({ name: "x", from: "  ", to: "true" });
     const long = "a".repeat(30);
-    expect(describeRow(key(long, "b"), names)).toEqual({ name: "x", from: "changed", to: "b" });
+    expect(describeRow(key(long, "b"), names)).toEqual({ name: "x", from: "as LIVE", to: "b" });
+    expect(describeRow(key("a", long), names)).toEqual({ name: "x", from: "a", to: "changed" });
   });
 });

@@ -19,7 +19,7 @@ export interface RowWords {
   to: string;
 }
 
-/** Longer than this, a stored text reads as "changed" instead of as itself. */
+/** Longer than this, a stored text isn't shown as itself. */
 const VALUE_MAX = 24;
 
 /** The plain word for each field of a drive entry. A field not listed reads as its own name. */
@@ -45,6 +45,7 @@ const KEY_NAMES: ReadonlyMap<string, string> = new Map([
   ["vibe.sceneMaster", "Master Scale"],
   ["vibe.sceneExpansion", "Master Expansion"],
   ["vibe.sceneExpansionShape", "Expansion shape"],
+  ["vibe.photoUp", "Photo"],
 ]);
 
 export function describeRow(row: LookRow, names: RowNames): RowWords {
@@ -61,8 +62,8 @@ export function describeRow(row: LookRow, names: RowNames): RowWords {
     case "key":
       return {
         name: KEY_NAMES.get(row.storageKey) ?? row.storageKey.replace(/^vibe\./, ""),
-        from: keyValue(row.from),
-        to: keyValue(row.to),
+        from: keyValue(row.from, "as LIVE"),
+        to: keyValue(row.to, "changed"),
       };
   }
 }
@@ -119,9 +120,10 @@ function fieldsOf(v: unknown): Record<string, unknown> {
   return v !== null && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
 }
 
-function keyValue(text: string | null): string {
+/** `long` stands for a text nobody could read there. */
+function keyValue(text: string | null, long: string): string {
   if (text === null) return "default";
   const n = text.trim() === "" ? Number.NaN : Number(text);
   if (Number.isFinite(n)) return n.toFixed(2);
-  return text.length > VALUE_MAX ? "changed" : text;
+  return text.length > VALUE_MAX ? long : text;
 }

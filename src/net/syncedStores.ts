@@ -80,18 +80,23 @@ export const PRIVATE_KEYS: ReadonlySet<string> = new Set([
 export const VOLATILE_PREFIXES: readonly string[] = ["vibe.silenceGate", "vibe.autoGain"];
 
 /** Shelves: stores that list things to pick from (the saved Looks, the Set's
- *  pads and its Autopilot dials) rather than describe the picture — and, for
- *  the same reason, how a scene change arrives (render/sceneTransition.ts).
+ *  pads and its Autopilot dials, the visitor's own photos) rather than describe
+ *  the picture — and, for the same reason, how a scene change arrives
+ *  (render/sceneTransition.ts).
  *  Mirrored like any key, but outputSync.ts's stateKey leaves them out, so
  *  filling a shelf never reads as a difference between preview and output.
  *  Exact keys, not prefixes: "vibe.set" is a prefix of unrelated keys. */
-export const SHELF_KEYS: ReadonlySet<string> = new Set(["vibe.looks", "vibe.set", "vibe.transition"]);
+export const SHELF_KEYS: ReadonlySet<string> = new Set(["vibe.looks", "vibe.set", "vibe.transition", "vibe.photos"]);
 
 /** Stores held as `{ scope: { setting: value } }`, the scope being a scene's id
  *  or `<id>@<variant>` (render/sceneSettings.ts's settingScope). Only the scene
  *  on screen reads its own scopes, so another scene's entries draw nothing
  *  until that scene is picked. */
 export const SCENE_STORE_KEYS: ReadonlySet<string> = new Set(["vibe.sceneSettings", "vibe.drives", "vibe.sceneAuto", "vibe.customValues"]);
+
+/** Stores of one text that only one scene draws from, by its id: they too draw
+ *  nothing while another scene is on. */
+export const ONE_SCENE_KEYS: ReadonlyMap<string, string> = new Map([["vibe.photoUp", "photo"]]);
 
 /** Whether a scope of those stores is `sceneId`'s. */
 export function isScopeOf(scope: string, sceneId: string): boolean {
@@ -112,8 +117,9 @@ export const ROOM_EXCLUDED_PREFIXES: readonly string[] = [
   // A logo too detailed for a room's look (render/overlayStore.ts): shown on
   // this device and its pop-out only. The room-sized logo key is a look key.
   "vibe.overlayLogoLocal",
-  // The visitor's own photos (render/userPhotos.ts): the pictures stay in this browser.
+  // The visitor's own photos (render/userPhotos.ts) and which is up: the pictures stay in this browser.
   "vibe.photos",
+  "vibe.photoUp",
   // A dev build's Smoothness formula pick (render/gateFormulas.ts): a
   // temporary test on this machine, never part of a room's look.
   "vibe.gateFormula",

@@ -3,22 +3,26 @@
  * pictures in its database (IndexedDB), and which ones there are and which
  * one is up in localStorage. Nothing here sends them anywhere.
  *
- * The list is mirrored to the pop-out window like any other store
+ * The two texts are mirrored to the pop-out window like any other store
  * (net/syncedStores.ts), and that window finds the pictures in the same
- * database. It never joins a room's look (ROOM_EXCLUDED_PREFIXES): another
- * device has no such pictures.
+ * database. Neither joins a room's look (ROOM_EXCLUDED_PREFIXES): another
+ * device has no such pictures. The list is a shelf (SHELF_KEYS), so putting an
+ * older look back never loses a photo; which one is up belongs to the look.
  *
  * `up` is the photo somebody picked. While music steps through the list,
  * photoTexture.ts counts on from there by itself, in each window alike, so no
  * render loop writes here.
  *
- * Where the browser keeps no database (it is full, or blocked) a photo lasts
- * until the page closes, and the pop-out doesn't have it.
+ * A photo taken away is gone at once, whatever the pop-out was last sent: it
+ * passes over what it can't find. Where the browser keeps no database (it is
+ * full, or blocked) a photo lasts until the page closes, and the pop-out
+ * doesn't have it.
  */
 
 import { parseSyncedObject, registerSyncedStore } from "../net/syncedStores.ts";
 
-const KEY = "vibe.photos";
+const LIST_KEY = "vibe.photos";
+const UP_KEY = "vibe.photoUp";
 const DB_NAME = "svl-photos";
 const TABLE = "photos";
 
@@ -33,7 +37,7 @@ interface UserPhoto {
 }
 
 export interface UserPhotos {
-  /** Null only while there are none. */
+  /** Null while there are none, or when an older look is back that had none. */
   up: string | null;
   /** One more every time somebody puts a photo up, so that picking the same one again counts too. */
   picks: number;
@@ -42,36 +46,47 @@ export interface UserPhotos {
 
 const NONE: UserPhotos = { up: null, picks: 0, list: [] };
 
-/** Null for text that is no list of this store's. */
-function parse(raw: string | null): UserPhotos | null {
+let photos: UserPhotos = NONE;
+/** Whether the browser refused the last save: what it has is older than `photos` then. */
+let unsaved = false;
+/** The photos its database refused. They are this window's alone. */
+const unkept = new Set<string>();
+
+/** Null for text that isn't this store's, or none that can be read. */
+function read<T>(key: string, from: (stored: Record<string, unknown> | null) => T | null): T | null {
   try {
-    const stored = parseSyncedObject(raw);
-    if (!stored) return NONE;
-    if (!Array.isArray(stored.list)) return null;
-    const list = (stored.list as unknown[]).flatMap((entry): UserPhoto[] => {
-      const { id, w, h } = (entry ?? {}) as Partial<UserPhoto>;
-      return typeof id === "string" && Number(w) > 0 && Number(h) > 0 ? [{ id, w: Number(w), h: Number(h) }] : [];
-    });
-    const up = list.find((p) => p.id === stored.up) ?? list[0];
-    return up ? { up: up.id, picks: Number(stored.picks) || 0, list } : NONE;
+    return from(parseSyncedObject(localStorage.getItem(key)));
   } catch {
     return null;
   }
 }
 
-function read(): UserPhotos | null {
-  try {
-    return parse(localStorage.getItem(KEY));
-  } catch {
-    return NONE;
-  }
+const readList = (): UserPhoto[] | null =>
+  read(LIST_KEY, (stored) => {
+    if (!stored) return [];
+    if (!Array.isArray(stored.list)) return null;
+    return (stored.list as unknown[]).flatMap((entry): UserPhoto[] => {
+      const { id, w, h } = (entry ?? {}) as Partial<UserPhoto>;
+      return typeof id === "string" && Number(w) > 0 && Number(h) > 0 ? [{ id, w: Number(w), h: Number(h) }] : [];
+    });
+  });
+
+/** The photos as they are now: another tab of the app may have changed them since. */
+function latest(): UserPhotos {
+  const kept = unsaved ? null : readList();
+  const list = kept ? [...kept, ...photos.list.filter((p) => unkept.has(p.id))] : photos.list;
+  const pick = unsaved ? null : read(UP_KEY, (stored) => ({ id: stored?.id ?? null, picks: Number(stored?.picks) || 0 }));
+  const { id, picks } = pick ?? { id: photos.up, picks: photos.picks };
+  const [first] = list;
+  if (!first) return NONE;
+  return { up: id === null ? null : (list.find((p) => p.id === id) ?? first).id, picks, list };
 }
 
-let photos: UserPhotos = read() ?? NONE;
+photos = latest();
 
-registerSyncedStore(KEY, () => {
-  const next = read();
-  if (next && JSON.stringify(next) !== JSON.stringify(photos)) set(next);
+registerSyncedStore(LIST_KEY, () => {
+  const next = latest();
+  if (JSON.stringify(next) !== JSON.stringify(photos)) set(next);
 });
 
 const listeners = new Set<() => void>();
@@ -90,18 +105,22 @@ function set(next: UserPhotos): void {
 export const getUserPhotos = (): UserPhotos => photos;
 
 function save(next: UserPhotos): void {
-  const kept = next.list.length > 0 ? next : NONE;
+  const texts = [
+    [LIST_KEY, { list: next.list.filter((p) => !unkept.has(p.id)) }],
+    [UP_KEY, { id: next.up, picks: next.picks }],
+  ] as const;
+  const empty = next.list.length === 0;
   try {
-    if (kept === NONE) localStorage.removeItem(KEY);
-    else localStorage.setItem(KEY, JSON.stringify(kept));
+    for (const [key, value] of texts) {
+      if (empty) localStorage.removeItem(key);
+      else localStorage.setItem(key, JSON.stringify(value));
+    }
+    unsaved = false;
   } catch {
-    // Kept for this session.
+    unsaved = true;
   }
-  set(kept);
+  set(empty ? NONE : next);
 }
-
-/** The list as it is now: another tab of the app may have written it since. */
-const latest = (): UserPhotos => read() ?? photos;
 
 /** Bytes this window has added, or could not put into the database. */
 const inHand = new Map<string, Blob>();
@@ -121,7 +140,7 @@ function openDatabase(): Promise<IDBDatabase | null> {
   }));
 }
 
-/** One request on the table; null when it fails, or without a database. */
+/** One request on the table; null when it fails, or without a database. A write that worked gives its key. */
 async function ask<T>(mode: IDBTransactionMode, request: (table: IDBObjectStore) => IDBRequest<T>): Promise<T | null> {
   const db = await openDatabase();
   if (!db) return null;
@@ -157,7 +176,7 @@ export async function addUserPhoto(photo: { file: Blob; w: number; h: number }, 
   const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   inHand.set(id, photo.file);
   const kept: Kept = { type: photo.file.type, bytes: await photo.file.arrayBuffer() };
-  await ask("readwrite", (table) => table.put(kept, id));
+  if ((await ask("readwrite", (table) => table.put(kept, id))) === null) unkept.add(id);
   const now = latest();
   const gone = now.list.slice(0, Math.max(0, now.list.length + 1 - MAX_PHOTOS));
   const list = [...now.list.slice(gone.length), { id, w: photo.w, h: photo.h }];
@@ -183,5 +202,6 @@ export function removeUserPhoto(id: string): void {
 
 function forget(id: string): void {
   inHand.delete(id);
+  unkept.delete(id);
   void ask("readwrite", (table) => table.delete(id));
 }

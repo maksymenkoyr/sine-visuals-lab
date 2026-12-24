@@ -29,6 +29,8 @@ const REACH = 2.4;
 const TURN = 0.15;
 const DRIFT_TURN = 0.07;
 const HEIGHT = 0.4;
+/** Sway swings round where its reading has been for this long, in seconds. */
+const MIDDLE_SEC = 2;
 /** The long side a photo is drawn from, by quality. A gallery tile needs no more than TILE_SIDE. */
 const LONG_SIDE = { high: 2560, mid: 2048, low: 1440, floor: 1024 } as const;
 const TILE_SIDE = 640;
@@ -52,8 +54,21 @@ const follow = (now: number, to: number, perSec: number, dt: number): number => 
 /** Up at once, down at its own pace: a hit lands on time and doesn't flicker. */
 const jump = (now: number, to: number, dt: number): number => follow(now, to, to > now ? 45 : 14, dt);
 
+/** A reading as a swing from side to side, -1 to 1. A wave that stops, or nothing plugged in, ends in the middle. */
+export function createSwing(): (reading: number, dt: number) => number {
+  let middle = 0.5;
+  return (reading, dt) => {
+    middle = follow(middle, reading, 1 / MIDDLE_SEC, dt);
+    return Math.max(-1, Math.min(1, (reading - middle) * 2));
+  };
+}
+
+const swing = createSwing();
 let roll: PhotoRoll | null = null;
 let postcard: PhotoTexture | null = null;
+/** Nothing at all, for as long as the first photo of a visit takes to arrive. */
+let bare: PhotoTexture | null = null;
+let lake = false;
 let shown: PhotoTexture | null = null;
 let from: PhotoTexture | null = null;
 let arrived = 1;
@@ -94,8 +109,8 @@ const drawn = createFullscreenScene(card.id, card.name, PHOTO_FRAG, {
     fit = Math.round(get("fit"));
     drift = get("drift");
 
-    // The bar's swing, 0..1. It jumps when the beat is found again; the eye doesn't.
-    sway = follow(sway, (drives.value("sway", 0.5) * 2 - 1) * get("sway"), 6, dt);
+    // The bar's wave jumps when the beat is found again; the eye doesn't.
+    sway = follow(sway, swing(drives.value("sway", 0.5, 0.5), dt) * get("sway"), 6, dt);
     push = jump(push, drives.value("bump", anim.song.kickPulse) * get("bump"), dt);
     light = jump(light, get("light") * (0.35 + drives.value("light", anim.song.kickPulse)), dt);
     split = jump(split, drives.value("split", anim.song.clapPulse) * get("split"), dt);
@@ -111,21 +126,20 @@ const drawn = createFullscreenScene(card.id, card.name, PHOTO_FRAG, {
   beforeDraw(ctx: SceneContext, prog: GLProgram, viewport: Viewport) {
     const { gl } = ctx;
     const tile = Math.max(gl.drawingBufferWidth, gl.drawingBufferHeight) <= TILE_SIDE;
-    roll ??= createPhotoRoll(gl, tile ? TILE_SIDE : LONG_SIDE[ctx.quality.preset]);
-    const { any, ...rest } = roll.now(lastDt, step);
-    ({ shown, from, arrived } = rest);
-    how = any || fit === FIT_WHOLE ? fit : FIT_FILL;
-    if (!any) {
-      shown = postcard ??= hangPostcard(gl);
-      prog.setF("uTint", 1);
-    }
-    if (!shown) return;
+    roll ??= createPhotoRoll(gl);
+    const now = roll.now(lastDt, step, tile ? TILE_SIDE : LONG_SIDE[ctx.quality.preset]);
+    ({ from, arrived } = now);
+    // The lake stays until the first photo has arrived.
+    lake = !now.any || (lake && !now.shown);
+    if (lake) prog.setF("uTint", 1);
+    how = now.shown || (lake && fit === FIT_WHOLE) ? fit : FIT_FILL;
+    shown = now.shown ?? (lake ? (postcard ??= hangPostcard(gl)) : (bare ??= uploadPhoto(gl, document.createElement("canvas"), 1, 1)));
     const screen = gl.drawingBufferWidth / viewport.w / (gl.drawingBufferHeight / viewport.h);
-    const now = place(shown, screen);
-    const before = from ? place(from, screen) : now;
-    prog.setV4("uSheet", ...now.sheet);
+    const here = place(shown, screen);
+    const before = from ? place(from, screen) : here;
+    prog.setV4("uSheet", ...here.sheet);
     prog.setV4("uSheetFrom", ...before.sheet);
-    prog.setV2("uWholeOf", now.whole ? 1 : 0, before.whole ? 1 : 0);
+    prog.setV2("uWholeOf", here.whole ? 1 : 0, before.whole ? 1 : 0);
     prog.setF("uArrived", arrived);
     prog.setV2("uHit", light * 0.5, split * 0.05);
     [shown.picture, shown.relief, (from ?? shown).picture, (from ?? shown).relief].forEach((texture, unit) => {
@@ -137,12 +151,12 @@ const drawn = createFullscreenScene(card.id, card.name, PHOTO_FRAG, {
   },
   onInit() {
     // After a lost graphics context these belong to the old one, and there is nothing left to free.
-    roll = postcard = shown = from = null;
+    roll = postcard = bare = shown = from = null;
   },
   onDispose({ gl }) {
     roll?.dispose();
-    if (postcard) freePhoto(gl, postcard);
-    roll = postcard = shown = from = null;
+    for (const own of [postcard, bare]) if (own) freePhoto(gl, own);
+    roll = postcard = bare = shown = from = null;
   },
 });
 

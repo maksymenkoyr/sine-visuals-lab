@@ -95,6 +95,12 @@ describe("diffLooks", () => {
     expect(diffLooks(next, live)).toEqual([]);
   });
 
+  it("counts which photo is up only while the photos are on", () => {
+    const pick = (id: string, scene: string) => look({ "vibe.photoUp": id }, scene);
+    expect(diffLooks(pick("b", "spectrum"), pick("a", "spectrum"))).toEqual([]);
+    expect(diffLooks(pick("b", "photo"), pick("a", "photo")).map((r) => r.id)).toEqual(["k:vibe.photoUp"]);
+  });
+
   it("reads unreadable LIVE nested text as empty, so every NEXT entry shows", () => {
     const next = look({ "vibe.sceneSettings": json({ spectrum: { bars: 8 } }) });
     const live = look({ "vibe.sceneSettings": "{not json" });
@@ -132,6 +138,13 @@ describe("takeRow", () => {
     expect(takeRow(l, n, sceneRow)).toBe(n);
     const paletteRow = diffLooks(look({}, "spectrum", "mono"), l)[0];
     expect(takeRow(l, look({}, "spectrum", "mono"), paletteRow).palette).toBe("mono");
+  });
+
+  it("brings the shelves along, which the row may point into", () => {
+    const n = look({ "vibe.photoUp": "b", "vibe.photos": "a b", "vibe.sceneMaster": "2" }, "photo");
+    const l = look({ "vibe.photoUp": "a", "vibe.photos": "a", "vibe.looks": "gone since" }, "photo");
+    const row = diffLooks(n, l).find((r) => r.id === "k:vibe.photoUp") as LookRow;
+    expect(takeRow(l, n, row).storage).toEqual({ "vibe.photoUp": "b", "vibe.photos": "a b" });
   });
 
   it("a key row removes the key when NEXT has none", () => {
@@ -191,6 +204,12 @@ describe("dropSceneRow", () => {
     expect(diffLooks(back, live)).toEqual([]);
     expect(JSON.parse(back.storage["vibe.sceneSettings"])).toEqual({ spectrum: { bars: 4 }, "spectrum@Wide": { bars: 5 }, mesh: { glow: 2 } });
     expect(JSON.parse(back.storage["vibe.drives"])).toEqual({ mesh: { glow: { patch: 1 } } });
+  });
+
+  it("puts the photo back that was up only if the photos were on", () => {
+    const next = look({ "vibe.photoUp": "b" }, "tunnel");
+    expect(dropSceneRow(next, look({ "vibe.photoUp": "a" }, "spectrum")).storage).toEqual({ "vibe.photoUp": "b" });
+    expect(dropSceneRow(next, look({ "vibe.photoUp": "a" }, "photo")).storage).toEqual({ "vibe.photoUp": "a" });
   });
 });
 
