@@ -1,7 +1,7 @@
 // Sweep — one shape drawn as a stack of copies blended from a tail end to a
 // head end along a path, each copy coloured by its place in the stack on a
-// cyclic palette, outlined, the oldest ones blurred and faded, the head on
-// top. Built from `/ref` on Fabio Catapano's "Colorem" generative series
+// cyclic palette, outlined, the head on top; up to four such bodies of
+// clearly different sizes on one flat ground. Built from `/ref` on Fabio Catapano's "Colorem" generative series
 // (r/creativecoding, a silent 20 s reel — bundle `colorem`,
 // docs/scenes/sweep.md). Measured, every piece of the reel is this one
 // generator at different values, so the scene exposes the generator's own
@@ -21,14 +21,25 @@
 //   mic hiss): no signal, no movement.
 // - Colour flow scrolls the palette through the stack by the same Level.
 // - Morph moves every copy on through the shapes by Kick's decaying
-//   pulse, so each kick pushes the shapes on and they coast between kicks.
+//   pulse, so each kick pushes the shapes on and they coast between kicks. A new
+//   path starts from the picked Shape again, so Shape keeps its meaning with
+//   Morph up; the giant, on its longer path, is further round the list.
+// - Size swells the lead body, and only it, with each kick (Kick's pulse).
+// - Travel slides the copies apart with the bass, so the stripes open. Its
+//   signal is auto-gained, so the input's own level gates it.
 // - New path re-rolls the path on the beat grid's coarsest stop, counting
-//   NEW_PATH_GRID_DIVISOR ticks per path in JS (beatGrid.ts has no phrase
-//   stop) — a phrase at the default amount.
+//   newPathDivisor ticks per path in JS (beatGrid.ts has no phrase stop) — a
+//   phrase at the default amount. The giant re-rolls every
+//   GIANT_ROLLS_EVERY paths, so a cut never replaces the whole picture.
 // The rest start unplugged (the user's call, 2026-10-05: wireable, still
 // until wired). A wired knob is lifted from its slider toward its right end
 // by LIFT × its reading — identity with nothing plugged in, so an empty jack
-// is exactly the slider.
+// is exactly the slider. Size and Travel are lifted by a share of their own
+// value at most, so a small body or a short path keeps its character.
+//
+// The Song ground follows the song's sections and whether a beat holds
+// (stack.ts's songReading and songPart), gliding from one flat colour to the
+// next over seconds: never on a beat.
 //
 // The path seed (`path`) is a setting so the New path button reaches the
 // pop-out output and a room's TV and is kept in a Look; a New path on the
@@ -41,11 +52,15 @@ import {
   HEAD_START,
   SHAPES,
   SW,
+  giantSeed,
   headOf,
+  liftKnob,
   newPathDivisor,
   packFrame,
   progressFor,
   rollPath,
+  songPart,
+  songReading,
   type Knobs,
   type PathRoll,
 } from "./stack.ts";
@@ -64,11 +79,24 @@ const FLOW_GAIN = 0.5;
  *  pulse decay rate, so one full-height kick integrates to one shape. */
 const MORPH_GAIN = GROUP_TUNING.low.pulseDecayRate;
 
-/** Two-bar grid ticks per path at New path's default amount: a phrase. */
-const NEW_PATH_GRID_DIVISOR = 2;
-
 /** How far a full drive reading lifts a knob toward its right end. */
 const LIFT = 0.5;
+
+/** The same for the two jacks that start on a hit and on the bass. Size
+ *  swells the lead only; Travel slides every body's copies apart. */
+const SIZE_LIFT = 0.35;
+const TRAVEL_LIFT = 0.25;
+/** Their `share` (stack.ts's liftKnob). The default settings sit right at it,
+ *  so only smaller values are held back. */
+const SIZE_SHARE = 0.82;
+const TRAVEL_SHARE = 0.33;
+
+/** The giant's pace beside the lead's: it keeps its path twice as long. */
+const GIANT_PACE = 0.5;
+const GIANT_ROLLS_EVERY = 2;
+
+/** Time constant of the Song ground's change of colour. */
+const GROUND_GLIDE_SEC = 2.5;
 
 const BY_KEY = new Map(SETTINGS.map((s) => [s.key, s]));
 function settingFor(key: string): SceneSetting {
@@ -81,21 +109,30 @@ function clamp01(x: number): number {
   return x < 0 ? 0 : x > 1 ? 1 : x;
 }
 
-const DEG2RAD = Math.PI / 180;
-
 let progress = progressFor(HEAD_START);
 let phase = 0;
 let morphPhase = 0;
+let giantMorph = 0;
 let ticks = 0;
 let storedSeed = -1;
 let localRolls = 0;
 let roll: PathRoll = rollPath(1);
+let giantRoll: PathRoll = rollPath(giantSeed(1));
+let giantProgress = progress;
+/** The song part the ground is heading for, and where it is on the way. */
+let part = 0;
+let partShown: number | null = null;
 let lastTime: number | null = null;
 const packed = new Float32Array(SW.LEN * 4);
 
-function restartPath(seed: number): void {
+function restartPath(seed: number, giantToo: boolean): void {
   roll = rollPath(seed);
   progress = progressFor(HEAD_START);
+  morphPhase = 0;
+  if (!giantToo) return;
+  giantRoll = rollPath(giantSeed(seed));
+  giantProgress = progress;
+  giantMorph = 0;
 }
 
 const base = createFullscreenScene(card.id, card.name, SWEEP_FRAG_BODY, {
@@ -107,8 +144,9 @@ const base = createFullscreenScene(card.id, card.name, SWEEP_FRAG_BODY, {
     localRolls = 0;
     ticks = 0;
     phase = 0;
-    morphPhase = 0;
     lastTime = null;
+    part = 0;
+    partShown = null;
   },
   extraUniforms(frame, anim, get, drives) {
     // Own delta from anim.timeSec rather than anim.dtSec: the gallery
@@ -116,12 +154,9 @@ const base = createFullscreenScene(card.id, card.name, SWEEP_FRAG_BODY, {
     const dt = lastTime === null ? 1 / 60 : Math.max(0, Math.min(0.25, anim.timeSec - lastTime));
     lastTime = anim.timeSec;
 
-    const knob = (key: string): number => {
-      const spec = settingFor(key);
-      const v = get(key);
-      if (!spec.drive) return v;
-      return v + (spec.max - v) * LIFT * clamp01(drives.value(key, 0, 0));
-    };
+    const lifted = (key: string, lift: number, sceneDefault = 0, share?: number): number =>
+      liftKnob(get(key), settingFor(key).max, drives.value(key, sceneDefault, 0), lift, share);
+    const knob = (key: string): number => lifted(key, LIFT);
 
     // The path: the stored seed (the button), plus local re-rolls (the wire).
     const seed = Math.round(get("path"));
@@ -130,53 +165,64 @@ const base = createFullscreenScene(card.id, card.name, SWEEP_FRAG_BODY, {
       storedSeed = seed;
       localRolls = 0;
       ticks = 0;
-      restartPath(seed);
+      restartPath(seed, true);
     } else if (newPathFired) {
-      const every = newPathDivisor(get("newPath"), settingFor("newPath").default, NEW_PATH_GRID_DIVISOR);
+      const every = newPathDivisor(get("newPath"));
       if (every > 0 && ++ticks >= every) {
         ticks = 0;
         localRolls++;
-        restartPath(seed + 7919 * localRolls);
+        restartPath(seed + 7919 * localRolls, localRolls % GIANT_ROLLS_EVERY === 0);
       }
     }
 
-    progress += SPEED_GAIN * get("speed") * clamp01(drives.value("speed", frame.level, 0)) * dt;
+    const moved = SPEED_GAIN * get("speed") * clamp01(drives.value("speed", frame.level, 0)) * dt;
+    progress += moved;
+    giantProgress += moved * GIANT_PACE;
     phase += FLOW_GAIN * get("colourFlow") * clamp01(drives.value("colourFlow", frame.level, 0)) * dt;
     phase -= Math.floor(phase);
-    morphPhase += MORPH_GAIN * get("morph") * clamp01(drives.value("morph", anim.song.kickPulse, 0)) * dt;
-    morphPhase %= SHAPES.length;
+    const morphed = MORPH_GAIN * get("morph") * clamp01(drives.value("morph", anim.song.kickPulse, 0)) * dt;
+    morphPhase = (morphPhase + morphed) % SHAPES.length;
+    giantMorph = (giantMorph + morphed) % SHAPES.length;
 
+    part = songPart(songReading(anim.sectionIntensity, anim.tempoLock), part);
+    partShown = partShown === null ? part : partShown + (part - partShown) * (1 - Math.exp(-dt / GROUND_GLIDE_SEC));
+
+    // Low is auto-gained and lifts mic hiss; the input's own level lets it in.
+    // ast-grep-ignore: scene-reads-drive -- a gate for the Travel wire, not a reaction
+    const heard = clamp01((frame.level - 0.02) / 0.08);
+    const travel = get("travel");
     const k: Knobs = {
       shape: get("shape"),
       shapeDrift: knob("shapeDrift"),
       stretch: knob("stretch"),
       copies: knob("copies"),
-      size: knob("size"),
+      size: get("size"),
+      leadSize: lifted("size", SIZE_LIFT, anim.song.kickPulse, SIZE_SHARE),
       taper: knob("taper"),
-      twist: knob("twist") * DEG2RAD,
-      pair: get("pair") >= 0.5,
-      travel: knob("travel"),
+      sweeps: knob("sweeps"),
+      travel: travel + (lifted("travel", TRAVEL_LIFT, anim.low, TRAVEL_SHARE) - travel) * heard,
       bend: knob("bend"),
-      aim: knob("aim"),
-      spread: knob("spread"),
-      trail: knob("trail"),
       palette: get("palette"),
       bands: knob("bandCount"),
-      head: knob("head"),
-      rim: knob("rim"),
-      sheen: knob("sheen"),
-      faces: knob("faces"),
-      opacity: knob("opacity"),
-      multiply: knob("multiply"),
       outline: knob("outline"),
       outlineStyle: get("outlineStyle"),
-      outlineReach: knob("outlineReach"),
-      blur: knob("blur"),
-      headBlur: knob("headBlur"),
-      fade: knob("fade"),
-      steps: knob("steps"),
+      soft: knob("softTail"),
     };
-    packFrame({ roll, head: headOf(progress), phase: phase + knob("shift"), morph: morphPhase }, k, packed);
+    packFrame(
+      {
+        roll,
+        giantRoll,
+        head: headOf(progress),
+        giantHead: headOf(giantProgress),
+        phase,
+        morph: morphPhase,
+        giantMorph,
+        ground: get("ground"),
+        part: partShown,
+      },
+      k,
+      packed,
+    );
     return { uSw: { vec4: packed } };
   },
 });
