@@ -453,7 +453,7 @@ async function findWaker(p, scene, spec, profile, chaotic) {
     await p.run({ ...run, set: { ...set, [spec.key]: ends[1] }, keep: "hi" });
     return effectOf(await p.compare("lo", "hi", floor), { used: profile.base.used, chaotic });
   };
-  const others = scene.settings.filter((s) => s.key !== spec.key && !s.item && !s.dev);
+  const others = scene.settings.filter((s) => s.key !== spec.key && !s.item && !s.dev && !s.shared);
   const picks = [];
   const asleep = [];
   for (const s of others) {
@@ -478,7 +478,8 @@ async function findWaker(p, scene, spec, profile, chaotic) {
 /** Per-item settings (Physarum 2's strains) repeat for every item, so one item stands for all. */
 const isStandIn = (s, all) => !s.item || s.item.index === Math.min(...all.filter((x) => x.item?.family === s.item.family).map((x) => x.item.index));
 
-const sweptControls = (scene) => scene.settings.filter((s) => !s.dev && isStandIn(s, scene.settings));
+/** Shared settings belong to the app, not to the scene being judged. */
+const sweptControls = (scene) => scene.settings.filter((s) => !s.dev && !s.shared && isStandIn(s, scene.settings));
 
 async function checkControls(pool, scene, profile, dir, warm) {
   const specs = sweptControls(scene).filter((s) => !onlyControls || onlyControls.includes(s.key));

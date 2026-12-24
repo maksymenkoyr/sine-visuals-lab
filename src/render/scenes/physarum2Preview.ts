@@ -275,13 +275,13 @@ export interface PairCulture {
    *  them, never write. For measuring what a culture is doing (how much of
    *  their territory two strains share) without `pixelsInto`'s clip. */
   trails(): readonly [Float32Array, Float32Array];
-  /** The scene's automatic beat reseed, at pad scale: each agent, with
-   *  probability `share`, jumps into one disc of `radius` (a fraction of the
-   *  dish's side, like the scene's field-unit Spread) at a random centre,
-   *  with a random heading and its strain unchanged. Without this a pad's
+  /** The scene's automatic beat reseed, at pad scale: each agent of
+   *  `strain` (this culture's 0 or 1), with probability `share`, jumps into
+   *  one disc of `radius` (a fraction of the dish's side, like the scene's
+   *  doseRadius) at a random centre, with a random heading. Without this a pad's
    *  network settles into a fixed shape within seconds, while the scene's
    *  own keeps being rebuilt on every beat. */
-  seedColony(share: number, radius: number): void;
+  seedColony(share: number, radius: number, strain: 0 | 1): void;
 }
 
 /** The value at quantile `q` (0..1) of every `stride`-th cell of `trail` —
@@ -522,13 +522,13 @@ export function createPairCulture(opts: PairCultureOptions = {}): PairCulture {
     return [t0, t1];
   }
 
-  function seedColony(share: number, radius: number): void {
+  function seedColony(share: number, radius: number, strain: 0 | 1): void {
     if (!(share > 0)) return;
     const cx = rnd() * size;
     const cy = rnd() * size;
     const r = Math.max(0, radius) * size;
     for (let i = 0; i < agents; i++) {
-      if (rnd() >= share) continue;
+      if (ak[i] !== strain || rnd() >= share) continue;
       const d = r * Math.sqrt(rnd());
       const th = rnd() * TWO_PI;
       ax[i] = (((cx + Math.cos(th) * d) % size) + size) % size;

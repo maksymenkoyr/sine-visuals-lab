@@ -273,6 +273,9 @@ export interface SceneSetting {
     param: string;
     other?: number;
   };
+  /** The same slider on every scene (sharedSettings.ts): the panel shows it in
+   *  the Master card, and the scene's own code never reads it. */
+  shared?: true;
   /** Set false to exempt this setting from the device-wide scene master
    *  (autoTune.ts's resolveSceneSetting): a signed relation value whose
    *  meaning is its exact position (Physarum 2's att/touch pair tables, Sky's
