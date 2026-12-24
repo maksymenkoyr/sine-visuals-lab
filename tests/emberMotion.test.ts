@@ -1,11 +1,12 @@
 // Ember's swell, kick lift and splats (src/render/scenes/ember/motion.ts's
 // header): the swell follows the measured shape and never jumps, its period
-// is whole bars at the held tempo, a kick's lift arrives over its attack and
-// falls back to rest, and the burners and stirrers stay where the sim can use
-// them.
+// is whole bars at the held tempo and settles on the bar line, a kick's lift
+// arrives over its attack and falls back to rest, a long frame never buys the
+// sim more steps, and the burners and
+// stirrers stay where the sim can use them.
 
 import { describe, it, expect } from "vitest";
-import { BURNERS, REST_BPM, STIRRERS, SWELL_SHAPE, advanceLift, burnerAt, createLiftState, stirrerAt, swellAt, swellRate } from "../src/render/scenes/ember/motion.ts";
+import { BURNERS, REST_BPM, STIRRERS, SWELL_BARS, SWELL_SHAPE, advanceFlash, advanceLift, advanceSwell, barSurge, burnerAt, createLiftState, planSteps, stirrerAt, swellAt, swellRate } from "../src/render/scenes/ember/motion.ts";
 
 describe("Ember swell", () => {
   it("passes through every measured step and wraps without a jump", () => {
@@ -25,6 +26,45 @@ describe("Ember swell", () => {
   });
 });
 
+describe("Ember swell on the bar line", () => {
+  const DT = 1 / 60;
+  const BPM = 128;
+  const SPAN = 4 * SWELL_BARS;
+  const gapTo = (phase: number, beats: number) => {
+    const d = beats / SPAN + 1 / SWELL_SHAPE.length - phase;
+    return Math.abs(d - Math.round(d));
+  };
+
+  it("settles so that its lowest point falls on a downbeat, never jumping or running back", () => {
+    for (const start of [0, 0.3, 0.55, 0.9]) {
+      let phase = start;
+      let beats = 0;
+      const rate = swellRate(SWELL_BARS, BPM, 1);
+      for (let i = 0; i < 60 * 60; i++) {
+        beats += (BPM / 60) * DT;
+        const next = advanceSwell(phase, DT, beats, BPM, 1);
+        const moved = (next - phase + 1) % 1;
+        expect(moved).toBeGreaterThan(0.7 * rate * DT);
+        expect(moved).toBeLessThan(1.3 * rate * DT);
+        phase = next;
+      }
+      expect(gapTo(phase, beats)).toBeLessThan(0.01);
+    }
+  });
+
+  it("free-runs with no lock", () => {
+    expect(advanceSwell(0.2, DT, 7, BPM, 0)).toBeCloseTo(0.2 + DT * swellRate(SWELL_BARS, BPM, 0), 9);
+  });
+
+  it("surges at the start of a held bar only", () => {
+    expect(barSurge(0.05, BPM, 1)).toBeGreaterThan(0.7);
+    expect(barSurge(0, BPM, 1)).toBe(0);
+    expect(barSurge(0.95, BPM, 1)).toBeLessThan(0.05);
+    expect(barSurge(0.05, BPM, 0)).toBe(0);
+    expect(barSurge(0.05, 0, 1)).toBe(0);
+  });
+});
+
 describe("Ember kick lift", () => {
   it("climbs to the kick over the attack, then falls back to rest", () => {
     const s = createLiftState();
@@ -37,10 +77,44 @@ describe("Ember kick lift", () => {
     expect(s.level).toBeLessThan(1e-3);
   });
 
+  it("flashes at once and is over before the next beat", () => {
+    const s = createLiftState();
+    let peak = advanceFlash(s, 1 / 60, 1);
+    for (let i = 0; i < 5; i++) peak = Math.max(peak, advanceFlash(s, 1 / 60, 0));
+    expect(peak).toBeGreaterThan(0.6);
+    for (let i = 0; i < 24; i++) advanceFlash(s, 1 / 60, 0);
+    expect(s.level).toBeLessThan(0.2);
+  });
+
   it("stays at rest with no kicks", () => {
     const s = createLiftState();
     for (let i = 0; i < 100; i++) advanceLift(s, 1 / 60, 0);
     expect(s.level).toBe(0);
+  });
+});
+
+describe("Ember sim steps", () => {
+  it("covers the whole frame at 60 a second, up to the fastest rise", () => {
+    for (const pace of [0.5, 1.3, 1.95, 2.4, 3.75]) {
+      const { steps, dt } = planSteps(1 / 60, pace);
+      expect(steps * dt).toBeCloseTo(pace / 60, 9);
+      expect(steps).toBe(pace > 2 ? 2 : 1);
+    }
+  });
+
+  it("never takes more steps because the frames are long", () => {
+    for (const pace of [0, 0.5, 1.3, 1.95, 3.75, 15]) {
+      const atSixty = planSteps(1 / 60, pace).steps;
+      for (const dt of [1 / 50, 1 / 30, 1 / 15, 0.25]) {
+        const plan = planSteps(dt, pace);
+        expect(plan.steps).toBeLessThanOrEqual(atSixty);
+        expect(plan.dt).toBeLessThanOrEqual(1 / 30);
+      }
+    }
+  });
+
+  it("stands still at pace 0", () => {
+    expect(planSteps(1 / 60, 0).dt).toBe(0);
   });
 });
 

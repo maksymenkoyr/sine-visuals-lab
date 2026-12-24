@@ -1,8 +1,9 @@
-// Plasma: a crimson field of folded, marbled noise with thin glowing
-// contour lines running through it, dark channels between its plateaus and
-// a violet haze in some of the darks, churning in place: no pan, zoom, spin
-// or cut. Built against a measured, silent reference (docs/scenes/plasma.md,
-// References and Measurements), so every reaction to music is our own.
+// Plasma: folded, marbled noise as heat. One large glowing body and one small
+// one drift through cold violet-blue ground, with thin glowing contour lines
+// on their folds, churning in place: no pan, zoom, spin or cut. The noise and
+// the lines were built against a measured, silent reference
+// (docs/scenes/plasma.md, References and Measurements); the heat, the bodies
+// and every reaction to music are our own.
 //
 // The field is value noise read through two nested domain warps (q, then r
 // on q), the folds coming from the warps compressing the noise. fieldFbm
@@ -11,13 +12,19 @@
 // q turns the fine octaves up in some zones and down in others, the
 // reference's lace beside its smooth plateaus. The value goes through a
 // tone curve that is a histogram match to the reference (TONE_Z), then
-// through crimson: red carries it, blue is a share that rises in the darks,
-// green only appears near the top.
+// through the heat ramp (HEAT_RGB): violet blue, crimson, orange, nearly
+// white.
+//
+// The two bodies (bodyCentres) only lean on the field before the tone curve,
+// from a position bent by the same warp, so their outline is torn by the
+// folds; as a layer of their own they were soft blobs. The surface stops at
+// orange (SURFACE_KNEE), which leaves nearly white to the lines and to a
+// passing kick.
 //
 // The lines are level sets of the line field. The reference's rims show no
 // preferred side (no light), which rules out glints and leaves level sets.
 // Each line has a fixed screen width matched to the reference's rims, and it
-// pulls the value toward one burning brightness. It fades out where the
+// pulls the value toward one burning brightness, higher on hot ground. It fades out where the
 // next level is only a few pixels away, in the dark voids, and in the
 // brightest smooth glows.
 //
@@ -28,9 +35,12 @@
 // still. Both accumulate in JS and reach the shader wrapped, as
 // noiseHash.ts's header requires.
 //
-// Music, each on its drive: Rush (loudness) speeds the churn, Swell (bass)
-// deepens the folds, Sweep (a kick) moves every line's level and lets it
-// settle back, and Flash (any hit) brightens and widens the lines.
+// Music, each on its drive: Rush (loudness) speeds the churn and sets the
+// bodies alight, Swell (bass) deepens the folds, Sweep (a kick) swells the
+// bodies, sends a lit front from their cores to the cold rims (advanceFront)
+// and nudges every line's level, and Flash (any hit) heats and widens the
+// lines. With nothing heard, or a wire pulled, each is simply absent: the
+// resting picture is the dim one.
 import { createFullscreenScene } from "../fullscreenScene.ts";
 import { NOISE_HASH_GLSL, NOISE_MASK, wrapFlow } from "../noiseHash.ts";
 import { levelOf } from "../signals.ts";
@@ -70,9 +80,79 @@ const BOIL_STAGGER = 0.618;
 export const RUSH_GAIN = 1.5;
 /** How much a full Swell reading on a full Swell setting deepens the folds. */
 export const SWELL_GAIN = 0.6;
+/** The most a reading past 1 (two sources, double weights) can count for: Rush
+ *  and Swell bend toward it from 1 up, or such a wire turns the folds into
+ *  scribble and the churn into flicker. */
+export const STRONG_READING = 1.5;
 /** Longest frame step that still counts as motion — a hidden tab hands in
  *  seconds of dt, and the plasma should resume, not lurch. */
 const MAX_STEP_SEC = 0.25;
+
+/** The heat gathers in one large body and one small one: radii and tear in
+ *  halves of the frame's short side, lifts in the field's standard units, and how far the
+ *  ground around them sinks. The lifts stay near the field's own swing: much
+ *  above it the folds stop cutting through and the body turns into a
+ *  spotlight. */
+const BODY_RADIUS = 0.72;
+const SMALL_RADIUS = 0.32;
+const BODY_LIFT = 2.5;
+/** How much of a hole in the big shapes a body fills, or it goes out while it
+ *  crosses one. */
+const BODY_FILL = 0.9;
+const SMALL_SHARE = 0.8;
+const BODY_TEAR = 1.8;
+const GROUND_DROP = 1.6;
+/** The share of the loudness light the ground gets; the bodies get all of it. */
+const LIT_GROUND = 0.3;
+/** Where the surface's heat starts to flatten out, and how much further it
+ *  can still climb. */
+const SURFACE_KNEE = 0.56;
+const SURFACE_ROOM = 0.26;
+/** How much of the field's own relief, lost to that flattening, is laid back
+ *  over the hot surface, so a body shows its folds and not a flat fill. */
+const SURFACE_RELIEF = 0.075;
+
+/** How fast the bodies circle, in radians per unit of their own phase. */
+const BODY_ORBIT = 0.07;
+/** The fastest the bodies' phase runs, however fast the churn does: the rate a
+ *  full Level gives at the default Churn and Rush. Past it the hot spots
+ *  visibly travel round the frame. */
+export const BODY_RATE_MAX = 2.2;
+
+/** Fills `out` with the two bodies' centres (x in half-widths, y in
+ *  half-heights; the shader swaps the two on a portrait frame) at their phase
+ *  `ph`. They sit on opposite sides of the middle, the small one further out. */
+export function bodyCentres(ph: number, out: Float32Array = new Float32Array(4)): Float32Array {
+  const turn = BODY_ORBIT * ph + 0.7 * Math.sin(0.6 * BODY_ORBIT * ph);
+  out[0] = 0.4 * Math.cos(turn);
+  out[1] = 0.28 * Math.sin(turn);
+  out[2] = -0.7 * Math.cos(turn);
+  out[3] = -0.62 * Math.sin(turn);
+  return out;
+}
+
+/** Loudness sets the plasma alight: seconds to follow a louder and a quieter
+ *  passage, the light a full Level adds with Rush at 1 (in the field's
+ *  standard units, over the resting GROUND_DROP), the most it may add, and
+ *  the power that spreads the readings: songs keep Level between about 0.7
+ *  and 1, so a straight line would leave verse and chorus alike. */
+export const LIT_RISE_SEC = 0.6;
+export const LIT_FALL_SEC = 2;
+export const LIT_GAIN = 1.4;
+export const LIT_MAX = 1.5;
+const LIT_CURVE = 3;
+
+/** The followed loudness after `dtSec`. */
+export function followLoudness(now: number, dtSec: number, reading: number): number {
+  const to = Math.min(1, Math.max(0, reading));
+  const tau = to > now ? LIT_RISE_SEC : LIT_FALL_SEC;
+  return now + (to - now) * (1 - Math.exp(-Math.max(0, dtSec) / tau));
+}
+
+/** How much light the followed loudness adds at a Rush setting. */
+export function loudnessLight(followed: number, rush: number): number {
+  return Math.min(LIT_MAX, LIT_GAIN * Math.max(0, rush) * followed ** LIT_CURVE);
+}
 
 /** The Sweep envelope: a kick lifts a fast stage that relaxes over
  *  SWEEP_FALL_SEC, and the output follows it over SWEEP_RISE_SEC, so a line
@@ -89,18 +169,63 @@ export const SWEEP_PEAK = (() => {
 })();
 /** How far the lines' level moves at the envelope's peak on a full-size
  *  kick with Sweep at 1, as a share of the spacing between two lines. */
-export const SWEEP_DEPTH = 0.5;
+export const SWEEP_DEPTH = 0.25;
+/** The kick's lit front: it runs down the soft field's heat, from the hot
+ *  cores to the cold rims (FRONT_FROM to FRONT_TO), in FRONT_SEC and fades on
+ *  the way. The heat is read before loudness and the kick's swell lift it, or
+ *  the front would start outside a core they lit. FRONT_SEC is under a beat at
+ *  tempo 130, so there the front arrives before the next kick. */
+export const FRONT_SEC = 0.45;
+/** The heat of an ordinary core: started higher, the front crosses empty levels
+ *  first and lights the core late. */
+const FRONT_FROM = 2.2;
+const FRONT_TO = -1.2;
+const FRONT_WIDTH = 0.5;
+
+/** How far a kick with Sweep at 1 swells the bodies while the front leaves
+ *  them, in the field's standard units. */
+const KICK_SWELL = 1.1;
+/** How much the front heats the surface it passes, so it still shows between
+ *  two lines. */
+const FRONT_HEAT = 0.12;
+
+export interface FrontState {
+  /** 0 at the kick, 1 when the front has arrived. */
+  run: number;
+  size: number;
+}
+
+/** How brightly the front shines: its kick's size at first, gone when it
+ *  arrives. Squared, so its light moves on the kick and hardly in the lull
+ *  after it; a straight fade blurred one kick into the next. */
+export function frontLight(s: FrontState): number {
+  return s.size * (1 - s.run) ** 2;
+}
+
+/** One step of the front; `kick` is 0 for no kick, else its size. A kick
+ *  smaller than the light the front still carries leaves it running. */
+export function advanceFront(s: FrontState, dtSec: number, kick: number): FrontState {
+  const next = { run: Math.min(1, s.run + Math.max(0, dtSec) / FRONT_SEC), size: s.size };
+  return kick > 0 && kick >= frontLight(next) ? { run: 0, size: kick } : next;
+}
+
 /** The Flash envelope relaxes by e every this many seconds. */
 export const FLASH_TAU_SEC = 0.18;
+/** How far up the heat ramp a full flash pushes the lines. */
+const FLASH_HEAT = 0.2;
 
 /** Lines per unit of z at Lines = 1, each line's half-width in z, where
  *  the levels sit (LINE_PHASE puts one on the rim of the dark holes, the
  *  next across the mid-crimson ground and the next on the lit zones), and
- *  the value a line's core burns at. */
+ *  the value a line's core burns at on cool ground and on hot. */
 const LINE_DENSITY = 1.0;
 const LINE_WIDTH = 0.005;
 const LINE_PHASE = 0.5;
-const LINE_V = 1.0;
+const LINE_V_COOL = 0.74;
+const LINE_V_HOT = 1.0;
+/** Where on the Lines slider the outlines burn at full strength; past it the
+ *  slider adds more of them. */
+const LINES_FULL = 0.5;
 /** A line's screen-space width scale in half-heights, matched to the
  *  reference's rims measured the same way at 1280x720: 3 px across at half
  *  height (docs/scenes/plasma.md). */
@@ -173,7 +298,44 @@ export function monotoneTangents(xs: readonly number[], ys: readonly number[]): 
 }
 
 const TONE_M = monotoneTangents(TONE_Z, TONE_V);
-const glslFloats = (xs: readonly number[]): string => `float[${xs.length}](${xs.map((x) => x.toFixed(5)).join(", ")})`;
+
+/** The heat ramp's stops: value to colour. The cold end is what the darks
+ *  are lit with, and the crimson stop sits on the tone curve's middle shelf,
+ *  where a third of the pixels are. Nearly white starts above anything the
+ *  ground reaches, so only hot rims get there. */
+export const HEAT_V: readonly number[] = [0, 0.1, 0.25, 0.42, 0.65, 0.82, 1];
+export const HEAT_RGB: ReadonlyArray<readonly [number, number, number]> = [
+  [0.01, 0.005, 0.03],
+  [0.06, 0.03, 0.22],
+  [0.27, 0.02, 0.22],
+  [0.62, 0.02, 0.15],
+  [0.92, 0.13, 0.08],
+  [1.0, 0.46, 0.12],
+  [1.0, 0.93, 0.8],
+];
+
+/** The monotone cubic through (xs, ys) between its first and last knot, as a
+ *  chain of GLSL `if`s that return each piece with its coefficients written
+ *  out. `ys` holds one list per output channel. A loop over constant arrays
+ *  draws the same picture, but the GPU copies the arrays for every pixel. */
+function cubicGlsl(x: string, xs: readonly number[], ys: ReadonlyArray<readonly number[]>): string {
+  const slopes = ys.map((y) => monotoneTangents(xs, y));
+  const pieces = xs.slice(1).map((end, i) => {
+    const h = end - xs[i];
+    const channels = ys.map((y, c) => {
+      const rise = (y[i + 1] - y[i]) / h;
+      const [m0, m1] = [slopes[c][i], slopes[c][i + 1]];
+      return [y[i], m0, (3 * rise - 2 * m0 - m1) / h, (m0 + m1 - 2 * rise) / (h * h)];
+    });
+    const [c0, c1, c2, c3] = [0, 1, 2, 3].map((p) => {
+      const list = channels.map((k) => k[p].toFixed(7)).join(", ");
+      return ys.length > 1 ? `vec${ys.length}(${list})` : `(${list})`;
+    });
+    const test = i < xs.length - 2 ? `if (${x} < ${end.toFixed(5)}) ` : "";
+    return `  ${test}{ float t = ${x} - (${xs[i].toFixed(5)}); return ${c0} + t * (${c1} + t * (${c2} + t * ${c3})); }`;
+  });
+  return pieces.join("\n");
+}
 
 /** The tone curve at z, in JS, the same Hermite the shader evaluates. */
 export function plasmaTone(z: number, m: readonly number[] = TONE_M): number {
@@ -220,12 +382,20 @@ export function boilDepths(ph: number, out: Float32Array = new Float32Array(FIEL
   return out;
 }
 
+/** A drive reading as it is up to 1, then bending toward STRONG_READING. The
+ *  shader's strongReading() is the same curve. */
+export function strongReading(reading: number): number {
+  const room = STRONG_READING - 1;
+  return reading <= 1 ? Math.max(0, reading) : 1 + room * (1 - Math.exp((1 - reading) / room));
+}
+
 /** The churn phase's next value: Churn times the Rush boost, integrated, so
- *  a change in either only ever changes the speed going forward. */
-export function advanceChurn(ph: number, dtSec: number, churn: number, rush: number, rushReading: number): number {
+ *  a change in either only ever changes the speed going forward. The bodies'
+ *  phase runs on the same rate up to `maxRate`. */
+export function advanceChurn(ph: number, dtSec: number, churn: number, rush: number, rushReading: number, maxRate = Infinity): number {
   if (!(dtSec > 0)) return ph;
-  const rate = churn * (1 + RUSH_GAIN * rush * Math.max(0, rushReading));
-  return Number.isFinite(rate) ? ph + Math.min(dtSec, MAX_STEP_SEC) * Math.max(0, rate) : ph;
+  const rate = churn * (1 + RUSH_GAIN * rush * strongReading(rushReading));
+  return Number.isFinite(rate) ? ph + Math.min(dtSec, MAX_STEP_SEC) * Math.min(maxRate, Math.max(0, rate)) : ph;
 }
 
 export interface SweepState {
@@ -331,37 +501,21 @@ vec3 fieldFbm(vec2 p0, vec2 warp, float detail) {
   return vec3(soft.x / soft.y, mid.x / mid.y, sum / norm);
 }
 
-const float TZ[${TONE_Z.length}] = ${glslFloats(TONE_Z)};
-const float TV[${TONE_V.length}] = ${glslFloats(TONE_V)};
-const float TM[${TONE_M.length}] = ${glslFloats(TONE_M)};
-
-// The tone curve: a monotone cubic through the knots (plasmaTone in JS).
+// The tone curve (plasmaTone in JS), straight past its outer knots.
 float tone(float z) {
-  const int LAST = ${TONE_Z.length - 1};
-  if (z <= TZ[0]) return max(0.0, TV[0] + TM[0] * (z - TZ[0]));
-  if (z >= TZ[LAST]) return TV[LAST] + TM[LAST] * (z - TZ[LAST]);
-  for (int i = 0; i < LAST; i++) {
-    if (z < TZ[i + 1]) {
-      float h = TZ[i + 1] - TZ[i];
-      float t = (z - TZ[i]) / h;
-      float t2 = t * t;
-      float t3 = t2 * t;
-      return (2.0 * t3 - 3.0 * t2 + 1.0) * TV[i] + (t3 - 2.0 * t2 + t) * h * TM[i]
-        + (-2.0 * t3 + 3.0 * t2) * TV[i + 1] + (t3 - t2) * h * TM[i + 1];
-    }
-  }
-  return TV[LAST];
+  if (z <= ${TONE_Z[0].toFixed(5)}) return max(0.0, ${TONE_V[0].toFixed(5)} + ${TONE_M[0].toFixed(5)} * (z - (${TONE_Z[0].toFixed(5)})));
+  if (z >= ${TONE_Z[TONE_Z.length - 1].toFixed(5)}) return ${TONE_V[TONE_V.length - 1].toFixed(5)} + ${TONE_M[TONE_M.length - 1].toFixed(5)} * (z - ${TONE_Z[TONE_Z.length - 1].toFixed(5)});
+${cubicGlsl("z", TONE_Z, [TONE_V])}
 }
 
-// Value in the reference's crimson: red carries it, blue is a share that
-// rises in the darks (and further where the violet haze sits), green only
-// appears near the top, where the lines burn pink.
-vec3 crimson(float v, float haze) {
-  float dark = 1.0 - smoothstep(0.05, 0.35, v);
-  float bShare = 0.225 + 0.075 * dark + 0.09 * smoothstep(0.35, 0.95, v);
-  bShare += haze * 0.55 * (1.0 - smoothstep(0.1, 0.4, v));
-  float g = 0.27 * max(v - 0.4, 0.0) * max(v - 0.4, 0.0);
-  return vec3(v, g, v * bShare);
+vec3 heat(float v) {
+  v = clamp(v, 0.0, 1.0);
+${cubicGlsl("v", HEAT_V, [0, 1, 2].map((c) => HEAT_RGB.map((rgb) => rgb[c])))}
+}
+
+float strongReading(float x) {
+  const float ROOM = ${(STRONG_READING - 1).toFixed(3)};
+  return x <= 1.0 ? x : 1.0 + ROOM * (1.0 - exp((1.0 - x) / ROOM));
 }
 
 void main() {
@@ -371,7 +525,7 @@ void main() {
   vec2 hh = (uv - 0.5) * vec2(aspect, 1.0) * 2.0 / max(uScale, 0.05);
   vec2 p = hh * ${BASE_FREQ.toFixed(3)} + vec2(37.0, 61.0);
 
-  float fold = uFolds * (1.0 + ${SWELL_GAIN.toFixed(3)} * uSwell * swellDrive(uLow));
+  float fold = uFolds * (1.0 + ${SWELL_GAIN.toFixed(3)} * uSwell * strongReading(swellDrive(uLow)));
   vec2 q = vec2(warpFbm(p, 0, 11u), warpFbm(p + vec2(5.2, 1.3), 1, 23u)) - 0.5;
   vec2 pq = p + ${WARP_Q.toFixed(3)} * fold * q;
   vec2 r = vec2(warpFbm(pq + vec2(1.7, 9.2), 2, 37u), warpFbm(pq + vec2(8.3, 2.8), 3, 41u)) - 0.5;
@@ -384,16 +538,44 @@ void main() {
   float zl = (f.y - 0.5) / ${LINE_SPREAD.toFixed(4)};
   float z = (f.z - 0.5) / ${FIELD_SPREAD.toFixed(4)};
 
+  // The two hot bodies. Bent by the second warp, so the folds tear their
+  // outline; the lines keep the plain field (zl), or they would crawl along
+  // with the bodies. Measured in halves of the frame's short side, and a
+  // portrait frame turns their orbit upright: with half-heights and a level
+  // orbit the two merge there into one band across the width.
+  vec2 span = vec2(aspect, 1.0) / min(aspect, 1.0);
+  vec4 centres = aspect < 1.0 ? uBody.yxwz : uBody;
+  vec2 at = (uv - 0.5) * span * 2.0 + ${BODY_TEAR.toFixed(3)} * r;
+  vec2 d1 = (at - centres.xy * span) / ${BODY_RADIUS.toFixed(3)};
+  vec2 d2 = (at - centres.zw * span) / ${SMALL_RADIUS.toFixed(3)};
+  float body = exp(-dot(d1, d1)) + ${SMALL_SHARE.toFixed(3)} * exp(-dot(d2, d2));
+  float bias = body * (${BODY_LIFT.toFixed(3)} + uLit + uKickSwell + ${BODY_FILL.toFixed(3)} * max(0.7 - zs, 0.0)) - ${GROUND_DROP.toFixed(3)} + ${LIT_GROUND.toFixed(3)} * uLit;
+  float relief = clamp(z - 0.7, -1.6, 1.6);
+  z += bias;
+  zs += bias;
+  // The front's own heat: without what loudness and the kick add (FRONT_SEC).
+  float zFront = zs - body * (uLit + uKickSwell) - ${LIT_GROUND.toFixed(3)} * uLit;
+
+  // The surface stops short of the ramp's white end, which is the lines'.
   float base = tone(z);
+  base = base < ${SURFACE_KNEE.toFixed(3)} ? base : ${SURFACE_KNEE.toFixed(3)} + ${SURFACE_ROOM.toFixed(3)} * (1.0 - exp(-(base - ${SURFACE_KNEE.toFixed(3)}) / ${SURFACE_ROOM.toFixed(3)}));
+  base += ${SURFACE_RELIEF.toFixed(3)} * relief * smoothstep(0.45, 0.7, base);
+
+  // The kick's front (advanceFront), a band of heat levels lit as it passes.
+  float past = (zFront - uFrontAt) / ${FRONT_WIDTH.toFixed(3)};
+  float band = uFrontLight * uSweep * exp(-past * past);
 
   // Contour lines at evenly spaced levels of the line field (see the header).
-  float flash = clamp(uFlash * uFlashEnv, 0.0, 2.0);
-  float density = ${LINE_DENSITY.toFixed(3)} * uLines;
+  float flash = clamp(uFlash * uFlashEnv, 0.0, 2.0) * clamp(uLines / ${LINES_FULL.toFixed(3)}, 0.0, 1.0);
+  // Lines fades the outlines in over its first part and adds more after it:
+  // at a density of 0 every pixel would sit on a level.
+  float density = ${LINE_DENSITY.toFixed(3)} * max(uLines, ${LINES_FULL.toFixed(3)});
+  float strength = clamp(uLines / ${LINES_FULL.toFixed(3)}, 0.0, 1.0);
   float x = zl * density + ${LINE_PHASE.toFixed(3)} + uSweepPhase;
   float d = abs(fract(x) - 0.5);
   // The width is a screen width (LINE_EFOLD_HH, the reference's measured
   // rim) with a small floor in field units for where the field is flat.
-  float widen = 1.0 + 0.8 * flash;
+  float widen = 1.0 + 0.5 * flash;
   float perPx = length(vec2(dFdx(x), dFdy(x)));
   float pxPerHh = uResolution.y * 0.5;
   float w = max(${LINE_WIDTH.toFixed(4)} * density, ${LINE_EFOLD_HH.toFixed(4)} * pxPerHh * perPx) * widen + 1e-6;
@@ -407,29 +589,29 @@ void main() {
   // tail lifted whole lit zones by a few hundredths).
   float u = d / w;
   float line = exp(-u - 0.25 * u * u) * (1.0 - smoothstep(0.06, 0.2, perPx))
-    * smoothstep(-0.3, 0.7, zs) * (1.0 - 0.6 * smoothstep(1.2, 2.0, zs));
-  // A line burns at one brightness wherever it runs, as the reference's
-  // rims do (their cores sit near the top whether the ground beside them is
-  // a dark hole or a lit plateau), so it pulls the value toward LINE_V
-  // rather than adding to it; the lace zones carry a little more of it.
+    * max(smoothstep(-0.3, 0.7, zs) * (1.0 - 0.6 * smoothstep(1.2, 2.0, zs)), 0.8 * min(band, 1.0));
+  // A line pulls the value toward its own brightness rather than adding to
+  // it, as the reference's rims do; the lace zones carry a little more of it.
   // What the finest octaves add on top of the line field brightens a line
   // in one stretch and lets it fade in the next, as the reference's do,
   // instead of an even neon tube.
   float along = smoothstep(-1.2, 1.2, (f.z - f.y) / ${FINE_RESIDUAL_SPREAD.toFixed(4)});
   float burn = clamp(1.5 * line * mix(0.6, 1.0, smoothstep(0.7, 1.2, detail)) * mix(0.65, 1.25, along)
-    * uGlow * (1.0 + 1.5 * flash), 0.0, 2.0);
-  float v = mix(base, ${LINE_V.toFixed(3)}, min(burn, 1.0)) + 0.15 * max(burn - 1.0, 0.0);
+    * strength * (1.0 + 1.5 * flash + 1.5 * band), 0.0, 2.0);
+  float lineV = mix(${LINE_V_COOL.toFixed(3)}, ${LINE_V_HOT.toFixed(3)}, smoothstep(0.0, 1.0, zs));
+  // A hit makes the lines hotter, not only fatter.
+  lineV = min(1.0, lineV + ${FLASH_HEAT.toFixed(3)} * flash);
+  float v = mix(base, lineV, min(burn, 1.0)) + 0.15 * max(burn - 1.0, 0.0) + ${FRONT_HEAT.toFixed(3)} * min(band, 1.5);
   // A soft shoulder instead of a clip, so a flash brightens without
   // flattening the brightest lines into one value.
   v = v < 0.9 ? v : 0.9 + 0.1 * (1.0 - exp(-(v - 0.9) / 0.1));
 
-  float haze = uHaze * smoothstep(0.15, 0.26, length(q));
   vec3 col;
   if (uColors < 0.5) {
-    col = crimson(v, haze);
+    col = heat(v);
   } else {
     col = mix(uPalGround, palRamp(clamp(v, 0.0, 1.0)), smoothstep(0.0, 0.25, v));
-    col += uPalAccent * 0.35 * line;
+    col += uPalAccent * 0.35 * line * strength;
   }
   outColor = vec4(col, 1.0);
 }
@@ -442,30 +624,49 @@ export const START_PHASE_SPAN = 4000;
 
 const drifts = new Float32Array(DRIFT_LEN);
 const depths = new Float32Array(FIELD_OCTAVES);
+const bodies = new Float32Array(4);
 let ph = 0;
+let bodyPh = 0;
 let sweep: SweepState = { fast: 0, out: 0 };
+let front: FrontState = { run: 1, size: 0 };
 let flashEnv = 0;
+let loud = 0;
 
 export const plasmaScene = createFullscreenScene(card.id, card.name, FRAG, {
   settings: card.settings,
-  extraUniformDecls: `uniform float uDrift[${DRIFT_LEN}];\nuniform float uBoilDepth[${FIELD_OCTAVES}];\nuniform float uSweepPhase;\nuniform float uFlashEnv;`,
+  extraUniformDecls: `uniform float uDrift[${DRIFT_LEN}];\nuniform float uBoilDepth[${FIELD_OCTAVES}];\nuniform float uSweepPhase;\nuniform float uFlashEnv;\nuniform float uLit;\nuniform float uKickSwell;\nuniform vec4 uBody;\nuniform float uFrontAt;\nuniform float uFrontLight;`,
   onInit: () => {
     ph = Math.random() * START_PHASE_SPAN;
+    bodyPh = ph;
     sweep = { fast: 0, out: 0 };
+    front = { run: 1, size: 0 };
     flashEnv = 0;
+    loud = 0;
   },
   extraUniforms: (frame, anim, getSetting, drives) => {
-    ph = advanceChurn(ph, anim.dtSec, getSetting("churn"), getSetting("rush"), drives.value("rush", levelOf(frame)));
+    const rush = getSetting("rush");
+    const level = drives.value("rush", levelOf(frame));
+    const churn = getSetting("churn");
+    ph = advanceChurn(ph, anim.dtSec, churn, rush, level);
+    bodyPh = advanceChurn(bodyPh, anim.dtSec, churn, rush, level, BODY_RATE_MAX);
+    loud = followLoudness(loud, anim.dtSec, level);
     const kick = drives.fired("sweep", anim.song.kickOnset) ? drives.hitSize("sweep") : 0;
     sweep = advanceSweep(sweep, anim.dtSec, kick);
+    front = advanceFront(front, anim.dtSec, kick);
     const hit = drives.fired("flash", anim.onset) ? drives.hitSize("flash") : 0;
     flashEnv = advanceFlash(flashEnv, anim.dtSec, hit);
-    const sweepPhase = (SWEEP_DEPTH * getSetting("sweep") * sweep.out) / SWEEP_PEAK;
+    const swept = (getSetting("sweep") * sweep.out) / SWEEP_PEAK;
+    const sweepPhase = SWEEP_DEPTH * swept;
     return {
       uDrift: plasmaDrifts(ph, drifts),
       uBoilDepth: boilDepths(ph, depths),
       uSweepPhase: sweepPhase - Math.floor(sweepPhase),
       uFlashEnv: flashEnv,
+      uFrontAt: FRONT_FROM + (FRONT_TO - FRONT_FROM) * front.run,
+      uFrontLight: frontLight(front),
+      uKickSwell: KICK_SWELL * swept,
+      uLit: loudnessLight(loud, rush),
+      uBody: { vec4: bodyCentres(bodyPh, bodies) },
     };
   },
 });
