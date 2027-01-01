@@ -1,10 +1,10 @@
 /**
  * The patch bay's jack (src/ui/deviceMenu.ts's own plan doc): a small round
- * button mounted beside a meter row or a hits lane that a live signal can
+ * button mounted beside a meter row that a live signal can
  * feed into a pinned setting. One module because the identical button
- * mounts wherever a reactive row/lane lives — the Bands card's own level
- * rows and its Frequencies corner (deviceMenu.ts), and every meter row
- * audioMeters.ts owns (Hits/Tempo/Signal/Character) — and every one of them
+ * mounts wherever a reactive row lives — the Bands card's Frequencies
+ * corner (deviceMenu.ts), and every meter row audioMeters.ts owns
+ * (Sound/Stems/Beat/Song) — and every one of them
  * needs to look and behave the same way.
  *
  * This file only ever draws visual state; it never touches a DriveSetting.
@@ -32,10 +32,30 @@ export interface JackHandle {
   /** aria-pressed — a source of the *pinned* setting specifically, i.e.
    *  what a click on this jack would toggle off. */
   setPressed(on: boolean): void;
-  /** Tiny dots under the ring — how many of this scene's settings use this
-   *  source right now, capped so a busy source doesn't grow the row. */
+  /** Tiny dots around the ring — one per setting of this scene that uses
+   *  this source right now. They step clockwise from 12 o'clock at a fixed
+   *  pitch, so a count still reads at a glance; once a full turn is
+   *  taken they spread evenly and shrink instead, so a busy source never
+   *  spills past its ring (useDotLayout below). */
   setUses(n: number): void;
   setLabel(ariaLabel: string, title: string): void;
+}
+
+/** The dots' own ring, in px from the jack's centre — just outside its
+ *  13px ring and 1.5px border (controlsTheme.ts's .vc-jack). */
+const USE_DOT_RADIUS_PX = 9;
+/** A dot's size and step while they fit within one turn. */
+const USE_DOT_PX = 1.8;
+const USE_DOT_STEP_DEG = 30;
+
+/** Where `n` usage dots sit and how big they are — see setUses. Past one
+ *  full turn the step becomes 360/n and the dot shrinks with it, keeping
+ *  the same dot-to-gap ratio as the full-size pitch, down to a floor
+ *  where neighbouring dots simply merge into a solid ring. */
+export function useDotLayout(n: number): { stepDeg: number; sizePx: number } {
+  const perTurn = 360 / USE_DOT_STEP_DEG;
+  if (n <= perTurn) return { stepDeg: USE_DOT_STEP_DEG, sizePx: USE_DOT_PX };
+  return { stepDeg: 360 / n, sizePx: Math.max(0.8, (USE_DOT_PX * perTurn) / n) };
 }
 
 /** A round button-like span — see this file's own header. `onClick`/`onHover`
@@ -51,9 +71,10 @@ export function createJack(color: string, onClick: () => void, onHover: (on: boo
   uses.className = "vc-jack-uses";
   el.appendChild(uses);
   // A mouse press must not move focus onto the jack. Focus opens its row's
-  // hint (controlsTheme.ts's `.vc-row:focus-within .vc-hint`) and closes the
-  // one it left, so pressing a jack below the last-focused row slid this
-  // jack up out from under the held button (the 0.18s hint collapse) — the
+  // signal strip (controlsTheme.ts's `.vc-row:focus-within .vc-reads`; the
+  // hint did the same until rowHints.ts moved it beside the panel) and closes
+  // the one it left, so pressing a jack below the last-focused row slid this
+  // jack up out from under the held button (the 0.18s collapse) — the
   // release landed on the row, no click fired, and every other plug/unplug
   // went dead. Tab still reaches the jack; only the mouse's focus is dropped.
   el.addEventListener("mousedown", (e) => e.preventDefault());
@@ -61,12 +82,18 @@ export function createJack(color: string, onClick: () => void, onHover: (on: boo
     e.stopPropagation();
     onClick();
   });
-  el.addEventListener("pointerenter", () => onHover(true));
-  el.addEventListener("pointerleave", () => onHover(false));
+  // No hover for a finger: enter and leave both fire around the one tap, so
+  // the preview and tooltip would only flash, and on iPad Safari a tooltip
+  // appearing mid-tap could cost the tap its click.
+  el.addEventListener("pointerenter", (e) => {
+    if (e.pointerType !== "touch") onHover(true);
+  });
+  el.addEventListener("pointerleave", (e) => {
+    if (e.pointerType !== "touch") onHover(false);
+  });
   el.addEventListener("focus", () => onHover(true));
   el.addEventListener("blur", () => onHover(false));
 
-  const MAX_USE_DOTS = 4;
   return {
     el,
     setFilled(on) {
@@ -76,9 +103,15 @@ export function createJack(color: string, onClick: () => void, onHover: (on: boo
       el.setAttribute("aria-pressed", String(on));
     },
     setUses(n) {
-      const count = Math.max(0, Math.min(MAX_USE_DOTS, n));
+      const count = Math.max(0, Math.floor(n));
       while (uses.children.length < count) uses.appendChild(document.createElement("i"));
       while (uses.children.length > count) uses.lastElementChild?.remove();
+      const { stepDeg, sizePx } = useDotLayout(count);
+      uses.style.setProperty("--s", `${sizePx}px`);
+      uses.style.setProperty("--r", `${USE_DOT_RADIUS_PX}px`);
+      Array.from(uses.children as HTMLCollectionOf<HTMLElement>).forEach((dot, i) => {
+        dot.style.setProperty("--a", `${i * stepDeg}deg`);
+      });
     },
     setLabel(ariaLabel, title) {
       el.setAttribute("aria-label", ariaLabel);
@@ -87,7 +120,7 @@ export function createJack(color: string, onClick: () => void, onHover: (on: boo
   };
 }
 
-/** Toggles a meter row's (or a hit lane's shared row's) fed glow — `kind`/
+/** Toggles a meter row's fed glow — `kind`/
  *  `color` are already resolved by the caller (deviceMenu.ts's
  *  refreshBandsJacks, audioMeters.ts's refreshPatchView), this only writes
  *  the DOM:

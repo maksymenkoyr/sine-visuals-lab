@@ -7,7 +7,11 @@ channels disagree, near the core. Draft, on main.
 
 ## Where the code is
 
-`src/render/scenes/ink.ts`, built on `createFullscreenScene`. Its shape
+- `src/render/scenes/ink.card.ts` — the scene's card, loaded with the page: id, name,
+  `settings` (the `SETTINGS` array) and the `gallery` record, plus `loadBody`. The
+  body takes its id, name and settings from the card.
+
+`src/render/scenes/ink.ts`, the body (loaded after first paint), built on `createFullscreenScene`. Its shape
 mirrors the reference's own description (a random tree of (x,y)->(r,g,b)
 functions animated by interpolating parameter vectors): one fragment shader
 plus a single parameter vector `uParams`, laid out by `PARAM` (with
@@ -105,6 +109,25 @@ primary at a time; ground `#fafafa` vs. `#fafafa`.
   (3) Crossing the tempo-lock threshold swapped `t` from the timer to
   `barPhase` and popped the picture; the ease now re-anchors on the lock and
   unlock edges, restarting from where the picture is toward the same target.
+- 2026-10-08 — Stretch became a hit driver (the Reaction row, Flat or Sized;
+  drives.ts's header, "Hit drivers"). `advanceStretch` now takes the hit's
+  size (0 = no hit) and Sized lifts the envelope's peak to it; Flat, the
+  default, is unchanged.
+- 2026-10-24 — Id, name, settings and gallery record moved to `src/render/scenes/ink.card.ts`, so the scene's code loads after the page's first paint. Nothing visible changed. (#536)
+- 2026-10-30, #803: the scene's drop reaction now fires when audio v6's
+  drop level crosses its mark (`DROP_MARK`, `src/render/animClock.ts`), not
+  on the Section trend's old drop detector.
+  - tune-real on a real song (around-the-world, 60 s) then silence, the
+    commit before → this change, one run each: song change median
+    20.99 → 20.03, p95 24.57 → 24.43; silence median
+    10.61 → 10.04, p95 14.56 → 13.36; hits a minute on the song
+    354 → 377, in silence 0 → 0; drops a minute on the song
+    0 → 2, in silence 0 → 0.
+- 2026-12-23: the noise reads its lattice from a table instead of hashing it
+  (`src/render/noiseCells.ts`; the reason is in caustics.md, same date). At
+  3024x1890 on an M1 Pro, old and new in turn, median of six runs: 10.9 → 4.8 ms.
+  Frames 30, 75 and 140 at 1920x1080 differ in under 0.04% of the pixels, by at
+  most 3 of 255.
 
 ## Tuning notes
 

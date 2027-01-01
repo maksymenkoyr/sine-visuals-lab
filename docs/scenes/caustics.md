@@ -1,14 +1,28 @@
 # Caustics (`caustics`)
 
 The bright wandering filaments you see on the floor of a sunlit pool — domain-warped
-value noise sharpened into thin ridges, with a beat ripple, treble sparkle and a
-spray-injection layer riding on top. Ships from the initial commit and is on main
+value noise sharpened into thin ridges, with a beat ripple and a sparkle on
+treble hits riding on top. Ships from the initial commit and is on main
 (not a draft).
+
+## Page
+
+The shifting lines of light on the floor of a sunlit pool, drawn live and moved by your music: free, in your browser, nothing to install.
+
+Each beat sends a ripple ring through the water that bends the light as it passes. High sounds, like hi-hats and cymbals, make the ridges sparkle. Each new chord snaps the light into flat steps with a bright line along every edge, like a contour map, before it melts back into water. The pool drifts faster as the music gets louder.
+
+Put it on a big screen at a party or behind a DJ set and let it run: it keeps following the music with nobody at the controls.
 
 ## Where the code is
 
-- `src/render/scenes/caustics.ts` — the scene module (`createFullscreenScene`,
-  `SETTINGS`, the `FRAG` template, and an `extraUniforms` closure that advances the
+- `src/render/scenes/caustics.card.ts` — the scene's card, loaded with the page: id,
+  name, `SETTINGS` (with the master `SPARKLE` setting they macro to), the
+  `gallery` record and `loadBody`. The body passes the card's settings on, so the
+  registered settings are the body's own objects. Sparkle's old fine dials sit
+  at the end of the Look group as dev-only rows (`SceneSetting.dev`): in the
+  Look fold on the dev server, absent from a production build.
+- `src/render/scenes/caustics.ts` — the body, loaded after first paint
+  (`createFullscreenScene`, the `FRAG` template, and an `extraUniforms` closure that advances the
   drift phase, Speed pump's own accumulator, loudness calibration for Speed
   boost's rate and Beat ripple's own emitter/profile every frame).
 - Its response math is factored into small pure functions exported specifically so
@@ -16,15 +30,28 @@ spray-injection layer riding on top. Ships from the initial commit and is on mai
   `fogFloorCut`, `causticDensityScale`, `driftRatePerSec`, `advanceLoudSwell`,
   `advancePump`, `driftFlows`, `advanceDensityFlow` (Caustic
   density's own glide — see Decisions), and the `sparkle*` helpers.
+- `src/render/scenes/causticsSparkle.ts` — Sparkle's effect list, its two
+  modes (Basic and Adaptive, with Adaptive's rules as `ADAPT_*`), the shape
+  curves (`sparkleEnvelope`) and the hit ring buffer (`advanceSparkleHits`).
+  Pure; `tests/causticsSparkle.test.ts` pins it, Adaptive's distance from
+  Basic included. FRAG draws the effects, and Flare and Tighten straight from
+  their own drives.
+- `src/render/standout.ts` — the shared standout detector:
+  `advanceStandoutAmount` conditions the driver's own rise each frame into a
+  launched ring amount, sized by how far it stands out from the everyday
+  climbs (Physarum 2's Dose and Alien's Cut fire on the same detector).
+  `tests/standout.test.ts` pins it.
 - `src/render/scenes/rippleEmitter.ts` — Beat ripple's own continuous ring
-  emitter: `advanceEmission` conditions the driver's own rise each frame into
-  a launched ring amount, `createRippleEmitter` keeps every ring in flight as
+  emitter: `createRippleEmitter` keeps every ring in flight as
   a plain `{ageSec, amp}` ring-buffer entry, and `buildProfile` sums them into
   the 1D radial crest/slope profile `caustics.ts` uploads as `uRippleCrest`/
   `uRippleSlope`; see its header for why (and for what it replaced: a fixed
   trigger-launched ring pool, then briefly a real 2D wave simulation).
-  `tests/rippleEmitter.test.ts` pins the emission and profile behaviour
-  directly.
+  `tests/rippleEmitter.test.ts` pins the profile behaviour directly.
+- `src/render/scenes/causticsRippleSpots.ts` — Random spot mode of Rings start:
+  one `RippleEmitter` per spot, each spot's profile written as one row of an RG
+  data texture that FRAG samples and sums. `tests/causticsRippleSpots.test.ts`
+  pins it.
 - Imports `NOISE_HASH_GLSL`, `NOISE_MASK`, `NOISE_PERIOD`, `wrapFlow` from
   `src/render/noiseHash.ts` — the shared mobile-safe lattice hash (see Decisions
   below; this scene is the reason that module exists).
@@ -33,9 +60,7 @@ spray-injection layer riding on top. Ships from the initial commit and is on mai
   (`beatClock.ts`) any more — the bar-locked breathe that was its last consumer
   is gone (see Decisions).
 - Its reactive settings pick their sources through the per-setting drive picker
-  (`SceneSetting.drive`, `src/render/drives.ts`); only Spectral hue still declares
-  `reads` (`src/render/signals.ts`), since that coupling lives in the shader's own
-  hue phase rather than in a drive value.
+  (`SceneSetting.drive`, `src/render/drives.ts`).
 - The onset edges this scene reads (`anim.onset`, `anim.lowOnset`, `anim.dropOnset`)
   are gated upstream by `src/audio/silenceGate.ts`; no code in this file implements
   the gate itself.
@@ -583,6 +608,492 @@ reference-measurement workflow used by later scenes.
 - 2026-10-03 — Caustic density's and Breathe's descriptions say "whatever is
   wired in" instead of "its source", following the panel's vocabulary
   (`docs/vocabulary.md`). Copy only; no behaviour changed.
+- 2026-10-03 — Beat ripple gets the same Threshold as every other drive
+  setting, and Ring threshold moves back out to its own setting
+  (`ringThreshold`, in the Beat ripple family under the ring controls). The
+  user: the shared threshold "works great but not in beat ripple" — its
+  scene-handled `drive.threshold` had taken the row every other setting uses
+  for the engine's generic gate. Now `ripple` declares none, so the row under
+  its graph is the generic gate (off by default, so nothing changes until
+  it's switched on), applied to the signal before `advanceEmission` sees it;
+  Ring threshold then decides which climbs that got through send a ring, and
+  still draws the "reach to ring" line. It has no Off switch any more — its
+  left end is now a bar of 0, the nearest thing. Range widened at the user's
+  ask: `ringThresholdBar`'s margin was 1×–3× the floor and is now 0×–6×,
+  with the top's fixed minimum 0.25 → 0.5; the default (0.25) still lands on
+  the old 1.5×, no minimum. Physarum 2's Dose threshold shares
+  `ringThresholdBar`, so its range widened the same way. Because `ripple`
+  defaults to its built-in reaction ("scene"), which the generic gate never
+  touched, `drives.ts` now gates a built-in reaction read through `value()`
+  too (forScene()'s `gateBuiltIn`) — otherwise the new row would do nothing
+  at the default. Not migrated: someone who had tuned the old in-row Ring
+  threshold has that stored value read as the generic gate's instead. The
+  "How Beat Ripple Listens" artifact still describes the old in-row slider
+  and Off switch.
+- 2026-10-06 — the emission's detector moved out of `rippleEmitter.ts` into
+  the shared `src/render/standout.ts`, so Alien's Cut could fire on it the
+  way Physarum 2's Dose already did. Renamed, nothing else changed:
+  `advanceEmission` → `advanceStandoutAmount`, `ringThresholdBar` →
+  `standoutBar`, `RING_THRESHOLD_DEFAULT` → `STANDOUT_THRESHOLD_DEFAULT`,
+  `salienceMarks` → `standoutMarks` (its `ringsAbove` is now `reach`), and
+  the graph line comes from `standoutLine`. Same constants, same tests.
+- 2026-10-08 — Beat ripple gets a Reaction row under its graph (`drive.hit`,
+  with `ownDetector`: the scene still runs standout.ts itself). Sized, the
+  default, is the amount it always launched. Flat launches one full ring
+  per climb that earns half a standout (`advanceStandout` on the same
+  emission state, with Ring threshold), the one-ring-per-yes look of the
+  first ring pool. The Threshold row under the graph stays the generic gate,
+  as decided on 2026-10-03.
+- 2026-10-09 — Level glow (#449): the whole pool's brightness used to rise
+  with `uEnergy` through a fixed term in FRAG's `acc *=` line, with no setting
+  to turn it off. It is now `levelGlow`, a wirable slider ("Level glow", Look
+  group) on All level by default. Its default reproduces the old term to within float
+  rounding (the slider times `LEVEL_GLOW_GAIN` is the old 0.7 coefficient, same
+  1.5 power curve), so existing looks are unchanged; at 0, loudness no longer
+  moves the brightness at all, and the base, Beat flash and the ripple crest
+  are what is left. It is a multiply, not a lift: that brightening exists only
+  with music, so an unplugged jack reads 0 and the glow goes, like Beat flash.
+  Caustic density is the one music term that is not zeroed by its slider: its
+  own source still lifts the slider (`densityTargetFor`). That is left to #453,
+  and `densityTargetFor` is untouched here.
+- 2026-10-13 — Caustic density adds filaments instead of zooming (#454).
+  The dial used to scale `q` before the whole ridge loop, so the warp, every
+  filament's width and the glints zoomed with it. Now only the ridge noise
+  (`noise(q * 2.3 * densScale + ridgeFlow)`) is sampled finer or coarser, over
+  the same warp, and `sharp / densScale` feeds the ridge exponent so each
+  filament keeps its width while there are more or fewer of them. `driftFlows`
+  takes two phases: `scaledPhase` (density-scaled, from `advanceDensityFlow`)
+  for the ridge samples so drift stays the same speed on screen, and the plain
+  `phase` for the warp and glints, which no longer scale. At the dial's middle
+  `causticDensityScale` is 1, so that setting renders as before; the shipped
+  default is lower, so its pool now has fewer filaments at normal width rather
+  than a zoomed-in one. Checked headless on a frozen pool (`drift` 0 and the
+  motion drives off) at 0, 35, 50, 75 and 100%, before against after. Not yet
+  judged by eye on the real default or with music. Same day the dial's span
+  was widened from 2.4 to 3.2 octaves (0.33x..3x the default's filament count).
+- 2026-10-13 — Spray injection removed: the "injection" and "injectionReverse"
+  settings, the droplet loop in FRAG and every `INJECTION_*` constant (with the
+  lattice-period check that existed only for the spray field). The user asked to
+  remove the functionality after a demo of it. Sparkle's glints are untouched; the
+  spray had only ever added to them, at 0 it changed nothing, and nothing else
+  read its drive. A saved Look or share link that lists either key still opens:
+  `applyLook` walks the scene's own settings, so the unknown keys are dropped. A
+  scene left at the old default (0.67) loses the spray's brightness on lit
+  glints and gets that block's GPU time back (the 2026-09-28 entry above
+  measured it at about 3.6 of 11.1 ms per Retina frame after its own fix). `tests/drives.test.ts` no longer pins the injection drive.
+  The shared `hash2Cell` stays in `noiseHash.ts` (Tangle uses it). Not judged by
+  eye on the live pool or with music.
+- 2026-10-13 — Treble sparkle rebuilt as two picks: an Effect and a Shape.
+  The user asked for "a couple of variations" of sparkle, one "like hitting
+  the bell … an exponent animation with a ring on the end", plus "a small
+  preview window of the shape". It was worked out in a prototype (Materials:
+  Caustics Sparkle Shapes) before any code:
+  - v1 drew glints on top of the pool (Grain = today's, Bell = flash + an
+    expanding ring, Star, Bloom). The user: "bloom and bell are bad … more
+    like adding or transforming effect on main animation instead of adding
+    some new ones on top", and the bell "was rather the shape to this
+    effect".
+  - So v2 split it in two. Effect: what a hit does. Grain, plus Rings and
+    Bloom now bent by the water and shown only on lit filaments, plus five
+    that change the pool itself (Flare, Tighten, Shimmer, Prism, Run).
+    Shape: the effect's strength over time after the hit (Pluck, Bell,
+    Swell, Bounce), drawn in the preview.
+  - v3 tried echo-style Bell curves. Rejected ("it was better before");
+    the user wanted the bell hit to have "vibration fluctuations … more
+    often". So v4's Bell is a fast hit plus a fast vibration that starts
+    with it and fades on its own time. v5 added a Vibration decay slider,
+    and v6 tripled the speed (Speed 12–60 Hz, default 39).
+  - "Add this panel as it is" → built. The default stays Grain + Pluck, with
+    Length 0.6 s so Pluck fades as fast as the treble pulse the glints rode
+    (`PLUCK_TAU`), so an untouched pool looks as before.
+  - Sparkle became a hit driver (`drive.hit`, Sized by default): each hit
+    starts the shape at its own size.
+  - Hits stack, soft-capped, where the old pulse took the max, so very fast
+    hats glint a little brighter than before.
+  - Spray injection now only sprays with Grain, since the other effects
+    have no glints to spray from.
+  - Prism samples the ridges three times. Measured headless at 1920×1080
+    on an M1 Pro: Grain 4.2 ms, Prism 8.7 ms, Rings 9.5 ms. Rings then got
+    a reach check per spot and measured 7.2 ms against Grain's 6.8 ms in
+    the same run (GPU clocks drift between runs).
+  - The effects were tuned against the prototype and checked headless on
+    the synthetic feed only. On the real pool, Rings and Bloom needed a
+    finer bend noise and more gain than in the prototype, because the
+    scene's coordinates and its brightness multiplier differ.
+  - Same day: the user asked for "the ones we had to adjust the curve". The
+    shape's rows were there, but they mounted after Treble sparkle and the
+    effect's rows, below the panel's fold. They now sit right under the
+    curve.
+  - 2026-10-14: the user wanted more curve sliders per shape, plus "a
+    couple more" from the prototype, "copied exactly". Version 1 of the
+    prototype had Attack (instant to swells), Ring width and Brightness.
+    Attack now applies to Pluck, Bell and Bounce: the hit first swells up
+    exponentially, then plays the shape from its peak. Sparkle ring width
+    is for Rings; "Ring width" was already Beat ripple's label. Sparkle
+    brightness moved into Grain's rows. New curve dials: Hit decay (Pluck,
+    Bell's hit, Bounce), and Rise and Release (Swell). Every dial's middle,
+    and Attack 0, draws the curve exactly as before.
+  - 2026-10-15: the preview draws only while it is on screen. The Scene
+    card is taller than its column, so at the panel's opening scroll the
+    preview sat out of view yet redrew its curve, caption and WebGL patch
+    on every panel tick. The rows under it still follow the picks on every
+    tick.
+  - 2026-10-15 — Treble sparkle is no longer a hit driver. The user asked to
+    "just remove standout detector from there": its graph showed a cyan
+    reaction dot per hit, plus the standout Threshold and the Flat / Sized
+    Reaction row. Without `drive.hit`, `drives.fired` passes each edge
+    straight through, so every treble onset (or a wire's edge) still plays
+    the picked Shape, and every Effect still works. The threshold row is the
+    generic gate again. The built-in treble onset is sized by the graded
+    `anim.highPulse` instead of the detector's Sized read-out, so a soft hat
+    still sparkles less. A wire's edge plays at full size. Not yet looked at
+    live with music.
+- 2026-10-15 — Colour: Caustics takes the palette's roles (palette.ts
+  header) instead of only its cosine curve. The user: "i def don't like lots
+  of coulours combinations", then, with screenshots of Sunset, Acid and
+  Fire: "ther eis nothign vivd or contrast that would actually look good".
+  The cause was the curve: the hue
+  phase rode brightness and drifted with time, so every palette swept its
+  whole hue loop across the frame, and Sunset, Acid and Fire all passed
+  through olive and magenta. The new Colour setting (`colourStyle`) has three
+  options:
+  - Shades: brightness climbs the palette's ramp, so dim water takes its dark
+    end and crests its bright end. Spectral hue now slides the mid-tones
+    along the ramp.
+  - Shades + accent: the default. The same, with the palette's accent on a
+    band just below the brightest crests, which only loud passages reach.
+  - Rainbow: the old cosine colouring, unchanged. The user asked to keep it
+    for the old Neon look.
+
+  The ramp strength (`SHADE_GAIN`) was picked from contact sheets of every
+  palette at 0.6, 1.2 and 2 (headless, synthetic feed): at 0.6 every palette
+  sat in its dark half as one dim colour, and 2 reached the bright stops.
+  At 2, a loud section floods most of the frame with the ramp's bright end;
+  the user saw that and said "all good". The same session added palette.ts's
+  Contrast group, made on this scene: six two-hue palettes where the darker
+  hue holds the low ramp and the opposite, lighter hue starts at its middle.
+  A first draft put the second hue only at the top stops, and it barely
+  showed, because most of the frame sits below the middle of the ramp.
+- 2026-10-20 — Beat ripple gets "Rings start": Center (the default, unchanged)
+  or Random spot. The user asked: "can we make ripple in differente places
+  simmilar how dose works in the physarum", and after hearing the options:
+  "keep both under switch". Random spot: each ring start, and each drop, takes
+  a spot at a new random place on the water, the way Physarum 2's Dose drops
+  each colony in a new place. Several spots can be live at once, each with its
+  own `RippleEmitter` (`causticsRippleSpots.ts`). A run of emission goes to the
+  spot it started in, so Merge only joins emissions within one spot's run. When
+  every spot is busy, the spot whose strongest ring is weakest is cleared and
+  reused. Auto-narrowing is off in this mode: the spots don't line up into a
+  train for it to separate. The per-spot profiles reach FRAG as rows of an RG16F
+  data texture, not uniform arrays, because one profile array per spot would
+  overrun the fragment-uniform budget. A drop always starts its own spot, so a
+  drop on the same frame as a beat makes two rings where Center makes one merged
+  ring. Not yet looked at live by the user; `RIPPLE_SPOTS` and `SPOT_REACH` are
+  first guesses.
+- 2026-10-24 — Id, name, settings, panel and gallery record moved to `src/render/scenes/caustics.card.ts`, so the scene's code loads after the page's first paint. Nothing visible changed. (#536)
+- 2026-10-24 (#682) — Treble sparkle came back on real songs. After the audio
+  engine took over the lanes (#677), Treble carried only the hits the engine
+  named hats, a few a minute in a mix, and the sparkles nearly stopped on
+  Billie Jean. The Bass and Treble lanes now also fire on a jump in the engine's
+  band level (`src/render/bandEnergy.ts`). No code in this file changed.
+  `tools/tune-real.mjs caustics`, 30 s from 4 s, on `main` before #677 (the
+  old lanes), at #683 and with the change:
+
+  | song | build | change med | change p95 | hits/min | Bass | Mid | Treble |
+  |---|---|---:|---:|---:|---:|---:|---:|
+  | Billie Jean | before #677 | 15.59 | 32.63 | 300 | 196 | 202 | 222 |
+  | Billie Jean | #683 | 18.62 | 39.70 | 186 | 94 | 78 | 14 |
+  | Billie Jean | #682 | 18.03 | 35.45 | 412 | 194 | 76 | 212 |
+  | Around the World | before #677 | 17.61 | 33.50 | 282 | 118 | 262 | 248 |
+  | Around the World | #683 | 18.96 | 31.36 | 258 | 86 | 134 | 38 |
+  | Around the World | #682 | 18.88 | 32.80 | 404 | 154 | 134 | 242 |
+  | silence | each run | 1.64–1.65 | 1.93–1.95 | 0 | 0 | 0 | 0 |
+
+  Bass and Treble are back near the old lanes; Mid stays the engine's snares.
+  Any hit is higher than before, since the old lanes' Mid also fired on kicks
+  and hats. Beat ripple folds the extra hits into rings already in flight, so
+  the picture's p95 change stayed between the two older builds. How much sparkle
+  looks right is the owner's call, from stills at the same moments of Billie
+  Jean before #677, at #683 and with this change (#682's PR).
+- 2026-10-26 (#713) — Sparkle cleaned up, with an Adaptive shape. The owner's
+  calls, in order:
+  - "first name just sparkle": Treble sparkle is Sparkle.
+  - "lets remove rings, bloom" and "remove shimmer": the effect pick keeps
+    Grain, Prism and Run.
+  - "flare and tightening i would export in independant slider": Flare and
+    Tighten are their own sliders, default 0, listening to treble hits.
+    Asked whether that overlaps Fog pulse: Tighten does. Both move FRAG's
+    `sharp`: Fog pulse softens the ridges on the beat, Tighten thins them on
+    a hat. So Tighten sits after Fog pulse in the Fog family, and Flare
+    after Beat flash.
+  - The shape is not a production pick any more. Sparkle shape is Basic, "the
+    most basic bulletproof shape" (Pluck, 0.6 s, as before), or Adaptive,
+    which the owner said must make "a visable effect so it can't be mellow or
+    jsut fine tunning option".
+  - "leave all those setting we had as sub setting that u can expand and
+    collapsed and they are present only on dev": the Basic shape pick, its
+    dials and the five fine constants are dev rows (`SceneSetting.dev`). In a
+    production build they have no row and resolve as if never touched.
+  - The Sparkle widget and its preview went, so the section is plain rows,
+    per the idea the owner approved (Materials).
+
+  The pick moved to a new key, `sparkleFx`. Saved Looks hold `sparkleEffect`
+  as an index into the old list, so an old code opens as Grain.
+
+  The first Adaptive (length 2 gaps between hits, size from the treble
+  pulse) changed nothing visible. The treble pulse is a flat 1 on every hit,
+  because hitStrength.ts's shape is flat. On real songs the treble lane fires
+  about every quarter second, so 2 gaps lands near Basic's 0.6 s. Five songs
+  were recorded off the probe (`caustics/scripts/sparkle-record.mjs`, 40 s
+  from 6 s) and replayed through both. That build differed from Basic by 9–23%
+  frame by frame on four of them.
+
+  Adaptive as built:
+  - each hit is sized by its stand-out against the recent hits' mean (squared,
+    times 1.4);
+  - it lasts 1.5 gaps, longer for a bigger hit;
+  - held treble trembles.
+
+  Replayed (`caustics/scripts/sparkle-replay.mjs`):
+
+  | song | Basic mean | Adaptive mean | flash spread, Basic → Adaptive | differs frame by frame | trembling |
+  |---|---:|---:|---:|---:|---:|
+  | Around the World | 0.62 | 0.58 | 0.02 → 0.32 | 33% | 0% |
+  | Billie Jean | 0.54 | 0.50 | 0.06 → 0.49 | 53% | 8% |
+  | Levitating | 0.14 | 0.22 | 0.11 → 0.40 | 94% | 10% |
+  | Still D.R.E. | 0.52 | 0.52 | 0.08 → 0.45 | 61% | 32% |
+  | Tarantula | 0.54 | 0.47 | 0.09 → 0.54 | 58% | 30% |
+
+  In the picture, on Billie Jean with every other reaction off and Sparkle 1,
+  the canvas's fine detail (`caustics/scripts/sparkle-glint-probe.mjs`) per
+  treble flash:
+
+  | | average | weakest flashes (p10) | strongest (p90) | flash spread |
+  |---|---:|---:|---:|---:|
+  | Sparkle off | 0.70 | | | |
+  | Basic | 3.86 | 5.3 | 6.7 | 0.09 |
+  | Adaptive | 3.33 | 2.0 | 8.1 | 0.45 |
+
+  tune-real's 64×36 change metric can't see the glint layer. With every
+  other reaction off it read Basic 5.51 / 8.99 against Adaptive 5.46 / 8.62.
+
+  The ring test can't tell a cymbal from other held treble
+  (`caustics/scripts/sparkle-ring-probe.mjs`). On every song each treble hit
+  kept at least a fifth of its level 0.12 s later, in one spread with no gap
+  between closed and open hats. The Hats stem was held on longer still, and no
+  hit stood out from the last eight by 1.3× or more. Share of hits that would
+  tremble, by hold:
+
+  | hold | Around the World | Billie Jean | Levitating | Tarantula | Still D.R.E. |
+  |---|---:|---:|---:|---:|---:|
+  | 0.6 | 46% | 54% | 61% | 55% | 87% |
+  | 0.7 | 12% | 31% | 48% | 46% | 70% |
+  | 0.85 (picked) | 0% | 13% | 29% | 34% | 52% |
+
+  So Adaptive trembles on held treble (a cymbal wash, a held synth, Still
+  D.R.E.'s piano), and says so.
+
+  `tools/tune-real.mjs caustics` on Billie Jean, 30 s from 6 s:
+
+  | build | change med | change p95 | hits/min | Bass | Mid | Treble |
+  |---|---:|---:|---:|---:|---:|---:|
+  | defaults (Basic) | 17.51 | 30.69 | 428 | 190 | 88 | 222 |
+  | Sparkle shape Adaptive | 18.29 | 32.22 | 418 | 182 | 88 | 218 |
+  | Flare and Tighten 0.5 | 16.21 | 31.59 | 402 | 194 | 72 | 220 |
+  | silence, each run | 1.64–1.66 | 1.92–1.95 | 0 | 0 | 0 | 0 |
+
+  Flare and Tighten at 0.5 lower the median, since Tighten thins the lines Fog
+  pulse widens. Glint detail shows them reacting to hats: with Sparkle off and
+  both at 1, the detail per treble flash goes from 0.73 to 3.1.
+- 2026-10-26 (#453) — Caustic density split in two, on the owner's ask: "rn
+  caustic density slider is unclear. on either its caustics level or how input
+  affects its. lets split into two". Caustic density is now a plain slider (no
+  jack), and the new Density reach (`densityReach`, Form group) carries the
+  wire, Section by default. `densityTargetFor` takes the reach in place of the
+  fixed `DENSITY_DRIVE_LIFT`, and Density reach's default is that old lift, so
+  existing looks are unchanged. At reach 0 the density holds still, which is
+  what #453 asked for. A custom wire saved on Caustic density isn't carried
+  over; Density reach starts on its default.
+
+  `tools/tune-real.mjs caustics` on Billie Jean, 30 s from 6 s:
+
+  | build | change med | change p95 | hits/min | Bass | Mid | Treble |
+  |---|---:|---:|---:|---:|---:|---:|
+  | Density reach default | 18.38 | 34.43 | 414 | 192 | 78 | 218 |
+  | Density reach 0 | 18.74 | 34.08 | 410 | 182 | 96 | 212 |
+  | Density reach 1 | 3.44 | 15.04 | 422 | 196 | 76 | 218 |
+  | silence, each run | 1.65–1.66 | 1.93–1.95 | 0 | 0 | 0 | 0 |
+
+  At reach 1 the song's sections push the mesh to its finest, where the
+  filaments are too thin for the 64×36 change thumbnails and, on the contact
+  sheet, the pool reads as a flat wash. The top of the slider is that extreme
+  on purpose for now; the owner hasn't judged it live yet.
+- 2026-10-27 — Contour added, on the owner's ask for "some distinct effect to
+  caustics". Two idea pages of six live prototypes each came first (Materials);
+  from the second the owner picked Contour alone: "lets add contour 5. just
+  this one rest meh". `contour` (Look group) is the slider, wired to Mid hit
+  by default. FRAG steps the Shades tone into `CONTOUR_STEPS` flat levels and
+  maps it back to light, so Rainbow, whose hue rides the light, steps its
+  colours too. A white line runs along every step's edge except the lowest,
+  which would outline every speck of dark water. The shape over time is the
+  Mid hit drive's own pulse. The prototype held each snap for 120 ms first;
+  the scene does not.
+
+  `tools/tune-real.mjs caustics`, 30 s from 6 s:
+
+  | song, Contour | change med | change p95 | hits/min | Bass | Mid | Treble |
+  |---|---:|---:|---:|---:|---:|---:|
+  | Billie Jean, 0 | 18.00 | 34.36 | 426 | 196 | 76 | 218 |
+  | Billie Jean, 0.6 | 19.30 | 33.97 | 408 | 194 | 80 | 218 |
+  | Billie Jean, 0.8 (default) | 18.56 | 32.58 | 404 | 192 | 82 | 214 |
+  | Levitating, 0.8 (default) | 18.01 | 36.63 | 336 | 114 | 168 | 70 |
+  | silence, each run | 1.66–1.67 | 1.94–1.97 | 0 | 0 | 0 | 0 |
+
+  The steps change tone in place, which the 64×36 change thumbnails barely
+  register. Stills taken 50 ms after a Mid hit on Billie Jean
+  (`caustics/scripts/contour-mid-shots.mjs`) show it plainly: flat terraces
+  with white edges at Contour 1, a smooth wash at 0. On a song as busy in the
+  mids as Levitating it fires about three times a second. On synthetic audio
+  (`?audio=synthetic`) 16 stills over 2.5 s showed no steps at all. Not timed with
+  `tools/gpu-bench.mjs`: the work is a few operations per pixel, and only
+  while a hit is sounding.
+- 2026-10-27 — Caustic density halved and Zoom added, on the owner's ask:
+  "make caustic density 50% less slider. add zoom". Read as half the
+  filaments at every slider position: `causticDensityScale` and FRAG's
+  `densScale` take the `DENSITY_FILAMENTS` factor. The span and the default
+  slider value are unchanged, so a saved look comes back sparser. The old
+  default's density now sits near 0.66 on the slider. Zoom (`zoom`, the card's first row, in Form
+  because `SETTING_GROUPS` renders Camera after Look) divides the pool coordinates before everything else, so ripples,
+  the bulge and Breathe's swing magnify with the pattern. It opts out of
+  Master Scale because it is framing, not an amount.
+
+  `tools/tune-real.mjs caustics` on Billie Jean, 30 s from 6 s, at the defaults:
+
+  | source | change med | change p95 | hits/min | Bass | Mid | Treble |
+  |---|---:|---:|---:|---:|---:|---:|
+  | song | 20.87 | 34.71 | 420 | 182 | 94 | 218 |
+  | silence | 0.73 | 0.99 | 0 | 0 | 0 | 0 |
+- 2026-10-30, #802: The reactions moved from the band hits to the
+  instruments: the Beat ripple, Speed pump and Bass swell wires from the
+  bass hit to the Kick, Contour from the mid hit to the Chord, and Sparkle
+  (with Tighten and Flare) from the treble hit to the Hats.
+  - tune-real on a real song (around-the-world) then silence, main → this
+    change: song change median 21.46 → 20.67, p95 35.32 → 36.51; silence
+    median 0.74 → 0.73, p95 0.98 → 0.98; hits a minute on the song 408 →
+    416, in silence 0 → 0; main's bass / mid / treble lanes 150 / 128 /
+    242 a minute against kick / clap / hats / chord 112 / 40 / 286 / 124.
+  - Sparkle's Adaptive mode (`ADAPT_*` in `causticsSparkle.ts`) was tuned
+    on the old treble stand-out and now reads the hats level at the edge,
+    so it wants the owner's look.
+- 2026-10-30, #803: the scene's drop reaction now fires when audio v6's
+  drop level crosses its mark (`DROP_MARK`, `src/render/animClock.ts`), not
+  on the Section trend's old drop detector.
+  - tune-real on a real song (around-the-world, 60 s) then silence, the
+    commit before → this change, one run each: song change median
+    19.49 → 19.74, p95 36.92 → 36.49; silence median
+    0.74 → 0.73, p95 0.96 → 0.97; hits a minute on the song
+    360 → 362, in silence 0 → 0; drops a minute on the song
+    0 → 2, in silence 0 → 0.
+- 2026-10-30, #804: Level glow's drive on the whole pool's brightness moves
+  with Level, which now reads audio v6's Loudness (the song's loudness on a
+  fixed decibel scale), not the band mean.
+  - tune-real on a real song (around-the-world) then silence, before →
+    after: at full level change median 19.7 → 19.02, p95 35.83 → 37.03 on
+    the song, median 0.63 → 0.72, p95 0.8 → 0.96 in silence; hits a minute
+    374 → 372 on the song, 0 → 0 in silence; with the song 20 dB down change
+    median 20.44 → 20.99, p95 36.2 → 38.71 on the song, median 0.73 → 0.74,
+    p95 0.99 → 1.01 in silence; hits a minute 400 → 392 on the song, 0 → 0
+    in silence.
+- 2026-12-23 — Performance: `noise()` reads its lattice from a table. The
+  ridge loop is most of the frame, and most of that was the integer hash, four
+  of them a call. `src/render/noiseCells.ts` works the values out once and keeps
+  them in a texture, a cell's four corners to a texel, so a call is one
+  `texelFetch`.
+  - The picture is the same: frames 30, 75 and 140 at 1920x1080 don't differ in
+    one pixel (`tools/gpu-bench.mjs --dump` and `--compare`).
+  - At 3024x1890 on an M1 Pro, old and new in turn, median of six runs:
+    7.7 → 3.4 ms. The estimate of 2026-09-28, that the hash was at most 30% of
+    the frame, was too low.
+  - In the running app (`npm run perf -- --scenes caustics`, other work on the
+    machine both times): 379 hitches a minute before, none after.
+
+- 2026-12-22 (#895) — Finishing pass, on the owner's word about all their scenes:
+  "some controls are unneded. some have bad range either to narrow or to wide
+  and default setup is behind". Loud passages filled the frame with one flat
+  cyan; the target was the silent look, thin glowing threads on black, only
+  brighter and busier.
+  - Cut: Ring width (changed nothing at the defaults, auto-narrowing overrides
+    it; now `RING_WIDTH`), Wave fade (21% at most, every row alike; now
+    `WAVE_FADE`) and Spectral hue (11% at most, no visible lean; its reaction
+    is gone, not pinned). Grain size joined the dev-only sparkle rows.
+  - Ranges: Caustic density ends at 0.6 (`DENSITY_TOP`) and Density reach
+    pushes toward that, not toward 1, which was a blank sheet. Fog ends at
+    0.75; Bass swell and Fog pulse go to 1.5. A slider number still draws the
+    same density or fog as before, and so does a saved value past a new end.
+    Auto's weights were rescaled with the ranges, so it moves each as far as it
+    did.
+  - Twelve rows in plain view, thirteen in the groups' disclosures.
+  - Defaults: Fog 0.57 to 0.3, Caustic density 0.35 to 0.24, Density reach 0.15
+    to 0.25, Fog pulse 0.86 to 0.5, Beat flash 0.75 to 0.55, Contour 0.8 to 0.5,
+    Beat ripple 0.21 to 0.3, Bass swell 1 to 1.2.
+  - Picture, in Shades and Shades + accent: `ridgeField` also returns `line`,
+    how close a pixel is to a filament's core. Level glow and Beat flash light
+    the cores more and the fills far less (`musicLight`), a bright core goes
+    nearly white (`CORE_WHITE`), and a dim second net drifts the other way in
+    the dark water (`underNet`). Rainbow keeps its even light, colours and
+    single net.
+  - In every colouring: Grain's glints land after Contour's steps, which used
+    to outline each glint and read as static, and stay off dark water. Flare
+    now burns the filaments white; at full it changes 32%, from 10%.
+    `SHADE_GAIN`, which the owner called "all good" on 2026-10-15, is untouched.
+  - Tried and taken out: Beat ripple at 0.4 (close rings bent the filaments into
+    zigzags and buried the kick, +17% against +22% at 0.3 with all else equal);
+    a second net with wide soft ridges (a violet smoke that cost the black) and
+    one bent by noise (dearer than the fixed bend, no better).
+
+  The scene line of `npm run scene-check -- caustics`, before and after:
+
+  | Scene | Frame used | Song against silence | After a kick | Lightness | Flashes/s | Verdict |
+  |---|---|---|---|---|---|---|
+  | before | 96% | 18.0x | +31% | 56% | 4.5 | pass; flashes past 3 a second |
+  | after | 91% | 14.4x | +24% | 32% | 2.5 | pass |
+
+  On its sheet the near-black share of the frame 20 and 30 s in went from
+  0–6% to 28–54%. `tools/tune-real.mjs`, 30 s from 6 s of a 121 BPM song:
+
+  | source | change med | change p95 | hits/min |
+  |---|---:|---:|---:|
+  | song, before | 19.11 | 36.91 | 412 |
+  | song, after | 14.06 | 23.53 | 420 |
+  | silence, before | 0.73 | 0.99 | 0 |
+  | silence, after | 0.60 | 1.05 | 0 |
+
+  `tools/gpu-bench.mjs` at 1920x1080, eight interleaved runs on a busy machine:
+  median 5.0 ms before, 4.9 ms after, with single runs from 3.3 to 8.4 ms, so no
+  difference that this could measure.
+- 2026-12-23 (#895) — Two blind judges, shown both versions unlabelled, chose the new
+  look, 88 % sure each. A third scored both on the bar in
+  `docs/scene-factory.md`: 22 of 32 before, 30 after. What the old one did
+  better: its colours swung further within a second.
+- 2026-12-23 (#895) — Beat flash never flashes more than three times in a second; past
+  that a big flashing area can trigger seizures. The fast check now plays each scene
+  a kick every 0.3 s as well, and there more than a quarter of the frame flashed 5.5
+  times a second before this round and 3.5 times after it. Now it is 3, also with a
+  kick every 0.2, 0.25, 0.3334 and 0.345 s.
+  - `src/render/flashLimit.ts` does it, for any scene: it holds the fourth flash of
+    a second down and leaves every other light alone. A first try kept two flashes
+    a third of a second apart; it cut a kick that climbs over several frames, let
+    fast swells through and skipped beats between 172 and 180 BPM.
+  - Beat flash is wired to Kick, no longer to Any hit. With three flashes a second to
+    give away, off-beat hits took them: 58% to 65% of the kicks in 40 s of the
+    check's six songs lit the net, and on the Kick wire 96% or more do. Songs without
+    kicks have Level glow.
+  - A look saved while Any hit was the default opens on Kick. Left as it was, it
+    would lose a third of its kicks.
+  - Fast check: 85% of the frame used, 12.6x against silence, +24% after a kick,
+    light swings 1.7x, change in 10 s 5.8.
+  - tune-real, 20 s of a 121 BPM song then silence: change median 10.99 and p95
+    22.30 against 0.78 and 0.92; hits a minute 426 against 0.
 
 ## Tuning notes
 
@@ -597,6 +1108,11 @@ reference-measurement workflow used by later scenes.
   several octaves' contours together. Fog pulse can't trigger it any more (its beat
   only ever widens lines); the case to eyeball is a crisp resting look (Fog low)
   against a maxed Mid turbulence.
+- `MUSIC_LIGHT_FILL` and `MUSIC_LIGHT_LINE` decide whether a loud passage is a
+  net or a sheet: raise the first and the fills close over the black again.
+  Judge them 20 to 30 s into a loud song, where the flood was worst.
+- `UNDER_SHARP` keeps the second net to threads. Lower, it turns to smoke and
+  the dark water goes violet.
 - Speed boost reads `advanceLoudSwell`'s own slow-contracting (tens-of-seconds)
   calibration of `FeatureFrame.level`, not `frame.energy`, so it settles into the
   room or playback's own observed range instead of re-normalizing away the very
@@ -623,8 +1139,10 @@ reference-measurement workflow used by later scenes.
   `RIPPLE_CEIL_MAX` in `caustics.ts` set how visible the profile reads on
   screen (a single full-strength ring is designed to peak at exactly the
   ceiling's own knee, so it's unaffected by the ceiling at all), and
-  `advanceEmission`'s own `EMISSION_SMOOTH_TAU_SEC`/`RISE_DEADBAND_PER_SEC`
-  set how much of a real hit's height survives conditioning and how slow a
+  `standout.ts`'s `SMOOTH_TAU_SEC`/`RISE_DEADBAND_PER_SEC` (until 2026-10-06
+  `advanceEmission`'s `EMISSION_SMOOTH_TAU_SEC`/`RISE_DEADBAND_PER_SEC` in
+  `rippleEmitter.ts`, same values) set how much of a real hit's height
+  survives conditioning and how slow a
   swell has to be before it's ignored entirely (see that function's own
   comment — its constants are picked against `anim.beatPulse`'s actual decay
   rate, `BEAT_PULSE_DECAY_PER_SEC` in `animClock.ts`, not a round number).
@@ -644,6 +1162,22 @@ reference-measurement workflow used by later scenes.
 
 ## Known issues and next steps
 
+- The 2026-12-22 pass was judged on stills and measurements. The owner has not
+  watched it live, nor picked among the three ring styles at the new default.
+- Prism and Run still look much alike in stills; how they differ in motion
+  needs a live look.
+- Caustic density and Density reach overlap (one does about 70% of what the
+  other does). Both stay: the owner asked for the split.
+- Adaptive (2026-10-26) is measured on five recorded songs and in a
+  side-by-side clip (Materials), not yet watched live by the owner. Its
+  tremble fires on any held treble, not only cymbals: nothing the lanes
+  give tells them apart (Decisions). It borrows Bell's Speed, which above
+  30 Hz can't be shown as such on a 60 Hz screen and reads as a slower
+  strobe. Prism roughly doubles the frame's GPU cost while it is picked.
+- The treble pulse is a flat 1 on every hit while hitStrength.ts's shape is
+  flat, so Basic plays every treble hit the same size. Adaptive reads the
+  hit's stand-out instead.
+
 - Nothing in this file hand-rolls trigger/hold/decay logic any more: Kick
   surge and Beat churn were removed on main (Speed pump replaced them), and
   Beat ripple is a continuous emitter (`rippleEmitter.ts`), not a trigger
@@ -652,18 +1186,18 @@ reference-measurement workflow used by later scenes.
   "Flash from level" crossfade and the "Sparkle from line" drive — landed as
   discrete alternative sources on those rows' own pickers rather than as separate
   dials, and the signal-links-to-drive-picker migration they were bundled with
-  landed too (the `reads` entry left on Spectral hue is deliberate, not pending —
-  see Where the code is). The one concern from that era still open is the sparkle
+  landed too. The one concern from that era still open is the sparkle
   brightness ceiling possibly not being enough for the most aggressive setting
   some material wants; it has only ever been checked on the synthetic feed
   (see below).
+- Random spot's `RIPPLE_SPOTS` and `SPOT_REACH` (`causticsRippleSpots.ts`) are
+  untuned first guesses. It costs 4% more than Center: 3.17 ms a frame against
+  3.06 at 1920x1080 (four interleaved rounds of 200 frames, 2026-12-23).
 - Caustic density's glide (`DENSITY_GLIDE_SEC`) was picked for slider drags;
-  nobody has yet watched a real source patched onto density with real music,
+  nobody has yet watched a hit source patched onto Density reach with real music,
   so whether a hit source reads as too soft under the glide is still open.
-- Only the synthetic audio feed has been used to check the sparkle/flash tuning
-  above; there has been no measured real-music pass. The ring emitter's own
-  constants (see Tuning notes) are likewise screenshot-tuned against synthetic
-  audio only, not a measured real-music pass.
+- The ring emitter's own constants (see Tuning notes) are screenshot-tuned
+  against synthetic audio only, not a measured real-music pass.
 - Ring style's Wave option has a real cost for an isolated hit: while a ring
   is younger than roughly its own trough-shift distance (`WAVE_TROUGH_SHIFT_SIGMAS`
   in `rippleEmitter.ts`), its apparent strength swings well off its settled
@@ -673,39 +1207,43 @@ reference-measurement workflow used by later scenes.
   beat. Still open: whether that reads as an acceptable "developing ripple"
   look or needs a smaller shift (at the cost of the dense-train case) once the
   user has compared the three styles live.
-- After the 2026-09-28 spray fix, the ridge loop in FRAG (three `noise()`
-  calls per octave, at the octave count `uDetail` picks) is about three
-  quarters of the frame, and a Retina MacBook canvas still sits below 60 fps
-  at full resolution (the governor steps it down from there). Its integer
-  hash is at most about 30% of the frame — measured by swapping in a
-  near-free (wrong-looking) hash, the `freeHash` variant of
-  `caustics/scripts/shader-bisect.py`. The one way found to claw part of that
-  back without changing a pixel is a lookup texture holding `hashCell`'s
-  exact values (for `NOISE_PERIOD` squared cells, the four corners of a
-  cell per texel, so a `noise()` call is one `texelFetch`). It needs texture
-  support in `createFullscreenScene` and touches `noiseHash.ts`, which Ink
-  shares, so it wasn't done in the same change.
+- The ridge loop in FRAG (three `noise()` calls per octave, at the octave count
+  `uDetail` picks) is still most of the frame, also after the 2026-12-23 table.
 
 ## Materials
 
 - Artifact: [Caustics Patch Bay](https://claude.ai/artifact/5mPSRq9Btjf373FDtsQ8kt). Source saved as `caustics/artifacts/caustics-patch-bay.html`.
 - Artifact: [Caustics Signal Recipe](https://claude.ai/artifact/WDRpyQyRzbFAXS58YQaLZX). Source saved as `caustics/artifacts/caustics-signal-recipe.html`.
 - Both artifacts are clickable prototypes for choosing what each reactive setting listens to — the UI behind the drives work (PR #130).
-- Artifact: [How Beat Ripple Listens](https://claude.ai/artifact/8ZJgP3mSY8Me4U9epRgwB5). Source saved as `caustics/artifacts/beat-ripple-listens.html`. A plain-language, accessible explainer of the current Beat ripple: a live demo (four kinds of made-up music) running a copy of `advanceEmission`'s rules with the same constants, drawing the panel's graph and the water side by side, plus a key, the four steps and a short Q&A. If `advanceEmission` or its `SALIENCE_*` constants change, the copy in that page has to change with them.
+- Artifact: [How Beat Ripple Listens](https://claude.ai/artifact/8ZJgP3mSY8Me4U9epRgwB5). Source saved as `caustics/artifacts/beat-ripple-listens.html`. A plain-language, accessible explainer of the current Beat ripple: a live demo (four kinds of made-up music) running a copy of `advanceEmission`'s rules with the same constants, drawing the panel's graph and the water side by side, plus a key, the four steps and a short Q&A. If `advanceStandoutAmount` (`src/render/standout.ts`; `advanceEmission` in `rippleEmitter.ts` until 2026-10-06) or its tracker constants (the old `SALIENCE_*`) change, the copy in that page has to change with them.
 - Artifact: [Caustics Ripple Pool](https://claude.ai/artifact/XHPGPwgvy7RvTWuk3ihrnF). Source saved as `caustics/artifacts/caustics-ripple-pool.html`. Old vs new ring pool live under a hit-rate slider, why level/line sources used to silently ignore `fired()`, and a demo of the hysteresis signal→trigger converter shipped as `src/render/valueTrigger.ts` (this file's second 2026-09-26 entry above). Superseded as a picture of Beat ripple itself by the wave-tank rewrite and then the continuous ring emitter (both 2026-09-27 Decisions entries; every version it compares is now history) — the current emitter (`rippleEmitter.ts`) restores most of what that artifact's "old" side showed, now launched continuously off the driver's own rise instead of a yes/no trigger. `valueTrigger.ts` is unaffected and still used elsewhere.
+- Artifact: [Caustics Sparkle Shapes](https://claude.ai/artifact/FqAHd9xEBS8cYJzhwoXqUR). Source saved as `caustics/artifacts/caustics-sparkle-shapes.html` (its last version, v6). The prototype the 2026-10-13 sparkle rebuild was chosen in: a live pool with fake hats, the Effect and Shape picks, and the preview window. Its effects are a sketch in its own shader; the scene's are in FRAG.
+- Artifact: [Laconic Sparkle](https://claude.ai/artifact/QbuQ31QaQZDCXfHP63mkaC). Source saved as `caustics/artifacts/laconic-sparkle.html`. The idea the 2026-10-26 cleanup was built from: today's Sparkle section beside a slim one, each row tagged with its fate, and a live sketch of the scene picking a shape. Its sketch rule (Pluck sized by hat spacing, Bell on a ringing hit) predates the measurements in Decisions, which changed it.
+- Artifact: [Caustics Effects, Round Two](https://claude.ai/artifact/RHkiHYE9T9Wi4Bvcmz1bMA). Source saved as `caustics/artifacts/caustics-effects-round-two.html`. Six live effect prototypes over a copy of FRAG at its defaults, on a beat loop or a song file: Dive, Dye, Wake, Tide, Contour and Scratch. Contour was picked and built (2026-10-27 Decisions); its terraces there are drawn on the page's own copy of the tone. Round one (Standing wave, Whirlpool, Gust, Shatter, Tilt, Stop-motion) is [Caustics Effect Ideas](https://claude.ai/artifact/URQWmfUZnQvtBQBGMerXBC); none of it was built.
+- Artifact: [Sparkle: Basic vs Adaptive](https://claude.ai/artifact/PMqbtZJqw7oPqw4xFUk9uX). Page source saved as `caustics/artifacts/sparkle-basic-vs-adaptive.html`. The two clips it plays (Billie Jean through the mic, Sparkle 1, recorded headless) live only in the artifact.
 - `caustics/scripts/` — the session scripts used to screenshot, probe or measure the scene, rescued from working sessions; each header says what it's for and how to run it, and they may need adjusting to the current code.
+- `caustics/scripts/colour-shot.mjs` and `colour-sheet.py` — the 2026-10-15
+  colour work: shoots the scene under each palette at each Colour option from
+  one page, then tiles the shots into a contact sheet (palettes as rows,
+  options as columns).
 - `caustics/scripts/shader-bisect.py` — the 2026-09-28 performance work: times FRAG with one part switched off at a time, and pixel-diffs the scene against any git ref. Runs on `tools/gpu-bench.mjs` (general: any scene, bench or in-app timing), whose header explains why each benchmark frame has to end its render pass on an Apple GPU.
 
 ## Resume here
 
+- `npm run scene-check -- caustics` plays real songs to the scene and tries
+  every control. Look at its `moments.jpg` 20 and 30 s in first: black water
+  between the filaments is what the 2026-12-22 defaults are for.
 - `npm run dev`, then open the scene directly:
   `/?audio=synthetic&bpm=120#/v/caustics` (any query goes before the hash).
-- `tests/caustics.test.ts` pins the drift-rate, Fog pulse and loudness
+- `tests/caustics.test.ts` pins the drift-rate, Fog pulse, brightness
+  multiplier (`brightnessGain`, `musicLight`, and that FRAG uses them) and loudness
   calibration (`advanceLoudSwell`) invariants directly; Beat ripple's own
-  emission and profile invariants
-  (`advanceEmission`, `rippleEnvelope`, `createRippleEmitter`, `buildProfile`)
-  are `tests/rippleEmitter.test.ts`'s job now — run both before touching any
-  of the exported pure functions rather than eyeballing the shader.
+  profile invariants (`rippleEnvelope`, `createRippleEmitter`, `buildProfile`)
+  are `tests/rippleEmitter.test.ts`'s job, and its emission
+  (`advanceStandoutAmount`) is `tests/standout.test.ts`'s, and Random spot's
+  spot placement, profile texture rows and spot reuse are
+  `tests/causticsRippleSpots.test.ts`'s — run them all before touching any of
+  the exported pure functions rather than eyeballing the shader.
 - A headless check that Speed boost stays rate-only (no aperture zoom): run
   `caustics/scripts/swell-shot.mjs` against base and against this branch with
   `causticDensity` frozen — base's frame-to-frame distance carries the
@@ -755,3 +1293,17 @@ reference-measurement workflow used by later scenes.
   zoom (see Decisions)
 - #154 (2026-09-27) — Beat ripple: rings always reach the edge, then a continuous ring emitter (`rippleEmitter.ts`) sized by salience, with its threshold drawn on the panel graph (`settingMarks.ts`); level/line drive sources fire through `valueTrigger.ts` (see Decisions)
 - #185 (2026-09-28) — Spray loop: 2x2 nozzle cells, far nozzles skipped, gated on its own brightness — the frame's GPU cost roughly halved, no pixel changed (see Decisions)
+- #405 (draft, 2026-10-06) — Beat ripple's detector moved to the shared `src/render/standout.ts`, renamed only (see Decisions)
+- #449 (2026-10-09) — Level glow: brightness-from-loudness gets its own setting (see Decisions)
+- 2026-10-13 — Spray injection removed (see Decisions)
+- #508 (draft, 2026-10-13) — Treble sparkle as an Effect and a Shape, with a preview in the Scene card (see Decisions)
+- #538 (2026-10-15) — Sparkle preview draws only while on screen (see Decisions)
+- 2026-10-15 — Colour: Shades, Shades + accent (default) and Rainbow; the palette's ramp replaces the cosine curve by default (see Decisions)
+- 2026-10-20 — Beat ripple: Rings start, Center or Random spot (see Decisions)
+- 2026-10-22 — Labels only (#656): the Beat flash and Level glow hints name the inputs as the panel now does (Level, Any hit); no setting, default or wire changed
+- 2026-10-24 (#682) — Bass and Treble hits also fire on the engine's band-level jumps; sparkles return on real songs (see Decisions)
+- #713 (2026-10-26) — Sparkle: one name, Grain/Prism/Run, Flare and Tighten as sliders, a Basic or Adaptive shape, the old dials dev-only (see Decisions)
+- #453 (2026-10-26) — Caustic density split into Caustic density (no jack) and Density reach (the wire) (see Decisions)
+- 2026-10-27 — Contour: snares and claps snap the light into steps (see Decisions)
+- 2026-12-22 — Finishing pass: three settings cut, new ranges and defaults, the music's light on the filaments, a second net underneath (see Decisions)
+- 2026-12-23 — Labels only: Contour's hint and the page name the chords it is wired to since #802, not the snare and clap; no setting, default or wire changed

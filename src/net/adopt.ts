@@ -23,12 +23,14 @@
  * - ambiguous: a code-only adopt found more than one socket waiting in the slot,
  *   so the room delivered nothing (server/roomCore.ts `adopt`).
  * - throttled: this address has sent too many adopts lately.
+ * - offUntil: the server answers nobody before then (allowance.ts).
  * - error: anything else, including the network being down.
  */
 
+import { usedUpUntil } from "./allowance.ts";
 import { ROOM_CODE_RE } from "./pairing.ts";
 
-export type AdoptOutcome = "ok" | "no-screen" | "ambiguous" | "throttled" | "error";
+export type AdoptOutcome = "ok" | "no-screen" | "ambiguous" | "throttled" | "error" | { offUntil: number };
 
 export async function postAdopt(
   origin: string,
@@ -47,7 +49,10 @@ export async function postAdopt(
     if (res.status === 200) return "ok";
     if (res.status === 404) return "no-screen";
     if (res.status === 409) return "ambiguous";
-    if (res.status === 429) return "throttled";
+    if (res.status === 429) {
+      const offUntil = await usedUpUntil(res);
+      return offUntil === null ? "throttled" : { offUntil };
+    }
     return "error";
   } catch {
     return "error";

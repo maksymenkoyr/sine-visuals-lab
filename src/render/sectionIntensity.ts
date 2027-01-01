@@ -34,7 +34,10 @@ export interface SectionIntensity {
    *  than easing. For the meters panel's RAW chip (src/ui/audioMeters.ts). */
   readonly rawIntensity: number;
   /** One-shot edge (like FeatureFrame.onset), true only on the tick intensity
-   *  is rising fast enough to read as a drop/section change. */
+   *  is rising fast enough to read as a drop/section change. Only the song
+   *  layer's frozen v4 copy of animClock (src/audio/song/v4/app/render/) still
+   *  reads this and `dropPulse`; the app's Drop edge is animClock.ts's own, off
+   *  the song layer's drop level. */
   readonly dropOnset: boolean;
   /** Decaying [0,1] flash that jumps to 1 on dropOnset — smoother to animate
    *  against than the raw boolean, same shape as beatPulse. */
@@ -43,7 +46,7 @@ export interface SectionIntensity {
    *  smoothingRateScale, defaulting to 1 (today's behavior). The fastLevel/
    *  floor/ceil trackers above stay at their own fixed rates regardless:
    *  they're the room/track measurement rawIntensity already exposes
-   *  unsmoothed, not display easing. Non-finite (Smoothing's Off stop)
+   *  unsmoothed, not display easing. Non-finite (Smoothing at 0)
    *  assigns `target` to `intensity` directly, so it lands exactly on
    *  rawIntensity with none of the blend's floating-point rounding at
    *  "coefficient 1" — see the meters panel's RAW chip (audioMeters.ts). */

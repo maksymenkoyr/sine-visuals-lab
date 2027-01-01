@@ -3,18 +3,22 @@
 // onset. No GL in here; index.ts owns the drawing and tests/shards.test.ts
 // pins the behaviour.
 //
-// Every number below is from the /ref measurement of the reference short
-// (tools/.cache/refs/AcUcijyvpVc/report.md, "Picture, measured" + the
-// 1.47–4.47 s burst): one close cluster of flat, extruded triangular plates
-// — big panels, long thin blades, small fragments — hard-cutting to a new
-// arrangement on every beat with no rank preference, and between cuts
-// extending outward along their own axes while the camera rolls slowly
-// clockwise. The clip has no timer cuts, and neither does this scene: there
-// is no cut without a trigger, so silence stops the cuts (index.ts's
-// CUT_LISTENER, driven by beatListener.ts, has no free-run option by
-// design — see that file's own header) and the picture eases to a hold: the
-// between-cut growth and recede are capped (GROW_MAX, DOLLY_MAX_FACTOR), so
-// a cut-free stretch drifts a little and then stops rather than running on.
+// The arrangement and its motion are from the /ref measurement of the
+// reference short (tools/.cache/refs/AcUcijyvpVc/report.md, "Picture,
+// measured"): one close cluster of extruded triangular plates — big panels,
+// long thin blades, small fragments — hard-cutting to a new arrangement, and
+// between cuts extending outward along their own axes while the camera rolls
+// slowly clockwise. How a shot is framed and coloured is our own: settle()
+// keeps the camera out of the plates, keeps any one plate from filling the
+// frame, and gives every shot all three colour families.
+//
+// Two things follow the music inside a held shot: each kick drives the plates
+// out along their axes (ShardState.push), and the loudness sets how fast the
+// view turns and recedes. There is no cut without a trigger, so silence stops
+// the cuts (index.ts's CUT_LISTENER, driven by beatListener.ts, has no
+// free-run option by design — see that file's own header) and nearly stops the
+// view. Growth and recede are capped (GROW_CAP, DOLLY_MAX_FACTOR), so a long
+// cut-free stretch settles rather than running on.
 //
 // One primitive draws everything: a triangular prism — a triangle in the
 // (axis, across) plane, extruded ±thickness/2 along its normal. PRISM_VERTS
@@ -41,27 +45,31 @@ export function createRng(seed: number): Rng {
 }
 
 export const KIND = { PANEL: 0, BLADE: 1, FRAGMENT: 2, BACKDROP: 3 } as const;
-export type ShardKind = (typeof KIND)[keyof typeof KIND];
+type ShardKind = (typeof KIND)[keyof typeof KIND];
 
-/** Face colours, from the reference's lit-area hues: yellow dominates,
- *  rose/violet next, then blue and green; thin spikes are mostly pale.
- *  The last entry is the deep magenta backdrop panel of regime 2. */
+/** Face colours, from the reference's lit-area hues. GREEN is never drawn: a
+ *  fourth hue broke the three families, and its slot stays so the indices
+ *  after it don't shift. The last entry is the dark ground plate. */
 export const PALETTE: readonly [number, number, number][] = [
-  [0.93, 0.76, 0.24], // yellow  #edc13d
-  [0.94, 0.19, 0.49], // rose    #f0307c
-  [0.25, 0.37, 0.88], // blue    #3f5fe0
-  [0.37, 0.78, 0.21], // green   #5fc835
-  [0.93, 0.9, 0.86], // pale    lighter than the measured #d3c8b9, which is a lit spike seen mid-tone
-  [0.36, 0.3, 0.78], // violet  #5c4dc7
-  [0.3, 0.05, 0.14], // backdrop magenta, darker than #500d23 so bloom can lift it
+  [0.93, 0.76, 0.24], // yellow
+  [0.94, 0.19, 0.49], // rose
+  [0.25, 0.37, 0.88], // blue
+  [0.37, 0.78, 0.21], // green
+  [0.93, 0.9, 0.86], // pale
+  [0.36, 0.3, 0.78], // violet
+  [0.3, 0.05, 0.14], // backdrop magenta
 ];
 export const COLOUR = { YELLOW: 0, ROSE: 1, BLUE: 2, GREEN: 3, PALE: 4, VIOLET: 5, BACKDROP: 6 } as const;
 
+/** Which of the three colour families a PALETTE index counts to, -1 for the
+ *  neutrals (balanceColours). */
+const FAMILY: readonly number[] = [0, 1, 2, -1, -1, 2, -1];
+
 /** Colour weights per kind (index = PALETTE index, backdrop excluded). */
 const COLOUR_WEIGHTS: Record<number, number[]> = {
-  [KIND.PANEL]: [0.5, 0.3, 0.08, 0.02, 0.0, 0.1],
+  [KIND.PANEL]: [0.34, 0.28, 0.2, 0.0, 0.0, 0.18],
   [KIND.BLADE]: [0.2, 0.15, 0.08, 0.0, 0.57, 0.0],
-  [KIND.FRAGMENT]: [0.3, 0.2, 0.15, 0.03, 0.22, 0.1],
+  [KIND.FRAGMENT]: [0.3, 0.2, 0.15, 0.0, 0.22, 0.1],
 };
 
 export interface Shard {
@@ -86,7 +94,7 @@ export interface Shard {
   taper: number;
   /** PALETTE index. */
   colour: number;
-  /** Per-shard extension rate, as a fraction of length per second at Extend = 1. */
+  /** Extension rate, as a fraction of length per second under a full push. */
   extend: number;
   /** Accumulated extension since the last cut, fraction of length. */
   grow: number;
@@ -97,8 +105,11 @@ export interface Camera {
   pitch: number;
   roll: number;
   dist: number;
-  /** The distance this viewpoint was rolled at — the recede between cuts is
-   *  capped relative to it (DOLLY_MAX_FACTOR). */
+  /** The distance this viewpoint was rolled at: every composition of the shot
+   *  starts from it. */
+  rolled: number;
+  /** The distance the shot was composed at (fillFrame) — the recede between
+   *  cuts is capped relative to it (DOLLY_MAX_FACTOR). */
   dist0: number;
   /** Look-at offset from the cluster origin, so the cluster sits off-centre
    *  and is cut by the frame edges the way the reference's is. */
@@ -107,9 +118,11 @@ export interface Camera {
   /** Roll rate in rad/s at Spin = 1; always clockwise on screen (negative),
    *  as measured in both regimes. */
   rollRate: number;
-  /** Recede rate in units/s at Dolly = 1 (hypothesis 5: brightest just after
-   *  the cut, dimming as the big shard drifts away). */
+  /** Recede rate in units/s at full loudness, so a shot lands close and then
+   *  opens up. */
   dollyRate: number;
+  /** Phase of the turn around the cluster (viewCamera), 0 at a new camera. */
+  sway: number;
 }
 
 export interface ClusterOptions {
@@ -133,6 +146,10 @@ const BACKDROP_SHARE = 0.25;
 /** How far a plate's normal is pulled toward the camera when it is placed:
  *  the reference never shows a plate edge-on (that reads as a black bar). */
 const FACE_MIX = 0.6;
+/** The most a plate's axis may point along the view (a cosine). Past it no
+ *  normal turns its face to the camera, and the plate is a bar across the
+ *  frame: only its base side shows. */
+const POINTS_AT_EYE = 0.5;
 
 const TAU = Math.PI * 2;
 
@@ -163,6 +180,10 @@ function cross(a: [number, number, number], b: [number, number, number]): [numbe
   return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 }
 
+function dot(a: [number, number, number], b: [number, number, number]): number {
+  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+
 /** A unit normal perpendicular to `axis`, at a random angle around it. */
 function perpendicular(rng: Rng, axis: [number, number, number]): [number, number, number] {
   const helper: [number, number, number] = Math.abs(axis[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
@@ -179,7 +200,8 @@ function perpendicular(rng: Rng, axis: [number, number, number]): [number, numbe
 /** How many shards a cluster gets at these options, split by kind. */
 export function shardCounts(opts: ClusterOptions): { panels: number; blades: number; fragments: number } {
   const scale = Math.max(0.2, opts.density) * (0.5 + 0.5 * Math.max(0, Math.min(1, opts.detail)));
-  const panels = Math.max(1, Math.round(BASE_PANELS * scale));
+  // Three at least: a shot needs one plate per colour family.
+  const panels = Math.max(3, Math.round(BASE_PANELS * scale));
   const others = Math.round(BASE_OTHERS * scale);
   const blades = Math.round(others * Math.max(0, Math.min(1, opts.blades)));
   const fragments = others - blades;
@@ -212,17 +234,21 @@ function makeShard(rng: Rng, kind: ShardKind, radius: number): Shard {
   let extend: number;
   if (kind === KIND.PANEL) {
     // A couple of huge plates and a spread of medium ones, as measured.
-    length = 0.8 + 2.6 * Math.pow(rng(), 1.4);
+    length = 0.8 + 1.9 * Math.pow(rng(), 1.4);
     width = length * (0.45 + 0.6 * rng());
     thickness = 0.035 * length;
     extend = 0.05 + 0.1 * rng();
   } else if (kind === KIND.BLADE) {
-    length = 0.7 + 1.6 * rng();
-    width = length * (0.02 + 0.045 * rng());
-    thickness = Math.min(0.03, Math.max(0.012, width * 0.5));
+    length = 1.1 + 1.9 * rng();
+    width = length * (0.025 + 0.045 * rng());
+    thickness = Math.min(0.05, Math.max(0.012, width * 0.5));
     extend = 0.25 + 0.35 * rng();
+    // Spokes: a spike that starts near the middle always sticks out past the
+    // plates. Placed anywhere, most of them lay hidden among them.
+    const out = length * 0.42;
+    for (let k = 0; k < 3; k++) pos[k] = pos[k] * 0.35 + axis[k] * out;
   } else {
-    length = 0.1 + 0.3 * rng();
+    length = 0.2 + 0.45 * rng();
     width = length * (0.3 + 0.7 * rng());
     thickness = 0.03 * length + 0.008;
     extend = 0.1 + 0.2 * rng();
@@ -257,9 +283,7 @@ export function buildCluster(rng: Rng, opts: ClusterOptions): Shard[] {
   const out: Shard[] = [];
   for (let i = 0; i < counts.panels; i++) out.push(makeShard(rng, KIND.PANEL, radius));
   out.sort((a, b) => b.length - a.length);
-  // The lit area is mostly yellow in every measured regime: the biggest
-  // panel is yellow three times out of four.
-  if (out.length && rng() < 0.75) out[0].colour = COLOUR.YELLOW;
+  if (out.length && rng() < 0.35) out[0].colour = COLOUR.YELLOW;
   for (let i = 0; i < counts.blades; i++) out.push(makeShard(rng, KIND.BLADE, radius));
   for (let i = 0; i < counts.fragments; i++) out.push(makeShard(rng, KIND.FRAGMENT, radius));
   if (rng() < BACKDROP_SHARE) {
@@ -277,8 +301,8 @@ export function buildCluster(rng: Rng, opts: ClusterOptions): Shard[] {
 }
 
 /** A fresh viewpoint. Distance puts the cluster across roughly 70 % of the
- *  short side at 60° vertical FOV (glsl.ts's FOCAL); the look-at offset and
- *  pitch keep it off-centre like the reference. */
+ *  short side at 60° vertical FOV (glsl.ts's FOCAL), before settle() backs it off;
+ *  the look-at offset and pitch keep it off-centre like the reference. */
 export function randomCamera(rng: Rng): Camera {
   const yaw = rng() * TAU;
   const pitch = (rng() * 2 - 1) * 0.6;
@@ -289,11 +313,13 @@ export function randomCamera(rng: Rng): Camera {
     pitch,
     roll,
     dist,
+    rolled: dist,
     dist0: dist,
     tx: (rng() * 2 - 1) * 0.5,
     ty: (rng() * 2 - 1) * 0.35,
     rollRate: -(0.025 + 0.035 * rng()),
     dollyRate: 0.1 + 0.15 * rng(),
+    sway: 0,
   };
 }
 
@@ -342,19 +368,18 @@ export type CutKind = (typeof CUT)[keyof typeof CUT];
 
 /** Cut flavours and their shares, from the burst: most cuts are a new
  *  cluster with a new camera; some are a camera jump on the same cluster;
- *  a few recolour a big shard in place. `recolour` (the slider) scales the
- *  last share. */
-export function pickCut(rng: Rng, recolour: number): CutKind {
-  const w = [0.6, 0.25, 0.15 * Math.max(0, Math.min(2, recolour))];
-  return pickWeighted(rng, w) as CutKind;
+ *  a few recolour a big shard in place. */
+const CUT_SHARES = [0.6, 0.25, 0.15];
+export function pickCut(rng: Rng): CutKind {
+  return pickWeighted(rng, CUT_SHARES) as CutKind;
 }
 
-export const CUT_MODE_NAMES = ["Every beat", "Bass hits", "Bars"] as const;
+export const CUT_MODE_NAMES = ["Every beat", "Kick", "Bars"] as const;
 export const CUT_MODE = { BEAT: 0, BASS: 1, BARS: 2 } as const;
 
 /** Two cuts inside this window are one cut: the reference's only
  *  consecutive-frame "cut" was a recolour ramp, not two arrangements. */
-export const CUT_REFRACTORY_SEC = 0.1;
+const CUT_REFRACTORY_SEC = 0.1;
 
 /** index.ts's beatListener.ts spec: cuts on the broadband beat edge, with
  *  the reference's own cadence as the hold — see the pre-listener
@@ -371,7 +396,7 @@ export const CUT_LISTENER: BeatListenerSpec = {
 
 /** What the Cut mode setting listens to — "Every beat"/"Bars" both start
  *  from the broadband beat (bar falls back to it without a tempo lock — see
- *  beatListener.ts's sourceEdge); "Bass hits" listens to the low band
+ *  beatListener.ts's sourceEdge); "Kick" cuts on each kick
  *  instead, for a track whose broadband onset is too busy. */
 export function cutSource(mode: number): BeatSource {
   if (mode === CUT_MODE.BASS) return "bass";
@@ -381,32 +406,55 @@ export function cutSource(mode: number): BeatSource {
 
 export interface ShardState {
   rng: Rng;
+  /** The cluster as buildCluster made it. */
+  built: Shard[];
+  /** The same pieces as this shot has them: placed, turned and shrunk for its
+   *  camera and grown since. The colours live here. */
   shards: Shard[];
   camera: Camera;
   /** Cuts applied so far, by kind — for tests and the probe. */
   cuts: [number, number, number];
+  /** How far the last kick still drives the plates out, 0..1 (drawnGrowth). */
+  push: number;
+  /** How lit the plates are, 0..1: a slow follower of `push`, so they dim over
+   *  a few seconds without kicks. */
+  warmth: number;
+  /** Aspect of the room the shot was composed for. */
+  aspect: number;
   /** The options the current cluster was built with; a change rebuilds. */
   builtWith: ClusterOptions | null;
 }
 
 export interface AdvanceOptions extends ClusterOptions {
-  /** Extension speed multiplier (Extend slider). */
+  /** Push slider: how fast plates creep out under a kick. packShards takes the
+   *  same slider for the throw itself. */
   extend: number;
-  /** Camera roll multiplier (Spin slider). */
+  /** Spin slider: how fast the view rolls and turns. */
   spin: number;
-  /** Camera recede multiplier (Dolly slider). */
-  dolly: number;
-  /** Recolour share multiplier. */
-  recolour: number;
+  /** Distance slider: see viewCamera. */
+  distance: number;
+  /** Aspect of the whole room (roomAspect). */
+  aspect: number;
+  /** Whether Density follows the music (Auto) instead of a hand. */
+  autoDensity: boolean;
 }
 
-export function createShardState(seed: number, opts: ClusterOptions): ShardState {
+const WIDE = 16 / 9;
+/** How much the room's aspect must change, as a ratio, before the held shot is
+ *  composed again: a phone's address bar sliding away stays below it. */
+const ASPECT_STEP = 1.15;
+
+export function createShardState(seed: number, opts: ClusterOptions, aspect = WIDE): ShardState {
   const rng = createRng(seed);
   const state: ShardState = {
     rng,
+    built: [],
     shards: [],
     camera: randomCamera(rng),
     cuts: [0, 0, 0],
+    push: 0,
+    warmth: 0,
+    aspect,
     builtWith: null,
   };
   rebuild(state, opts);
@@ -414,14 +462,14 @@ export function createShardState(seed: number, opts: ClusterOptions): ShardState
 }
 
 /** How far a Form option must move before the cluster is rebuilt in place.
- *  Density is auto-tuned, so its resolved value creeps every frame on real
- *  music; below this a change simply waits for the next cut (at most a
- *  beat away), above it — a dragged slider — the change shows at once. */
+ *  Below it a change waits for the next cut. Density on Auto always waits:
+ *  its value creeps with the song, and a new cluster in the middle of a bar
+ *  would be a cut nobody hears. */
 export const FORM_REBUILD_STEP = 0.1;
 
-function formDrift(a: ClusterOptions, b: ClusterOptions): number {
+function formDrift(a: ClusterOptions, b: AdvanceOptions): number {
   return Math.max(
-    Math.abs(a.density - b.density),
+    b.autoDensity ? 0 : Math.abs(a.density - b.density),
     Math.abs(a.spread - b.spread),
     Math.abs(a.blades - b.blades),
     Math.abs(a.detail - b.detail),
@@ -429,17 +477,241 @@ function formDrift(a: ClusterOptions, b: ClusterOptions): number {
 }
 
 function rebuild(state: ShardState, opts: ClusterOptions): void {
-  state.shards = buildCluster(state.rng, opts);
+  state.built = buildCluster(state.rng, opts);
+  state.shards = state.built;
   state.builtWith = { density: opts.density, spread: opts.spread, blades: opts.blades, detail: opts.detail };
   settle(state);
 }
 
 /** Everything that depends on where the camera is: runs after a cluster is
- *  built and after a camera jump. */
+ *  built, after a camera jump and when the frame changes shape. Starts from the
+ *  built pieces and the rolled distance, because every step below only shrinks
+ *  or comes closer: from its own result it would wear the cluster down. */
 function settle(state: ShardState): void {
+  state.shards = state.built.map((b, i) => ({ ...b, colour: state.shards[i].colour }));
+  state.camera.dist = state.camera.rolled;
   frontLargest(state);
   faceCamera(state);
+  // Before fillFrame looks, because a new one lies at the origin, inside the
+  // cluster; and after it has moved the camera.
   placeBackdrop(state);
+  fillFrame(state);
+  placeBackdrop(state);
+  balanceColours(state);
+}
+
+/** The turn around the cluster, in radians either way. Bounded, because plates
+ *  only face the camera at a cut (faceCamera) and would end up edge-on. */
+const SWAY = 0.35;
+
+/** The camera a frame is drawn from: `distance` is the Distance slider. A
+ *  number typed below its range stops at CLOSEST, the nearest clearCamera()
+ *  makes room for. */
+export function viewCamera(cam: Camera, distance: number): Camera {
+  return { ...cam, yaw: cam.yaw + SWAY * Math.sin(cam.sway) * (cam.tx < 0 ? -1 : 1), dist: cam.dist * Math.max(CLOSEST, distance) };
+}
+
+/** How near the eye a corner may come, and the closest and hardest-pushed
+ *  view it must hold in: the low end of Distance, the high end of Push. */
+const CLEAR = 0.3;
+const CLOSEST = 0.8;
+export const HARDEST_PUSH = 2;
+const BACK_MAX = 0.9;
+
+type Eye = ReturnType<typeof cameraBasis>;
+
+/** How far in front of an eye each corner of a piece is; the tip comes last.
+ *  `push` as in drawnGrowth. */
+function cornerDepths(s: Shard, eye: Eye, push: number): [number, number, number] {
+  const g = drawnGrowth(s, push);
+  const ac = cross([s.nx, s.ny, s.nz], [s.ax, s.ay, s.az]);
+  const depth = (u: number, v: number): number =>
+    (s.x + s.ax * u + ac[0] * v - eye.pos[0]) * eye.fwd[0] +
+    (s.y + s.ay * u + ac[1] * v - eye.pos[1]) * eye.fwd[1] +
+    (s.z + s.az * u + ac[2] * v - eye.pos[2]) * eye.fwd[2];
+  const base = s.length * (g.base - 0.5);
+  return [depth(base, -0.5 * s.width), depth(base, 0.5 * s.width), depth(s.length * (0.5 + g.tip), s.taper * 0.5 * s.width)];
+}
+
+/** How far the nearest corner of a piece is inside CLEAR of any eye the shot
+ *  can reach; 0 or less when it is clear. */
+function intrusion(s: Shard, eyes: Eye[]): number {
+  return CLEAR - Math.min(...eyes.flatMap((eye) => cornerDepths(s, eye, HARDEST_PUSH)));
+}
+
+/** How far a piece may creep: GROW_CAP, or less for one that points at the eye.
+ *  Reads the live Distance and Push, because making room for the whole creep
+ *  at the nearest and hardest ones, in clearCamera, would push half of the
+ *  spikes away from the start. */
+function growthRoom(s: Shard, eyes: Eye[], push: number): number {
+  let room = GROW_CAP[s.kind];
+  for (const eye of eyes) {
+    const nearer = -s.length * dot([s.ax, s.ay, s.az], eye.fwd);
+    if (nearer > 0) room = Math.min(room, s.grow + (cornerDepths(s, eye, push)[2] - CLEAR) / nearer);
+  }
+  return Math.max(0, room);
+}
+
+/** The view at both ends and the middle of its turn. */
+function eyesOf(cam: Camera, distance: number): Eye[] {
+  return [-SWAY, 0, SWAY].map((d) => cameraBasis({ ...cam, yaw: cam.yaw + d, dist: cam.dist * Math.max(CLOSEST, distance) }));
+}
+
+/** Keeps the eye out of every plate for the whole of a shot: a piece that
+ *  reaches it moves back along the view, which hardly changes the composition,
+ *  and only one that still does shrinks. */
+function clearCamera(state: ShardState): void {
+  const eyes = eyesOf(state.camera, CLOSEST);
+  const { fwd } = cameraBasis(state.camera);
+  for (const s of state.shards) {
+    if (s.kind === KIND.BACKDROP) continue;
+    const back = Math.min(BACK_MAX, Math.max(0, intrusion(s, eyes)) * 1.1);
+    s.x += fwd[0] * back;
+    s.y += fwd[1] * back;
+    s.z += fwd[2] * back;
+    for (let i = 0; i < 24 && intrusion(s, eyes) > 0; i++) scalePiece(s, 0.88);
+  }
+}
+
+function scalePiece(s: Shard, by: number): void {
+  s.length *= by;
+  s.width *= by;
+  s.x *= by;
+  s.y *= by;
+  s.z *= by;
+}
+
+/** The grid coverage() looks through, whatever the frame's shape, and half
+ *  the frame's height at a distance of 1 (glsl.ts's FOCAL). */
+const GRID_W = 32;
+const GRID_H = 18;
+const HALF_HEIGHT = Math.tan(Math.PI / 6);
+
+/** Which piece is seen in each cell of the frame at Distance 1, -1 for none.
+ *  Counts the cells per piece into `share`, as fractions of the frame. */
+export function coverage(state: ShardState): { seen: Int16Array; share: number[] } {
+  const { pos, right, up, fwd } = cameraBasis(state.camera);
+  const seen = new Int16Array(GRID_W * GRID_H).fill(-1);
+  const near = new Float32Array(seen.length).fill(Infinity);
+  const share = state.shards.map(() => 0);
+  // Each dot product with a ray is linear over the grid, so only its three
+  // coefficients are worked out per piece: this runs many times in one frame.
+  const onRay = (v: [number, number, number]): [number, number, number] => [dot(fwd, v), dot(right, v), dot(up, v)];
+  state.shards.forEach((s, i) => {
+    const n: [number, number, number] = [s.nx, s.ny, s.nz];
+    const axis: [number, number, number] = [s.ax, s.ay, s.az];
+    const ac = cross(n, axis);
+    const rel: [number, number, number] = [s.x - pos[0], s.y - pos[1], s.z - pos[2]];
+    const [n0, n1, n2] = onRay(n);
+    const [a0, a1, a2] = onRay(axis);
+    const [c0, c1, c2] = onRay(ac);
+    const plane = dot(rel, n);
+    const relA = dot(rel, axis);
+    const relC = dot(rel, ac);
+    for (let c = 0; c < seen.length; c++) {
+      const px = ((((c % GRID_W) + 0.5) / GRID_W) * 2 - 1) * HALF_HEIGHT * state.aspect;
+      const py = (((Math.floor(c / GRID_W) + 0.5) / GRID_H) * 2 - 1) * HALF_HEIGHT;
+      const t = plane / (n0 + n1 * px + n2 * py);
+      if (!(t > 0) || t >= near[c]) continue;
+      const along = ((a0 + a1 * px + a2 * py) * t - relA) / s.length + 0.5;
+      if (along < 0 || along > 1) continue;
+      const v = ((c0 + c1 * px + c2 * py) * t - relC) / (0.5 * s.width);
+      if (Math.abs(v - s.taper * along) > 1 - along) continue;
+      near[c] = t;
+      seen[c] = i;
+    }
+  });
+  for (const i of seen) if (i >= 0) share[i] += 1 / seen.length;
+  return { seen, share };
+}
+
+/** The most of the frame one plate may cover at the cut, and how much of it
+ *  the cluster should: less is a toy in a dark room. */
+export const PLATE_MAX = 0.42;
+/** The most of the lit part one plate may be: a front plate that hides the rest
+ *  leaves a sheet with a few splinters round it. */
+const PLATE_MAX_LIT = 0.55;
+const LIT_WANTED = 0.33;
+const NEAREST = 1.6;
+
+/** Stands the camera where the cluster fills the frame and no plate swallows
+ *  it. */
+function fillFrame(state: ShardState): void {
+  const cam = state.camera;
+  clearCamera(state);
+  for (let closer = 6, i = 0; i < 40; i++) {
+    const { share } = coverage(state);
+    let lit = 0;
+    let big = 0;
+    state.shards.forEach((s, k) => {
+      if (s.kind === KIND.BACKDROP) return;
+      lit += share[k];
+      if (share[k] > share[big]) big = k;
+    });
+    if (share[big] > PLATE_MAX || share[big] > PLATE_MAX_LIT * lit) {
+      scalePiece(state.shards[big], 0.93);
+    } else if (lit < LIT_WANTED && cam.dist > NEAREST && closer-- > 0) {
+      cam.dist = Math.max(NEAREST, cam.dist * Math.min(0.97, Math.max(0.8, Math.sqrt(lit / LIT_WANTED))));
+      clearCamera(state);
+    } else break;
+  }
+  // A piece shrunk towards the origin may have come nearer the eye.
+  clearCamera(state);
+  cam.dist0 = cam.dist;
+}
+
+/** The most of the frame and of the lit part one colour family may hold, and
+ *  the least of the lit part each must have. */
+const FAMILY_MAX_FRAME = 0.5;
+const FAMILY_MAX_LIT = 0.6;
+const FAMILY_MIN_LIT = 0.06;
+
+/** How much of the frame each colour family covers. */
+export function familyShares(state: ShardState, share = coverage(state).share): [number, number, number] {
+  const out: [number, number, number] = [0, 0, 0];
+  state.shards.forEach((s, i) => {
+    const f = FAMILY[s.colour];
+    if (f >= 0) out[f] += share[i];
+  });
+  return out;
+}
+
+/** Gives every shot all three families, none of them over about half: plates of
+ *  the biggest family take the smallest one's colour. `just` are plates a
+ *  recolour cut has swapped, which keep their new colour, or the cut would be
+ *  undone in the frame it lands. */
+function balanceColours(state: ShardState, just: readonly number[] = []): void {
+  const { share } = coverage(state);
+  // How uneven three shares are; a missing family is worse than any imbalance.
+  const uneven = (f: number[]): number => {
+    const least = Math.min(...f);
+    return Math.max(...f) - least + (least < FAMILY_MIN_LIT * (f[0] + f[1] + f[2]) ? 1 : 0);
+  };
+  for (let i = 0; i < 8; i++) {
+    const families = familyShares(state, share);
+    const lit = families[0] + families[1] + families[2];
+    if (lit <= 0) return;
+    const most = families.indexOf(Math.max(...families));
+    const least = families.indexOf(Math.min(...families));
+    if (families[most] <= FAMILY_MAX_FRAME && families[most] <= FAMILY_MAX_LIT * lit && families[least] >= FAMILY_MIN_LIT * lit) return;
+    // The plate that leaves the three closest to even.
+    let pick = -1;
+    let best = uneven(families);
+    state.shards.forEach((s, k) => {
+      const f = FAMILY[s.colour];
+      if (s.kind === KIND.BLADE || f < 0 || f === least || just.includes(k) || share[k] <= 0) return;
+      const after = families.slice();
+      after[f] -= share[k];
+      after[least] += share[k];
+      const gap = uneven(after);
+      if (gap < best) {
+        best = gap;
+        pick = k;
+      }
+    });
+    if (pick < 0) return;
+    state.shards[pick].colour = least === 0 ? COLOUR.YELLOW : least === 1 ? COLOUR.ROSE : pick % 2 ? COLOUR.VIOLET : COLOUR.BLUE;
+  }
 }
 
 /** The regime-2 ground: a big dark plate behind the cluster, square to the
@@ -468,11 +740,21 @@ function placeBackdrop(state: ShardState): void {
 /** Plates turn part-way toward the camera (FACE_MIX), staying perpendicular
  *  to their own axis; blades are thin enough to be left alone. */
 function faceCamera(state: ShardState): void {
-  const toCam = normalize(cameraBasis(state.camera).pos);
+  const { pos } = cameraBasis(state.camera);
   for (const s of state.shards) {
     if (s.kind === KIND.BLADE) continue;
-    const axis: [number, number, number] = [s.ax, s.ay, s.az];
-    const d = toCam[0] * axis[0] + toCam[1] * axis[1] + toCam[2] * axis[2];
+    // From the piece itself: a plate near the eye and off its axis is seen
+    // from quite another side than the cluster is.
+    const toCam = normalize([pos[0] - s.x, pos[1] - s.y, pos[2] - s.z]);
+    let axis: [number, number, number] = [s.ax, s.ay, s.az];
+    let d = dot(toCam, axis);
+    if (Math.abs(d) > POINTS_AT_EYE) {
+      const flat = normalize([axis[0] - toCam[0] * d, axis[1] - toCam[1] * d, axis[2] - toCam[2] * d]);
+      const keep = Math.sqrt(1 - POINTS_AT_EYE * POINTS_AT_EYE);
+      d = Math.sign(d) * POINTS_AT_EYE;
+      axis = [flat[0] * keep + toCam[0] * d, flat[1] * keep + toCam[1] * d, flat[2] * keep + toCam[2] * d];
+      [s.ax, s.ay, s.az] = axis;
+    }
     const perp: [number, number, number] = [toCam[0] - axis[0] * d, toCam[1] - axis[1] * d, toCam[2] - axis[2] * d];
     if (Math.hypot(perp[0], perp[1], perp[2]) < 1e-4) continue;
     const nCam = normalize(perp);
@@ -491,7 +773,7 @@ function faceCamera(state: ShardState): void {
   }
 }
 
-/** Hypothesis 5: the largest panel starts nearest the camera. */
+/** The largest panel starts nearest the camera, so a shot has a front. */
 function frontLargest(state: ShardState): void {
   const s = state.shards[0];
   if (!s || s.kind !== KIND.PANEL) return;
@@ -509,29 +791,44 @@ function applyCut(state: ShardState, kind: CutKind, opts: AdvanceOptions): void 
     rebuild(state, opts);
   } else if (kind === CUT.CAMERA) {
     state.camera = randomCamera(state.rng);
-    for (const s of state.shards) s.grow = 0;
     settle(state);
   } else {
-    // Recolour the biggest one to three shards, never to the same colour.
+    // Recolour the one to three shards built biggest, never to the same colour.
     const n = 1 + Math.floor(state.rng() * 3);
+    const just: number[] = [];
     for (let i = 0; i < n && i < state.shards.length; i++) {
       const s = state.shards[i];
       if (s.kind === KIND.BACKDROP) continue;
       const w = COLOUR_WEIGHTS[s.kind].slice();
       w[s.colour] = 0;
       s.colour = pickWeighted(state.rng, w);
+      just.push(i);
     }
+    balanceColours(state, just);
   }
   state.cuts[kind]++;
 }
 
-/** Between-cut caps (advanceShards). Chosen well past anything a normal gap
- *  between cuts reaches — the camera takes several seconds even at the
- *  fastest Dolly to recede to DOLLY_MAX_FACTOR x its start distance, and a
- *  blade takes several seconds at the top Extend rate to grow GROW_MAX x its
- *  own length — so on the beat the caps never show. */
-export const DOLLY_MAX_FACTOR = 2.5;
-export const GROW_MAX = 4;
+/** Between-cut caps (advanceShards): a shot held for minutes settles, instead
+ *  of the cluster shrinking to a speck or a plate growing into the eye. */
+export const DOLLY_MAX_FACTOR = 1.5;
+export const GROW_CAP: Record<ShardKind, number> = { [KIND.PANEL]: 0.25, [KIND.BLADE]: 1.2, [KIND.FRAGMENT]: 0.8, [KIND.BACKDROP]: 0 };
+
+/** How long a push takes to ease back, once the pulse that made it is gone. */
+const PUSH_EASE_SEC = 0.25;
+const WARM_UP_SEC = 0.1;
+const COOL_DOWN_SEC = 3;
+/** How far a full push throws the tip out and shifts the whole plate, as
+ *  fractions of its length. */
+const PUSH_TIP: Record<ShardKind, number> = { [KIND.PANEL]: 0.12, [KIND.BLADE]: 0.6, [KIND.FRAGMENT]: 0.3, [KIND.BACKDROP]: 0 };
+const PUSH_SHIFT: Record<ShardKind, number> = { [KIND.PANEL]: 0.08, [KIND.BLADE]: 0, [KIND.FRAGMENT]: 0, [KIND.BACKDROP]: 0 };
+
+/** Where the two ends of a piece are drawn, in fractions of its length past
+ *  where it was built. `push` is ShardState.push times the Push slider. */
+function drawnGrowth(s: Shard, push: number): { tip: number; base: number } {
+  const base = PUSH_SHIFT[s.kind] * push;
+  return { tip: base + s.grow + PUSH_TIP[s.kind] * push, base };
+}
 
 /** Aspect of the whole room-space canvas, not this device's slice of it: a
  *  slice w x h (fractions of the room) of a drawing buffer bw x bh is a
@@ -546,56 +843,60 @@ export function roomAspect(bufferW: number, bufferH: number, slice: { w: number;
  *  a trigger, so silence freezes the picture (see the file header). `fired`
  *  is a fresh arrangement: rolls a cut kind and applies it outright.
  *  `reason === "held" | "refractory"` is a trigger landing on the same
- *  beat/onset a previous one already spent — today's exact two-roll
- *  recolour odds, carried over unchanged from the pre-listener version: the
- *  first roll still applies immediately if it happens to land on a
+ *  beat/onset a previous one already spent: the first roll still applies immediately if it happens to land on a
  *  recolour on its own; only an arranging first roll (cluster/camera) is
  *  gated behind a second roll that must also land on a recolour, or nothing
- *  cuts at all. Nothing else cuts. `low` the slewed low band 0..1. Returns
- *  the cut applied, or null. */
+ *  cuts at all. Nothing else cuts. `kick` and `level` are the readings of the
+ *  Push and Spin wires; past 1 (several sources on one) they count as 1.
+ *  Returns the cut applied, or null. */
 export function advanceShards(
   state: ShardState,
   dt: number,
   hit: Pick<ListenResult, "fired" | "reason">,
-  low: number,
+  kick: number,
+  level: number,
   opts: AdvanceOptions,
 ): CutKind | null {
   dt = Math.max(0, Math.min(0.25, dt));
+  level = Math.max(0, Math.min(1, level));
   let applied: CutKind | null = null;
 
+  const reshaped = Math.max(opts.aspect / state.aspect, state.aspect / opts.aspect) > ASPECT_STEP;
+  if (reshaped || hit.fired) state.aspect = opts.aspect;
   if (state.builtWith && formDrift(state.builtWith, opts) > FORM_REBUILD_STEP) {
     // A Form slider was dragged: rebuild in place so the change shows now.
     rebuild(state, opts);
+  } else if (reshaped) {
+    settle(state);
   }
 
   if (hit.fired) {
-    const kind = pickCut(state.rng, opts.recolour);
+    const kind = pickCut(state.rng);
     applyCut(state, kind, opts);
     applied = kind;
   } else if (hit.reason === "held" || hit.reason === "refractory") {
-    const kind = pickCut(state.rng, opts.recolour);
+    const kind = pickCut(state.rng);
     if (kind === CUT.RECOLOUR) {
       applyCut(state, kind, opts);
       applied = kind;
-    } else if (pickCut(state.rng, opts.recolour) === CUT.RECOLOUR) {
+    } else if (pickCut(state.rng) === CUT.RECOLOUR) {
       applyCut(state, CUT.RECOLOUR, opts);
       applied = CUT.RECOLOUR;
     }
   }
 
-  // Between cuts: shards extend along their axis, faster on bass; the
-  // camera rolls clockwise and recedes a little. Growth and recede stop at
-  // a cap, so a long cut-free stretch (silence, or Cut on = Bass hits on a
-  // track with no kick) settles into a hold instead of the cluster shrinking
-  // to a speck and the blades running on for minutes. Roll is a rotation and
-  // harmless, so it is left to turn.
-  const rate = opts.extend * (0.3 + low);
-  for (const s of state.shards) s.grow = Math.min(s.grow + s.extend * rate * dt, GROW_MAX);
-  state.camera.roll += state.camera.rollRate * opts.spin * dt;
-  state.camera.dist = Math.min(
-    state.camera.dist + state.camera.dollyRate * opts.dolly * dt,
-    state.camera.dist0 * DOLLY_MAX_FACTOR,
-  );
+  state.push = Math.max(Math.min(1, kick), state.push * Math.exp(-dt / PUSH_EASE_SEC));
+  const catchUp = state.push > state.warmth ? WARM_UP_SEC : COOL_DOWN_SEC;
+  state.warmth += (state.push - state.warmth) * (1 - Math.exp(-dt / catchUp));
+  const rate = opts.extend * state.push;
+  const eyes = eyesOf(state.camera, opts.distance);
+  for (const s of state.shards) s.grow = Math.min(s.grow + s.extend * rate * dt, growthRoom(s, eyes, opts.extend));
+  // A little of the view's motion is left at zero loudness, so silence drifts
+  // instead of freezing.
+  const cam = state.camera;
+  cam.roll += cam.rollRate * opts.spin * (0.3 + 4 * level) * dt;
+  cam.sway += opts.spin * (0.1 + 0.9 * level) * dt;
+  cam.dist = Math.min(cam.dist + cam.dollyRate * level * dt, cam.dist0 * DOLLY_MAX_FACTOR);
   return applied;
 }
 
@@ -637,9 +938,10 @@ export function cornerOf(vertexId: number): { corner: number; side: number } {
 }
 
 /** Packs the cluster into the four vec4 uniform arrays glsl.ts reads.
- *  Returns how many instances to draw. */
+ *  `push` as in drawnGrowth. Returns how many instances to draw. */
 export function packShards(
   shards: Shard[],
+  push: number,
   a: Float32Array,
   b: Float32Array,
   c: Float32Array,
@@ -649,13 +951,12 @@ export function packShards(
   for (let i = 0; i < n; i++) {
     const s = shards[i];
     const o = i * 4;
-    // Extension moves the tip outward and keeps the base put: the centre
-    // shifts by half the growth along the axis.
-    const g = s.length * s.grow;
-    a[o] = s.x + s.ax * g * 0.5;
-    a[o + 1] = s.y + s.ay * g * 0.5;
-    a[o + 2] = s.z + s.az * g * 0.5;
-    a[o + 3] = s.length + g;
+    const g = drawnGrowth(s, push);
+    const mid = s.length * (g.tip + g.base) * 0.5;
+    a[o] = s.x + s.ax * mid;
+    a[o + 1] = s.y + s.ay * mid;
+    a[o + 2] = s.z + s.az * mid;
+    a[o + 3] = s.length * (1 + g.tip - g.base);
     b[o] = s.ax;
     b[o + 1] = s.ay;
     b[o + 2] = s.az;

@@ -10,41 +10,70 @@ table, Touch (`touch<i><j>`), lets a strain feed or eat another's trail
 directly, on top of what smell alone can do. Featured, on main (a draft until
 2026-09-27).
 
+## Page
+
+Four strains of slime mould grow glowing networks of trails, each claiming its own colour and territory, live to your music in the browser.
+
+Each strain follows its own trail and steers clear of the others', so the screen splits into interlocking coloured territories. Beats seed new colonies, and the networks keep reshaping as the music moves.
+
+No two runs grow the same way. Put it on a big screen and let it run through a whole set.
+
 ## Where the code is
 
-`src/render/scenes/physarum2.ts` — the header comment is the primary source
+`src/render/scenes/physarum2.card.ts` is the scene's card, loaded with the page:
+id, name, `SETTINGS` (the per-strain item settings, the global rows and the
+constants they use, `STRAIN_BAND_SIGNALS`, the motion presets), `PANEL`, the
+`gallery` record and `loadBody`. The body spreads the card, so the registered
+settings are the body's own objects. `src/render/scenes/physarum2Strains.ts`
+holds what the body, the card and the panel's widgets
+(`src/ui/widgets/previews.ts`) all share (`STRAINS`, the slider-to-motion
+maps, `hueRotateRGB`, `resolveStrainEffective`, `DEPOSIT`),
+with no GLSL and no GL, so none of them pulls in the body.
+
+`src/render/scenes/physarum2.ts` — the body, loaded after first paint; its
+header comment is the primary source
 for the whole simulation design (strain/attraction-table packing, the
 per-step fixed-rate stepper, the RGBA=strain trail, evaporation precision,
 the composite's exposure/gamma, and — since 2026-09-27 — the per-strain
 settings and the "Uniform budget" note on how they reach the shader without
-their own uniforms). Registered as `physarum2Scene` via `registerScene` in
-`src/render/scenes/index.ts` (first line of registration, newest first within
-its gallery group), and absent from that file's `draftIds`, so featured.
+their own uniforms). Exported as `physarum2Scene`, with
+`stage: "released"` in its `gallery` record, so featured.
 
 The Strain Console (2026-09-29): `src/ui/widgets/strainConsole.ts` (the
 lanes, the mix row with Random/Back/the motion presets, and the Synergy row
 with Shuffle/New palette — its header is the source for the gestures),
 `src/ui/widgets/consoleMath.ts` (the pure arithmetic,
-`tests/consoleMath.test.ts`), mounted by `itemBoxes.ts` as its own "Per
-strain" card between the Strains block and the Affinity card. The colour
+`tests/consoleMath.test.ts`), mounted by `itemBoxes.ts` as its own
+"Strain settings" card (the panel title, `PANEL`'s `console.title`) between
+the Strains block and the Affinity card. The colour
 harmony fit is `physarum2Synergy.ts` (pure, `tests/physarum2Synergy.test.ts`),
 the recruiting rule is `SIM_FRAG`'s Headcount block (`SWITCH_MAX`'s comment
 has the rule), and the measured headcount is `POP_FRAG` through
-`createPixelReadback` (the same non-blocking readback Territory uses).
+`createPixelReadback` (one census with Territory and Auto level: one fence,
+one drain).
 
-Reuses `packUnit` and `createBeatSeeder` from `physarum.ts` (the same 16-bit
-packing round trip and the same beat-rise detector with its own refractory),
-and `grainTextureSide` from `chladni.ts` for the agent-state texture sizing.
+The agent re-sort (2026-10-05): `src/render/scenes/physarum2Sort.ts` (its
+header is the source: key pass, bitonic network, gather), called from
+`render()` just ahead of the step loop; its pure twins are tested in
+`tests/physarum2Sort.test.ts`.
+
+The slow path, the lit region, the light and the rings (2026-12-23):
+`src/render/scenes/physarum2Path.ts` (pure, `tests/physarum2Path.test.ts`),
+drawn by `COMPOSITE_FRAG`.
+
+Reuses `packUnit` and `SEED_RISE_REFRACTORY_SEC` from `physarumPack.ts` (the same 16-bit
+packing round trip and the same beat-rise refractory, shared with Physarum),
+and `grainTextureSide` from `grainTexture.ts` for the agent-state texture sizing.
 The GLSL packing/hash/room-mapping helpers are copied into this file's own
 `PHYSARUM2_GLSL` shared block rather than exported from `physarum.ts`, so
 that file's behaviour is untouched. Exported pure helpers —
 `physarum2TrailSide`, `stepAccumulator`, `hueRotateRGB`, the
-sensor/turn/stride slider<->physical mapping pairs — are covered by
+sensor/turn slider<->physical mapping pairs — are covered by
 `tests/physarum2.test.ts` without a GL context, along with structural checks
 on `STRAINS`/`ATTRACT_ROWS` and the NEUTRAL auto-tune invariant.
 
 `STRAINS` is the per-strain identity table (code, base colour, fixed sensor
-angle); `nutrient<k>`/`excite<k>`/`sensor<k>`/`turn<k>`/`stride<k>`/`stain<k>`
+angle and step length); `excite<k>`/`sensor<k>`/`turn<k>`/`stain<k>`
 (`src/render/sceneItems.ts`'s `defineItems`, family `"strain"`) and the two
 pair tables, `att<i><j>` (Smell, `defineItemPairs`'s default `diagonal: true`
 — the own-trail weight is a real setting) and `touch<i><j>` (Touch,
@@ -57,12 +86,12 @@ meaning is its exact position, so the device-wide Scene master must never
 scale it. `scene.panel` (one `PanelSection` naming the `itemBoxes` widget —
 `src/ui/widgets/itemBoxes.ts`) renders them as specimen boxes + the selected
 strain's rows inside the device menu's Scene card, ahead of the remaining
-flat rows (Network scale, Trail decay, Cross-smell — the `rivalry` key, once
-labelled Rivalry, then Hostility — Crawl speed, Beat seeding, Exposure, Palette
-tint, Beat flash), each of the latter still carrying its own `auto` weights as before;
+flat rows (Line scale, Cross-smell — the `rivalry` key, once labelled Rivalry,
+then Hostility — Crawl speed and its boost and pump, Dose, Slow change, Brightness,
+Beat flash, and the folded rows), each of the latter still carrying its own `auto` weights as before;
 and the Pairs block (`src/ui/widgets/pairPads.ts`'s `buildPairPads`: a
 Smell/Touch switch, an own-trail fader strip, one two-strain-culture pad per
-pair (`pairsOf`), a Nudge/Keep own trails/Rivals/Back mix row and named
+pair (`pairsOf`), a Nudge/Keep own trails/Back mix row and named
 presets — replacing the old plain-word rows/SVG-web pair,
 `relationRows.ts`/`relationWeb.ts`, both deleted) in its own Affinity card
 right after the Scene card ("The Affinity card" below). `src/render/scenes/
@@ -91,10 +120,8 @@ a box can't drift from what the strain actually does in the main dish).
 never reaching the TV) are how `src/ui/widgets/itemBoxes.ts` reads
 population/territory and sends `"inject"`/`"rebalance"` — see physarum2.ts's
 own file header for the territory GPU downsample/readback, the population
-bookkeeping, and the screen->field mapping the pipette uses. Two settings
-were added for it: `seedSpread` ("Spread", replacing the old fixed
-`SEED_CLUSTER_RADIUS`) and `seedFrom` ("Auto-inject from"); `seed` itself was
-relabelled "Dose". See `tests/physarum2Preview.test.ts` and the Phase 3
+bookkeeping, and the screen->field mapping the pipette uses. `seed` was relabelled "Dose" for it; Dose also sets how wide
+a bloom lands (`doseRadius`). See `tests/physarum2Preview.test.ts` and the Phase 3
 additions to `tests/physarum2.test.ts`.
 
 **The Affinity card (2026-09-28).** `pairPads.ts`'s widget no longer appends
@@ -215,6 +242,89 @@ configs are used.
     single jump, the first sweep's mistake before raw trails were read
     (`PairCulture.trails()`). `padmodels.mjs`: neither a probability gate
     nor a value-scaled smell reach made avoid strength change the overlap.
+- 2026-10-04, promo footage (PR #313, `tools/promo/motion.py`, Stable 0.2.0,
+  a 175 BPM drum & bass track through the fake mic, 64 beats after the drop):
+  the scene's **defaults** plus Random every 8 beats barely pulse with the
+  music — motion 4.61, beat pulse 1.08, sync to onsets 0.11. The user's saved
+  look (drives: Speed boost ← beat wave, Speed pump and Seed ← low onset,
+  Flash ← onset) pulses clearly: 5.32 / 1.48 / 0.32 untouched, 5.80 / 1.52
+  with Random every 8 beats on top (Random keeps the drives). The first promo
+  cut re-rolled presets every 2 beats on the synthetic feed; the user found
+  half of it flat — a dish needs a few beats to grow into its pattern.
+- 2026-10-04, "strong lags" with the panel open (user's Power card: High
+  pinned, 2912×1804, 24 fps falling to 11, main thread 54%, GPU 16.2 ms, Panel
+  blur on). Headless Chromium on the same M1 Pro (ANGLE/Metal, 1456×902 at
+  dpr 2, synthetic 124 BPM, panel open, 6 s CPU profiles plus a wrapped
+  `getBufferSubData` timer):
+  - Panel closed: 120 fps rAF, every readback ≈ 0.3 ms. Panel open with blur
+    off: ≈ 1 ms a readback. Panel open with blur on: 10–15 ms a readback —
+    each one waits behind the GPU process's backlog (the blur re-filters the
+    canvas every frame). The main thread then shows ~35% in
+    `getBufferSubData`: the Master card's Picture meter (15 a second,
+    whenever the panel was open) and this scene's Territory/Headcount/Auto
+    level (up to ten a second between them, drained after the frame's steps).
+  - Forced layouts: the leash gauge read `clientWidth` every tick (≈ 5% of
+    the main thread); the strain boxes wrote `--c` and then read the preview
+    canvases' size every tick (≈ 10%). The spectrum strip's axis text ≈ 2%.
+  - Fixed in one PR: the Picture meter samples only while its block is on
+    screen, the three readbacks are one census (one fence, one drain, before
+    the steps), observed sizes instead of per-tick reads, boxes redraw only
+    on the ticks they step, the axis is cached, and the box sim uses one
+    cos/sin pair per agent. Scrolled to the Scene card, blur on: renderer
+    main thread 84% → 60% busy (Chrome trace), readbacks 136–152 → 23–24
+    per 6 s and 1.5–2.1 s → 0.3–0.4 s of stall, preview `step` 754 → 490 ms.
+    fps was too noisy to call on a shared machine (main 63–101, fix
+    100–112). Still open: the sim's own ≈ 5 ms/step GPU cost (the spatial
+    re-sort below), and the panel redrawing at the display's rate (120 Hz
+    on ProMotion) while the scene renders at its cap.
+- 2026-10-16, the revisit freeze (#552; `scripts/perf/switchprof.mjs`, a
+  production build with sourcemaps, headless Chromium on the M1 Pro's Metal
+  GPU, 1456×902 at 2×, real music through the fake microphone, the user's
+  Chrome open). Longest frame gap after a hash switch, three rounds each:
+  - before: first visit (from Caustics) 71–79 ms; revisit from Caustics
+    187–192 ms, from Sky 126–148 ms.
+  - the revisit's long frame was `init()`, 164 ms, 136 of it
+    `fillStartInk`, where the xorshift32 generator closure alone took
+    105 ms (9 ms on a first visit). Each mount built a new closure, and
+    every fill after the first called it without inlining. Node doesn't
+    show the cliff: there the closure fill takes 52 ms per 1024² dish
+    every time, the inline one 17 ms.
+  - after (the stream on a local inside `fillStartInk`, the same bytes for
+    a seed): first visit 53–61 ms, revisit from Caustics 49–57 ms, from
+    Sky 47–61 ms. A revisit's `init()` is 45 ms: Start ink 13 ms, most of
+    the rest `seedAgents`' `Math.random` rolls (packing in place instead of
+    `packUnit`'s pairs saved a third of that in Node, not kept).
+  - `npm run perf -- --only app` on 5a16422e and on the fix, the user's
+    Chrome open for both: switch freeze 159 → 67 ms (the tour starts on
+    the gallery, whose Physarum 2 tile has already filled once, so the
+    cliff hit that first visit too), revisit freeze 175 → 75 ms.
+  - unchanged: the census drain (`getBufferSubData`, about 30 ms a call,
+    #559) still makes the 30–40 ms hitches in the seconds after a switch.
+  - the 2026-10-15 resource map's 258 ms "back to Caustics" didn't
+    reproduce: 24–28 ms after Ferrofluid, from Sky and from the gallery.
+- 2026-10-05, the GPU agent re-sort (`physarum2Sort.ts`; `scripts/perf/sortbench.mjs`
+  with `sort-measure-hook.diff` applied). Headless Chromium, ANGLE/Metal, M1
+  Pro, quality high (800k agents), 1456×902 at dpr 2 (the user's 2912×1804
+  window), synthetic 124 BPM; every row three interleaved runs, sort off vs on:
+  - Correctness on the GPU: with the sim frozen, a forced sort kept the
+    order-free checksum of every agent's position and direction (a true
+    permutation), and the mean screen distance between storage neighbours
+    fell from 0.38 of the field (random) to 0.0035 (≈ 3 trail texels); with
+    the sim running and re-sorting, it hovers ≈ 0.045.
+  - Forced 10 steps a frame, vsync off, GPU synced per frame: 5.02–5.24 →
+    1.79–1.87 ms/step (≈ 2.8×), with the sort running back to back — its
+    own cost is inside the "on" figure.
+  - Normal pacing, panel closed, GPU timer around `render()` (ANGLE's timer
+    carries a fixed offset, so read the difference): 11.8–12.1 → 7.6–8.0 ms a
+    frame, p95 15.6–15.9 → 12.1–13.3. Frames with sort stages cost ≈ 1.5 ms
+    more and were about a quarter of all frames.
+  - Panel open, Panel blur on: rAF 85–86 → 120 (the display cap); the GPU
+    process's main thread 97–98% → 51–53% busy; each readback's wait 12.5–13.2
+    → 0.9–1.0 ms — the stall the 2026-10-04 panel-lag entry chased was this
+    GPU backlog.
+  - The look: the app's Picture meter over 30 s, 450 samples a run —
+    brightness 0.217–0.227 off vs 0.218–0.229 on; colour, motion, detail and
+    flashes within 0.003.
 
 ## Decisions and pivots
 
@@ -808,10 +918,13 @@ configs are used.
     noise. Half of the first `START_INK_MAX` washed the first frames pink,
     so the range came down and the default is small (`START_INK_DEFAULT`).
     Fresh dish is phone-local, like Rebalance and the pipette.
-  - **Rivals** (Affinity mix row, on by default): Random smell rolls own
-    trails positive and every other trail negative (`RIVAL_OWN_RANDOM`/
-    `RIVAL_OTHER_RANDOM`), so a roll always splits into territories. Off is
-    the old any-sign roll.
+  - **Random over the whole range** (the Pairs card's half of the Strains
+    card's one Random): every Smell cell rolls over the whole range, even
+    across the control that draws it — own trails across the fader
+    (`rollOwn`, so a strain can come out self-avoiding), other pairs across
+    the pad (`rollSmellPair`). A Rivals toggle that kept every roll in the
+    Rivals preset's shape (own trail followed, everyone else's avoided) was
+    removed on 2026-10-03; the Rivals preset gives that table in one press.
   - **Random motion and motion presets** (the Strain Console's new mix row):
     Random rolls `MOTION_PARAMS` for every strain over the sliders' whole
     ranges (which already span his random
@@ -901,40 +1014,331 @@ configs are used.
   screenshots of the panel before and after, six scripted rolls reading the
   own-trail values back.
 
+- **2026-10-03: Random rolls Smell over the whole range; the Rivals toggle
+  is gone.** The user, with a screenshot of the own-trail faders after a
+  Random (all four positive): "something weird with how random works in
+  physarum 2 … these never goes below", then "double check on others param
+  randomisation. if they randoming in whole range". The audit: motion
+  (`MOTION_PARAMS`) and Touch already rolled their sliders' whole ranges;
+  Nutrient, Excitability and Trail life are not rolled at all, and Stain
+  only by Shuffle/New palette. Smell did not: the own trail rolled
+  +0.05…+1.1 with Rivals off and +0.1…+1.1 with it on (the default), and
+  with Rivals on every other pair rolled −1.4…−0.4 — where, by
+  `padresponse.mjs`, every value looks the same — so a default Random only
+  varied own-trail strength. Twelve scripted rolls of the old build
+  (`rollshot.mjs`): 0 of 48 own trails negative, all 141 stored other
+  values in −1.4…−0.4. Asked what Rivals was, the user: "doesn't it
+  duplicate some other params" — it did: the toggle only kept Random's
+  rolls in the Rivals preset's shape, a pill right under it. "remove". Now
+  `randomSmell` rolls every cell over the whole range, even across the
+  control that draws it (`rollOwn` over the fader's `padPos`,
+  `rollSmellPair` over a Smell pad's `smellPadPos`), so a strain can come
+  out self-avoiding and the pads' live 0…+1 band gets most of the pair
+  rolls; Keep own trails still holds the own trails. A side effect of the
+  even-across-the-fader roll: the fader is flat around zero, so the 0.05
+  snap lands about a seventh of own trails on exactly 0 (a strain that
+  ignores its own trail). Nutrient, Excitability and Trail life stay
+  unrolled (not asked for). Twelve rolls of the new build: 22 of 48 own
+  trails negative, reaching both −1.50 and +1.50; other values 30 below 0,
+  96 in 0…+1, 18 above +1. A roll with three self-avoiding strains
+  rendered as one strain's network over the others' dust, as Self-avoid
+  does. Checks: typecheck, the full suite (one unrelated, load-dependent
+  `moire.test.ts` timeout that passes alone), the Affinity card before and
+  after.
+
+- **2026-10-04: the card is "Strain settings", and every slider has a
+  port.** The user: "per strain card. we should find different name for
+  it. also now lets add signal input on each slider and also one for a
+  group". Asked, they picked "Strain settings" (over Traits, Behaviour,
+  Tuning) and, for the group port, "wires all four" over a separate group
+  drive added on top: the group port mounts strain 0's row with the other
+  strains `linked` (the panel's multi-item path), so a wire plugged in
+  there is written to every strain's own patch and each lane can still be
+  changed alone; the group port then reads mixed (dashed ring in every
+  wire's colour). A lane's port is a stand-in with the real port's look
+  (`WidgetCtx.portLook`) until it is pressed; then the real row mounts
+  pinned under the lanes and its port moves into the lane
+  (`mountRows`'s `portHost`), so the cables end on the lane. Sensor angle
+  and Trail life had no jack; they now take the strain's own band at
+  `MOTION_JACK_GAIN` through `pushToward1` like Sensor range, so with the
+  default wire a loud band widens the angle and lengthens the trail a
+  little (a small change to the default look; identity with nothing
+  plugged in). Checked headless: Nutrient's group port wired the drawn line
+  into all four `nutrient<k>`, a second signal on PP-C3's lane port alone
+  turned the group port mixed, the cable landed on the lane port.
+
+- **2026-10-04: each card's Random is back, and Random rewires.** The user:
+  "before we had random button like for different section but we replaced
+  with one that has all. can we return those buttons and also add random
+  button to strain settings but also keep global random. and make random
+  for strains to connect to random signals with random parameters". The
+  Affinity card's Random rolls the layer on screen again ("Random smell" /
+  "Random touch", as before 2026-10-03), the Strain settings card has its
+  Random again, and the Strains card's Random stays and calls both. The
+  strain Random still rolls `MOTION_PARAMS` and now also plugs every lane
+  that has a port into one wire, or two under a random mix, from the signal
+  catalogue (`consoleMath.ts`'s `randomPatch`: random weight, a random
+  height on a hit, random beats per swing on Beat wave; Tempo and Tempo
+  lock left out because they hardly move). Back puts the wires back too.
+  Assumed, not asked: every lane is rewired (not only the rolled rows),
+  and Nutrient, Excitability, Trail life and Stain values stay unrolled as
+  before.
+- 2026-10-08 — Dose gets a Reaction row under its graph (`drive.hit`, with
+  `ownDetector`). Flat, the default, starts a colony exactly as before.
+  Sized moves a share of agents as big as the hit stood out: the trigger is
+  stepped with `stepStandoutHit`, `pendingSeed` holds the firing's size, and
+  the sim's reseed draw tests `uSeed * uSeedFresh` with `uSeedFresh` set to
+  that size. The user, on why Dose isn't flat-only: it can take loudness.
+- 2026-10-11 — Sampler units now go through `GLProgram.setI`; the file's own location cache and its clears are gone. Nothing visible changed: headless before/after shots look the same. (#349)
+- 2026-10-16 — `fillStartInk` takes a seed and runs the xorshift32 stream
+  on a local instead of calling a generator closure, which froze every
+  revisit (Measurements, 2026-10-16). The rolls are the same, byte for
+  byte, so nothing the scene draws changed. Agent seeding stays on
+  `Math.random`; if the remaining mount cost ever matters, both fills could
+  move to one GPU pass. (#552)
+- 2026-10-05, the agent re-sort built (user: "lets apply it and then … compare
+  actual increase in performance"), on the GPU rather than the CPU prototype's
+  way: the prototype read every agent's position back (a getBufferSubData of
+  the whole agent texture, which waits behind the GPU's backlog — 10–15 ms a
+  call with the panel and its blur open) and sorted on the main thread. A
+  bitonic sort of (Morton cell, slot) pairs in RG32UI targets needs no
+  readback and no extension, is spread over a few frames
+  (`SORT_PASSES_PER_FRAME`), and lands as one gather into the agents' other
+  ping-pong half. The keys are a few frames stale by then, which only makes
+  the order slightly less tidy; it is still a permutation. Cadence
+  (`SORT_EVERY_STEPS`) and grid (`SORT_GRID_BITS`) kept from the prototype;
+  not tuned further, since the sort's own share is already small next to the
+  saving (Measurements).
+- 2026-10-09 — the Pairs own-trail faders and the Strain Console lanes say
+  their value. Each is a `role="slider"`; its `aria-valuetext` is the text
+  its visible readout shows, so a screen reader no longer hears only the
+  bare number. Attribute only: no change to the sim, the stored values or the
+  look.
+- 2026-10-24 — Id, name, settings, panel and gallery record moved to `src/render/scenes/physarum2.card.ts`, so the scene's code loads after the page's first paint. The strain math the panel's widgets share moved to `src/render/scenes/physarum2Strains.ts`. Nothing visible changed. (#536)
+- 2026-10-30, #802: Speed pump's wire moved from the bass hit to the Kick.
+  - tune-real on a real song (around-the-world) then silence, main → this
+    change: song change median 7.14 → 6.75, p95 9.03 → 8.31; silence
+    median 3.03 → 3.21, p95 3.88 → 3.80; hits a minute on the song 410 →
+    428, in silence 0 → 0; main's bass / mid / treble lanes 146 / 138 /
+    242 a minute against kick / clap / hats / chord 118 / 48 / 280 / 120.
+- 2026-10-30, #804: The fourth strain's default driver and the level the
+  Speed pump reads moves with Level, which now reads audio v6's Loudness
+  (the song's loudness on a fixed decibel scale), not the band mean.
+  - tune-real on a real song (around-the-world) then silence, before →
+    after: at full level change median 6.24 → 7.48, p95 8.07 → 8.92 on the
+    song, median 3.25 → 2.84, p95 3.71 → 3.76 in silence; hits a minute 410
+    → 392 on the song, 0 → 0 in silence; with the song 20 dB down change
+    median 7.16 → 6.95, p95 8.75 → 8.64 on the song, median 2.93 → 3.14, p95
+    3.79 → 3.79 in silence; hits a minute 398 → 418 on the song, 0 → 0 in
+    silence.
+- 2026-11-06 — Random no longer wires a lane to a single band. The user, with
+  a screenshot of the Sound card's Bands block full of rows: "can physarum
+  random stop using separate bands like this". A wired band always shows its
+  row, so one roll filled the card. `RANDOM_WIRE_SIGNALS` leaves `BAND_SIGNALS`
+  out, as it already did Tempo and the dials. Wires already plugged stay until
+  the next Random or a manual unplug; a band stays wireable by hand.
+- 2026-12-22 (#903) — Defaults and controls reworked for real music (scene factory).
+  The user's direction: "delete useles controls. some have bad range either to
+  narrow or to wide and default setup is behind." Checked with
+  `tools/scene-check.mjs` on six real songs (93 to 174 BPM) and silence:
+
+  | | Song against silence | After a kick | Lightness | Flashes/s | Verdict |
+  |---|---|---|---|---|---|
+  | before | 2.1x | +7% | 47% | 1 | a kick adds 7% movement, wants 20% |
+  | after | 2.6x | +34% | 49% | 2.5 | pass |
+
+  Per song the kick now adds 10% (103 BPM) to 46% (117 BPM); before, two of the
+  six gave nothing.
+  - **Room for the kick.** Crawl speed 0.5 to 0.2, Exposure 0.5 to 0.35, resting
+    ink down (`FEED_REST`). Excitability now also adds ink on a hit
+    (`EXCITE_FEED_GAIN`), so lines swell as well as leap; default 0.1 to 0.3, and
+    its wire moved from any hit to the Kick, because hats fill the gaps between
+    kicks. Speed boost swings on the Beat wave (was Loudness).
+  - **Speed pump coasts 0.3 s, not 1.5 s**, and squares its input, so kicks half
+    a second apart stay separate shoves. This departs from "same way as in
+    caustics" (2026-10-03) and waits for the user's yes.
+  - **Beat flash swells the roads only** (`FLASH_ROAD`), so the haze and the dark
+    between them stay put. Default 0.25 to 0.6.
+  - **Dose is a bloom in one colour.** One strain jumps per hit, in turns, around
+    a point that is always on screen, and `doseRadius` widens the bloom with
+    Dose. Four strains in one spot used to add up to a white disc. Default 0.01
+    to 0.2, wire the Kick. A saved look with a high Dose now draws wide blooms
+    instead of white bursts; that waits for the user's yes.
+  - **Wander 0 to 0.7.** At 0 the net combs into parallel diagonals by 20 to
+    30 s; now forks, curls and closed cells are still there at 30 s.
+  - **Auto level did nothing** because it read each strain's top 5% of blocks,
+    where every strain is a full channel, so its gains settled at 1. The
+    readback itself lands in the check (not tried again in the live app). `LEVEL_TOP_SHARE` is now 0.12:
+    0% of the picture changed over its range before, 24% now.
+  - **Cut:** Nutrient (3% at its ends, and the same story as Trail life; the pulse
+    of ink it gave with loudness went to Excitability), Spread (merged into
+    Dose), Auto-inject from (no option showed its strain winning).
+  - **Ranges and names:** Network scale is Line scale, 0.2 to 1.5 (dots below,
+    broad ribbons above); Exposure is Brightness, 0.1 to 0.8; Trail decay is
+    Fade speed, 0.1 to 1. Fade speed, Start ink and Auto level are folded.
+  - **Tried and taken out:** a white-hot core in full roads on a hit (the four
+    colours went pastel, the kick measured no stronger); a graded wire on Dose
+    (as many blooms as the plain one); `FEED_REST` 1.2 (roads full at rest, the
+    hit had no width to add).
+  - The check still calls several per-strain lanes, Wander, Start ink and
+    Switching faint. It compares averages, and these change the kind of net or
+    only show after half a minute; their strips do show it, except Switching,
+    whose steps are hard to tell apart.
+- 2026-12-23 (#903) — Light on the ink, and a dish that opens grown (scene factory).
+  Two blind judges had picked the picture above over the old one, 72 % sure
+  each, and a third gave both the same 22 points of 32: the new one read flat,
+  and its first second and its silence as fine noise.
+  - **The composite lights the ink from the upper left** (`inkHeight`,
+    `inkSlope`), all strains as one height, so roads are wet tubes and blooms
+    have bodies. Haze stays unlit, or it looks embossed. The height levels off
+    (`INK_HALF`); a square root of the ink made every trace of haze a ridge.
+  - **The slope is read at five distances, turned and stretched a little per
+    pixel, and the light wraps round the form.** With three distances the shade
+    came in steps, and with a light that stops at the terminator every road had
+    a hard contour beside it.
+  - **A new dish grows at `GROW_RATE` for `GROW_STEPS`**, whatever the music
+    does, slower while frames run late (`growBoost`), and a scene that has just
+    been picked stays dark until the net shows (`openLight`): about half a
+    second, fully lit after one and a half, by the clock at any frame rate.
+    Fresh dish grows as fast, without the dark.
+  - The judges saw it again with the light: both chose it, 72 % and 82 % sure,
+    because the net stays a net where the old one combs into stripes. The bar
+    stayed at 22 of 32. What it still lacks: one large shape for the eye to
+    land on, and more movement of the lines themselves within a second.
+  - **Review.** The light's reach is a distance in the field, not in trail
+    texels: on the lower presets it read neighbouring roads and drew ghost
+    ridges and grain. A Quality change no longer goes dark. A Sized hit's bloom
+    shrinks with the hit. The Affinity pads move only the strain that jumped.
+    Fast check after it: 2.2x, +30%, lightness 47%, 1.5 flashes a second, pass.
+    tune-real after it, the same song: change median 5.09 and p95 9.60 against 2.30
+    and 3.11 in silence; hits a minute 369 against 0.
+  - GPU at 1920x1080, four interleaved rounds of 500 frames: median 2.50 ms
+    before this entry and the last, 2.13 after. The first two seconds, while
+    the net grows, went from 2.95 to 3.95.
+  - Fast check with the light: 2.4x, +32%, lightness 48%, 1.5 flashes a second,
+    pass. tune-real, a 121 BPM song then silence: change median 5.48 and p95
+    9.99 against 2.24 and 2.94; hits a minute 429 against 0.
+
+- 2026-12-23 (#927) — Second round: a net that travels, one lit place, light on the
+  beat (scene factory). Blind judges had called the last version an even maze
+  with no focus, its light still and its silence as busy as the song.
+  - **Slow change** (`travel`, new; it takes the place of the four per-strain
+    Speed sliders). The net goes round by itself, about once a minute, between
+    the knotted maze and long roads (Wander) and between threads and ribbons
+    (Line scale), out of step. Both sliders still say where it starts from, and
+    0 gives them back. Beats move it on, plain time while there is no tempo, and
+    in silence it nearly stops. The tempo is folded into one doubling, or a song
+    heard at half speed travels at half pace. Section leans on it and does no
+    more: it stands near 1 for the first 40 s of a song, then sinks for good on
+    most, though they stay as loud. The lean slows down with the path, or the lit
+    place swept across the dish when a song stopped.
+  - **A lit region** with the rest of the net thin and dim behind it: one wide
+    place that parts into two small ones and wanders. Ten seconds later it is
+    somewhere else, which the net alone, slow to regrow, could not do.
+  - **The light rests low and rises on a hit**, within a frame, and is down again
+    in under half a second, on the lines only; a ring runs out from the lit
+    place with it. The light stops where a strain's first channel is full, taken
+    before the relief: taken after it, every road came out flat. Brightness
+    dims below its default now and is wired to Level.
+  - **Without a hit, loudness has the light** (`advanceInkLight`): with Beat flash
+    at 0, its wire out, or a song without drums, the net stayed at its resting dark
+    (77% of the frame, 1.7x against silence: a fail). The change of hands takes a
+    second or two.
+  - **Hits closer than a third of a second keep the lines lit** instead of dipping
+    a third time (`FLASH_PAIR_SEC`): much of the frame flashing more than three
+    times a second can trigger seizures, and here any hit lights the lines.
+  - **Controls:** per-strain Speed is gone (1% at its ends, its wire nothing; the
+    steps are fixed in `STRAINS`, and old looks that name it still load).
+    Cross-smell ends at 0.5, today's default. Wander is folded. Palette tint goes
+    round the colour wheel, where a plain mix went beige. Excitability starts
+    at 0.55 for PP-A1, which joins into one bold net, and its slider reaches
+    further past that. Line scale 0.5 to 0.65.
+  - **Tried and taken out:** Line scale wired to Section (stands at one end for a
+    whole song); Section on the pace of the path (nobody could see it); Wander
+    travelling by a share (its slider did nothing on the long roads);
+    loudness on the light up to full at 0.75 (the wire did nothing inside a
+    song); a darker surround (0.16, half the frame looked switched off).
+  - The fast check, whose flash count now takes in a part of the frame and songs
+    with fast kicks:
+
+    | | Frame used | Song against silence | After a kick | Light swings | Change in 10 s | Lightness | Energy | Flashes/s | Verdict |
+    |---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+    | before | 100% | 2.2x | +30% | 1.4x | 2.4 | 47% | 0.75 | 2.5 | pass |
+    | after | 97% | 4.1x | +27% | 1.9x | 4.1 | 25% | 0.59 | 0.5 | pass |
+    | after, two minutes into the songs | 98% | 5.1x | +31% | 1.8x | 4.1 | 32% | 0.67 | 1.5 | pass |
+    | after, Beat flash at 0 | 87% | 2.4x | +30% | 1.6x | 3.6 | 20% | 0.47 | 0.5 | pass |
+  - The review: soft hits had left the net darker than no hits at all, so a hit
+    takes the light from loudness only by its size (`HIT_CARRIES`). Slow change at 0
+    now holds the lit place still too, and past the slider's end it no longer leaves
+    the screen. Palette tint is worked out in `tintStrain` instead of the shader: a
+    grey palette pales a strain where it had turned it red, and a strain whose hue a
+    band moves no longer jumps across the wheel. Not changed: the rings and the
+    swell of the roads follow every hit, because with a kick every 0.2 to 0.35 s and
+    Beat flash at its top the frame still flashes once a second.
+  - Two blind judges, old against new: both chose the new one, 82 and 82 sure. Two
+    blind markers gave the old 19 of 32 and the new 24, finished scenes 23 in the
+    same sets. They found the silence nearly too dim; it is lighter since
+    (`LOUD_REST_ALONE`).
+  - tune-real, a 121 BPM song then silence: change median 4.39 and p95 9.51
+    against 0.67 and 0.85; hits a minute 423 against 0.
+  - GPU, `tools/gpu-bench.mjs` at 1920x1080, interleaved, 300 frames a round, four
+    rounds: median 2.88 ms before (2.83 to 2.95) and 3.14 after (3.13 to 3.15).
+
 ## Tuning notes
 
 Judge the look by whether black background still dominates and the four
 strains read as distinct, interlocking territories rather than one washed-out
-mass — `DEPOSIT`, `GLOW_MIN`/`GLOW_MAX` and "Dose"'s default all trade off
-against this (see the file header's budget comments on each). "Dose" (key
-`seed`) is unusually sensitive: because reseeded/injected agents land in one
-small disc ("Spread", `seedSpread` — replacing the old fixed
-`SEED_CLUSTER_RADIUS`) rather than scattering across the whole field the way
-`physarum.ts`'s own beat seeding does, a share that would look subtle
-field-wide saturates that disc solid white instead — this is why its `step`
-is finer (0.01) than every other setting here. The pipette (Phase 3) reads
-this exact same setting as its own injection share, so the same sensitivity
-applies there too. Tuned so far only against the synthetic feed at
-`bpm=120`; not yet judged against real music through a mic.
+mass, and judge it 20 to 40 s in as well as at the start: a net that combs into
+parallel diagonals has lost its forks and closed cells (Wander is what keeps
+them, and Slow change takes it away for a part of every round on purpose). Two
+numbers of the fast check say whether the light and the arrangement still move:
+keep "Light swings" at 2.0x and "Change in 10 s" at 4.0. Two runs of one version
+differ by a tenth or two, because the net never grows the same twice. The light
+between hits (`LINE_REST`) is what the swing is made of. A kick has to show on the
+lines, so they need room at rest: `FEED_REST`,
+Brightness and Crawl speed are low for that reason, and raising any of them
+takes from the kick before it adds to the picture. A road's trail is a full
+channel by the time it is busy, so more exposure can only widen it.
+
+Dose's density stays put because `doseRadius` grows the bloom with the share
+that jumps (down to `BLOOM_DOSE`; a smaller share is thinner), and only one
+strain jumps at a time; both are what keep it from being a white disc. The
+pipette reads the same setting.
 
 ## Known issues and next steps
 
-- Fogleman's extras (2026-10-02) were judged only headlessly on SwiftShader
-  with the synthetic feed: the motion presets, Auto level's default and
-  Wander all want a look on a real GPU with music. Fresh dish is
+- The motion presets lost their per-strain Speed on 2026-12-23. The six still
+  differ in Sensor range, Sensor angle and Turn angle; looked at
+  12 s into a song, all six are plainly different nets.
+- Waiting for the owner: whether Auto level, Start ink and Switching may lose
+  their sliders and keep their behaviour.
+- With the net travelling and half the frame dim, the fast check calls ten controls
+  faint that change the kind of net: Excitability, the four sensor and trail
+  lanes, three Smell cells, Start ink and Switching. The strips of Excitability,
+  Trail life, Sensor angle and a Smell cell show them working.
+- Next round: a blurred second plane behind the crisp lines, and a calmer resting
+  palette.
+
+- The motion presets (2026-10-02) were judged only headlessly on SwiftShader
+  with the synthetic feed, and with the older, brighter defaults; they want a
+  look on a real GPU with music. Fresh dish is
   phone-local (the TV keeps its own dish, like Rebalance). The specimen
   boxes and Pairs pads don't show Wander or Auto level (they show the
-  per-strain motion only, like Network scale). Start ink only applies when
+  per-strain motion only, like Line scale). Start ink only applies when
   a dish starts (scene open, a Quality change, Fresh dish), not when its
   slider moves.
 - Pressing a pad right after switching the layer moves the pads 55 px under
   the pointer: focus leaves the Smell/Touch switch, whose row's `.vc-hint`
   (the layer's `how`) folds up. The panel's rows-unfold-on-focus grammar, not
-  the pads; seen with `padshot.mjs --layer touch` (2026-10-02).
+  the pads; seen with `padshot.mjs --layer touch` (2026-10-02). Fixed
+  2026-10-13: row hints show beside the panel (`src/ui/rowHints.ts`), so no
+  row folds under the pads.
 - "Flee" doesn't exist: no Smell value makes a strain run from another (see
   Decisions 2026-10-02). Would need a new steering behaviour.
 
-- Switching's default is tuned on the synthetic feed only. With real
+- Switching barely shows (2026-12-22: its steps look alike in the check's
+  strip, though the headcount moves), and its default is tuned on the synthetic
+  feed only. With real
   music the split may want another default or `SWITCH_PRESSURE`, and a
   strain with a very sparse network can sit at the `SWITCH_FLOOR` share by
   design - worth a listen.
@@ -948,24 +1352,21 @@ applies there too. Tuned so far only against the synthetic feed at
   (`createPairCulture` keeps the shared decay); the specimen boxes and the
   pads' sensor angle do use their settings.
 
-- Not yet checked against real music from a mic — synthetic-feed tuning only.
-- "Dose" confused the user: it is the share of all agents moved into one new
-  colony per trigger (default a beat-pulse rise), and the share each Pipette
-  tap converts. At 0.48 half the dish jumps every beat and the rest goes
-  dark. The label and description don't say that plainly yet.
-- Performance: the spatial re-sort in Measurements (≈ 3.5× cheaper steps,
-  look unchanged) is prototyped, not built. A real version needs an async
-  readback (PBO + fence) and the sort off the main thread; the same fix
-  likely applies to `physarum.ts`.
-- The reseed burst's brightness/size still trades off against `DEPOSIT` and
-  `GLOW_MIN`/`GLOW_MAX`; a future pass might want its own exposure term
-  instead of sharing the composite's global exposure, if a louder track needs
-  a bigger burst than the ambient network can take without blowing out.
+- Not yet checked through a mic: the 2026-12-22 tuning fed real songs straight to
+  the audio engine.
+- Performance: the agent re-sort is built (2026-10-05, `physarum2Sort.ts`);
+  `physarum.ts` (Mesh Grid) stores its agents the same random way and would
+  likely gain the same from it.
+- Chrome logs "performance warning: READ-usage buffer was written, then
+  fenced, but written again before being read back" several times a second
+  on this scene, with or without the re-sort (seen 2026-10-05) — one of the
+  `createPixelReadback` buffers is re-armed before its result is read.
+  Harmless for the picture; not traced yet.
 - Fixed one attraction-matrix variant as the default ("Rivals"), per the
   plan's scope — a future session could explore alternate defaults (a
   `variant`-style setting, following Kaleidoscope's `Style` pattern) if more
   looks are wanted from this same mechanism.
-- The nutrient/excite/sensor/turn/stride/stain settings carry no `auto`
+- The per-strain settings carry no `auto`
   table (unlike the global Form/Motion/Look/Post rows) — a scene-wide Auto
   toggle currently leaves every strain's own controls manual. Not asked for
   in this round; worth a look if per-strain auto-tuning is wanted later.
@@ -973,12 +1374,8 @@ applies there too. Tuned so far only against the synthetic feed at
   per-strain keys — Looks ignore unknown keys by design (a Look saved before
   this change simply won't touch any strain control), but no explicit test
   covers a Look captured *after* this change surviving a reload.
-- Vigour (VIG) comes from `probe()`'s `vig<k>`: the signal actually feeding
-  the strain's Nutrient in `resolveStrains`, scene default included. The
-  first Phase 3 build read `WidgetCtx.driveValue` instead, which is 0 until a
-  source is patched in, so VIG sat at 0.00 on defaults; fixed in review
-  (2026-09-27). The Nutrient row's own sparkline still follows the panel-wide
-  convention of showing only a patched source.
+- Vigour (VIG) comes from `probe()`'s `vig<k>`: how loud the strain's own band
+  is (`STRAIN_BAND_SIGNALS`).
 - Territory's 16x16 downsample uses a real box filter (a small dedicated
   `TERRITORY_FRAG` pass, not GPU-generated mipmaps) precisely to avoid
   relying on LOD auto-selection on a REPEAT-wrapped NPOT texture — not
@@ -996,7 +1393,7 @@ applies there too. Tuned so far only against the synthetic feed at
 - The multi-strain edit's Auto-toggle fan-out (`appendSettingRow`'s
   `linked` propagation, deviceMenu.ts) is generic but unexercised here:
   none of the per-strain settings carry an `auto` table yet (the
-  nutrient/excite/sensor/turn/stride/stain bullet above), so there's no
+  per-strain settings bullet above), so there's no
   live case where toggling A actually had anything to fan out to. Worth a
   real check once per-strain auto-tuning exists.
 - The pipette now always injects the PRIMARY strain (the lowest selected
@@ -1005,12 +1402,12 @@ applies there too. Tuned so far only against the synthetic feed at
   inject still means selecting it alone first.
 - Switching strains with a row pinned for patching: `mountRows`' dispose
   (deviceMenu.ts) unpins the removed row and hands the pin to the same
-  control on the newly shown strain (pinned PP-A1 Nutrient → PP-B2 Nutrient),
+  control on the newly shown strain (pinned PP-A1 Turn angle → PP-B2 Turn angle),
   so the patch bay never stays aimed at a hidden row. A hover preview on a
   removed row is cleared the same way. (The first no-redraw build left the
   pin on the hidden row; fixed in review, 2026-09-27.)
 - **Touch/Pairs (2026-09-27).** Tuned and screenshotted against synthetic
-  audio only, same as every other tuning claim above. The MRT cost in
+  audio only, unlike the defaults of 2026-12-22. The MRT cost in
   Measurements is measured only on the M1 Pro's tile-based GPU via
   ANGLE/Metal; an immediate-mode-renderer GPU (most desktop/laptop dGPUs)
   pays for the second attachment differently and is unmeasured. The pair
@@ -1024,7 +1421,7 @@ applies there too. Tuned so far only against the synthetic feed at
   `TOUCH_FEED_GAIN`, Gardens still reads as washed toward white rather than
   the black-dominant look the Tuning notes above ask for (confirmed by a
   headless screenshot 8 s after pressing the Gardens preset); a preset-level
-  Exposure override, or a lower Gardens-specific feed gain, are the two
+  Brightness override, or a lower Gardens-specific feed gain, are the two
   obvious next things to try, not done here. A pad's own one-line `how` text
   (`PAIR_WORDS`) is the only explanation of what a positive/negative number
   means; the user found the numbers alone unclear and was offered a fixed
@@ -1048,6 +1445,10 @@ applies there too. Tuned so far only against the synthetic feed at
 
 ## Materials
 
+- The user's own look that opened the v0.2.0 promo (2026-10-04), a Looks-card
+  share link: `physarum2/looks/promo-0.2.0.txt`. Its drives are the ones that
+  make the dish answer music (Measurements, 2026-10-04); `tools/promo` uses it
+  as the Physarum footage's starting point.
 - Artifact "Physarum Lab" (controls prototype, private):
   https://claude.ai/artifact/UhgRTMw36hB6mFBccP7ada — source in
   `physarum2/artifacts/`: `lab.src.html`, `strainPreview.js` (the shared
@@ -1111,7 +1512,16 @@ applies there too. Tuned so far only against the synthetic feed at
     now documents, rather than links to a stale diff for, the temporary
     forced-step-count hook a Touch/War perf run needs in `physarum2.ts`'s
     `render()` — copy it in by hand, measure, then `git diff` must show
-    physarum2.ts untouched again; never commit it.
+    physarum2.ts untouched again; never commit it. `panelprof.mjs`
+    (panel-open CPU profile + every blocking GL read timed by caller) and
+    `paneltrace.mjs` (the main thread's own style/layout/paint from a Chrome
+    trace) are the 2026-10-04 panel-lag measurements. `sortbench.mjs` (modes
+    steps/natural/panel/picture/check) with `sort-measure-hook.diff` is the
+    2026-10-05 re-sort measurement — the same apply, measure, check out
+    routine. `switchprof.mjs` is the 2026-10-16 revisit-freeze measurement:
+    the resource map's switch order repeated (`seq`), or one switch under a
+    sourcemapped CPU profile and per-call WebGL timing (`prof`); its header
+    has the build and serve steps.
   - `padcheck.mjs` — the Pairs pads' own headless check: real mouse
     down/wait/up drags on a pad and an own-trail fader, the Smell/Touch
     switch, the Affinity card's rows waking on hover and pinning on a press
@@ -1137,6 +1547,11 @@ applies there too. Tuned so far only against the synthetic feed at
   - `padshot.mjs` — the Pairs pads at rest, held mid-drag (cursor hint and
     spotlight) and 1 s after release, `--layer touch` for the second table;
     the before/after shots of the Clearer pads build.
+  - `rollshot.mjs` — presses the Strains card's one Random a dozen times
+    with real presses, prints every Smell value after each roll and where
+    they landed (own trails below 0; other values below 0, in 0…+1, above
+    +1), and shoots the Affinity card before and after plus the window;
+    the before/after of the 2026-10-03 whole-range Random.
   - `padmodels.mjs` — node, no server: the shipped steering against two
     rejected models (probability gate, value-scaled reach) for avoid
     strength; see its header.
@@ -1153,6 +1568,8 @@ applies there too. Tuned so far only against the synthetic feed at
   weren't kept; their results are in Measurements.
 
 ## Crawl speed jack (2026-09-30)
+
+(Its later steps, the base at 0.2 and the 0.3 s coast, are in Decisions, 2026-12-22.)
 
 Crawl speed (`speed`) now has a drive jack, like the per-strain Speed: its
 default is Loudness, scaled by `CRAWL_JACK_GAIN` and lifted toward the top
@@ -1181,6 +1598,8 @@ shape, not yet judged by eye or on real music.
 
 ## Dose threshold (2026-10-03)
 
+(Since 2026-12-22 Dose's default wire is the Kick, graded, not any hit.)
+
 The user asked for the same "tell one signal from another" behaviour on Dose
 that Caustics' Beat ripple has. Before, Dose's default Scene trigger fired on
 any rise in the beat pulse (physarum.ts's `createBeatSeeder`), so a busy
@@ -1196,24 +1615,35 @@ refractory (`SEED_RISE_REFRACTORY_SEC`, now exported). The pipette is
 untouched. Not yet judged on real music; the default line is
 `RING_THRESHOLD_DEFAULT`, the ripple's own.
 
+2026-10-06: the detector moved to the shared `src/render/standout.ts`, and
+Dose now holds a `StandoutTrigger` (`createStandoutTrigger` with
+`SEED_RISE_REFRACTORY_SEC` as its gap, stepped by `stepStandoutTrigger`)
+instead of its own state and refractory counter; `standoutThreshold` and
+`standoutLine` replace the inline reads. Same behaviour; Alien's Cut fires on
+the same trigger. How to wire another setting to it is in that file's header.
+The graph's key now calls Dose's dots "colony started"; it had said "ring
+sent", Beat ripple's word, for every scene.
+
 ## Resume here
 
 **The Strain Console is built** (2026-09-29; Decisions and pivots has what
 and why), and Fogleman's extras are in (2026-10-02: Auto level, Wander,
-Start ink and Fresh dish, Rivals, the one Random (2026-10-03), presets and
-Shuffle/New palette). What's left is Known issues: a real-GPU, real-music
-look at those, a real-music listen at Switching's default and
-`SWITCH_PRESSURE`, and per-lane jacks if wanted. The console's
-rows are the existing per-strain settings (`nutrient`/`excite`/`sensor`/
-`angle`/`turn`/`stride`/`life`/`stain` `<k>`), so a change there reads,
+Start ink and Fresh dish, the one Random (2026-10-03), presets and
+Shuffle/New palette). The defaults were tuned on six real songs and silence on
+2026-12-22 (Decisions): kicks land on the lines. Since 2026-12-23 the net travels by itself, one
+place is lit and the light follows the beat (`physarum2Path.ts`).
+What's left is Known issues, the motion presets first. Every lane and every row has a port since 2026-10-04.
+The console's
+rows are the existing per-strain settings (`excite`/`sensor`/
+`angle`/`turn`/`life`/`stain` `<k>`), so a change there reads,
 resets and shares through Looks like any slider. The user reviews panel UX
 in a prototype first and prefers plain - / + and numbers to outcome words.
 
 `npm run dev`, then `#/v/physarum2` (headless checks add
 `?audio=synthetic&bpm=120` before the hash). Pure logic
 (`physarum2TrailSide`, `stepAccumulator`, `hueRotateRGB`,
-`resolveStrainEffective`, the sensor/turn/stride/seedSpread slider<->physical
-mappings, `equalPopulation`/`applyInjection`, `classifyTerritory`,
+`resolveStrainEffective`, the sensor/turn slider<->physical
+mappings, `doseRadius`, `equalPopulation`/`applyInjection`, `classifyTerritory`,
 `roomAspectJs`/`coverUvJs`/`uncoverUvJs`/`screenToFieldUv`, Auto level's
 `levelPeaks`/`levelGainsFull`/`levelGain`, `fillStartInk`, the
 `MOTION_PRESETS` shape) and the
@@ -1232,7 +1662,7 @@ device-wide master. `tests/physarum2Affinity.test.ts` is
 math, the vocabulary shape (`PAIR_WORDS`, `AFFINITY_PRESETS`), the pad/preset
 pure helpers (`wordBand`/`pairZone`/`pairRelation`/`fillTemplate`/
 `padPos`/`padValue`/`pairsOf`/`tablesMatch`), and the mix row's own pure
-logic (`randomSmell` with and without its Rivals lean/`randomTouch`/
+logic (`randomSmell`'s whole-range rolls, even across fader and pad/`randomTouch`/
 `nudgeTable`/`pushHistory`/`popHistory`, each exercised with a seeded
 `mulberry32`, never `Math.random`). Shuffle/New palette's pure half is in
 `tests/physarum2Synergy.test.ts`, the console's Random/preset matching in
@@ -1272,3 +1702,6 @@ panel rendering in system fonts headlessly (not needed for the scripts to pass).
 - #213 (draft, 2026-09-29): the Strain Console in the app — Lanes and Knobs,
   Sensor angle, Trail life, Switching (Headcount) and Synergy; the box
   selection and its rows went.
+- #405 (draft, 2026-10-06): Dose on the shared `StandoutTrigger`
+  (`src/render/standout.ts`), same behaviour; its graph's dots keyed
+  "colony started".

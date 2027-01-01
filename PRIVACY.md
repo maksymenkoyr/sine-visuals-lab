@@ -57,14 +57,20 @@ who's in the room, which scene is showing — in memory while devices are
 connected. A room that a laptop has claimed with keys also keeps, in the
 Durable Object's storage, the hashed keys and the room's current settings
 (their values as text, plus the scene and palette names), so the next screen
-to connect gets them. No audio and no feature values are stored. Once
+to connect gets them. Those settings include any Overlay text and logo you
+add. It also keeps one record per device that has joined: the device's
+random id, the name shown in the Room view, what kind of device it is,
+whether it has a microphone, its role and Room-view choices, and when the
+room first and last saw it. No audio and no feature values are stored. Once
 everyone has left, the room waits a fixed period
 (`ROOM_IDLE_TTL_MS` in [`server/roomRules.ts`](server/roomRules.ts)) and then
 deletes all of it. The relay also reads your IP address from Cloudflare's
 `CF-Connecting-IP` header to rate-limit how often one visitor can create
-rooms or ask to pair a screen, keeping only recent timestamps per IP in
-memory for that purpose. It keeps no logs of the relayed data, and apart
-from a claimed room's settings and key hashes, the only thing it stores at
+rooms, ask to pair a screen, connect to a room or send the usage count
+described below, keeping only recent
+timestamps per IP in memory for that purpose (for an IPv6 address, only its
+first half, the /64 network). It keeps no logs of the relayed data, and apart
+from a claimed room's settings, device records and key hashes, the only thing it stores at
 all is the anonymous usage count described below.
 
 **Cloudflare hosts the site.** Serving and protecting the site and the relay
@@ -77,7 +83,11 @@ not something this app adds.
 
 **One anonymous usage count.** When a scene starts running on live audio,
 the app sends a single message saying so: which scene, whether the audio is
-the microphone, a shared tab or a paired phone, and nothing else. The server
+the microphone, a shared tab or a paired phone, and one word for where
+your visit came from: a search engine, an AI chat, a social site, one of
+this site's own pages, another site, or nowhere (typed or bookmarked). That
+word is worked out in your browser; the address of the page you came from
+is never sent. Nothing else is in the message. The server
 adds your country and whether you're on a phone or a computer, both taken
 from the request, and records that as a count in Cloudflare's analytics
 store. It records no IP address, device id or browser details, and nothing

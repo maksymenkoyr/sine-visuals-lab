@@ -29,14 +29,14 @@ import {
 } from "./capture.ts";
 import { buildProbeSnapshot, formatProbe, type ProbeInput, type ProbeSnapshot } from "./probe.ts";
 import { applyTuningParams, initTuningBus, type TuningParams } from "./bus.ts";
-import { clearAllPins } from "./pins.ts";
+import { clearAllCustomValues } from "../render/customValues.ts";
 import { mountTuningUI } from "./ui.ts";
 import { bakeDefaults, bakeEdits, type BakeResponse, type DefaultEdit } from "./bakeDefaults.ts";
 import { PICTURE_MEASURES, type PictureMeasure, type PictureReading } from "../render/pictureMeter.ts";
 
 export interface TuningDeps {
   getInput: () => ProbeInput;
-  /** The Master card's Picture block's own live state — see
+  /** The picture meter's live state — see
    *  src/render/pictureMeter.ts. Optional: absent whenever app.ts hasn't
    *  wired it (there's only ever one caller, but the shape stays optional so
    *  a `pictureForce`/`picture`/`pictureReset` call from a stale page fails
@@ -54,7 +54,7 @@ export interface TuningDeps {
 /** Cheap, side-effect-free onset readout for a headless driver polling every
  *  rAF tick — see audioProbe's own comment on api below for why this is a
  *  separate method from probe(). */
-export interface AudioProbeSnapshot {
+interface AudioProbeSnapshot {
   onset: boolean;
   time: number;
   fluxRatio: number | null;
@@ -64,7 +64,7 @@ export interface AudioProbeSnapshot {
  *  call so the (relatively costly, 32768-element) copy across the
  *  page.evaluate boundary only happens when a caller actually detected an
  *  onset edge on this tick — see audioBuffer's own comment on api below. */
-export interface AudioBufferSnapshot {
+interface AudioBufferSnapshot {
   mono: number[] | null;
   sampleRate: number | null;
 }
@@ -77,8 +77,8 @@ interface VizDebugApi {
   clip(opts?: ClipCaptureOpts): Promise<{ ok: boolean; ts: number }>;
   setParams(params: TuningParams): void;
   setClipBuffer(on: boolean): void;
-  /** Drops every typed-in dev pin (tuning/pins.ts) on every scene — for a
-   *  headless driver to neutralize a developer's leftover pins before a run. */
+  /** Drops every custom value (render/customValues.ts) on every scene — for a
+   *  headless driver to neutralize leftover typed values before a run. */
   clearPins(): void;
   /** Dry-runs a bake of the active scene's current settings (see
    *  bakeDefaults.ts) and returns the would-be result without writing —
@@ -187,6 +187,9 @@ function skippedNote(res: BakeResponse): string {
   if (res.skippedGenerated && res.skippedGenerated.length > 0) {
     parts.push(`${res.skippedGenerated.join(", ")}: generated — edit the item table in the scene`);
   }
+  if (res.skippedShared && res.skippedShared.length > 0) {
+    parts.push(`${res.skippedShared.join(", ")}: on every scene — set it on the scene's card`);
+  }
   return parts.length > 0 ? ` (skipped ${parts.join("; ")})` : "";
 }
 
@@ -270,7 +273,7 @@ export function initTuning(deps: TuningDeps): void {
     clip,
     setParams: (params) => applyTuningParams(params),
     setClipBuffer: (on) => (on ? startClipBuffer() : stopClipBuffer()),
-    clearPins: () => clearAllPins(),
+    clearPins: () => clearAllCustomValues(),
     bakeDefaults: dryRunBake,
     audioProbe: () => {
       const input = deps.getInput();

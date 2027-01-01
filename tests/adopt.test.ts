@@ -9,11 +9,11 @@ interface Call {
   init: RequestInit | undefined;
 }
 
-function fakeFetch(status: number): { fetchFn: typeof fetch; calls: Call[] } {
+function fakeFetch(status: number, body = ""): { fetchFn: typeof fetch; calls: Call[] } {
   const calls: Call[] = [];
   const fetchFn = (async (url: RequestInfo | URL, init?: RequestInit) => {
     calls.push({ url: String(url), init });
-    return { status } as Response;
+    return new Response(status === 204 ? null : body, { status });
   }) as typeof fetch;
   return { fetchFn, calls };
 }
@@ -48,7 +48,12 @@ describe("postAdopt", () => {
   });
 
   it("maps 429 to throttled", async () => {
-    expect(await postAdopt("https://x.test", "WXYZ", BODY, fakeFetch(429).fetchFn)).toBe("throttled");
+    expect(await postAdopt("https://x.test", "WXYZ", BODY, fakeFetch(429, "too many tries, slow down").fetchFn)).toBe("throttled");
+  });
+
+  it("a used-up day is not a throttle: it says when the server answers again", async () => {
+    const outcome = await postAdopt("https://x.test", "WXYZ", BODY, fakeFetch(429, "<h2>Error 1027</h2>").fetchFn);
+    expect(outcome).toEqual({ offUntil: expect.any(Number) });
   });
 
   it("maps every other status to error", async () => {

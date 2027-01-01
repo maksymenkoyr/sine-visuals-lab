@@ -1,11 +1,14 @@
+import { serverOffUntil } from "./allowance.ts";
 import { WORKER_ORIGIN } from "./config.ts";
-import { encodeFeatureFrame, decodeFeatureFrame, type EncodableFrame } from "./protocol.ts";
+import { encodeFeatureFrame, decodeFeatureFrame, toWireEngine, type EncodableFrame, type WaveEnvelope, type WireEngine } from "./protocol.ts";
+import type { EngineReading, SongFrame } from "../audio/types.ts";
 import { ClockSync } from "./clock.ts";
 import { JitterBuffer, type TimedFrame } from "./jitterBuffer.ts";
 import { SlewLimiter } from "./slewLimiter.ts";
-import { WireDecimator } from "./wireDecimator.ts";
+import { BROADCAST_INTERVAL_MS, WireDecimator } from "./wireDecimator.ts";
 import { realStorage } from "./realStorage.ts";
-import { reconnectDelayMs, isTerminalClose, isSilent, PROBE_TIMEOUT_MS } from "./reconnect.ts";
+import { isTerminalClose, isSilent, PROBE_TIMEOUT_MS } from "./reconnect.ts";
+import { Redial } from "./redial.ts";
 import {
   parseControlMessage,
   recordsFromRoster,
@@ -22,6 +25,7 @@ import {
   type DeviceKind,
   type DeviceRecord,
   type DeviceSetPatch,
+  type ScreenPreset,
 } from "../../server/roomDevices.ts";
 
 // The roster shape lives with the rest of the JSON vocabulary (roomMessages.ts);
@@ -30,9 +34,6 @@ import {
 export type { RosterEntry, DeviceReject } from "./roomMessages.ts";
 export type { RoomRole };
 export { RENDER_DELAY_MS };
-
-/** Broadcast rate over the wire; local (own-screen) rendering stays at full framerate. */
-const BROADCAST_INTERVAL_MS = 1000 / 30;
 
 /** Max fraction of elapsed real time the effective render delay is allowed to
  *  move per sample() call. Keeps a change in target (e.g. a TV joining a
@@ -59,16 +60,29 @@ export interface VisualSample {
   beatPhase: number;
   /** One-shot: true only on the render tick where an onset first becomes due. */
   onsetFired: boolean;
-  /** Same one-shot shape as onsetFired, off the ungated pulse onset instead
-   *  — tempo tracking (the beat clock's phase comb, render/animClock.ts)
-   *  must read this, never onsetFired, so a host/renderer/TV's own
-   *  Metronome isn't starved by whatever silenced onsetFired for visuals.
-   *  See src/audio/types.ts's FeatureFrame.pulseOnset for the full story. */
+  /** Same one-shot shape as onsetFired, off the ungated pulse onset instead,
+   *  so whatever silenced onsetFired for visuals doesn't silence this.
+   *  See src/audio/types.ts's FeatureFrame.pulseOnset. */
   pulseFired: boolean;
   /** Room-clock time, wrapped to stay small — safe to feed straight into a `uTime` uniform. */
   timeSec: number;
   /** Absolute input loudness [0,1] — see FeatureFrame.level. */
   level: number;
+  /** Hats/Lead [0,1] — see FeatureFrame.hats/lead; 0 when the feed sends none. */
+  hats: number;
+  lead: number;
+  /** The feed's waveform envelope at this instant (JitterBuffer.sampleAt);
+   *  null when the feed sends none. */
+  wave: WaveEnvelope | null;
+  /** The feed's engine reading at this instant (JitterBuffer.sampleAt), its
+   *  beat times on `timeSec`'s timeline; null when the feed sends none.
+   *  Reused between calls, like the rest of the sample. */
+  engine: EngineReading | null;
+  /** The feed's song reading at this instant (JitterBuffer.sampleAt); null
+   *  when the feed sends none. Reused between calls, like the rest of the sample. */
+  song: SongFrame | null;
+  /** FeatureFrame.gateOff (JitterBuffer.sampleAt). */
+  gateOff: boolean;
 }
 
 /** The room's keys, as the laptop minted them. A host presents both; a phone
@@ -98,8 +112,9 @@ export interface ConnOptions {
 
 /** `denied` is terminal: the room refused these credentials (reconnect.ts
  *  isTerminalClose). Every other close is `closed`, then `connecting` again if
- *  the connection reconnects. */
-export type ConnState = "connecting" | "open" | "closed" | "denied";
+ *  the connection reconnects. `off`: the server answers nobody until
+ *  `offUntil`, when the connection tries again by itself (redial.ts). */
+export type ConnState = "connecting" | "open" | "closed" | "off" | "denied";
 
 /** A random UUID v4. crypto.randomUUID needs a recent Chrome;
  *  getRandomValues is old enough for any TV browser. */
@@ -146,25 +161,6 @@ export function roomWsUrl(code: string, role: RoomRole, deviceId: string, extra?
   return url;
 }
 
-/** Asks the Worker for a fresh room. Gives up after `timeoutMs`, because the
- *  callers (boot, the TV page) wait on it before showing anything and a
- *  stalled request — a captive portal, a cold or black-holed Worker — neither
- *  resolves nor rejects; a timeout rejects, and boot's catch runs solo.
- *  AbortController + setTimeout rather than AbortSignal.timeout, which older
- *  Safari and TV browsers lack. */
-export async function createRoomCode(timeoutMs = 4000): Promise<string> {
-  const ctl = new AbortController();
-  const timer = window.setTimeout(() => ctl.abort(), timeoutMs);
-  try {
-    const res = await fetch(`${WORKER_ORIGIN}/api/room`, { method: "POST", signal: ctl.signal });
-    if (!res.ok) throw new Error(`room create failed: ${res.status}`);
-    const body = (await res.json()) as { code: string };
-    return body.code;
-  } finally {
-    window.clearTimeout(timer);
-  }
-}
-
 /** The query parameters a join carries beyond role and device id: the keys it
  *  holds, and what the device says it is (`kind`, `mic`, `name`) so the room
  *  can create its record with sensible defaults. Every member is listed in a
@@ -198,6 +194,11 @@ abstract class RoomConnectionBase {
   // The roster as the records the room's own rules read (feedOf, followersOf,
   // pictureDelayMs); rebuilt whenever a roster arrives, not per frame.
   private rosterView: { records: Map<string, DeviceRecord>; online: Set<string> } | null = null;
+  // Whether the latest roster lists a renderer other than this device; null
+  // until a roster has arrived. The legacy room relays a host's frames to its
+  // renderers only, so with none listed a frame sent is a billed Durable Object
+  // request that reaches nobody.
+  private rosterHasRenderer: boolean | null = null;
   private rosterListeners: Array<(r: RosterEntry[]) => void> = [];
   private rejectListeners: Array<(m: DeviceReject) => void> = [];
   private _endedReason: "removed" | null = null;
@@ -210,14 +211,21 @@ abstract class RoomConnectionBase {
   // than silently dropping it, or the device would never appear in anyone's
   // roster. Kept after sending too: a reconnect is a new socket the room has
   // never heard from, so it needs the same hello again.
-  private lastHello: { scene: string; palette: string; viewport?: Viewport } | null = null;
+  private lastHello: { scene: string; palette: string; viewport?: Viewport; autoQuality?: ScreenPreset } | null = null;
 
   private readonly code: string;
   private readonly role: RoomRole;
   private readonly query: Record<string, string>;
   private readonly reconnect: boolean;
-  private attempt = 0;
-  private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly redial = new Redial({
+    dial: () => this.connect(),
+    offUntil: () => serverOffUntil(WORKER_ORIGIN, this.code),
+    onOff: (until) => {
+      this._offUntil = until;
+      this.setState("off");
+    },
+  });
+  private _offUntil: number | null = null;
   private closedByUser = false;
   // When the oldest ping with no reply since was sent, 0 when none is
   // outstanding; any message from the room clears it (reconnect.ts isSilent).
@@ -261,11 +269,16 @@ abstract class RoomConnectionBase {
     return this.roster;
   }
 
-  /** This device's own roster entry (its stored name, ears and screen), or
+  /** This device's own roster entry (its stored name, ears, screen and quality), or
    *  null until the room has listed it. */
   get self(): RosterEntry | null {
     for (const e of this.roster) if (e.deviceId === this.deviceId) return e;
     return null;
+  }
+
+  /** While the state is `off`: when the server answers again (epoch ms). */
+  get offUntil(): number | null {
+    return this._state === "off" ? this._offUntil : null;
   }
 
   /** Why the room ended this device's membership, once it has: `removed` when
@@ -315,15 +328,16 @@ abstract class RoomConnectionBase {
   }
 
   /** Announce (or update) this device's own scene/palette(+viewport) so the roster stays current.
-   *  `viewport` is optional — omit it to leave the room's idea of this device's slice untouched. */
-  sendHello(scene: string, palette: string, viewport?: Viewport): void {
+   *  `viewport` is optional — omit it to leave the room's idea of this device's slice untouched.
+   *  `autoQuality` is a TV's: the preset its GPU benchmark picks (roomMessages.ts `hello`). */
+  sendHello(scene: string, palette: string, viewport?: Viewport, autoQuality?: ScreenPreset): void {
     // A later hello that omits the viewport must not forget an earlier one
     // when it is replayed to a fresh socket.
-    this.lastHello = { scene, palette, viewport: viewport ?? this.lastHello?.viewport };
-    this.sendRaw(JSON.stringify({ type: "hello", scene, palette, viewport }));
+    this.lastHello = { scene, palette, viewport: viewport ?? this.lastHello?.viewport, autoQuality: autoQuality ?? this.lastHello?.autoQuality };
+    this.sendRaw(JSON.stringify({ type: "hello", scene, palette, viewport, autoQuality }));
   }
 
-  /** Change one member's name, ears or screen (roomMessages.ts `deviceSet`;
+  /** Change one member's name, ears, screen or quality (roomMessages.ts `deviceSet`;
    *  server/roomDevices.ts has what each means). The answer is a new roster, or
    *  `onDeviceReject`. False when the socket is not open, so nothing was sent. */
   sendDeviceSet(targetId: string, patch: DeviceSetPatch): boolean {
@@ -349,7 +363,7 @@ abstract class RoomConnectionBase {
 
   close(): void {
     this.closedByUser = true;
-    this.cancelRetry();
+    this.redial.stop();
     this.stopLiveness();
     if (this.reconnect) {
       document.removeEventListener("visibilitychange", this.onVisibility);
@@ -394,20 +408,26 @@ abstract class RoomConnectionBase {
    *  shows a device that follows this one; a connection with no room key (the
    *  legacy room, whose roster only looks like records), or a roster that
    *  doesn't list this device yet, takes every frame and relays it as it
-   *  always did. Whether this device is *allowed* to be a feed
-   *  is the room's call, by the same records. */
-  sendFrame(frame: EncodableFrame): void {
+   *  always did, unless its latest roster lists no renderer to relay to (the
+   *  room bills every message it receives, watched or not). Whether this device is *allowed* to be a feed
+   *  is the room's call, by the same records. `wave` is this tick's mic
+   *  envelope for a follower's Waveform row (protocol.ts's wave tail), null
+   *  with no mic samples; this device's own buffer never keeps it, since its
+   *  own panel reads the mic directly. */
+  sendFrame(frame: EncodableFrame, wave: WaveEnvelope | null = null): void {
     const roomTimeMs = this.clock.roomNow();
-    this.pushFrame({ ...frame, roomTimeMs });
+    const engine = frame.engine ?? null;
+    this.pushFrame({ ...frame, roomTimeMs, wave: null, engine: engine ? toWireEngine(engine, frame.time ?? 0) : null });
 
-    const d = this.decimator.offer(roomTimeMs, frame.onset, frame.pulseOnset);
+    const d = this.decimator.offer(roomTimeMs, frame.onset, frame.pulseOnset, wave, engine, frame.level, frame.song ?? null);
     if (!d.send) return;
     // The latches are cleared even when nothing goes out (socket not open, no
     // follower), so a stale hit isn't replayed on reconnect or when a follower
     // arrives.
     const view = this.rosterView;
     if (this.keyed && view && view.records.has(this.deviceId) && followersOf(view.records, this.deviceId).length === 0) return;
-    this.sendRaw(encodeFeatureFrame({ ...frame, onset: d.onset, pulseOnset: d.pulseOnset }, roomTimeMs));
+    if (!this.keyed && this.rosterHasRenderer === false) return;
+    this.sendRaw(encodeFeatureFrame({ ...frame, level: Math.max(frame.level, d.hitLevel), onset: d.onset, pulseOnset: d.pulseOnset, engine: d.engine, song: d.song }, roomTimeMs, d.wave));
   }
 
   /** Forget every frame this device has buffered or is about to send, as if
@@ -441,6 +461,7 @@ abstract class RoomConnectionBase {
     } else if (msg.type === "roster") {
       this.roster = msg.devices;
       this.rosterView = recordsFromRoster(msg.devices);
+      this.rosterHasRenderer = msg.devices.some((e) => e.role === "renderer" && e.deviceId !== this.deviceId);
       for (const cb of this.rosterListeners) cb(this.roster);
     } else if (msg.type === "deviceReject") {
       for (const cb of this.rejectListeners) cb(msg);
@@ -481,6 +502,7 @@ abstract class RoomConnectionBase {
     const targetMs = this.clock.roomNow() - delayMs;
     const s = this.buffer.sampleAt(targetMs);
     if (!s) return null;
+    const timeSec = roomTimeToSeconds(targetMs);
     return {
       bands: s.bands,
       energy: s.energy,
@@ -488,9 +510,56 @@ abstract class RoomConnectionBase {
       beatPhase: this.buffer.beatPhaseAt(targetMs),
       onsetFired: this.buffer.consumeOnsetIfDue(targetMs),
       pulseFired: this.buffer.consumePulseIfDue(targetMs),
-      timeSec: roomTimeToSeconds(targetMs),
+      timeSec,
       level: s.level,
+      hats: s.hats,
+      lead: s.lead,
+      wave: s.wave,
+      engine: s.engine ? this.sampleEngine(s.engine, timeSec) : null,
+      song: s.song,
+      gateOff: s.gateOff,
     };
+  }
+
+  private readonly engineScratch: EngineReading = {
+    low: 0,
+    mid: 0,
+    high: 0,
+    kick: 0,
+    snare: 0,
+    hat: 0,
+    surge: 0,
+    surgeKind: "kick",
+    blocked: false,
+    music: false,
+    confidence: 0,
+    beatTime: 0,
+    downbeatTime: 0,
+    downbeatConfidence: 0,
+    updates: 0,
+  };
+
+  /** The buffer's reading with its beat ages turned into times on the sample's
+   *  own timeline, so they never straddle roomTimeToSeconds's wrap. */
+  private sampleEngine(w: WireEngine, timeSec: number): EngineReading {
+    const e = this.engineScratch;
+    e.low = w.low;
+    e.mid = w.mid;
+    e.high = w.high;
+    e.kick = w.kick;
+    e.snare = w.snare;
+    e.hat = w.hat;
+    e.hitLevel = w.hitLevel;
+    e.surge = w.surge;
+    e.surgeKind = w.surgeKind;
+    e.blocked = w.blocked;
+    e.music = w.music;
+    e.confidence = w.confidence;
+    e.downbeatConfidence = w.downbeatConfidence;
+    e.updates = w.updates;
+    e.beatTime = timeSec - w.beatAgoMs / 1000;
+    e.downbeatTime = timeSec - w.downbeatAgoMs / 1000;
+    return e;
   }
 
   private setState(s: ConnState): void {
@@ -512,7 +581,7 @@ abstract class RoomConnectionBase {
     } catch (e) {
       if (!this.reconnect) throw e;
       this.setState("closed");
-      this.scheduleRetry();
+      this.scheduleRetry(false);
       return;
     }
     ws.binaryType = "arraybuffer";
@@ -521,7 +590,7 @@ abstract class RoomConnectionBase {
     ws.addEventListener("open", () => {
       if (this.ws !== ws) return;
       this._connected = true;
-      this.attempt = 0;
+      this.redial.opened();
       this.unansweredSince = 0;
       // start() does not clear the previous burst's timers, so stop first.
       this.clock.stop();
@@ -543,6 +612,7 @@ abstract class RoomConnectionBase {
 
   /** The current socket is over, by its own close or because we gave up on it. */
   private socketGone(code: number): void {
+    const hadOpened = this._connected;
     this._connected = false;
     this.stopLiveness();
     this.clock.stop();
@@ -551,7 +621,7 @@ abstract class RoomConnectionBase {
       return;
     }
     this.setState("closed");
-    this.scheduleRetry();
+    this.scheduleRetry(hadOpened);
   }
 
   /** The room has ended (roomMessages.ts `ended`): a denial, taken now rather
@@ -618,23 +688,16 @@ abstract class RoomConnectionBase {
     }, PROBE_TIMEOUT_MS);
   }
 
-  private scheduleRetry(): void {
-    if (!this.reconnect || this.closedByUser || this._state === "denied" || this.retryTimer !== null) return;
-    this.retryTimer = setTimeout(() => {
-      this.retryTimer = null;
-      this.connect();
-    }, reconnectDelayMs(this.attempt++));
-  }
-
-  private cancelRetry(): void {
-    if (this.retryTimer !== null) clearTimeout(this.retryTimer);
-    this.retryTimer = null;
+  private scheduleRetry(hadOpened: boolean): void {
+    if (!this.reconnect || this.closedByUser || this._state === "denied") return;
+    this.redial.schedule(hadOpened);
   }
 
   /** The page came back (unlocked, tab shown, network restored): skip the
    *  rest of the backoff when waiting to retry, or test an open socket that
    *  may have died while the page was away. An attempt already in flight is
-   *  left alone. `attempt` is not reset, so a room that keeps refusing still
+   *  left alone, and so is a server that is `off`: being back changes nothing
+   *  about that. The backoff is not reset, so a room that keeps refusing still
    *  backs off. */
   private readonly onWake = (): void => {
     if (this.closedByUser) return;
@@ -643,7 +706,7 @@ abstract class RoomConnectionBase {
       return;
     }
     if (this._state !== "closed") return;
-    this.cancelRetry();
+    this.redial.stop();
     this.connect();
   };
 

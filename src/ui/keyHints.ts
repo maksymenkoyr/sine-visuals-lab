@@ -1,3 +1,7 @@
+import { isMacAgent } from "./outputKeys.ts";
+import { EFFECTS } from "../render/heldEffects.ts";
+import { effectShortcutId } from "./effectControls.ts";
+import { WALK_KEYS } from "./freeLook.ts";
 import { hideTooltip, showTooltip } from "./tooltip.ts";
 
 /**
@@ -16,7 +20,13 @@ import { hideTooltip, showTooltip } from "./tooltip.ts";
  * control that already shows its own key some other way skips it — the
  * .vc-block digit badge (deviceMenu.ts's markBlock) carries `data-key`
  * (for the hover tooltip) but never `data-keycap`, since it's already
- * showing its own digit as plain text.
+ * showing its own digit as plain text; a Set pad (ui/setCard.ts) does the
+ * same under `data-key="pad"`. A control that prints its own key
+ * and has nothing to add by hover also wears `data-key-shown` — the pop-out
+ * bar's CUE and PLAY pads (index.html's #outBar), whose key sits under each
+ * pad — and gets no hover/focus badge either: the badge would only repeat
+ * it, over the bar's state line. It still counts toward the light
+ * suggestions below.
  *
  * installKeyHints(), called once from deviceMenu.ts, wires three
  * independent, document-level behaviours that don't know about each other:
@@ -63,25 +73,45 @@ export interface Shortcut {
   hint: string;
 }
 
+// Play's row names the key as the keyboard prints it (Return on a Mac, Enter
+// elsewhere) and the other keys that play (outputKeys.ts's header). Guarded for
+// the node tests.
+const MAC = typeof navigator !== "undefined" && isMacAgent(navigator.userAgent ?? "");
+
 export const SHORTCUTS: readonly Shortcut[] = [
   { key: "S", id: "panel", label: "Panel", hint: "Open / close the panel" },
   { key: "H", id: "hide", label: "Hide UI", hint: "Hide the interface" },
   { key: "M", id: "left", label: "Hide left", hint: "Hide / show the left panel" },
   { key: "O", id: "solo", label: "Solo", hint: "Show only the pinned setting (or the Scene card)" },
+  { key: "L", id: "heat", label: "Heat lens", hint: "Every wired animation node and input node glows in its heat colour, brighter as it moves" },
   { key: "F", id: "fullscreen", label: "Fullscreen", hint: "Fullscreen" },
   { key: "Tab", id: "tab", label: "Next control", hint: "Next control (⇧ previous)" },
-  { key: "1–9", id: "block", label: "Jump to block", hint: "Jump to a numbered block" },
+  { key: "⇧ 1–9", id: "block", label: "Jump to block", hint: "Jump to a numbered block (Shift + a digit)" },
   { key: "A", id: "auto", label: "Auto", hint: "Auto-tune the focused row" },
   { key: "R", id: "reset", label: "Reset", hint: "Reset the focused row" },
   { key: "T", id: "mute", label: "Mute", hint: "Mute the focused row, press again to restore" },
   { key: "Z X C", id: "zxc", label: "Slider jump", hint: "Slider to middle · max · pointer" },
   { key: "Esc", id: "esc", label: "Unpin", hint: "Unpin the pinned setting" },
   { key: "?", id: "keys", label: "Keys", hint: "This list" },
-  { key: "B", id: "beat-one", label: "The 1", hint: "This beat is the 1 (⇧ clears ×2/÷2 and nudge)" },
+  { key: "B", id: "beat-one", label: "The 1", hint: "This beat is the 1 (⇧ clears ×2/÷2, nudge and a tapped tempo)" },
   { key: "[ ]", id: "tempo-x", label: "Tempo ÷2 ×2", hint: "Halve / double the beat" },
   { key: ", .", id: "beat-nudge", label: "Nudge", hint: "Beats 10 ms earlier / later" },
+  { key: "⌃ Ctrl", id: "tap", label: "Tap tempo", hint: "Tap on every beat to set the tempo (the Beat card's Tap does the same)" },
   { key: "Space", id: "cue", label: "Cue", hint: "Hold the output window while you tune — leaving Cue sends nothing (K does the same)" },
-  { key: "⌥ Option", id: "go", label: "Play", hint: "Send this look to the output window: tap = at once, hold = glide there over twice as long (G sends at once)" },
+  MAC
+    ? { key: "Return", id: "go", label: "Play", hint: "Send this look to the output window: tap = at once, hold = glide there over twice as long (the right ⌘ and ⌥ Option do the same, G sends at once)" }
+    : { key: "Enter", id: "go", label: "Play", hint: "Send this look to the output window: tap = at once, hold = glide there over twice as long (Alt does the same, G sends at once)" },
+  { key: "1–9", id: "pad", label: "Fire pad", hint: "Fire pad 1–9 of the Set, panel open or closed" },
+  // A scene's own arrow keys (ui/sceneArrows.ts); Alien's camera is the only one so far.
+  { key: "← → ↑ ↓", id: "arrows", label: "Camera", hint: "Move the camera, in a scene that has one (Alien): ← → around, ↑ ↓ over and under, ⇧ ↑ ↓ closer and further" },
+  // A scene's own walk (ui/freeLook.ts), a dev build's alone as app.ts wires it;
+  // Code Rain is the only one so far.
+  ...(import.meta.env.DEV
+    ? [{ key: "W A S D", id: "walk", label: "Walk", hint: `Walk through a scene that lets you (Code Rain): click the picture, then ${WALK_KEYS.join(", ")}` }]
+    : []),
+  // The held effects (render/heldEffects.ts): one row per effect, tagged on its
+  // on-screen button in #fxBar (ui/effectControls.ts).
+  ...EFFECTS.map((e) => ({ key: e.key, id: effectShortcutId(e.id), label: e.label, hint: e.hint })),
 ];
 
 function shortcutFor(id: string): Shortcut | undefined {
@@ -98,14 +128,19 @@ let hovered: HTMLElement | null = null;
 
 /** "<label> · <key>" for anything in SHORTCUTS, or "Jump to block · <n>"
  *  for a .vc-block badge, which has no SHORTCUTS entry of its own (many
- *  badges, one shared "block" id, each with a different digit). */
+ *  badges, one shared "block" id, each with a different digit) — likewise
+ *  a Set pad, which names its own digit. */
 function hintLine(el: HTMLElement): string | null {
   const id = el.dataset.key;
-  if (!id) return null;
+  if (!id || el.hasAttribute("data-key-shown")) return null;
   if (id === "block") {
     const digit = el.textContent?.trim();
-    return digit ? `Jump to block · ${digit}` : null;
+    return digit ? `Jump to block · ⇧ ${digit}` : null;
   }
+  // The Set card's pads: each one answers to its own digit (setCard.ts).
+  if (id === "pad") return el.dataset.padKey ? `Fire pad · ${el.dataset.padKey}` : null;
+  // A row's "Only this" chip (deviceMenu.ts): not a shortcut, so no key to name.
+  if (id === "only") return el.getAttribute("aria-pressed") === "true" ? "All back" : "Only this";
   const s = shortcutFor(id);
   // The gear turns into a close cross while the panel is open (index.html's
   // #menuBtn rules) — the hint follows it.
@@ -211,7 +246,8 @@ export function noteKeyUse(id: string): void {
 /** Call when `id`'s tagged control was clicked with a mouse.
  *  installKeyHints wires this automatically off every `[data-key]` click
  *  (skipping touch) — exported for symmetry with noteKeyUse and for
- *  tests/keyHints.test.ts. */
+ *  tests/keyHints.test.ts.
+ *  @public tests/keyHints.test.ts reads it through a dynamic import, which knip can't see. */
 export function noteMouseUse(id: string): void {
   if (cache.used[id] || cache.tipped[id]) return;
   mouseUses[id] = (mouseUses[id] ?? 0) + 1;
@@ -230,7 +266,8 @@ export function noteMouseUse(id: string): void {
  *  tip cooldown above (a different message, for a different reason) — a
  *  tip can still land right after it. */
 export function welcomeOnce(): void {
-  if (cache.welcomed) return;
+  // Nothing to press on a phone.
+  if (cache.welcomed || matchMedia("(hover: none)").matches) return;
   cache = { ...cache, welcomed: true };
   persist();
   onTip?.("Press ? for shortcuts · hold Shift to see them all");

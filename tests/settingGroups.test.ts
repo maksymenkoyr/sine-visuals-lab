@@ -60,9 +60,8 @@ describe("scene setting groups", () => {
     // outright on a group change — a family that reopens after a gap, or
     // that crosses into a new group mid-run, would silently render as two
     // separate rails (or a rail whose rows don't share the group heading
-    // above them). Advanced rows don't render inside a family rail at all
-    // (SceneSetting.family's own doc comment), so they're treated the same
-    // as no family here too.
+    // above them). An advanced row only borrows the family's colour
+    // (SceneSetting.family's own doc comment), so it counts as no family here.
     for (const scene of listScenes()) {
       const specs = scene.settings ?? [];
       const seen = new Set<string>();
@@ -118,6 +117,16 @@ describe("scene setting groups", () => {
         } else {
           inAdvancedRun = false;
         }
+      }
+    }
+  });
+
+  it("a dev setting is also advanced", () => {
+    // The dev server renders a dev row only through the advanced disclosure
+    // (SceneSetting.dev), so a dev row without `advanced` would sit inline.
+    for (const scene of listScenes()) {
+      for (const spec of scene.settings ?? []) {
+        if (spec.dev) expect(spec.advanced, `${scene.id}'s ${spec.key} is dev but not advanced`).toBe(true);
       }
     }
   });

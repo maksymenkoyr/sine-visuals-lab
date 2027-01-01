@@ -6,13 +6,16 @@ lit white with a sparse share glowing red, a soft ice-blue light washing the
 core on alternating bars. Beats swell the frame's brightness and push the
 camera's travel speed; drops light a fan of spokes; a slow mood cycle decides
 how much of a beat's light goes to the red strips versus the white edges.
-Draft scene (in `DRAFT_SCENE_IDS`, `src/render/scenes/index.ts`), shipped on
+Draft scene (`stage: "draft"` in its `gallery` record), shipped on
 `main` via a single merged PR.
 
 ## Where the code is
 
-- `src/render/scenes/crystal/index.ts` — the `Scene` implementation
-  (`createCrystalSceneImpl`), the `SETTINGS` array, and the three hand-rolled
+- `src/render/scenes/crystal/card.ts` — the scene's card, loaded with the page: id, name,
+  `minQuality`, `SETTINGS`, the `gallery` record and `loadBody`. The body spreads the card,
+  so the registered settings are the body's own objects.
+- `src/render/scenes/crystal/index.ts` — the body, loaded after first paint: the `Scene`
+  implementation (`createCrystalSceneImpl`) and the three hand-rolled
   GL programs (march / blur / composite) it builds and runs each frame, since
   a multi-pass scene can't go through `fullscreenScene.ts`'s single-pass
   helper. Re-exports the driver's pure functions/types so
@@ -44,9 +47,9 @@ Draft scene (in `DRAFT_SCENE_IDS`, `src/render/scenes/index.ts`), shipped on
   `anim.onset`/`anim.dropOnset` rather than `frame.*` for triggers, because
   the render cap can skip the tick a feature fired on (see `renderLatch.ts`).
   The bloom chain itself (two-level separable Gaussian, ping-pong FBOs,
-  sampler-location cache) is copied from `powder.ts`'s pattern — there is no
-  shared bloom helper between the two scenes, by design (each scene owns its
-  own GL code).
+  sampler units set with `GLProgram.setI`) is copied from `powder.ts`'s
+  pattern — there is no shared bloom helper between the two scenes, by design
+  (each scene owns its own GL code).
 
 ## References
 
@@ -176,6 +179,18 @@ are one measurement run each, not standing specs):
   carried by `travel`, `roll`, the pan clock and the morph clock), the
   `hash01` helper, and the `nearMiss`/`hitMat` locals in the march loop
   that were written and never used.
+- 2026-10-08 — Beat pulse became a hit driver (the Reaction row, Flat or Sized; drives.ts's header, "Hit drivers"). Sized scales the zoom surge and swell impulses it starts (CrystalInputs.pulseSize) by how far the hit stood out; Flat, the default, is unchanged.
+- 2026-10-11 — Sampler units now go through `GLProgram.setI`; the file's own location cache and its clears are gone. Nothing visible changed: headless before/after shots look the same. (#349)
+- 2026-10-24 — Id, name, settings and gallery record moved to `src/render/scenes/crystal/card.ts`, so the scene's code loads after the page's first paint. Nothing visible changed. (#536)
+- 2026-10-30, #803: the scene's drop reaction now fires when audio v6's
+  drop level crosses its mark (`DROP_MARK`, `src/render/animClock.ts`), not
+  on the Section trend's old drop detector.
+  - tune-real on a real song (around-the-world, 60 s) then silence, the
+    commit before → this change, one run each: song change median
+    13.46 → 13.23, p95 24.98 → 24.31; silence median
+    7.13 → 7.23, p95 18.57 → 18.74; hits a minute on the song
+    359 → 355, in silence 0 → 0; drops a minute on the song
+    0 → 2, in silence 0 → 0.
 
 ## Tuning notes
 
@@ -266,3 +281,4 @@ The reference media for these bundles (video, frames, audio, the images built fr
   carrying the scene's full v1–v4 history (see "Decisions and pivots")
   plus the `tools/refburst.py` cut/fade fix. Still listed in
   `DRAFT_SCENE_IDS` on `main`.
+- #462 (draft, 2026-10-09): Rendering: the march and blur-pyramid targets now come from gl.ts's shared render-target helper (`createTargetList`); no change to the look.

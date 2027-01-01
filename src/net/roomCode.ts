@@ -1,9 +1,9 @@
 /**
- * Room codes as a person types them. The Worker mints the codes
- * (`randomRoomCode` in server/worker.ts: four characters from an alphabet
- * without the look-alikes 0/O and 1/I/L) and only routes `ROOM_PATH_RE`-shaped
- * ones; this is the client-side mirror of that shape, so a typed code can be
- * cleaned up and checked before a device navigates to it.
+ * Room codes as a person types them. A code is four characters from an alphabet
+ * without the look-alikes 0/O and 1/I/L (`newRoomCode` in server/roomRules.ts)
+ * and the Worker only routes `ROOM_PATH_RE`-shaped ones; this is the client-side
+ * mirror of that shape, so a typed code can be cleaned up and checked before a
+ * device navigates to it.
  */
 
 const CODE_LENGTH = 4;
@@ -14,7 +14,7 @@ export function normalizeRoomCodeInput(raw: string): string {
   return raw.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, CODE_LENGTH);
 }
 
-/** True only for a code the Worker could have issued. */
+/** True only for a code `newRoomCode` could have made. */
 export function isValidRoomCode(code: string): boolean {
   return VALID_CODE_RE.test(code);
 }

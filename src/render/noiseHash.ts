@@ -30,6 +30,9 @@
 //   noiseFlows in scenes/ink.ts for the shape of that.
 //
 // The phase itself never wraps; only what reaches the GPU does.
+//
+// A scene whose noise is most of its frame reads the same values from a table
+// instead of hashing them (noiseCells.ts).
 
 /** Period, in noise cells, of every field hashed with NOISE_HASH_GLSL. Must
  *  be a power of two — hashCell masks the cell index with NOISE_MASK. Sized

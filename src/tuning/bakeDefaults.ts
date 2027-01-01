@@ -26,10 +26,13 @@
  *   to bake it into. `skippedGenerated` reports these separately from
  *   `skipped` (pin/override) so Alt+D's "why didn't that bake" note can
  *   name the real reason instead of a misleading "pinned/overridden".
+ * - A `shared` setting (src/render/sharedSettings.ts) is skipped for the same
+ *   reason: where it rests is a field of the scene's card, and one key the
+ *   server can't find in the file turns down the whole bake.
  */
 import type { SceneSetting } from "../render/sceneSettings.ts";
 import { getSceneSetting } from "../render/sceneSettings.ts";
-import { getPin } from "./pins.ts";
+import { getCustomValue } from "../render/customValues.ts";
 import { getOverride } from "./overrides.ts";
 
 export interface DefaultEdit {
@@ -38,7 +41,7 @@ export interface DefaultEdit {
   to: number;
 }
 
-export interface BakeResult {
+interface BakeResult {
   key: string;
   status: string;
   found?: number;
@@ -57,6 +60,8 @@ export interface BakeResponse {
   /** Keys skipped because they're `item`-tagged (generated) — see the
    *  module header. */
   skippedGenerated?: string[];
+  /** Keys skipped because every scene shares them — see the module header. */
+  skippedShared?: string[];
   /** The edit list this call built and sent (or would send, on a dry run) —
    *  carried back so a caller can render "key from→to" without recomputing
    *  it, and so the Alt+D confirm step can commit exactly what its preview
@@ -87,7 +92,7 @@ export function buildDefaultEdits(
   for (const spec of specs) {
     // Generated — its default lives in the scene's own item table, not a
     // literal `default:` in source (see the module header).
-    if (spec.item) continue;
+    if (spec.item || spec.shared) continue;
     const raw = read(spec);
     if (!Number.isFinite(raw)) continue;
     const decimals = decimalsOf(spec.step);
@@ -124,15 +129,17 @@ export async function bakeDefaults(
   opts: BakeOptions = {},
 ): Promise<BakeResponse> {
   const skippedGeneratedKeys = specs.filter((s) => s.item).map((s) => s.key);
-  const nonGenerated = specs.filter((s) => !s.item);
-  const bakeable = nonGenerated.filter(
-    (spec) => getPin(sceneId, spec.key) === undefined && getOverride(sceneId, spec.key) === undefined,
+  const sharedKeys = specs.filter((s) => s.shared && getSceneSetting(sceneId, s) !== s.default).map((s) => s.key);
+  const own = specs.filter((s) => !s.item && !s.shared);
+  const bakeable = own.filter(
+    (spec) => getCustomValue(sceneId, spec.key) === undefined && getOverride(sceneId, spec.key) === undefined,
   );
-  const skippedKeys = nonGenerated.filter((s) => !bakeable.includes(s)).map((s) => s.key);
+  const skippedKeys = own.filter((s) => !bakeable.includes(s)).map((s) => s.key);
   const edits = buildDefaultEdits(bakeable, (spec) => getSceneSetting(sceneId, spec));
   const skipFields = {
     skipped: skippedKeys.length > 0 ? skippedKeys : undefined,
     skippedGenerated: skippedGeneratedKeys.length > 0 ? skippedGeneratedKeys : undefined,
+    skippedShared: sharedKeys.length > 0 ? sharedKeys : undefined,
   };
   if (edits.length === 0) {
     return { ok: true, results: [], ...skipFields, edits };

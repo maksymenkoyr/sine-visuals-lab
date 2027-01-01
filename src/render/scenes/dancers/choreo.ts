@@ -33,11 +33,11 @@ export interface ChoreoParams {
   bob: number;
   /** 0..1 bias on how big a move the picker asks for (the `groove` setting). */
   groove: number;
-  /** 0..1 how far bass hits open the jaw (the `jaw` setting). */
+  /** 0..1 how far kicks open the jaw (the `jaw` setting). */
   jaw: number;
   /** The "jaw" setting's own resolved drive (src/render/drives.ts) — what
-   *  the jaw actually opens against. Defaults to `clocks.lowPulse` when
-   *  omitted, its Bass hit default, so every existing caller (tests
+   *  the jaw actually opens against. Defaults to `clocks.kickPulse` when
+   *  omitted, its Kick default, so every existing caller (tests
    *  included) keeps today's exact behavior; only index.ts's render()
    *  passes a real drive-resolved value. */
   jawDrive?: number;
@@ -53,10 +53,12 @@ export interface ChoreoParams {
   blend: BlendMode;
 }
 
-export interface ChoreoFrame {
+interface ChoreoFrame {
   pose: Pose;
   /** Name of the clip being danced, or null while swaying. */
   clip: string | null;
+  /** The beat gate, 0..1: how much of the pose is the move, the rest being sway. */
+  danceLock: number;
   /** Camera dolly toward the figure, in world units. */
   camDolly: number;
   /** Camera aim raised, in world units at the target. */
@@ -71,7 +73,7 @@ export interface Choreographer {
   setLibrary(library: ClipLibrary | null): void;
 }
 
-export const POSE_SLEW_RATE = 14; // per second — a snap settles in a few frames, a beat still reads as a beat
+const POSE_SLEW_RATE = 14; // per second — a snap settles in a few frames, a beat still reads as a beat
 const CAM_SLEW_RATE = 30;
 const DOLLY_MAX = 0.14;
 const TILT_MAX = 0.035;
@@ -135,7 +137,7 @@ export function createChoreographer(): Choreographer {
       dropBlend = slew(dropBlend, dropTarget, dropTarget > dropBlend ? DROP_ATTACK_RATE : DROP_RELEASE_RATE, dtSec);
       if (dropBlend > 1e-3) lerpPose(target, drop, dropBlend * (0.5 + 0.5 * params.energy), target);
 
-      mulBoneEuler(target, B.jaw, params.jaw * (params.jawDrive ?? clocks.lowPulse) * JAW_MAX, 0, 0);
+      mulBoneEuler(target, B.jaw, params.jaw * (params.jawDrive ?? clocks.kickPulse) * JAW_MAX, 0, 0);
 
       if (!primed) {
         pose.set(target);
@@ -147,12 +149,12 @@ export function createChoreographer(): Choreographer {
 
       const bob = params.bob;
       const bobBeat = params.bobBeatDrive ?? clocks.beatPulse;
-      const bobLow = params.bobLowDrive ?? clocks.lowPulse;
+      const bobLow = params.bobLowDrive ?? clocks.kickPulse;
       cam.camDolly = slew(cam.camDolly, bob * bobBeat * DOLLY_MAX, CAM_SLEW_RATE, dtSec);
       cam.camTilt = slew(cam.camTilt, bob * bobBeat * TILT_MAX, CAM_SLEW_RATE, dtSec);
       cam.camRoll = slew(cam.camRoll, bob * bobLow * ROLL_MAX, CAM_SLEW_RATE, dtSec);
 
-      return { pose, clip: clip ? clip.name : null, ...cam };
+      return { pose, clip: clip ? clip.name : null, danceLock, ...cam };
     },
   };
 }

@@ -25,7 +25,7 @@
 import { BONES, BONE_COUNT, VEC4_PER_BONE, type BoneName } from "./rig.ts";
 
 /** Capsule radius per bone for the cheap renderers; 0 skips the bone. */
-export const CAPSULE_RADII: Readonly<Record<BoneName, number>> = {
+const CAPSULE_RADII: Readonly<Record<BoneName, number>> = {
   pelvis: 0.06,
   spine: 0.045,
   chest: 0.05,
@@ -47,7 +47,7 @@ export const CAPSULE_RADII: Readonly<Record<BoneName, number>> = {
 };
 /** The skull: a sphere this far up the head bone, this big. */
 export const SKULL_OFFSET = 0.11;
-export const SKULL_RADIUS = 0.12;
+const SKULL_RADIUS = 0.12;
 
 const radii = BONES.map((b) => CAPSULE_RADII[b.name as BoneName] ?? 0);
 

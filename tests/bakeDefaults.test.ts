@@ -52,4 +52,9 @@ describe("buildDefaultEdits", () => {
     const edits = buildDefaultEdits([generated, spec("a", 1)], () => 9);
     expect(edits).toEqual([{ key: "a", from: 1, to: 9 }]);
   });
+
+  it("skips a setting every scene shares: no scene file holds its key, so it would turn the whole bake down", () => {
+    const shared: SceneSetting = { ...spec("finish", 0.4), shared: true };
+    expect(buildDefaultEdits([shared, spec("a", 1)], () => 9)).toEqual([{ key: "a", from: 1, to: 9 }]);
+  });
 });

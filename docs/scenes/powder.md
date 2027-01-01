@@ -9,7 +9,10 @@ scene (`DRAFT_SCENE_IDS`), on `origin/main`.
 
 ## Where the code is
 
-- `src/render/scenes/powder.ts` — the whole scene. Its header is the primary
+- `src/render/scenes/powder.card.ts` — the scene's card, loaded with the page: id, name,
+  `SETTINGS`, the `gallery` record and `loadBody`. The body spreads the card, so the
+  registered settings are the body's own objects.
+- `src/render/scenes/powder.ts` — the body: the rest of the scene, loaded after first paint. Its header is the primary
   source: the packing scheme across the four MRT RGBA8 attachments
   (`uPosXY`, `uPosZW`, `uVelXY`, `uVelZW`, via `packAxisR`/`unpackAxisR`),
   the stateless chunk-cube pool (a JS pool of `(t0, strength, seed, origin,
@@ -99,6 +102,52 @@ shells thrown outward on bass hits. Reference frames were pulled ad hoc with
   read from `value()`, the same edge rule the kick plume uses. On the
   default drive both reduce to `hitStrength`, so the default look is
   untouched.
+- 2026-10-08 — Bass kick and Chunk burst became hit drivers (the Reaction
+  row, Flat or Sized; drives.ts's header, "Hit drivers"). Sized scales the
+  plume strength and `chunkStrength` by how far the hit stood out; Flat, the
+  default, is unchanged.
+- 2026-10-11 — Sampler units now go through `GLProgram.setI`; the file's own location cache and its clears are gone. Nothing visible changed: headless before/after shots look the same. (#349)
+- 2026-10-24 — Id, name, settings and gallery record moved to `src/render/scenes/powder.card.ts`, so the scene's code loads after the page's first paint. Nothing visible changed. (#536)
+- 2026-10-24 (#682) — The Bass and Treble lanes also fire on jumps in the
+  audio engine's band levels (`src/render/bandEnergy.ts`). No code in this
+  scene changed. Since #677 they had fired only on the hits the engine named
+  kicks and hats: on Billie Jean about half the old lanes' Bass hits and a
+  fifteenth of their Treble hits. `tools/tune-real.mjs powder` on Billie Jean,
+  30 s from 4 s, change in % of full scale per 100 ms:
+
+  | build | song med | song p95 | silence med | silence p95 |
+  |---|---:|---:|---:|---:|
+  | before #677 | 3.02 | 4.17 | 0.00 | 0.00 |
+  | #683 | 2.25 | 3.81 | 0.00 | 0.01 |
+  | #682 | 3.11 | 4.41 | 0.00 | 0.01 |
+
+  Back to the old lanes' motion. No hit fired on silence.
+- 2026-10-30, #802: Bass kick, Chunk burst, Camera move and Beat flash moved
+  from the bass hit to the Kick, and Sparkle's hit part from the treble hit
+  to the Hats.
+  - tune-real on a real song (around-the-world) then silence, main → this
+    change: song change median 3.17 → 2.82, p95 4.64 → 4.32; silence
+    median 0.00 → 0.00, p95 0.01 → 0.01; hits a minute on the song 416 →
+    404, in silence 0 → 0; main's bass / mid / treble lanes 158 / 128 /
+    242 a minute against kick / clap / hats / chord 110 / 40 / 276 / 126.
+- 2026-10-30, #803: the scene's drop reaction now fires when audio v6's
+  drop level crosses its mark (`DROP_MARK`, `src/render/animClock.ts`), not
+  on the Section trend's old drop detector.
+  - tune-real on a real song (around-the-world, 60 s) then silence, the
+    commit before → this change, one run each: song change median
+    2.34 → 2.50, p95 4.15 → 3.84; silence median
+    0.00 → 0.00, p95 0.01 → 0.01; hits a minute on the song
+    360 → 365, in silence 0 → 0; drops a minute on the song
+    0 → 2, in silence 0 → 0.
+- 2026-10-30, #804: Turbulence's drive on how hard the air churns moves with
+  Level, which now reads audio v6's Loudness (the song's loudness on a fixed
+  decibel scale), not the band mean.
+  - tune-real on a real song (around-the-world) then silence, before →
+    after: at full level change median 2.45 → 2.47, p95 3.88 → 4.06 on the
+    song, median 0 → 0, p95 0.01 → 0 in silence; hits a minute 380 → 372 on
+    the song, 0 → 0 in silence; with the song 20 dB down change median 2.58
+    → 2.77, p95 3.97 → 4.47 on the song, median 0 → 0, p95 0 → 0.04 in
+    silence; hits a minute 370 → 386 on the song, 0 → 0 in silence.
 
 ## Tuning notes
 
@@ -155,3 +204,5 @@ shells thrown outward on bass hits. Reference frames were pulled ad hoc with
 - `#77` (`6cfdf04`, 2026-09-04) — Powder: GPU powder cloud, Chladni-derived
   MRT architecture, shove+spring v1 then a velocity-field v2/v3 rewrite,
   stateless chunk cubes, per-scene bloom. Merged as a draft scene.
+- #462 (draft, 2026-10-09): Rendering: the bloom/blur targets now come from gl.ts's shared render-target helper (`createTargetList`); no change to the look.
+- 2026-10-24 (#682) — Bass and Treble hits also fire on the engine's band-level jumps; no code in this scene changed (see Decisions)

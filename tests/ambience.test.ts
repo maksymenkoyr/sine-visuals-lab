@@ -1,10 +1,11 @@
 import { describe, it, expect } from "vitest";
 import {
   MAX_PULSES,
+  MIN_FACING,
   POSE_FLOATS,
   PULSE_REFRACTORY_SEC,
-  PULSE_TAIL,
   REST_POSE,
+  RING_LIFE_SEC,
   ANIM,
   ANIM_N,
   FORM,
@@ -14,8 +15,12 @@ import {
   WINDOW_OPEN,
   barsPerPose,
   createChoreographer,
-  createPulsePool,
+  createDrawOrder,
+  createRingPool,
   createRng,
+  drawOrder,
+  eyeOverSheet,
+  facingAngle,
   freeRunSec,
   gridDimsForQuality,
   journeyBars,
@@ -41,128 +46,81 @@ describe("ambience lattice size", () => {
   });
 });
 
-describe("ambience pulse pool", () => {
-  const COLS = 40;
-  const ROWS = 28;
-  const strengths = (pool: ReturnType<typeof createPulsePool>) =>
-    Array.from({ length: MAX_PULSES }, (_, i) => pool.data[i * 4 + 3]);
+describe("ambience ring pool", () => {
+  const radius = (pool: ReturnType<typeof createRingPool>, i = 0) => pool.data[i * 4];
+  const strength = (pool: ReturnType<typeof createRingPool>, i = 0) => pool.data[i * 4 + 1];
 
-  it("starts empty and uploads a fired swell at its full strength", () => {
-    const pool = createPulsePool(createRng(1));
-    expect(pool.live()).toBe(0);
-    expect(strengths(pool).every((s) => s === 0)).toBe(true);
-    expect(pool.trigger(0.8, COLS, ROWS)).toBe(true);
-    expect(pool.live()).toBe(1);
-    const live = strengths(pool).filter((s) => s > 0);
-    expect(live).toHaveLength(1);
-    expect(live[0]).toBeCloseTo(0.8, 6); // Float32 storage
+  it("starts empty and draws a fired ring at once, at its full strength", () => {
+    const pool = createRingPool();
+    expect(pool.count()).toBe(0);
+    expect(pool.trigger(0.8)).toBe(true);
+    expect(pool.count()).toBe(1);
+    expect(radius(pool)).toBe(0);
+    expect(strength(pool)).toBeCloseTo(0.8, 6); // Float32 storage
   });
 
-  it("puts the head just off the sheet, on a line that exists", () => {
-    const rng = createRng(2);
-    for (let n = 0; n < 200; n++) {
-      const pool = createPulsePool(rng);
-      pool.trigger(1, COLS, ROWS);
-      const slot = strengths(pool).findIndex((s) => s > 0);
-      const o = slot * 4;
-      const axis = pool.data[o];
-      const line = pool.data[o + 1];
-      const head = pool.data[o + 2];
-      expect(axis === 0 || axis === 1).toBe(true);
-      expect(Number.isInteger(line)).toBe(true);
-      expect(line).toBeGreaterThanOrEqual(0);
-      expect(line).toBeLessThan(axis === 0 ? ROWS : COLS);
-      const cells = axis === 0 ? COLS : ROWS;
-      expect(head === -PULSE_TAIL || head === cells - 1 + PULSE_TAIL).toBe(true);
+  it("runs outward, slowing and fading, and is gone within RING_LIFE_SEC", () => {
+    const pool = createRingPool();
+    pool.trigger(1);
+    let lastRadius = 0;
+    let lastStep = Infinity;
+    let lastStrength = strength(pool);
+    for (let t = 0.05; t < RING_LIFE_SEC - 0.04; t += 0.05) {
+      pool.tick(0.05);
+      const step = radius(pool) - lastRadius;
+      expect(step).toBeGreaterThan(0);
+      expect(step).toBeLessThan(lastStep);
+      expect(strength(pool)).toBeLessThan(lastStrength);
+      lastRadius = radius(pool);
+      lastStep = step;
+      lastStrength = strength(pool);
     }
+    pool.tick(0.1);
+    expect(pool.count()).toBe(0);
   });
 
-  it("folds a second hit inside the refractory window into the first", () => {
-    const pool = createPulsePool(createRng(3));
-    expect(pool.trigger(1, COLS, ROWS)).toBe(true);
-    pool.tick(DT, 1);
-    expect(pool.trigger(1, COLS, ROWS)).toBe(false);
-    expect(pool.live()).toBe(1);
-    pool.tick(PULSE_REFRACTORY_SEC, 1);
-    expect(pool.trigger(1, COLS, ROWS)).toBe(true);
-    expect(pool.live()).toBe(2);
+  it("folds a second hit inside the refractory window into the first, unless forced", () => {
+    const pool = createRingPool();
+    expect(pool.trigger(1)).toBe(true);
+    pool.tick(DT);
+    expect(pool.trigger(1)).toBe(false);
+    expect(pool.trigger(1, true)).toBe(true);
+    expect(pool.count()).toBe(2);
+    pool.tick(PULSE_REFRACTORY_SEC);
+    expect(pool.trigger(1)).toBe(true);
+    expect(pool.count()).toBe(3);
   });
 
-  it("a forced trigger (drop burst) ignores the refractory window", () => {
-    const pool = createPulsePool(createRng(4));
-    expect(pool.trigger(1, COLS, ROWS)).toBe(true);
-    expect(pool.trigger(1, COLS, ROWS, true)).toBe(true);
-    expect(pool.trigger(1, COLS, ROWS, true)).toBe(true);
-    expect(pool.live()).toBe(3);
+  it("holds a delayed ring back until its time", () => {
+    const pool = createRingPool();
+    pool.trigger(1, true, 0.15);
+    pool.tick(0.1);
+    expect(pool.count()).toBe(0);
+    pool.tick(0.1);
+    expect(pool.count()).toBe(1);
   });
 
-  it("runs the head along its line and frees the slot once it has left the sheet", () => {
-    const pool = createPulsePool(createRng(5));
-    pool.trigger(1, COLS, ROWS);
-    const o = strengths(pool).findIndex((s) => s > 0) * 4;
-    const start = pool.data[o + 2];
-    pool.tick(0.1, 1);
-    const moved = pool.data[o + 2];
-    expect(moved).not.toBe(start);
-    // Monotone in one direction: the sign of the first step is the sign of every step.
-    const dir = Math.sign(moved - start);
-    let prev = moved;
-    let steps = 0;
-    while (pool.live() > 0 && steps < 10_000) {
-      pool.tick(0.05, 1);
-      if (pool.live() > 0) {
-        expect(Math.sign(pool.data[o + 2] - prev)).toBe(dir);
-        prev = pool.data[o + 2];
-      }
-      steps++;
-    }
-    expect(pool.live()).toBe(0);
-    expect(pool.data[o + 3]).toBe(0);
-    // Faster Swell speed clears the line sooner.
-    const slow = createPulsePool(createRng(5));
-    const fast = createPulsePool(createRng(5));
-    slow.trigger(1, COLS, ROWS);
-    fast.trigger(1, COLS, ROWS);
-    let slowTicks = 0;
-    let fastTicks = 0;
-    while (slow.live() > 0 && slowTicks < 10_000) {
-      slow.tick(0.05, 0.5);
-      slowTicks++;
-    }
-    while (fast.live() > 0 && fastTicks < 10_000) {
-      fast.tick(0.05, 2);
-      fastTicks++;
-    }
-    expect(fastTicks).toBeLessThan(slowTicks);
-  });
-
-  it("reclaims the slot that has been running the longest, never the newest", () => {
-    const pool = createPulsePool(createRng(6));
+  it("gives up the oldest ring when every slot is taken", () => {
+    const pool = createRingPool();
     for (let i = 0; i < MAX_PULSES; i++) {
-      expect(pool.trigger(0.1 + i * 0.01, COLS, ROWS, true)).toBe(true);
-      pool.tick(0.001, 0); // speed 0: nothing moves, only ages
+      pool.trigger(1, true);
+      pool.tick(0.01);
     }
-    const before = strengths(pool);
-    const newest = before.indexOf(Math.max(...before));
-    const oldest = before.indexOf(Math.min(...before));
-    pool.trigger(0.5, COLS, ROWS, true);
-    const after = strengths(pool);
-    expect(after.indexOf(0.5)).toBe(oldest);
-    expect(after[newest]).toBe(before[newest]);
-    expect(pool.live()).toBe(MAX_PULSES);
+    const widest = Math.max(...Array.from({ length: MAX_PULSES }, (_, i) => radius(pool, i)));
+    pool.trigger(1, true);
+    expect(pool.count()).toBe(MAX_PULSES);
+    expect(Math.max(...Array.from({ length: MAX_PULSES }, (_, i) => radius(pool, i)))).toBeLessThan(widest);
   });
 
   it("ignores a bad strength or a backwards / non-finite dt", () => {
-    const pool = createPulsePool(createRng(7));
-    expect(pool.trigger(0, COLS, ROWS)).toBe(false);
-    expect(pool.trigger(Number.NaN, COLS, ROWS)).toBe(false);
-    pool.trigger(1, COLS, ROWS);
-    const o = strengths(pool).findIndex((s) => s > 0) * 4;
-    const head = pool.data[o + 2];
-    pool.tick(-1, 1);
-    pool.tick(Number.NaN, 1);
-    expect(pool.data[o + 2]).toBe(head);
-    expect(pool.live()).toBe(1);
+    const pool = createRingPool();
+    expect(pool.trigger(0)).toBe(false);
+    expect(pool.trigger(Number.NaN)).toBe(false);
+    pool.trigger(1);
+    pool.tick(-1);
+    pool.tick(Number.NaN);
+    expect(radius(pool)).toBe(0);
+    expect(pool.count()).toBe(1);
   });
 });
 
@@ -201,11 +159,59 @@ describe("ambience poses", () => {
     for (let n = 0; n < 50; n++) expect(randomPose(rng, 0).winWidth).toBeGreaterThanOrEqual(WINDOW_OPEN);
   });
 
-  it("drift trades pose interval for briskness in both clocks", () => {
+  it("Camera movement trades pose interval for briskness in both clocks", () => {
     expect(barsPerPose(0)).toBeGreaterThan(barsPerPose(1));
     expect(barsPerPose(1)).toBeGreaterThanOrEqual(1);
     expect(freeRunSec(0)).toBeGreaterThan(freeRunSec(1));
     expect(freeRunSec(1)).toBeGreaterThan(0);
+  });
+});
+
+describe("ambience draw order", () => {
+  /** A choreographer's animation array at a random view, mid-flip included. */
+  function view(seed: number) {
+    const rng = createRng(seed);
+    const anim = new Float32Array(ANIM_N);
+    const pose = randomPose(rng, 1);
+    pose.rx += rng() < 0.5 ? Math.PI : 0;
+    poseToArray(pose, anim);
+    anim[ANIM.ROT_XW] = rng() < 0.5 ? Math.PI : 0;
+    const eye = new Float32Array(3);
+    eyeOverSheet(anim, eye);
+    return { pose, anim, eye };
+  }
+
+  it("knows how far the camera stands over the sheet's plane", () => {
+    for (let seed = 1; seed <= 50; seed++) {
+      const { pose, eye } = view(seed);
+      expect(Math.hypot(...eye)).toBeCloseTo(pose.dist, 3);
+      expect(Math.abs(eye[1])).toBeCloseTo(pose.dist * Math.sin(facingAngle(pose)), 3);
+    }
+  });
+
+  it("draws the rolled-up sheet from its far row to its near one", () => {
+    const rows = 112;
+    const order = createDrawOrder();
+    for (let seed = 1; seed <= 50; seed++) {
+      const { anim, eye } = view(seed);
+      drawOrder(FORM.TUBE, anim, eye, 160, rows, [20, 28, 32], [8, 10, 14, 16], order);
+      // How far away a row of the tube lies, up to a constant.
+      const depth = (row: number) => {
+        const th = ((row / (rows - 1)) * 2 - 1) * Math.PI;
+        return -eye[1] * Math.sin(th) - eye[2] * Math.cos(th);
+      };
+      const farthest = Math.max(...Array.from({ length: rows }, (_, row) => depth(row)));
+      expect(depth(order.farRow)).toBeGreaterThan(farthest - 0.05 * Math.hypot(eye[1], eye[2]));
+    }
+  });
+
+  it("walks the cube's own sides, unless a layer is unfilled", () => {
+    const { anim, eye } = view(1);
+    const order = createDrawOrder();
+    drawOrder(FORM.CUBE, anim, eye, 160, 112, [20, 28, 32], [8, 10, 14, 16], order);
+    expect(Array.from(order.sides)).toEqual([20, 28, 32, 1]);
+    drawOrder(FORM.CUBE, anim, eye, 135, 94, [24, 24, 24], [11, 11, 11, 11], order);
+    expect(Array.from(order.sides)).toEqual([135, 94, 1, 1]);
   });
 });
 
@@ -260,13 +266,14 @@ describe("ambience journeys", () => {
   });
 
   it("more Transitions means fewer bars between journeys", () => {
-    expect(journeyBars(0)).toBeGreaterThan(journeyBars(1));
+    expect(journeyBars(0)).toBe(Infinity);
+    expect(journeyBars(0.1)).toBeGreaterThan(journeyBars(1));
     expect(journeyBars(1)).toBeGreaterThanOrEqual(1);
   });
 });
 
 describe("ambience choreographer", () => {
-  const OPTS = { drift: 0.5, range: 1, flip: 0.6, transitions: 0 };
+  const OPTS = { range: 0.5, flip: 0.6, transitions: 0 };
   /** A fresh choreographer that has finished its opening and sits idle on the sheet. */
   function settled(seed: number) {
     const c = createChoreographer(createRng(seed));
@@ -289,20 +296,20 @@ describe("ambience choreographer", () => {
   });
 
   it("never retargets mid-bar while the tempo is locked", () => {
-    const c = createChoreographer(createRng(1));
+    const c = settled(1);
     const t0 = c.target();
     for (let k = 0; k < 100; k++) c.advance(DT, 0.1 + 0.008 * k, 1, OPTS); // phase climbs, never wraps
     expect(c.target()).toBe(t0);
   });
 
-  it("retargets on a bar boundary, every bar at full drift and less often at none", () => {
-    const count = (drift: number) => {
-      const c = createChoreographer(createRng(2));
+  it("retargets on a bar boundary, every bar at full Camera movement and less often at none", () => {
+    const count = (range: number) => {
+      const c = settled(2);
       let changes = 0;
       let last = c.target();
       for (let b = 0; b < 8; b++) {
         for (let k = 0; k < 32; k++) {
-          c.advance(DT, k / 32, 1, { ...OPTS, drift });
+          c.advance(DT, k / 32, 1, { ...OPTS, range });
           if (c.target() !== last) {
             changes++;
             last = c.target();
@@ -311,13 +318,13 @@ describe("ambience choreographer", () => {
       }
       return changes;
     };
-    expect(count(1)).toBe(8 - 1); // the first wrap is bar 1
+    expect(count(1)).toBe(8 - 1); // eight bars wrap seven times
     expect(count(0)).toBeLessThan(7);
     expect(count(0)).toBeGreaterThan(0);
   });
 
   it("free-runs on a timer when no tempo is locked", () => {
-    const c = createChoreographer(createRng(3));
+    const c = settled(3);
     const t0 = c.target();
     const secs = freeRunSec(0.5);
     let elapsed = 0;
@@ -331,7 +338,7 @@ describe("ambience choreographer", () => {
   });
 
   it("eases every pose field monotonically toward the target without overshoot", () => {
-    const c = createChoreographer(createRng(4));
+    const c = settled(4);
     c.retarget(1, 0.6);
     const target = poseToArray(c.target());
     const start = Array.from(c.anim.subarray(0, POSE_FLOATS));
@@ -352,20 +359,53 @@ describe("ambience choreographer", () => {
     for (let i = 0; i < POSE_FLOATS; i++) expect(c.anim[i]).toBeCloseTo(target[i], 2);
   });
 
-  it("with Flip up, some poses are a half-turn away; with it off, none are", () => {
-    const turns = (flip: number) => {
+  it("turns the sheet over at the rate Flip says, counted and not rolled", () => {
+    for (const flip of [0, 0.1, 0.4, 0.7, 1]) {
       const c = createChoreographer(createRng(5));
-      let flips = 0;
-      for (let n = 0; n < 200; n++) {
+      let turns = 0;
+      for (let n = 0; n < 40; n++) {
         const before = c.target();
         c.retarget(1, flip);
         const t = c.target();
-        if (Math.abs(t.rx - before.rx) > 2 || Math.abs(t.rz - before.rz) > 2) flips++;
+        if (Math.abs(t.rx - before.rx) > 2 || Math.abs(t.rz - before.rz) > 2) turns++;
       }
-      return flips;
+      expect(Math.abs(turns - Math.floor(40 * flip)), `Flip ${flip}`).toBeLessThanOrEqual(1);
+    }
+  });
+
+  it("never rests on a view that sees the sheet edge-on", () => {
+    let worst = Infinity;
+    for (let seed = 1; seed <= 300; seed++) {
+      const c = createChoreographer(createRng(seed));
+      for (let n = 0; n < 6; n++) {
+        c.retarget(1, 0.5);
+        worst = Math.min(worst, facingAngle(c.target()));
+      }
+    }
+    expect(worst).toBeGreaterThanOrEqual(MIN_FACING);
+  });
+
+  it("without a tempo, Camera movement changes how often a view comes and not how often a journey does", () => {
+    const firstJourney = (range: number) => {
+      const c = settled(11);
+      let t = 0;
+      while (c.journey() === null && t < 200) {
+        c.advance(DT, 0, 0, { ...OPTS, range, transitions: 0.5 });
+        t += DT;
+      }
+      return t;
     };
-    expect(turns(1)).toBeGreaterThan(40);
-    expect(turns(0)).toBe(0);
+    expect(firstJourney(1)).toBeCloseTo(firstJourney(0), 5);
+  });
+
+  it("starts no flip and no journey in silence", () => {
+    const c = settled(13);
+    const flipped = () => Math.max(Math.abs(c.target().rx), Math.abs(c.target().rz));
+    for (let t = 0; t < 60; t += DT) {
+      c.advance(DT, 0, 0, { range: 0.5, flip: 1, transitions: 1 }, { silent: true });
+      expect(flipped()).toBeLessThan(1);
+      expect(c.journey()).toBeNull();
+    }
   });
 
   it("runs a journey leg by leg, progress climbing 0..1 in each, and lands back on the sheet idle", () => {
@@ -459,18 +499,19 @@ describe("ambience choreographer", () => {
     };
     expect(started(1)).toBeGreaterThan(started(0.3));
     expect(started(0.3)).toBeGreaterThan(0);
+    expect(started(0)).toBe(0);
   });
 
   it("a drop can start a journey; nothing can while one is running", () => {
     const c = settled(10);
     let fired = false;
     for (let n = 0; n < 20 && !fired; n++) {
-      c.advance(DT, 0.5, 1, OPTS, { drop: true });
+      c.advance(DT, 0.5, 1, { ...OPTS, transitions: 0.4 }, { drop: true });
       fired = c.journey() !== null;
     }
     expect(fired).toBe(true);
     const running = c.journey();
-    c.advance(DT, 0.5, 1, OPTS, { drop: true });
+    c.advance(DT, 0.5, 1, { ...OPTS, transitions: 0.4 }, { drop: true });
     expect(c.journey()).toBe(running);
   });
 

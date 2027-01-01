@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildSceneFrag } from "../src/render/scenes/coil/glsl.ts";
+import { buildSceneFrag, stripePeriod } from "../src/render/scenes/coil/glsl.ts";
 import {
   createCoilState,
   stepCoil,
@@ -8,9 +8,13 @@ import {
   coilPaletteRGB,
   coilTargetSize,
   newShapeDivisor,
+  shapeReach,
+  sizeCeiling,
   COIL_RAMP,
   L_BIG,
+  L_REST,
   L_SMALL,
+  STREAM_PERIOD,
   RESET_DURATION_SEC,
   type CoilInputs,
 } from "../src/render/scenes/coil/coilMotion.ts";
@@ -20,32 +24,58 @@ const DT = 1 / 60;
 const QUIET: CoilInputs = {
   dt: DT,
   flowRatePerSec: 0.5,
+  twistAmount: 1,
+  level: 1,
   pushFired: false,
-  pushJump: 0,
+  pushAmount: 0,
   breatheFired: false,
-  breatheDrop: Math.log(2.5),
+  breatheDrop: Math.log(1.5),
   newShapeFired: false,
   spinRateDegPerSec: 10,
 };
 
 describe("coil motion — flow", () => {
-  it("F advances at the given rate every step", () => {
+  it("the bands stream at the given rate and wind the stack by the rolled twist", () => {
     let state = createCoilState(1);
-    const f0 = state.F;
     for (let i = 0; i < 60; i++) state = stepCoil(state, QUIET);
     // 60 steps at 1/60s and rate 0.5 e-folds/s == 0.5 e-folds.
-    expect(state.F - f0).toBeCloseTo(0.5, 2);
+    expect(state.bands * STREAM_PERIOD).toBeCloseTo(0.5, 2);
+    expect(state.wound).toBeCloseTo(0.5 * state.shape.twist, 2);
   });
 
-  it("a push jumps F by pushJump on the firing frame only", () => {
+  it("with Twist at 0, neither the stream nor a push turns the figure", () => {
+    let state = createCoilState(1);
+    for (let i = 0; i < 60; i++) state = stepCoil(state, { ...QUIET, twistAmount: 0, pushFired: i === 5, pushAmount: 1 });
+    expect(state.wound).toBe(0);
+  });
+
+  it("moving Twist only changes the winding from then on", () => {
+    let state = createCoilState(1);
+    for (let i = 0; i < 600; i++) state = stepCoil(state, QUIET);
+    const before = state.wound;
+    state = stepCoil(state, { ...QUIET, twistAmount: 0.2 });
+    expect(Math.abs(state.wound - before)).toBeLessThan(0.01);
+  });
+
+  it("a push swells and surges over several frames, then is gone", () => {
     let state = createCoilState(2);
-    const before = state.F;
-    state = stepCoil(state, { ...QUIET, pushFired: true, pushJump: 0.3 });
-    expect(state.F - before).toBeGreaterThanOrEqual(0.3);
-    const afterPush = state.F;
-    state = stepCoil(state, QUIET);
-    // No further jump on the next (non-firing) frame — only the steady rate.
-    expect(state.F - afterPush).toBeCloseTo(QUIET.flowRatePerSec * DT, 5);
+    let still = createCoilState(2);
+    state = stepCoil(state, { ...QUIET, pushFired: true, pushAmount: 0.6 });
+    still = stepCoil(still, QUIET);
+    const firstFrame = state.bands - still.bands;
+    let peak = state.push;
+    for (let i = 0; i < 90; i++) {
+      state = stepCoil(state, QUIET);
+      still = stepCoil(still, QUIET);
+      peak = Math.max(peak, state.push);
+    }
+    expect(peak).toBeGreaterThan(0.35);
+    expect(peak).toBeLessThanOrEqual(0.6);
+    expect(state.push).toBeLessThan(0.01);
+    const total = state.bands - still.bands;
+    expect(total * STREAM_PERIOD).toBeGreaterThan(0.15);
+    expect(firstFrame).toBeLessThan(total * 0.2);
+    expect(state.pushAge).toBeCloseTo(1.5, 2);
   });
 
   it("spin accumulates continuously, including during a reset", () => {
@@ -98,16 +128,34 @@ describe("coil motion — reset", () => {
 
   it("breathe drops Ltarget when not resetting", () => {
     let state = createCoilState(6);
-    for (let i = 0; i < 60; i++) state = stepCoil(state, QUIET);
+    for (let i = 0; i < 600; i++) state = stepCoil(state, QUIET);
     const before = state.Ltarget;
     state = stepCoil(state, { ...QUIET, breatheFired: true });
     expect(state.Ltarget).toBeCloseTo(before - QUIET.breatheDrop, 5);
   });
 
-  it("Ltarget never exceeds L_BIG", () => {
+  it("a breathe never falls below the reset size", () => {
+    let state = createCoilState(6);
+    state = stepCoil(state, { ...QUIET, breatheFired: true, breatheDrop: 5 });
+    expect(state.Ltarget).toBe(L_SMALL);
+  });
+
+  it("full music grows it to L_BIG and no further; silence settles it to L_REST without a jump", () => {
     let state = createCoilState(7);
-    for (let i = 0; i < 2000; i++) state = stepCoil(state, QUIET);
-    expect(state.Ltarget).toBeLessThanOrEqual(L_BIG + 1e-9);
+    for (let i = 0; i < 1000; i++) {
+      state = stepCoil(state, QUIET);
+      expect(state.Ltarget).toBeLessThanOrEqual(L_BIG + 1e-9);
+    }
+    expect(state.L).toBeCloseTo(L_BIG, 3);
+    let maxDelta = 0;
+    for (let i = 0; i < 1000; i++) {
+      const before = state.L;
+      state = stepCoil(state, { ...QUIET, level: 0 });
+      maxDelta = Math.max(maxDelta, Math.abs(state.L - before));
+    }
+    expect(state.L).toBeCloseTo(L_REST, 2);
+    expect(maxDelta).toBeLessThan(0.01);
+    expect(sizeCeiling(0)).toBe(L_REST);
   });
 
   it("the morph never jumps: max per-frame L delta stays small through the whole reset", () => {
@@ -150,10 +198,19 @@ describe("coil motion — rolled shape ranges", () => {
       expect(s.wobble).toBeLessThanOrEqual(0.3);
       expect(s.twist).toBeGreaterThanOrEqual(-2.2);
       expect(s.twist).toBeLessThanOrEqual(2.2);
+      expect(Math.abs(s.twist)).toBeGreaterThanOrEqual(0.8);
       expect(s.baseAngle).toBeGreaterThanOrEqual(0);
       expect(s.baseAngle).toBeLessThan(Math.PI * 2);
       expect([0, 1]).toContain(s.armsBlend);
     }
+  });
+
+  it("shapeReach is the farthest point of the silhouette", () => {
+    const plain = { baseAngle: 0.7, verm: 0.3, lobeA: 0.8, lobeB: 0.4, wobble: 0, twist: 1, armsBlend: 0 };
+    expect(shapeReach(plain)).toBeCloseTo(1.1, 2);
+    expect(shapeReach({ ...plain, armsBlend: 1 })).toBeCloseTo(1.1, 2);
+    expect(shapeReach({ ...plain, wobble: 0.2 })).toBeGreaterThan(0.9);
+    expect(shapeReach({ ...plain, wobble: 0.2 })).toBeLessThanOrEqual(1.1 * 1.2 + 1e-9);
   });
 
   it("is deterministic for a fixed seed", () => {
@@ -226,20 +283,17 @@ describe("coilTargetSize", () => {
   });
 });
 
-describe("newShapeDivisor", () => {
-  it("is the base cadence at the default amount", () => {
-    expect(newShapeDivisor(0.8, 0.8, 4)).toBe(4);
-  });
-
-  it("resets more often as the slider moves right, never below one tick", () => {
-    let prev = Infinity;
-    for (let a = 0.05; a <= 1.0001; a += 0.05) {
-      const n = newShapeDivisor(a, 0.8, 4);
-      expect(n).toBeLessThanOrEqual(prev);
-      expect(n).toBeGreaterThanOrEqual(1);
-      prev = n;
+describe("stripePeriod", () => {
+  it("stays finite and positive for a custom Stripes of 0 or less", () => {
+    for (const stripes of [0, -1]) {
+      expect(stripePeriod(stripes)).toBeGreaterThan(0);
+      expect(stripePeriod(stripes)).toBeLessThan(10);
     }
-    expect(newShapeDivisor(1, 0.8, 4)).toBeLessThan(newShapeDivisor(0.4, 0.8, 4));
-    expect(newShapeDivisor(0.4, 0.8, 4)).toBe(8);
+  });
+});
+
+describe("newShapeDivisor", () => {
+  it("doubles the resets with each step, and 0 is never", () => {
+    expect([0, 1, 2, 3].map(newShapeDivisor)).toEqual([0, 4, 2, 1]);
   });
 });

@@ -1,4 +1,5 @@
 import { createFullscreenScene } from "../fullscreenScene.ts";
+import { card } from "./particles.card.ts";
 import { FLOAT_HASH_GLSL } from "../noiseHash.ts";
 
 const FRAG = `
@@ -48,4 +49,4 @@ void main() {
 }
 `;
 
-export const particlesScene = createFullscreenScene("particles", "Particles", FRAG);
+export const particlesScene = createFullscreenScene(card.id, card.name, FRAG);

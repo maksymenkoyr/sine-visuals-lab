@@ -9,25 +9,25 @@
 //    centres sit at the quarter points -- so each tile shows what the whole
 //    picture looked like one frame ago, and each of *those* tiles shows the
 //    frame before that, and so on: the "fractal" look is nothing but a
-//    ping-pong feedback loop read back at a fixed offset every frame. Each
-//    generation fades toward the ground by glsl.ts's FEEDBACK_FADE, so the
-//    recursion settles back to plain ground after the coil has filled a
-//    frame. The tiling lives in screen space (the coil spins, the grid
-//    doesn't). glsl.ts's buildSceneFrag background branch has the
+//    ping-pong feedback loop read back at a fixed offset every frame. The
+//    texture holds coverage in alpha and no ground, so each generation fades
+//    to nothing (glsl.ts's FEEDBACK_FADE) and out before its tile's edge
+//    (TILE_FADE); the blit lays it over the graded ground. The figure drops a
+//    shadow on the copies. The tiling lives in screen space (the coil spins,
+//    the grid doesn't). glsl.ts's buildSceneFrag background branch has the
 //    tile-centre/rotation math; docs/scenes/coil.md's Measurements have
 //    where each number came from.
 // 2. The coil itself: nested copies of one silhouette G, each copy scaled
 //    down and rotated relative to the next (coilMotion.ts's ShapeParams —
 //    verm/lobeA/lobeB/wobble/twist), painted smallest-on-top. Per pixel,
-//    glsl.ts's findVisibleCopy marches outward through the stack (a fixed
-//    step count, then a bisection refine) to find the smallest copy that
-//    contains that pixel; its own log-scale, offset by the flow phase F and
-//    wrapped into one stripe period, picks the band colour off
-//    paletteRamp — the measured red-sharp/blue-sharp two-stop ramp
-//    (glsl.ts's own header has the hex sources).
+//    glsl.ts's findVisibleCopy marches outward through the stack to the
+//    smallest copy that contains that pixel; its own log-size, less how far
+//    the bands have streamed, picks the band colour off paletteRamp. Each band
+//    is lit as a rounded ridge from the upper left, and the bands too thin to
+//    draw, at the centre, open into light.
 //
-// State split: everything about *where the coil's timers are* (flow phase
-// F, outer log-size L/Ltarget, the reset morph, global spin) lives in
+// State split: everything about *where the coil's timers are* (the
+// streamed bands, log-size L/Ltarget, the kick, the reset morph, spin) lives in
 // coilMotion.ts as a pure, unit-tested module (tests/coil.test.ts) --
 // stepCoil() takes plain numbers (already resolved from settings + drives
 // down here) and returns the next CoilState, so none of that logic needs a
@@ -39,21 +39,13 @@
 // own output has to be sampled back as next frame's recursive background
 // (see render() below for why that rules out createFullscreenScene).
 //
-// Sync mapping (drives, not fixed couplings -- see drives.ts's header):
-// Flow (the flow-phase rate) reacts to the bass level by default -- the
-// ref's own "toothpaste squeezed outward" is a continuous stream, so a
-// level rather than a hit. Push shoves the flow forward on any hit -- a
-// single instant jump layered on top of the continuous stream. Breathe
-// (the partial fall-back) and New shape (the reset to a small fresh
-// silhouette) both default to the beat grid rather than raw hits, since the
-// reference's own breathing/reset cadence reads as periodic, not onset-
-// triggered; New shape's own cadence is a grid tick further divided in JS
-// (NEW_SHAPE_GRID_DIVISOR below) since src/audio/beatGrid.ts's coarsest
-// stop is two bars, short of the reference's own measured reset spacing.
-// Spin (global rotation) rides the treble level by default. Twist and
-// Stripes are plain scales (how wound the coil is, how many bands fit one
-// span) with nothing to react to; Colours blends toward the app's own
-// palette the way Silk's own "App palette" tint does (silk/index.ts).
+// Sync mapping (defaults; every one is a wire): Flow reads the bass level,
+// which also sets how large the coil may grow, so a song opens it and silence
+// lets it settle. A kick (Push) swells the figure, surges the bands and sends a
+// ring of light to the rim. Breathe (the partial fall-back) and New shape (the
+// reset) sit on the beat grid, since the reference's own cadence is periodic.
+// Spin rides the treble. At rest the figure keeps a slow turn, a crawl of
+// bands and a breath (REST_BREATH).
 import { NUM_BANDS } from "../../../audio/types.ts";
 import { createProgram, createFullscreenQuad, drawFullscreenQuad, type GLProgram } from "../../gl.ts";
 import type { SceneSetting } from "../../sceneSettings.ts";
@@ -62,131 +54,35 @@ import type { Scene, SceneContext } from "../../scene.ts";
 import { COMMON_UNIFORMS_GLSL, uploadCommonUniforms } from "../../sceneCommon.ts";
 import { PASSTHROUGH_DRIVES } from "../../drives.ts";
 import type { QualityPreset } from "../../quality.ts";
-import { buildSceneFrag, BLIT_FRAG, GROUND_RGB } from "./glsl.ts";
-import { createCoilState, stepCoil, coilTargetSize, newShapeDivisor, type CoilState } from "./coilMotion.ts";
+import { buildSceneFrag, stripePeriod, BLIT_FRAG } from "./glsl.ts";
+import { createCoilState, stepCoil, coilTargetSize, newShapeDivisor, shapeReach, L_BIG, L_SMALL, type CoilState } from "./coilMotion.ts";
+import { card, SETTINGS } from "./card.ts";
 
-const ID = "coil";
+const ID = card.id;
 
 // Offscreen render-target scale per quality preset -- the ping-pong pair is
 // sized off the canvas (capped here) rather than a fixed grid the way
 // petri.ts's sim is, because this scene's own output *is* the picture the
 // next frame samples back, not a decoupled simulation lattice.
-const TARGET_SCALE: Record<QualityPreset, number> = { high: 1, mid: 0.75, low: 0.55, floor: 0.4 };
-const MAX_TARGET_DIM = 1400;
+const TARGET_SCALE: Record<QualityPreset, number> = { high: 1.5, mid: 0.9, low: 0.55, floor: 0.4 };
+const MAX_TARGET_DIM = 2880;
 
 const DEG2RAD = Math.PI / 180;
 
-// Flow-rate shaping (index.ts's own authored constants -- the reference is
-// silent, so only the *streaming* look is measured, never a rate): floors
-// so the paste never fully freezes even with Flow low and no bass, scales
-// so Flow's own default plus a typical bass level land near the flow-phase
-// header's ~0.5 e-fold/s.
-const FLOW_FLOOR_PER_SEC = 0.15;
+// Silence keeps a crawl so the picture never freezes; the song brings the rest.
+const FLOW_FLOOR_PER_SEC = 0.05;
 const FLOW_GAIN = 1.2;
-const PUSH_JUMP_PER_UNIT = 0.35; // e-folds at Push = 1, a full-strength hit
-const BREATHE_DROP_PER_UNIT = Math.log(1.6 / 0.45); // Breathe = 1 falls back from L_BIG to a ~0.45 half-height coil, the ref's part-way fall-backs
-const SPIN_BASE_DEG_PER_SEC = 10; // matches the ref's measured global rotation at Spin = 1, no drive
-const SPIN_DRIVE_DEG_PER_SEC = 10; // extra at a full-strength drive reading
-
-// src/audio/beatGrid.ts's coarsest stop is two bars (BEAT_GRIDS' own
-// "twoBars"); New shape's own reference cadence is close to four times
-// that, so this file counts grid pulses itself rather than adding a scene-
-// only grid stop nothing else could reuse. This is the count at New shape's
-// default amount; coilMotion.ts's newShapeDivisor scales it with the slider
-// (right = more resets).
-const NEW_SHAPE_GRID_DIVISOR = 4;
-
-const SETTINGS: SceneSetting[] = [
-  // Form
-  {
-    key: "twist",
-    label: "Twist",
-    description: "How much each nested copy winds relative to the next — 0 leaves plain nested outlines, right winds them into a spiral",
-    group: "Form",
-    min: 0,
-    max: 1.5,
-    step: 0.05,
-    default: 1,
-  },
-  {
-    key: "stripes",
-    label: "Stripes",
-    description: "Band density — right packs more red/white/blue rings into the same span",
-    group: "Form",
-    min: 0.4,
-    max: 2.5,
-    step: 0.05,
-    default: 1,
-  },
-  // Motion
-  {
-    key: "flow",
-    label: "Flow",
-    description: "How fast the bands stream outward from the centre, like toothpaste being squeezed",
-    group: "Motion",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.5,
-    drive: { default: "anim.low" },
-  },
-  {
-    key: "push",
-    label: "Push",
-    description: "How far a hit shoves the flow forward in one jump, on top of the steady stream",
-    group: "Motion",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.5,
-    drive: { default: "feature.onset" },
-  },
-  {
-    key: "breathe",
-    label: "Breathe",
-    description: "How far the coil falls back before regrowing on the edge below — 0 leaves it growing without a fall-back",
-    group: "Motion",
-    min: 0,
-    max: 1.5,
-    step: 0.05,
-    default: 1,
-    drive: { default: { source: "beat", grid: 5 } },
-  },
-  {
-    key: "newShape",
-    label: "New shape",
-    description: "Resets to a small fresh silhouette every few grid ticks, peeling and spinning down over under a second — right resets more often, 0 turns resets off",
-    group: "Motion",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0.8,
-    drive: { default: { source: "beat", grid: 5 } },
-  },
-  // Look
-  {
-    key: "colours",
-    label: "Colours",
-    description: "How far the bands pull toward the app's own colour palette instead of the measured toothpaste red/white/blue",
-    group: "Look",
-    min: 0,
-    max: 1,
-    step: 0.05,
-    default: 0,
-  },
-  // Camera
-  {
-    key: "spin",
-    label: "Spin",
-    description: "How fast the whole picture rotates",
-    group: "Camera",
-    min: 0,
-    max: 2,
-    step: 0.05,
-    default: 1,
-    drive: { default: "anim.high" },
-  },
-];
+const FLOW_SILENT_SHARE = 0.1;
+/** What Flow and Spin read with nothing plugged in: a steady middle, so the
+ *  slider alone sets the pace. */
+const UNPLUGGED_LEVEL = 0.5;
+const BREATHE_DROP_PER_UNIT = L_BIG - L_SMALL; // Breathe = 1 falls back to the size a reset starts from
+const SPIN_BASE_DEG_PER_SEC = 3;
+const SPIN_DRIVE_DEG_PER_SEC = 22;
+const PUSH_SWELL = 0.25; // e-folds at a full push
+const KICK_RING_SEC = 0.4; // how long the ring of light lasts
+const REST_BREATH = 0.03; // e-folds, over REST_BREATH_SEC
+const REST_BREATH_SEC = 9;
 
 function settingFor(key: string): SceneSetting {
   const s = SETTINGS.find((x) => x.key === key);
@@ -255,10 +151,10 @@ function createCoilScene(): Scene {
     if (status !== gl.FRAMEBUFFER_COMPLETE) {
       throw new Error(`coil: framebuffer incomplete (0x${status.toString(16)})`);
     }
-    // Init/resize: clear to the ground colour, then seed a full mip chain
+    // Init/resize: clear to nothing, then seed a full mip chain
     // so the very first frame's background sample (LINEAR_MIPMAP_LINEAR at
     // lod 1.0 — see glsl.ts) doesn't hit an incomplete texture.
-    gl.clearColor(GROUND_RGB[0], GROUND_RGB[1], GROUND_RGB[2], 1);
+    gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.generateMipmap(gl.TEXTURE_2D);
     return { tex, fbo };
@@ -279,9 +175,7 @@ function createCoilScene(): Scene {
   }
 
   return {
-    id: ID,
-    name: "Coil",
-    settings: SETTINGS,
+    ...card,
 
     init(ctx: SceneContext) {
       const { gl } = ctx;
@@ -313,42 +207,41 @@ function createCoilScene(): Scene {
       const flowAmount = resolveSceneSetting(ID, settingFor("flow"));
       const pushAmount = resolveSceneSetting(ID, settingFor("push"));
       const breatheAmount = resolveSceneSetting(ID, settingFor("breathe"));
-      const newShapeAmount = resolveSceneSetting(ID, settingFor("newShape"));
+      const newShapeStep = resolveSceneSetting(ID, settingFor("resets"));
       const spinAmount = resolveSceneSetting(ID, settingFor("spin"));
       const twistAmount = resolveSceneSetting(ID, settingFor("twist"));
 
-      const flowLevel = drives.value("flow", anim.low);
-      const flowRatePerSec = FLOW_FLOOR_PER_SEC + flowAmount * FLOW_GAIN * (0.3 + 0.7 * clamp01(flowLevel));
+      const flowLevel = clamp01(drives.value("flow", anim.low, UNPLUGGED_LEVEL));
+      const flowRatePerSec =
+        FLOW_FLOOR_PER_SEC + flowAmount * FLOW_GAIN * (FLOW_SILENT_SHARE + (1 - FLOW_SILENT_SHARE) * flowLevel);
 
-      const pushFired = drives.fired("push", anim.onset) && pushAmount > 0.02;
-      const pushJump = pushAmount * PUSH_JUMP_PER_UNIT * drives.value("push", anim.beatPulse);
+      const pushFired = drives.fired("push", anim.song.kickOnset);
+      const breatheFired = drives.fired("breathe", anim.onset) && breatheAmount > 0.02;
 
-      const breatheGridFired = drives.fired("breathe", anim.onset) && breatheAmount > 0.02;
-
-      // New shape's own reference cadence (~4x a two-bar grid tick at its
-      // default amount — see this file's header) divides the grid pulse
-      // itself down in JS, since beatGrid.ts's own stops top out at two
-      // bars; a lower amount waits for more ticks, a higher one for fewer.
+      // The beat grid's coarsest stop is two bars, so slower steps count its
+      // pulses here.
       let newShapeFired = false;
-      if (newShapeAmount > 0.02 && drives.fired("newShape", anim.onset)) {
-        newShapePulses++;
-        const resetEvery = newShapeDivisor(newShapeAmount, settingFor("newShape").default, NEW_SHAPE_GRID_DIVISOR);
-        if (newShapePulses >= resetEvery) {
-          newShapePulses = 0;
-          newShapeFired = true;
-        }
+      const newShapeEdge = drives.fired("resets", anim.onset);
+      const resetEvery = newShapeDivisor(newShapeStep);
+      if (resetEvery > 0 && newShapeEdge && ++newShapePulses >= resetEvery) {
+        newShapePulses = 0;
+        newShapeFired = true;
       }
 
-      const spinLevel = drives.value("spin", anim.high);
+      const spinLevel = clamp01(drives.value("spin", anim.high, UNPLUGGED_LEVEL));
       const spinRateDegPerSec = spinAmount * (SPIN_BASE_DEG_PER_SEC + SPIN_DRIVE_DEG_PER_SEC * spinLevel);
+
+      const period = stripePeriod(resolveSceneSetting(ID, settingFor("stripes")));
 
       state = stepCoil(state, {
         dt,
         flowRatePerSec,
+        twistAmount,
+        level: flowLevel,
         pushFired,
-        pushJump,
-        breatheFired: breatheGridFired,
-        breatheDrop: BREATHE_DROP_PER_UNIT * breatheAmount,
+        pushAmount: pushAmount * drives.hitSize("push"),
+        breatheFired,
+        breatheDrop: BREATHE_DROP_PER_UNIT * breatheAmount * drives.hitSize("breathe"),
         newShapeFired,
         spinRateDegPerSec,
       });
@@ -368,7 +261,9 @@ function createCoilScene(): Scene {
       // per-pixel math (lMin, aspect) needs the texture it's actually
       // writing, not the canvas uploadCommonUniforms assumed.
       sceneProg.setV2("uResolution", targetW, targetH);
-      sceneProg.setF("uF", state.F);
+      sceneProg.setF("uStreamed", state.bands % 1);
+      sceneProg.setF("uWound", state.wound % (Math.PI * 2));
+      sceneProg.setF("uPeriod", period);
       sceneProg.setF("uL", state.L);
       sceneProg.setF("uSpinAngle", state.spinDeg * DEG2RAD);
       sceneProg.setF("uShapeBaseAngle", state.shape.baseAngle);
@@ -378,6 +273,11 @@ function createCoilScene(): Scene {
       sceneProg.setF("uShapeWobble", state.shape.wobble);
       sceneProg.setF("uShapeTwist", effectiveTwist);
       sceneProg.setF("uShapeArmsBlend", state.shape.armsBlend);
+      sceneProg.setF("uShapeReach", shapeReach(state.shape));
+      const breath = REST_BREATH * Math.sin((anim.timeSec / REST_BREATH_SEC) * Math.PI * 2);
+      sceneProg.setF("uSwell", breath + PUSH_SWELL * state.push);
+      sceneProg.setF("uKick", state.pushSize * Math.max(0, 1 - state.pushAge / KICK_RING_SEC));
+      sceneProg.setF("uKickAge", state.pushAge);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, readTarget.tex);
       gl.uniform1i(scenePrevLoc, 0);
@@ -392,6 +292,8 @@ function createCoilScene(): Scene {
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
       blitProg.use();
+      blitProg.setV4("uViewport", viewport.x, viewport.y, viewport.w, viewport.h);
+      blitProg.setF("uAspect", targetW / Math.max(targetH, 1));
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, writeTarget.tex);
       gl.uniform1i(blitFrameLoc, 0);

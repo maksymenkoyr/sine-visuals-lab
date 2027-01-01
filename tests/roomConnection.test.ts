@@ -110,6 +110,7 @@ beforeEach(() => {
   win = Object.assign(new FakeTarget(), { localStorage: realStore as Storage });
   doc = new FakeTarget();
   vi.stubGlobal("WebSocket", FakeSocket);
+  vi.stubGlobal("fetch", async () => new Response("expected websocket", { status: 426 }));
   vi.stubGlobal("window", win);
   vi.stubGlobal("document", doc);
   vi.stubGlobal("location", { hostname: "localhost", origin: "https://localhost:5173" });
@@ -279,7 +280,7 @@ describe("a reconnecting connection", () => {
       const before = FakeSocket.instances.length;
       let waited = 0;
       while (FakeSocket.instances.length === before) {
-        vi.advanceTimersByTime(50);
+        await vi.advanceTimersByTimeAsync(50);
         waited += 50;
       }
       gaps.push(waited);
@@ -436,8 +437,45 @@ describe("a reconnecting connection", () => {
     const conn = new RendererConnection("ABCD", { reconnect: true });
     last().drop();
     conn.close();
-    vi.advanceTimersByTime(RECONNECT_MAX_MS * 5);
+    await vi.advanceTimersByTimeAsync(RECONNECT_MAX_MS * 5);
     expect(FakeSocket.instances).toHaveLength(1);
+  });
+
+  it("on a used-up day is off until it ends, whatever the page does meanwhile, then dials again", async () => {
+    vi.setSystemTime(Date.parse("2026-12-22T22:00:00Z"));
+    const midnight = Date.parse("2026-12-23T00:00:00Z");
+    const ask = vi.fn(async () => new Response("Error 1027", { status: 429 }));
+    vi.stubGlobal("fetch", ask);
+    const { ControllerConnection } = await loadRoom();
+    const conn = new ControllerConnection("ABCD", { auth: { roomKey: KEY }, reconnect: true });
+    const states: string[] = [];
+    conn.onState((s) => states.push(s));
+    last().drop();
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    doc.dispatch("visibilitychange");
+    win.dispatch("online");
+    expect(states).toEqual(["closed", "off"]);
+    expect(conn.offUntil).toBe(midnight);
+    expect(FakeSocket.instances).toHaveLength(1);
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(String((ask.mock.calls as unknown[][])[0]![0])).not.toContain(KEY);
+
+    await vi.advanceTimersByTimeAsync(61 * 60_000);
+    last().open();
+    expect(states).toEqual(["closed", "off", "connecting", "open"]);
+    expect(conn.offUntil).toBeNull();
+    expect(FakeSocket.instances).toHaveLength(2);
+  });
+
+  it("without the reconnect option asks nothing", async () => {
+    const ask = vi.fn(async () => new Response("Error 1027", { status: 429 }));
+    vi.stubGlobal("fetch", ask);
+    const { RendererConnection } = await loadRoom();
+    const conn = new RendererConnection("ABCD");
+    last().drop();
+    await vi.advanceTimersByTimeAsync(RECONNECT_MAX_MS * 5);
+    expect(conn.state).toBe("closed");
+    expect(ask).not.toHaveBeenCalled();
   });
 
   it("a socket that cannot even be created is retried, not thrown", async () => {
@@ -454,10 +492,10 @@ describe("a reconnecting connection", () => {
     last().open();
     fail = true;
     last().drop();
-    vi.advanceTimersByTime(RECONNECT_MAX_MS * 1.3);
+    await vi.advanceTimersByTimeAsync(RECONNECT_MAX_MS * 1.3);
     expect(conn.state).toBe("closed");
     fail = false;
-    vi.advanceTimersByTime(RECONNECT_MAX_MS * 1.3);
+    await vi.advanceTimersByTimeAsync(RECONNECT_MAX_MS * 1.3);
     expect(conn.state).toBe("connecting");
   });
 });
@@ -732,6 +770,8 @@ describe("messages", () => {
       bpm: 120,
       onsetPhase: 0,
       level: 0.3,
+      hats: 0,
+      lead: 0,
     };
     last().receive(encodeFeatureFrame(frame, Date.now()));
     expect(conn.msSinceLastFrame).toBeLessThan(1000);
@@ -746,6 +786,8 @@ const FRAME = {
   bpm: 0,
   onsetPhase: 0,
   level: 0,
+  hats: 0,
+  lead: 0,
 };
 
 function binaries(sock: FakeSocket): ArrayBuffer[] {
@@ -965,9 +1007,33 @@ describe("sendFrame", () => {
     const host = new HostConnection("ABCD");
     last().open();
     roster(last(), [
-      { deviceId: "first", role: "host", scene: "", palette: "" },
       { deviceId: host.deviceId, role: "host", scene: "", palette: "" },
+      { deviceId: "tv", role: "renderer", scene: "", palette: "" },
     ]);
+    vi.advanceTimersByTime(40);
+    host.sendFrame(FRAME);
+    expect(binaries(last())).toHaveLength(1);
+  });
+
+  it("puts nothing on the wire in a legacy room while its roster lists no renderer", async () => {
+    const { HostConnection } = await loadRoom();
+    const host = new HostConnection("ABCD");
+    last().open();
+    const me = { deviceId: host.deviceId, role: "host", scene: "", palette: "" };
+    roster(last(), [me, { deviceId: "other", role: "host", scene: "", palette: "" }]);
+    for (let i = 0; i < 5; i++) {
+      vi.advanceTimersByTime(40);
+      host.sendFrame(FRAME);
+    }
+    expect(binaries(last())).toHaveLength(0);
+    expect(host.msSinceLastFrame).toBeLessThan(1000);
+
+    roster(last(), [me, { deviceId: "tv", role: "renderer", scene: "", palette: "" }]);
+    vi.advanceTimersByTime(40);
+    host.sendFrame(FRAME);
+    expect(binaries(last())).toHaveLength(1);
+
+    roster(last(), [me]);
     vi.advanceTimersByTime(40);
     host.sendFrame(FRAME);
     expect(binaries(last())).toHaveLength(1);

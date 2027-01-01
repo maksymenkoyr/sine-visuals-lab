@@ -1,33 +1,36 @@
 # Shards (`shards`)
 
-A close cluster of flat-colour, extruded triangular plates — big panels, thin
-blades, small fragments — on a star field, hard-cutting to a new arrangement
-on a beat. Between cuts the plates extend along their own axes and the camera
-rolls slowly clockwise. On main, registered as a draft scene.
+A close cluster of solid, extruded triangular plates — big panels, thin
+blades, chunky fragments — on a star field, hard-cutting to a new arrangement
+on each bar. Inside a shot every kick drives the plates out along their own
+axes and lights them, and the loudness turns the view. Released.
 
 ## Where the code is
 
 - `src/render/scenes/shards/layout.ts` — the pure side, tested by
   `tests/shards.test.ts`: `buildCluster`/`makeShard` (seeded cluster from a
   `ClusterOptions`), `randomCamera`/`cameraBasis`, the cut chooser (`CUT`,
-  `pickCut`), `advanceShards` (applies a cut, grows shards, spins/dollies the
-  camera), and the prism index arithmetic (`faceOf`/`cornerOf`) mirrored in
-  the shader so a test can pin it.
+  `pickCut`), `settle` and what it calls (how a shot is framed and coloured:
+  `clearCamera`, `fillFrame`, `coverage`, `balanceColours`), `advanceShards`
+  (applies a cut, eases the push, turns the view), and the prism index
+  arithmetic (`faceOf`/`cornerOf`) mirrored in the shader so a test can pin it.
 - `src/render/scenes/shards/glsl.ts` — the material: one attribute-less
   instanced triangular prism (corner from `gl_VertexID`, shard from
-  `gl_InstanceID` via `uShardA`–`uShardD`), flat per-face colour with a tip
-  gradient, dark extrusion sides, a pixel-measured rim, the star-field
-  ground, the bloom blur and composite.
-- `src/render/scenes/shards/index.ts` — the `Scene`: settings (`SETTINGS`),
-  the full-res sharp target with its own depth renderbuffer plus the
-  half-res blur pair, `CUT_LISTENER` wiring, `options()` building an
-  `AdvanceOptions` from resolved settings each frame.
+  `gl_InstanceID` via `uShardA`–`uShardD`), a graded face, lit sides, depth
+  fade, a pixel-measured rim, and the star-field ground.
+- `src/render/scenes/shards/card.ts` — the scene's card, loaded with the page: id,
+  name, `SETTINGS` (exported for the body; its cut-mode options come from
+  `layout.ts`), the `gallery` record and `loadBody`. The body spreads the card,
+  so the registered settings are the body's own objects.
+- `src/render/scenes/shards/index.ts` — the body, loaded after first paint: the
+  `Scene`, the multisampled target and its resolve into the canvas,
+  `CUT_LISTENER` wiring, `options()` building an `AdvanceOptions` from resolved
+  settings each frame.
 - Plugs into `src/render/beatListener.ts` for its cut trigger (`CUT_LISTENER`,
   `cutSource`) — the shared trigger+hold+refractory module, of which Shards
   was the first migration — and into `src/render/autoTune.ts`
-  (`resolveSceneSetting`) for Density/Extend/Spin/Bloom's `auto` weights. Its
-  bloom chain and empty-VAO instancing pattern follow the idioms set by
-  `powder.ts` and `ambience.ts`; Tessera's lattice/camera code later followed
+  (`resolveSceneSetting`) for Density/Push/Spin's `auto` weights. Its
+  empty-VAO instancing follows `ambience.ts`; Tessera's lattice/camera code later followed
   Shards' own idioms in turn.
 
 ## References
@@ -116,48 +119,106 @@ bpm, 13 beats):
   never reaches them; the drift eases to a hold. (3) The bloom path's
   depth renderbuffer is 24-bit (it was 16-bit with a far plane of 80 —
   the same near-coplanar z-fight Tessera hit).
+- 2026-10-11 — Sampler units now go through `GLProgram.setI`; the file's own location cache and its clears are gone. Nothing visible changed: headless before/after shots look the same. (#349)
+- 2026-10-24 — Id, name, settings and gallery record moved to `src/render/scenes/shards/card.ts`, so the scene's code loads after the page's first paint. Nothing visible changed. (#536)
+- 2026-10-30, #802: Cut on's "Bass hit" option now follows the Kick and is
+  named "Kick"; its index is unchanged.
+  - tune-real on a real song (around-the-world) then silence, main → this
+    change: song change median 1.44 → 1.35, p95 28.14 → 31.50; silence
+    median 1.45 → 1.43, p95 1.91 → 1.88; hits a minute on the song 408 →
+    422, in silence 0 → 0; main's bass / mid / treble lanes 140 / 138 /
+    242 a minute against kick / clap / hats / chord 110 / 44 / 276 / 116.
+
+- **2026-12-23 (scene factory, #913):** the scene was a strong poster that ignored
+  the song between cuts, often one yellow sheet, with five controls nobody
+  could see working. The owner, 2026-12-22, about all their scenes: "some
+  controls are unneded. some have bad range either to narrow or to wide and
+  default setup is behind"; "delete useles controls".
+  - Controls, 13 to 9 (8 in plain view, Thickness under advanced). Cut: Bloom
+    (2% change; its three passes went too, the shared Finish glows instead),
+    Stars (1%), Recolour (it only reshuffled the random sequence; recolour cuts
+    stay at the old default share) and Dolly (Distance is the one distance
+    control; the recede is built in and follows the loudness). Extend is now
+    Push, on the Kick wire. Spin got a Level wire. Ranges of Density, Distance,
+    Rim and Thickness cover only what is worth visiting.
+  - Cut on starts at Bars: a push can only be seen in a shot that is held.
+    Every beat is one click away and its cuts hold up as pictures too.
+  - Every shot is composed at the cut (`settle`): no piece reaches the eye at
+    any Distance, Push or turn, no plate hides the others, the cluster fills
+    about a third of the frame, and yellow, rose and blue/violet are all there.
+    This replaces the reference's yellow share. Green is gone. A plate whose
+    axis pointed at the camera drew as a bar across the frame, which no turn of
+    its normal could fix, so its axis is tilted (`POINTS_AT_EYE`).
+  - Plates are lit as solids: a deep end of their own hue at the base (`DEEP`),
+    lit sides, depth fade, a rim that flares with the push. Without kicks they
+    dim to dark plates with coloured outlines (`warmth`), so silence looks
+    different from the song.
+  - Edges had teeth, because the canvas has no antialiasing: the scene draws
+    into a multisampled target now.
+  - Tried and taken out: moving the camera back whenever a plate came too near
+    (the cluster became a toy in a dark room; the piece moves back instead);
+    near-black deep colours (muddy, yellow went brown); dimming silence by
+    plain darkening (olive); spikes placed anywhere (hidden among the plates,
+    Blades changed little; they start at the middle now); Finish at 0.2 (not
+    visible) and 0.5 (no better than 0.35).
+  - Fast check, song against silence 0.7x to 19.1x. Before, then after:
+
+    | Scene | Frame used | Song against silence | After a kick | Lightness | Energy | Flashes/s | Verdict |
+    |---|---|---|---|---|---|---|---|
+    | shards | 77% | 0.7x | +113% | 30% | 0.31 | 2 | moves 0.7 times as much with a song as in silence, wants 2 |
+    | shards | 78% | 19.1x | +76% | 26% | 0.55 | 0 | pass |
+
+  - Two blind judges, shown both versions unlabelled, chose the new look (88 %
+    and 92 % sure); a third scored it 27 of 32 on the bar, against 22. What the
+    old one did better: bolder jumps of camera and scale, and a silence that
+    stayed bright and visibly turned.
+  - tune-real, a 117 bpm song then silence: change median 3.08 against 0.55,
+    p95 9.42 against 0.67 (14.1x); hits a minute 390 against 0, kicks 99
+    against 0.
+  - GPU, `gpu-bench` at 3024x1890, nine interleaved rounds on a busy machine,
+    median of the ratios to the old version: 1.0 with two samples (what a
+    canvas this tall gets), 1.17 with four, 0.44 with none. The Finish is not in
+    these figures.
+  - Review: shots are composed from the pieces as built, for the frame's own shape:
+    camera jumps don't wear a cluster down, portrait gets no single-colour sheet.
+    Spikes pointing at the eye stop creeping in time, Density on Auto waits for a
+    cut, wires count to 1, a typed Distance or Push can't put the eye in a plate.
+    A look saved before this entry opens as another picture.
 
 ## Tuning notes
 
 - Cut on (`cutMode`) has three positions: Every beat and Bars both read the
   broadband beat edge (Bars only cuts once a bar once tempo lock holds,
   otherwise it falls back to the raw beat — see `beatListener.ts`'s
-  `sourceEdge`); Bass hits reads the low band instead, for a track whose
-  broadband onset is too busy. The reference matches Every beat.
+  `sourceEdge`); Kick reads the kick, for a track whose broadband onset is too
+  busy. The reference cuts on every beat.
   `CUT_LISTENER`'s hold is a beat-fraction hold once `lockMin` is cleared,
   falling back to a flat seconds-based hold otherwise, floored by
   `CUT_REFRACTORY_SEC`. `FORM_REBUILD_STEP` is the threshold past which a
   Form slider (Density/Spread/Blades) drag rebuilds the cluster immediately
-  rather than waiting for the next cut.
+  rather than waiting for the next cut. Density on Auto always waits.
   Density's `auto` weight is deliberately the only heavy one (see
   `SETTINGS`), which is exactly what forced the `FORM_REBUILD_STEP` fix.
-- Judge the look by regime: most of the time it should read like Regime 1
-  (dark ground, yellow-dominant lit cluster); occasional backdrop cuts
-  should read like Regime 2 (a lit dark-magenta ground plate behind the
-  cluster, warmer palette). If bloom looks like it's washing the whole frame
-  toward one hue, check `BLOOM_THRESHOLD` before touching Bloom itself.
-- At floor quality (`ctx.quality.bloomPasses === 0`), the scene skips the
-  sharp/blur/composite chain entirely and draws straight to the default
-  framebuffer — cheaper, but no halo.
-- Real-music validation has only gone as far as the reference's own 4.5 s
-  clip and the synthetic/headless shoot runs from PR #105 and #118's
-  checks; no longer real-song run has been logged.
+- Judge the look on twenty cuts in a row, not on one: each is a new picture and
+  the worst is what people remember. `npm run scene-check -- shards --stills
+  1,3,5,…` draws them. Each should show one sharp cluster of solid plates in
+  three colour families on a dark ground, some with the dark-magenta plate
+  behind.
+- `PLATE_MAX_LIT` and `LIT_WANTED` (`layout.ts`) decide most of a shot: the
+  first keeps one plate from hiding the rest, the second how near the camera
+  stands.
+- At floor quality (`ctx.quality.bloomPasses === 0`) the scene draws straight to
+  the canvas: no antialiasing, and the shared Finish is off there too.
 
 ## Known issues and next steps
 
-- Camera distance occasionally lands close enough that one plate fills the
-  frame (dolly/distance ranges in `layout.ts`'s `randomCamera` and
-  `index.ts`'s `distance` setting are candidates to revisit).
-- Reference rims glow a little more than ours at the measured e-fold.
-- The "brightest right after the cut, then recede" hypothesis (`frontLargest`
-  placing the largest panel nearest the camera, `dollyRate` receding it) is
-  modelled but was never independently verified against the reference.
-- No validation run has gone beyond the reference's 4.5 s clip on a real
-  song.
-- PR #130 ("Drives: every reactive setting picks what it reacts to") is open
-  on main and is a global change across every scene's reactive settings —
-  worth checking whether it touches Shards' `auto` weights or `cutMode`
-  wiring once it lands.
+- About one shot in four hundred has only a trace of the third colour family: every
+  piece that could take it is hidden or too small.
+- Named layouts (fan, ring, tunnel) would give a longer song more variety than
+  a new pile each bar. Not started.
+- The antialiased path relies on the browser resolving RGB samples into the
+  canvas. Checked in Chromium only; where it is refused, one frame is lost and
+  the scene goes on without antialiasing (`present` in `index.ts`).
 
 ## Materials
 
@@ -170,7 +231,8 @@ The reference media for these bundles (video, frames, audio, the images built fr
   `&bpm=161` to sit closer to the reference's tempo).
 - Re-run the reference comparison with `/ref`'s shoot step
   (`tools/ref-shoot.mjs`) against the `AcUcijyvpVc` bundle to re-check the
-  compare sheet the four PR #105 fixes were built from.
+  compare sheet the four PR #105 fixes were built from. Colour shares, framing
+  and lighting are our own since 2026-12-23 and won't match it.
 - Gotcha carried from the design log: a raw per-frame read of a Form
   setting must go through `resolveSceneSetting`, never a direct getter — a
   raw read re-stomps an auto-tuned slider back to manual (see
@@ -191,3 +253,4 @@ The reference media for these bundles (video, frames, audio, the images built fr
   the shared trigger+hold+refractory module; migrates Shards' cut onto it
   (`CUT_LISTENER`, `cutSource`), removing the free-run fallback so the scene
   stops cutting in silence; adds Cut-on signal pills.
+- 2026-10-22 — Labels only (#656): the Cut on option reads "Bass hit", the same name as its input; the setting stores the position, so saved looks keep it.
