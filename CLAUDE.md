@@ -13,9 +13,6 @@ A browser-based, real-time WebGL2 audio visualizer.
   variable that holds them ("the dials in `MUSIC_DIALS`", not "the seven
   dials"). Dated notes (`docs/status.md`, a scene record's measurements and
   dated decisions) are the exception.
-- Keep answers short: at most five plain lines, deeper only into the part I
-  pick. When I ask why or what something means, answer and stop: no edits,
-  plans or artifacts unless I ask.
 - Never sign off how a scene reacts on synthetic audio alone: run
   `tools/tune-real.mjs` (a real song, then silence) and report its table.
 - The repo is AGPL-3.0-or-later. New dependencies must be permissively
