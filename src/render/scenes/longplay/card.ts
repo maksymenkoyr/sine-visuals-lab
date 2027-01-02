@@ -114,6 +114,7 @@ export const LONGPLAY_SETTINGS: SceneSetting[] = [
 export const card: SceneCard = {
   id: "longplay",
   name: "Long Play",
+  energy: 0.7,
   settings: LONGPLAY_SETTINGS,
 };
 

@@ -55,6 +55,7 @@ export const PRIVATE_KEYS: ReadonlySet<string> = new Set([
   // Desk or classic layout (ui/deskPref.ts): only the main window has a desk.
   "vibe.deskOn",
   "vibe.recordAspect",
+  "vibe.homeScreenOffered",
   "vibe.quality",
   "vibe.powerMode",
   "vibe.output.quality",

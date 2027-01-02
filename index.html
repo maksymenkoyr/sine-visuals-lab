@@ -103,15 +103,18 @@
         height: 100%;
         touch-action: none;
       }
-      /* The height the scene's own buttons take at the bottom edge, for all that
-       * stands above them (the panel and its toast too, src/ui/controlsTheme.ts):
-       * one row, or two where #fxBar has no room between the corners. */
+      /* The height the scene's own buttons take at the bottom edge: one row, or
+       * two where #fxBar has no room between the corners. --bottom-rows adds the
+       * song bar's (src/ui/songBar.ts), for all that stands above them (the panel
+       * and its toast too, src/ui/controlsTheme.ts). */
       :root {
-        --bottom-rows: 58px;
+        --button-rows: 58px;
+        --song-row: 0px;
+        --bottom-rows: calc(var(--button-rows) + var(--song-row));
       }
       @media (max-width: 900px) {
         :root {
-          --bottom-rows: 102px;
+          --button-rows: 102px;
         }
       }
       /* While a pop-out output is open the scene here is only a preview
@@ -304,7 +307,7 @@
       #sceneVersion {
         display: none;
         margin-left: 8px;
-        font: 400 11px/36px "Share Tech Mono", ui-monospace, monospace;
+        font: 400 11px/24px "Share Tech Mono", ui-monospace, monospace;
         letter-spacing: 0.1em;
         color: rgba(255, 255, 255, 0.45);
         white-space: nowrap;
@@ -630,7 +633,7 @@
       #fxBar {
         position: fixed;
         left: 50%;
-        bottom: calc(var(--bottom-rows) - 42px);
+        bottom: calc(var(--button-rows) - 42px);
         transform: translateX(-50%);
         z-index: 6;
         display: none;
@@ -723,9 +726,8 @@
         opacity: 0;
         pointer-events: none;
       }
-      /* Tap-to-start-audio prompt. One or two buttons live inside — mic-only
-       * where display capture isn't offered, or a Mic/Screen choice where it
-       * is (see app.ts's refreshAudioPromptButtons). Column layout so
+      /* Tap-to-start-audio prompt. Its buttons are the sources this browser
+       * offers (see app.ts's refreshAudioPromptButtons). Column layout so
        * #audioPromptGuide can sit under the button row.
        *
        * Restyled to the same hairline/square-corner language as the gallery
@@ -882,12 +884,17 @@
       }
       /* Filled from DISPLAY_SHARE_GUIDE (src/audio/sourcePref.ts), which owns
        * this copy; shown only where the Screen button is offered. */
-      #audioPromptGuide {
+      #audioPromptGuide,
+      #audioPromptProblem {
         margin: 0;
         max-width: min(420px, 88vw);
         text-align: center;
         font: 400 12px/1.45 system-ui, sans-serif;
         color: rgba(255, 255, 255, 0.72);
+      }
+      #audioPromptProblem {
+        font-size: 13px;
+        color: #f9b96c; /* BANDS_AMBER, controlsTheme.ts */
       }
 
       /* A page that follows another device (app.ts's syncEars toggles
@@ -942,7 +949,7 @@
   <body>
     <h1 class="sr-only">Sine Visuals Lab — a free online music visualizer</h1>
     <p class="sr-only">
-      Pick a scene from the gallery and let your microphone or a shared screen drive it — every
+      Pick a scene from the gallery and let your microphone, a shared screen or a song file drive it — every
       setting can react to the music: the beat, the tempo, the bass, the brightness of the sound.
       Runs entirely in the browser; nothing to install.
     </p>
@@ -1002,7 +1009,9 @@
         <span id="audioPromptLabel" hidden><span class="apHintText">Pick a source to start</span><span class="apHintArrow">›</span></span>
         <button id="audioPromptMicBtn"><span class="apDot"></span><span id="audioPromptMicLabel">Tap to enable mic</span></button>
         <button id="audioPromptDisplayBtn" hidden><span class="apDot"></span><span>Screen</span></button>
+        <button id="audioPromptSongBtn" title="Play a song from this device, or drop it anywhere on the page"><span class="apDot"></span><span>Song file</span></button>
       </div>
+      <p id="audioPromptProblem" role="alert" hidden></p>
       <p id="audioPromptGuide" hidden></p>
     </div>
     <script type="module" src="/src/app.ts"></script>

@@ -318,7 +318,7 @@ export function createSidecar(deps: SidecarDeps): Sidecar {
     const name = deps.liveName();
     if (ui.liveName.textContent !== name) ui.liveName.textContent = name;
     const cfg = deps.autopilot();
-    ui.pill.textContent = `AUTOPILOT · every ${cfg.everyBars} bars`;
+    ui.pill.textContent = cfg.plays === "scenes" ? "AUTOPILOT · scenes with the song" : `AUTOPILOT · every ${cfg.everyBars} bars`;
     ui.pill.classList.toggle("on", cfg.on);
     const ex = deps.expansion;
     const v = ex.get();

@@ -17,6 +17,10 @@
  *   there (`glideMs`, ignored by the room's storage, relayed beside the
  *   patch) — but only within one scene: a scene change always switches at
  *   once, so a glide is never asked for when the patch names a scene.
+ *   `playScene` (Autopilot's change with the song) may name one, and there
+ *   `glideMs` is how long the screens' crossfade takes. From a device that
+ *   holds another look it sends the scene alone, so its ack settles nothing:
+ *   `changedBy` stays, and with it the offer to Take Main.
  * - **Someone else plays.** A device that was *on air* (its look equals the
  *   Main that just got replaced) follows: `apply` shows the new Main, glide
  *   hint included, so a remote's panel always starts from what the screens
@@ -24,7 +28,10 @@
  *   `changedBy` (the bar says MAIN CHANGED BY <name>); `take` drops its edits
  *   and shows Main. A device whose roster screen is `own` never applies Main
  *   and never reports a change — it keeps its look but can still Play. `main`
- *   and `off` follow alike.
+ *   and `off` follow alike. A shelf (syncedStores.ts's SHELF_KEYS: the Set's
+ *   pads, Autopilot's dials) never makes a look differ, so a device can be on
+ *   air with a pad it has added and not played. Following keeps what was
+ *   changed here, unless that shelf changed in the room as well (`follow`).
  * - **Joining.** The first snapshot of a connection decides: a non-owner
  *   applies an existing Main at once (as a phone always did); the room's owner
  *   (the laptop) keeps its own look and just reads "not on air"; in a room with
@@ -85,6 +92,7 @@ import {
 import type { ScreenUse } from "../../server/roomDevices.ts";
 import { createLookReplica } from "./lookSync.ts";
 import { DEFAULT_OUTPUT_PARAMS, stateKey } from "./outputSync.ts";
+import { SHELF_KEYS } from "./syncedStores.ts";
 
 /** How often `tick` re-reads the device's look to recompute "on air". Same
  *  cadence as the pop-out's LOOK_POLL_MS (outputBridge.ts). */
@@ -134,6 +142,13 @@ export interface MainPlay {
    *  for); null when there is nothing to send, Main isn't known yet or the
    *  socket is down. A glide is only asked for within one scene. */
   play(glideMs?: number): "sent" | "glide" | null;
+  /** The scene Main shows, our patches in flight included; null before it is
+   *  known or while it has none. */
+  mainScene(): string | null;
+  /** Changes Main's scene over `lengthMs`: with `whole` as part of this
+   *  device's look, which shows it too, otherwise the scene alone. The one
+   *  patch with a scene that carries a length. */
+  playScene(scene: string, lengthMs: number, whole: boolean): void;
   /** Drops this device's edits: applies Main, clears changedBy. */
   take(): void;
   status(): MainPlayStatus;
@@ -166,12 +181,16 @@ export function createMainPlay(opts: MainPlayOptions): MainPlay {
   /** A snapshot has ever arrived on this page: later ones are resyncs. */
   let seen = false;
   let seq = 0;
-  /** Patches sent and not yet acked, oldest first. */
-  let inflight: { n: number; patch: LookPatch }[] = [];
+  /** Patches sent and not yet acked, oldest first. `whole`: once applied, Main
+   *  is this device's look. */
+  let inflight: { n: number; patch: LookPatch; whole: boolean }[] = [];
   let changedBy: string | null = null;
   /** After an apply: the Main it showed and the key of what the device then
    *  held (see the header). */
   let anchor: { mainKey: string; shownKey: string } | null = null;
+  /** Main's shelves as this device last took or played them: one that reads
+   *  otherwise here was changed here. */
+  const shelves = new Map<string, string | undefined>();
   let needSnapshot: (() => void) | null = null;
   /** A lookGet has been asked for and no snapshot has answered yet. */
   let asked = false;
@@ -226,6 +245,29 @@ export function createMainPlay(opts: MainPlayOptions): MainPlay {
     changedBy = null;
   }
 
+  function noteShelves(main: LookDoc | null): void {
+    for (const key of SHELF_KEYS) shelves.set(key, main?.storage[key]);
+  }
+
+  /** Shows all of Main, whatever was changed here. */
+  function adopt(main: LookDoc): void {
+    noteShelves(main);
+    show(main);
+  }
+
+  /** Shows a Main someone else played, less the shelves changed only here. */
+  function follow(main: LookDoc, glideMs?: number): void {
+    const own = opts.capture().storage;
+    const storage = { ...main.storage };
+    for (const key of SHELF_KEYS) {
+      const had = shelves.get(key);
+      if (own[key] === had || main.storage[key] !== had) shelves.set(key, main.storage[key]);
+      else if (own[key] === undefined) delete storage[key];
+      else storage[key] = own[key]!;
+    }
+    show({ ...main, storage }, glideMs);
+  }
+
   function askForSnapshot(): void {
     if (asked) return;
     asked = true;
@@ -246,17 +288,17 @@ export function createMainPlay(opts: MainPlayOptions): MainPlay {
     if (!known) return null;
     const diff = diffLook(projected(), opts.capture());
     if (!diff) return null;
-    return sendPatch(diff, glideMs);
+    return sendPatch(diff, true, diff.scene === undefined ? glideMs : undefined);
   }
 
-  function sendPatch(diff: LookPatch, glideMs?: number): "sent" | "glide" | null {
-    const glide = glideMs !== undefined && glideMs > 0 && diff.scene === undefined;
+  function sendPatch(diff: LookPatch, whole: boolean, glideMs?: number): "sent" | "glide" | null {
+    const glide = glideMs !== undefined && glideMs > 0;
     const n = seq + 1;
     const msg: LookClientMsg = { type: "lookPatch", n, ...diff };
     if (glide) msg.glideMs = Math.min(glideMs as number, LOOK_LIMITS.maxGlideMs);
     if (!opts.send(msg)) return null;
     seq = n;
-    inflight.push({ n, patch: diff });
+    inflight.push({ n, patch: diff, whole });
     refresh();
     return glide ? "glide" : "sent";
   }
@@ -268,7 +310,7 @@ export function createMainPlay(opts: MainPlayOptions): MainPlay {
     const scene = opts.capture().scene;
     if (scene === "" || projected().scene !== "") return;
     seeded = true;
-    sendPatch({ scene });
+    sendPatch({ scene }, false);
   }
 
   return {
@@ -284,16 +326,17 @@ export function createMainPlay(opts: MainPlayOptions): MainPlay {
       known = true;
       seen = true;
       const main = replica.doc();
+      if (first) noteShelves(main);
 
       if (main === null) {
         if (opts.isOwner) play();
       } else if (first) {
         if (!opts.isOwner) {
           if (opts.screen() === null) joinHeld = true;
-          else if (follows()) show(main);
+          else if (follows()) adopt(main);
         }
       } else if (follows() && lookKey(main) !== prevKey) {
-        if (wasOn) show(main);
+        if (wasOn) follow(main);
         else if (!matches(main)) changedBy = changedBy ?? SOMEONE;
       }
       seedScene();
@@ -304,7 +347,7 @@ export function createMainPlay(opts: MainPlayOptions): MainPlay {
       if (!joinHeld || opts.screen() === null) return;
       joinHeld = false;
       const main = replica.doc();
-      if (known && main && follows()) show(main);
+      if (known && main && follows()) adopt(main);
       refresh();
     },
 
@@ -325,7 +368,7 @@ export function createMainPlay(opts: MainPlayOptions): MainPlay {
       if (!hadInflight && !isEmptyPatch(r.changed) && follows()) {
         if (wasOn) {
           const g = patch.glideMs;
-          show(r.doc, typeof g === "number" && Number.isFinite(g) && g > 0 ? g : undefined);
+          follow(r.doc, typeof g === "number" && Number.isFinite(g) && g > 0 ? g : undefined);
         } else if (!matches(r.doc)) {
           changedBy = (patch.by !== undefined ? opts.nameOf(patch.by) : null) ?? SOMEONE;
         }
@@ -336,13 +379,17 @@ export function createMainPlay(opts: MainPlayOptions): MainPlay {
     onAck(n, rev) {
       const at = inflight.findIndex((f) => f.n === n);
       if (at < 0) return;
-      const sent = inflight[at].patch;
+      const { patch: sent, whole } = inflight[at];
       inflight.splice(at, 1);
       // The room applied our patch on top of whatever it held, so fold it on
       // top of ours; a revision we can't place means we missed a relay.
       const r = replica.onPatch(rev, sent);
       if (r.status === "gap") askForSnapshot();
-      changedBy = null;
+      for (const key of SHELF_KEYS) {
+        if (sent.set?.[key] !== undefined) shelves.set(key, sent.set[key]);
+        else if (sent.del?.includes(key)) shelves.set(key, undefined);
+      }
+      if (whole) changedBy = null;
       settle();
       refresh();
     },
@@ -372,9 +419,18 @@ export function createMainPlay(opts: MainPlayOptions): MainPlay {
 
     play,
 
+    mainScene: () => (known ? projected().scene || null : null),
+
+    playScene(scene, lengthMs, whole) {
+      if (!known) return;
+      const main = projected();
+      const diff = whole ? diffLook(main, { ...opts.capture(), scene }) : main.scene !== scene ? { scene } : null;
+      if (diff) sendPatch(diff, whole, lengthMs);
+    },
+
     take() {
       const main = replica.doc();
-      if (known && main) show(main);
+      if (known && main) adopt(main);
       changedBy = null;
       refresh();
     },

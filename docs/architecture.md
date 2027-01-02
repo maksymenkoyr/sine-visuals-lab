@@ -11,7 +11,8 @@ module's header — this doc doesn't restate it.
 audio — a user choice persisted by `src/audio/sourcePref.ts`, surfaced in the start
 prompt and the Input card's Source row, where `src/audio/inputDevice.ts` also picks
 which input device the mic means (e.g. a USB interface fed from a DJ mixer) — and
-hands back a raw stream.
+hands back a raw stream. A song file comes in at the same place: the page plays it
+itself (`src/audio/fileSource.ts`) and listens to it like to any other stream.
 `src/audio/analyser.ts` runs the FFT and splits it into bands
 (`src/audio/bandScale.ts` decides the band edges, `src/audio/bandSplit.ts` which
 of them are Bass, Mid and Treble). Beside it,

@@ -11,6 +11,13 @@
  *  Browsers grant fullscreen only inside a tap or a key press, and the page
  *  opened without one, so fullscreen is owed: every tap or key press asks for
  *  it again until it is granted, or until the page leaves immersion.
+ *
+ *  A phone that has just begun to listen fills its screen too (`fill`, from
+ *  src/app.ts). That comes after the browser's question about the microphone,
+ *  never with it: Chrome and Firefox drop fullscreen to ask, and Chrome throws
+ *  the question away if the page goes fullscreen while it is up
+ *  (permission_request_manager.cc). The tap that started it counts for about
+ *  five seconds; after that fullscreen is owed.
  */
 
 interface PrefixedFullscreenDoc extends Document {
@@ -41,10 +48,31 @@ export function isFullscreen(): boolean {
 async function requestFullscreen(el: HTMLElement): Promise<void> {
   try {
     const e = el as PrefixedFullscreenEl;
-    await (e.requestFullscreen ? e.requestFullscreen() : e.webkitRequestFullscreen?.());
+    if (e.requestFullscreen) await e.requestFullscreen();
+    else if (e.webkitRequestFullscreen) {
+      void e.webkitRequestFullscreen();
+      await prefixedAnswer();
+    }
   } catch {
     // ignored — see comment above
   }
+}
+
+const PREFIXED_ANSWER_MS = 1000;
+
+/** The prefixed request (iPads before iPadOS 16.4) returns nothing to wait for: its answer is an event. */
+function prefixedAnswer(): Promise<void> {
+  return new Promise((resolve) => {
+    const done = (): void => {
+      window.clearTimeout(timer);
+      document.removeEventListener("webkitfullscreenchange", done);
+      document.removeEventListener("webkitfullscreenerror", done);
+      resolve();
+    };
+    const timer = window.setTimeout(done, PREFIXED_ANSWER_MS);
+    document.addEventListener("webkitfullscreenchange", done);
+    document.addEventListener("webkitfullscreenerror", done);
+  });
 }
 
 async function exitFullscreen(): Promise<void> {
@@ -61,6 +89,9 @@ export interface ImmersiveMode {
   /** Immersed with the chrome hidden at once, fullscreen owed to the next
    *  tap or key press (see the header). */
   enterHidden(): void;
+  /** Immersed with the chrome fading as usual; fullscreen now if the last tap
+   *  still counts, else owed to the next one (see the header). */
+  fill(): void;
   exit(): void;
   active(): boolean;
   /** Leaving the viz for the gallery: stop idle-hiding and show chrome again.
@@ -85,14 +116,16 @@ export function createImmersiveMode(deps: {
   let immersed = false;
   let paused = false;
   let idleTimer: number | undefined;
-  /** Fullscreen asked for without a tap to grant it (enterHidden). */
+  /** Fullscreen wanted and not granted yet (enterHidden, fill). */
   let fullscreenOwed = false;
+  let asking = false;
 
   function setButtonState(): void {
-    const state = immersed ? BTN_ACTIVE : BTN_INACTIVE;
+    const active = immersed && !fullscreenOwed;
+    const state = active ? BTN_ACTIVE : BTN_INACTIVE;
     button.textContent = state.glyph;
     button.setAttribute("aria-label", state.label);
-    button.setAttribute("aria-pressed", String(immersed));
+    button.setAttribute("aria-pressed", String(active));
   }
 
   function wake(): void {
@@ -114,8 +147,12 @@ export function createImmersiveMode(deps: {
 
   /** On `click`, not `pointerdown`: a touch's pointerdown is not a gesture
    *  that may open fullscreen, and a click is in every browser. */
-  function payFullscreen(): void {
-    if (fullscreenOwed && immersed && !isFullscreen()) void requestFullscreen(document.documentElement);
+  async function payFullscreen(): Promise<void> {
+    // `asking`: the click that owes it, on its way up to the window, would ask a second time.
+    if (!fullscreenOwed || !immersed || paused || asking || isFullscreen()) return;
+    asking = true;
+    await requestFullscreen(document.documentElement);
+    asking = false;
   }
 
   function addIdleListeners(): void {
@@ -147,10 +184,20 @@ export function createImmersiveMode(deps: {
   function enterHidden(): void {
     if (immersed) return;
     immersed = true;
+    fullscreenOwed = fullscreenSupported();
     setButtonState();
     addIdleListeners();
     if (!paused) document.body.classList.add("chrome-idle");
+  }
+
+  function fill(): void {
+    if (immersed) return;
+    immersed = true;
     fullscreenOwed = fullscreenSupported();
+    setButtonState();
+    addIdleListeners();
+    scheduleIdle();
+    void payFullscreen();
   }
 
   function leave(): void {
@@ -164,18 +211,26 @@ export function createImmersiveMode(deps: {
   // The user can also leave fullscreen via Esc or browser chrome — keep our
   // state (and the button glyph) truthful when that happens.
   const onFullscreenChange = () => {
-    if (isFullscreen()) fullscreenOwed = false;
-    else if (immersed && fullscreenSupported()) leave();
+    if (isFullscreen()) {
+      fullscreenOwed = false;
+      setButtonState();
+    } else if (immersed && fullscreenSupported()) leave();
   };
   document.addEventListener("fullscreenchange", onFullscreenChange);
   document.addEventListener("webkitfullscreenchange", onFullscreenChange);
 
   return {
     toggle() {
-      if (immersed) leave();
-      else enter();
+      if (!immersed) enter();
+      else if (!fullscreenOwed) leave();
+      else {
+        void payFullscreen().then(() => {
+          if (!isFullscreen()) leave(); // refused inside a tap of its own: there is none to have
+        });
+      }
     },
     enterHidden,
+    fill,
     exit() {
       if (immersed) leave();
     },

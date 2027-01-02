@@ -60,6 +60,13 @@ export interface PanelSection {
 export interface SceneCard {
   id: string;
   name: string;
+  /** 0 calm to 1 peak: how much the picture moves with a song, and less so how
+   *  bright it is, as `npm run scene-check -- --all --only scene` measures the
+   *  two, ranked against the other scenes (the table is in the pull request of
+   *  issue #863). Measure again when a scene's picture changes. Autopilot
+   *  picks scenes by it (matchAutopilot.ts); a scene without one counts as
+   *  SCENE_ENERGY_DEFAULT. A draft needs none. */
+  energy?: number;
   /** Lowest quality preset this scene is willing to run on; omitted = runs everywhere. */
   minQuality?: "mid" | "low" | "floor";
   /** User-tunable parameters shown in the device menu, uploaded as uniform float u<Key>. */
@@ -81,6 +88,8 @@ export interface SceneCard {
    *  the camera stands where it starts. */
   freeLook?: true;
 }
+
+export const SCENE_ENERGY_DEFAULT = 0.5;
 
 /** One of a scene's settings and how far one arrow press moves it: → and ↑
  *  add `by`, ← and ↓ take it away. */

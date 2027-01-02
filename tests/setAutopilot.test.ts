@@ -13,7 +13,7 @@ import {
 } from "../src/render/setAutopilot.ts";
 
 const IDS = ["a", "b", "c"];
-const CFG: AutopilotConfig = { on: true, everyBars: 4, order: "inOrder" };
+const CFG: AutopilotConfig = { on: true, plays: "pads", everyBars: 4, order: "inOrder", unfinished: false };
 const BAR = METRONOME_BEATS_PER_BAR;
 const DT_BEATS = 0.1;
 

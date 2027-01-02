@@ -463,7 +463,7 @@ function barWord(bars: number): string {
   return `in ${bars} ${bars === 1 ? "bar" : "bars"}`;
 }
 
-/** "Next change: <name> at bar N, in M bars" for the earlier of the queue's first entry and Autopilot's pick; "Nothing coming" with neither. */
+/** "Next change: <name> at bar N, in M bars" for the earlier of the queue's first entry and Autopilot's pick. With neither, what Autopilot's next scene is, or "Nothing coming". */
 function nextChangeText(deps: OrchestrateDeps): string {
   const now = deps.nowBeats();
   const names = new Map(deps.list().map((p) => [p.id, p.name] as const));
@@ -476,7 +476,7 @@ function nextChangeText(deps: OrchestrateDeps): string {
   }
   let next: { beat: number; name: string } | null = null;
   for (const c of candidates) if (next === null || c.beat < next.beat) next = c;
-  if (next === null) return "Nothing coming";
+  if (next === null) return deps.songLine() ?? "Nothing coming";
   const bars = Math.max(0, Math.ceil((next.beat - now) / BPB));
   const when = bars < 1 ? "now" : barWord(bars);
   return `Next change: ${next.name} at bar ${1 + Math.floor(next.beat / BPB)}, ${when}`;

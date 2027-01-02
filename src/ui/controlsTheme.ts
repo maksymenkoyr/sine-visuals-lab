@@ -309,11 +309,13 @@ const stylesheet = `
   .vc-cols-wrap.vc-cols-folded > .vc-cols-toggle { display: none; }
 }
 /* The glass is see-through, so what the open panel would lie over (index.html) makes way: the card
- * that asks for a sound source, which the Input card does too; the scene's row of buttons, which
- * wraps beside the one column and goes away on a phone; beside the meters column the scene's name,
- * which that row says, and the effect buttons. Each width is where the two would touch. The desk
- * opens the panel too, but below all of these. */
-@media (max-width: 1250px) { body:not(.desk):has(.vc-root.vc-open) #audioPrompt { display: none !important; } }
+ * that asks for a sound source, which the Input card does too; the build's version; the scene's row
+ * of buttons, which wraps beside the one column and goes away on a phone; beside the meters column
+ * the scene's name, which that row says, and the effect buttons. Each width is where the two would
+ * touch. The desk opens the panel too, but below all of these. */
+@media (max-width: 1330px) {
+  body:not(.desk):has(.vc-root.vc-open) :is(#audioPrompt, #sceneVersion:not(:has(.svNamed)), .svNamed ~ span) { display: none !important; }
+}
 @media (max-width: 920px) { body:not(.desk):has(.vc-root.vc-open) #sceneNav { max-width: calc(100vw - 368px); } }
 @media (max-width: 600px) { body:not(.desk):has(.vc-root.vc-open) #sceneNav { visibility: hidden; } }
 @media (min-width: ${STACK_BELOW_PX + 1}px) {
@@ -998,9 +1000,12 @@ body.vc-keys-reveal [data-keycap]::after {
   position: fixed; left: 50%; bottom: calc(var(--bottom-rows) + 26px); transform: translate(-50%, 6px);
   background: rgba(8, 11, 10, 0.92); border: 1px solid rgba(255, 255, 255, 0.18); border-radius: 6px;
   padding: 8px 14px; font: 400 12px/1.3 ${FONT_LABEL}; color: #fff; z-index: 32;
+  box-sizing: border-box; width: max-content; max-width: calc(100vw - 32px); text-align: center;
   opacity: 0; pointer-events: none; transition: opacity 0.18s ease, transform 0.18s ease;
 }
 .vc-toast-show { opacity: 1; transform: translate(-50%, 0); }
+.vc-toast-stays.vc-toast-show { pointer-events: auto; cursor: pointer; }
+.vc-toast-stays::after { content: "×"; margin-left: 10px; font-size: 15px; }
 
 /* The instant tooltip (tooltip.ts) for a jack, a row's input port or sparkline (the
  * pinned patch panel uses .vc-drive-bottom-hint instead). Its --c is set by

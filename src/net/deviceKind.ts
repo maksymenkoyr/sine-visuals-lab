@@ -29,9 +29,13 @@
 import { isTvUserAgent } from "./tvRedirect.ts";
 import { defaultName, type DeviceKind } from "../../server/roomDevices.ts";
 
-export interface DeviceEnv {
+/** What tells one browser from another. */
+export interface BrowserEnv {
   userAgent: string;
   maxTouchPoints: number;
+}
+
+export interface DeviceEnv extends BrowserEnv {
   /** Screen size in CSS pixels, either orientation. */
   screenW: number;
   screenH: number;
@@ -41,10 +45,19 @@ export interface DeviceEnv {
  *  tablet: a phone's short side stays below it in every orientation. */
 const TABLET_MIN_SIDE = 600;
 
-function isIpad(env: DeviceEnv): boolean {
+function isIpad(env: BrowserEnv): boolean {
   if (/iPad/.test(env.userAgent)) return true;
   // iPadOS 13+ Safari asks for the desktop site by default and says Macintosh.
   return /Macintosh/.test(env.userAgent) && env.maxTouchPoints > 1;
+}
+
+export function isIOS(env: BrowserEnv): boolean {
+  return isIpad(env) || /iPhone|iPod/.test(env.userAgent);
+}
+
+/** Safari itself. The other browsers on iOS run on its engine and put their own name into its agent string. */
+export function isSafari({ userAgent }: BrowserEnv): boolean {
+  return /Version\/[\d.]+ (Mobile\/\w+ )?Safari\/[\d.]+$/.test(userAgent);
 }
 
 export function detectDeviceKind(env: DeviceEnv): DeviceKind {

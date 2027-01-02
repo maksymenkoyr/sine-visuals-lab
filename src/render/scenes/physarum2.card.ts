@@ -570,6 +570,7 @@ const PANEL: readonly PanelSection[] = [
 export const card: SceneCard = {
   id: "physarum2",
   name: "Physarum 2",
+  energy: 0.25,
   settings: SETTINGS,
   panel: PANEL,
   finish: 0.4,

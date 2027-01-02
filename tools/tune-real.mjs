@@ -6,7 +6,10 @@
 // or keep pulsing with nothing playing — the two rows side by side show both.
 //
 //   node tools/tune-real.mjs <sceneId> --wav <song.wav> [--port P]
-//        [--from S] [--seconds S] [--sheet <outPrefix>]
+//        [--from S] [--seconds S] [--sheet <outPrefix>] [--as-song]
+//
+// --as-song hands both to the page as song files instead, the way a visitor
+// drops one in: the hits should be those the microphone gives.
 //
 // The song is a 48 kHz mono 16-bit WAV, the format Chromium's fake mic reads
 // (ref-browser.mjs, whose launcher this reuses). The main checkout keeps a
@@ -62,8 +65,9 @@ const port = opt("--port", "5173");
 const fromSec = Number(opt("--from", "4"));
 const seconds = Number(opt("--seconds", "30"));
 const sheet = opt("--sheet");
+const asSong = args.includes("--as-song");
 if (!scene || !wav) {
-  console.error("usage: node tools/tune-real.mjs <sceneId> --wav <song.wav> [--port P] [--from S] [--seconds S] [--sheet <outPrefix>]");
+  console.error("usage: node tools/tune-real.mjs <sceneId> --wav <song.wav> [--port P] [--from S] [--seconds S] [--sheet <outPrefix>] [--as-song]");
   process.exit(2);
 }
 
@@ -114,9 +118,9 @@ if (info.seconds < fromSec + seconds) {
 }
 
 async function measure(source, file) {
-  const { browser, ctx } = await launchWithMic(file);
+  const { browser, ctx } = await launchWithMic(file, { asSong });
   try {
-    const page = await openScene(ctx, { port, scene });
+    const page = await openScene(ctx, { port, scene, asSong: asSong && file });
     const r = await page.evaluate(
       ({ fromMs, untilMs, sampleMs, w, h, dropJump }) =>
         new Promise((resolve) => {
@@ -208,4 +212,4 @@ console.log(
 );
 if (silence.hitsPerMin > 0) console.log(`WARNING: hits fired on silence (${silence.hitsPerMin.toFixed(0)}/min)`);
 if (silence.dropsPerMin > 0) console.log(`WARNING: drops fired on silence (${silence.dropsPerMin.toFixed(0)}/min)`);
-if (song.energy < 0.01) console.log("WARNING: the song's energy reads ~0 — did the mic start?");
+if (song.energy < 0.01) console.log("WARNING: the song's energy reads ~0 — did the sound start?");

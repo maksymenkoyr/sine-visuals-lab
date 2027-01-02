@@ -40,13 +40,34 @@ function fakePage(supported: boolean) {
     for (const t of types) win.dispatchEvent(new Event(t));
     inGesture = false;
   };
+  const attributes = new Map<string, string>();
   const mode = createImmersiveMode({
-    button: { textContent: "", setAttribute() {} } as unknown as HTMLElement,
+    button: { textContent: "", setAttribute: (name: string, value: string) => attributes.set(name, value) } as unknown as HTMLElement,
     isMenuOpen: () => false,
   });
   return {
     mode,
+    buttonSays: () => attributes.get("aria-label"),
+    /** Runs `fn` while a tap is on its way up to the window. */
+    duringTap(fn: () => void) {
+      win.addEventListener("pointerup", fn, { once: true });
+      gesture("pointerdown", "pointerup", "click");
+    },
     request: root.requestFullscreen,
+    /** From here on the page has only the prefixed names, as on an iPad before iPadOS 16.4: the
+     *  request returns nothing, and the answer comes as an event some time later. */
+    prefixedOnly(granted: boolean) {
+      Object.assign(root, {
+        requestFullscreen: undefined,
+        webkitRequestFullscreen: () => {
+          if (!inGesture) return;
+          setTimeout(() => {
+            if (granted) Object.assign(doc, { webkitFullscreenElement: root });
+            doc.dispatchEvent(new Event(granted ? "webkitfullscreenchange" : "webkitfullscreenerror"));
+          }, 200);
+        },
+      });
+    },
     chromeHidden: () => classes.has("chrome-idle"),
     tap: () => gesture("pointerdown", "pointerup", "click"),
     key: () => gesture("keydown"),
@@ -84,11 +105,12 @@ describe("enterHidden", () => {
     expect(page.chromeHidden()).toBe(true);
   });
 
-  it("asks again on each tap until fullscreen is granted, then stops", () => {
+  it("asks again on each tap until fullscreen is granted, then stops", async () => {
     const page = fakePage(true);
     page.mode.enterHidden();
     page.refuse(true);
     page.tap();
+    await vi.advanceTimersByTimeAsync(0); // the refusal comes back
     expect(isFullscreen()).toBe(false);
     expect(page.mode.active()).toBe(true);
     page.refuse(false);
@@ -117,5 +139,80 @@ describe("enterHidden", () => {
     page.tap();
     expect(page.request).not.toHaveBeenCalled();
     expect(page.mode.active()).toBe(true);
+  });
+});
+
+describe("fill", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("goes fullscreen in the tap it is called in, and asks once for it", () => {
+    const page = fakePage(true);
+    page.duringTap(() => page.mode.fill());
+    expect(page.request).toHaveBeenCalledTimes(1);
+    expect(isFullscreen()).toBe(true);
+    expect(page.buttonSays()).toBe("Exit fullscreen");
+    expect(page.chromeHidden()).toBe(false);
+    vi.advanceTimersByTime(5000);
+    expect(page.chromeHidden()).toBe(true);
+  });
+
+  it("owes fullscreen to the next tap when the first was too long ago", async () => {
+    const page = fakePage(true);
+    page.mode.fill();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(isFullscreen()).toBe(false);
+    expect(page.mode.active()).toBe(true);
+    expect(page.chromeHidden()).toBe(true);
+    page.tap();
+    expect(isFullscreen()).toBe(true);
+  });
+
+  it("asks for nothing on the gallery, and goes on back in a scene", async () => {
+    const page = fakePage(true);
+    page.mode.fill();
+    await vi.advanceTimersByTimeAsync(0);
+    page.mode.pause();
+    page.tap();
+    expect(isFullscreen()).toBe(false);
+    page.mode.resume();
+    page.tap();
+    expect(isFullscreen()).toBe(true);
+  });
+
+  it("lets its button take the fullscreen that is owed, not leave", async () => {
+    const page = fakePage(true);
+    page.mode.fill();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(page.buttonSays()).toBe("Enter fullscreen");
+    page.duringTap(() => page.mode.toggle());
+    expect(isFullscreen()).toBe(true);
+    expect(page.mode.active()).toBe(true);
+  });
+
+  it("lets its button leave when the browser gives no fullscreen even in a tap", async () => {
+    const page = fakePage(true);
+    page.refuse(true);
+    page.mode.fill();
+    await vi.advanceTimersByTimeAsync(0);
+    page.duringTap(() => page.mode.toggle());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(page.mode.active()).toBe(false);
+  });
+
+  it.each([true, false])("lets its button wait for an old iPad's answer (granted: %s)", async (granted) => {
+    const page = fakePage(true);
+    page.prefixedOnly(granted);
+    page.mode.fill();
+    await vi.advanceTimersByTimeAsync(2000);
+    page.duringTap(() => page.mode.toggle());
+    await vi.advanceTimersByTimeAsync(100);
+    expect(page.mode.active()).toBe(true);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(page.mode.active()).toBe(granted);
+    expect(page.buttonSays()).toBe(granted ? "Exit fullscreen" : "Enter fullscreen");
   });
 });
