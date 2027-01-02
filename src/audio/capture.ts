@@ -1,29 +1,34 @@
 import type { CaptureHandle, CaptureSourceKind } from "./types.ts";
 import { displayAudioProblem } from "./sourcePref.ts";
 
+/** Events that carry user activation, for the resume() fallback in
+ *  keepRunning. A touch `pointerdown` does not grant activation (only a mouse
+ *  pointerdown, mousedown, a non-mouse pointerup, touchend and keydown do), so
+ *  touch devices — the iOS "interrupted" case — need pointerup/touchend. */
+const KICK_GESTURES = ["pointerdown", "pointerup", "touchend", "click", "keydown"] as const;
+
 /**
  * Constraints tuned for music, not speech. All three MUST be false: browsers
  * default them on for call quality, and they will pump, duck, and gate a
  * music signal into garbage before it ever reaches the analyser.
  */
-/** Events that carry user activation, for the resume() fallback in
- *  openHandle. A touch `pointerdown` does not grant activation (only a mouse
- *  pointerdown, mousedown, a non-mouse pointerup, touchend and keydown do), so
- *  touch devices — the iOS "interrupted" case — need pointerup/touchend. */
-const KICK_GESTURES = ["pointerdown", "pointerup", "touchend", "click", "keydown"] as const;
-
 const MUSIC_AUDIO_CONSTRAINTS: MediaTrackConstraints = {
   echoCancellation: false,
   noiseSuppression: false,
   autoGainControl: false,
 };
 
-function buildHandle(
-  kind: CaptureSourceKind,
-  stream: MediaStream,
-  context: AudioContext,
-): CaptureHandle {
-  const sourceNode = context.createMediaStreamSource(stream);
+/** What the page's sound is, for Safari, the one browser that asks: "playback"
+ *  is heard with an iPhone's ring switch on silent, but refuses the microphone.
+ *  Not in the DOM typings yet. */
+export function setAudioSession(type: "auto" | "playback"): void {
+  const { audioSession } = navigator as Navigator & { audioSession?: { type: string } };
+  if (audioSession) audioSession.type = type;
+}
+
+/** Keeps a context running until the returned function is called; call that
+ *  before closing it. */
+export function keepRunning(context: AudioContext): () => void {
   // The context is built after an await on getUserMedia/getDisplayMedia, so
   // the click that started it may be spent, and an auto-started mic (granted
   // permission, deep link) never had one: the browser can leave it
@@ -42,16 +47,27 @@ function buildHandle(
   context.addEventListener("statechange", kick);
   for (const type of KICK_GESTURES) document.addEventListener(type, kick, { passive: true });
   document.addEventListener("visibilitychange", kick);
+  return () => {
+    context.removeEventListener("statechange", kick);
+    for (const type of KICK_GESTURES) document.removeEventListener(type, kick);
+    document.removeEventListener("visibilitychange", kick);
+  };
+}
+
+function buildHandle(
+  kind: CaptureSourceKind,
+  stream: MediaStream,
+  context: AudioContext,
+): CaptureHandle {
+  const sourceNode = context.createMediaStreamSource(stream);
+  const letGo = keepRunning(context);
   return {
     kind,
     context,
     sourceNode,
     stream,
     stop: () => {
-      // Listeners first, so a closed context is never asked to resume.
-      context.removeEventListener("statechange", kick);
-      for (const type of KICK_GESTURES) document.removeEventListener(type, kick);
-      document.removeEventListener("visibilitychange", kick);
+      letGo();
       for (const track of stream.getTracks()) track.stop();
       void context.close();
     },
@@ -83,6 +99,7 @@ function openHandle(kind: CaptureSourceKind, stream: MediaStream): CaptureHandle
  *  isn't plugged in rejects rather than silently opening another input —
  *  startMic decides what to fall back to, and says so. */
 export async function captureMic(deviceId?: string): Promise<CaptureHandle> {
+  setAudioSession("auto");
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: {
       ...MUSIC_AUDIO_CONSTRAINTS,

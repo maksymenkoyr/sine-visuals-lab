@@ -99,6 +99,7 @@ describe("resolveSourceState", () => {
     // Exactly the swapAudioSource ordering gap: a capture already running as
     // "display" while the persisted pref still says "mic" (attach happens
     // before persist) must report the LIVE kind, never the stale pref.
+    expect(resolveSourceState({ liveChoice: "file", preferredChoice: "mic" })).toMatchObject({ choice: "file", live: true });
     const state = resolveSourceState({ liveChoice: "display", preferredChoice: "mic" });
     expect(state).toEqual({ choice: "display", live: true });
   });

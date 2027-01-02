@@ -145,7 +145,8 @@ export interface FeatureFrame {
   song: SongFrame | null;
 }
 
-export type CaptureSourceKind = "mic" | "display";
+/** "file" is a song played by this page (fileSource.ts). */
+export type CaptureSourceKind = "mic" | "display" | "file";
 
 export interface CaptureHandle {
   kind: CaptureSourceKind;

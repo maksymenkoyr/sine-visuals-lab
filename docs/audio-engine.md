@@ -232,8 +232,8 @@ gate scales only that comparison. The engine's threshold, refractory, naming and
 tempo tracking never see it, so the hiss of a quiet room is not amplified into
 hits, and a clap in a silent room still opens its own gate. The tempo tracker
 hears the audio before any gate, because a gated tracker starved tempo in rooms
-the gate read as quiet. Only a mic is gated: a tab share, a line in or a
-loopback has no room hiss, and its frames carry `FeatureFrame.gateOff`.
+the gate read as quiet. Only a mic is gated: a tab share, a song file, a line
+in or a loopback has no room hiss, and its frames carry `FeatureFrame.gateOff`.
 
 The tracker also opens the gate. A quiet laptop mic's music sits under the
 gate's level marks, but the tracker still hears its beat, so while the reading

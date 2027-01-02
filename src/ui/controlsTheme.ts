@@ -309,11 +309,13 @@ const stylesheet = `
   .vc-cols-wrap.vc-cols-folded > .vc-cols-toggle { display: none; }
 }
 /* The glass is see-through, so what the open panel would lie over (index.html) makes way: the card
- * that asks for a sound source, which the Input card does too; the scene's row of buttons, which
- * wraps beside the one column and goes away on a phone; beside the meters column the scene's name,
- * which that row says, and the effect buttons. Each width is where the two would touch. The desk
- * opens the panel too, but below all of these. */
-@media (max-width: 1250px) { body:not(.desk):has(.vc-root.vc-open) #audioPrompt { display: none !important; } }
+ * that asks for a sound source, which the Input card does too; the build's version; the scene's row
+ * of buttons, which wraps beside the one column and goes away on a phone; beside the meters column
+ * the scene's name, which that row says, and the effect buttons. Each width is where the two would
+ * touch. The desk opens the panel too, but below all of these. */
+@media (max-width: 1330px) {
+  body:not(.desk):has(.vc-root.vc-open) :is(#audioPrompt, #sceneVersion:not(:has(.svNamed)), .svNamed ~ span) { display: none !important; }
+}
 @media (max-width: 920px) { body:not(.desk):has(.vc-root.vc-open) #sceneNav { max-width: calc(100vw - 368px); } }
 @media (max-width: 600px) { body:not(.desk):has(.vc-root.vc-open) #sceneNav { visibility: hidden; } }
 @media (min-width: ${STACK_BELOW_PX + 1}px) {

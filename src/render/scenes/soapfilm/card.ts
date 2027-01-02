@@ -132,6 +132,7 @@ export const SETTINGS: SceneSetting[] = [
 export const card: SceneCard = {
   id: "soapfilm",
   name: "Soap Film",
+  energy: 0.45,
   settings: SETTINGS,
   finish: 0.2,
 };

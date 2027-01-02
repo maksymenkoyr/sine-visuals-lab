@@ -1,3 +1,5 @@
+import type { CaptureSourceKind } from "./types.ts";
+
 /**
  * Global choice of which audio source this device listens to. Global per
  * device (like src/render/powerMode.ts and src/audio/autoGain.ts, not per
@@ -13,6 +15,9 @@
  *   signal — sharing an entire screen with system audio catches a native
  *   desktop app (e.g. Spotify), sharing a single Chrome tab catches just that
  *   tab's audio with no other app or notification bleeding in.
+ *
+ * A song file (src/audio/fileSource.ts) is the third source and never a stored
+ * choice: after a reload the page has no way back to the file.
  *
  * displayCaptureSupported() gates whether "display" is offered at all.
  * getDisplayMedia-with-audio support is a desktop-Chromium feature, not a Web
@@ -141,7 +146,7 @@ export async function watchMicPermission(onChange: (p: MicPermission) => void): 
  *  card's Source row) renders off this instead of AudioSourceChoice alone, so
  *  none of them can claim "listening" before a capture actually is. */
 export interface SourceState {
-  choice: AudioSourceChoice;
+  choice: CaptureSourceKind;
   /** A capture of `choice` is actually running right now — the only thing any
    *  picker highlights. See this file's header. */
   live: boolean;
@@ -156,7 +161,7 @@ export interface SourceState {
  *  hasn't caught up yet (see swapAudioSource's ordering in src/app.ts).
  *  Otherwise it's just the preferred choice, not live. */
 export function resolveSourceState(input: {
-  liveChoice: AudioSourceChoice | null;
+  liveChoice: CaptureSourceKind | null;
   preferredChoice: AudioSourceChoice;
 }): SourceState {
   if (input.liveChoice !== null) return { choice: input.liveChoice, live: true };

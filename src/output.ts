@@ -87,7 +87,7 @@ function hello(): void {
   transport.post({ t: "hello", haveState });
 }
 
-// ---- Window behaviour: fullscreen, idle cursor, hint, wake lock ----
+// ---- Window behaviour: fullscreen, idle cursor, hint, wake lock, a stray drop ----
 
 function toggleFullscreen(): void {
   if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
@@ -107,6 +107,14 @@ function wakeCursor(): void {
 }
 window.addEventListener("pointermove", wakeCursor);
 wakeCursor();
+
+// Songs are dropped on the main window (ui/songBar.ts). One that lands here instead
+// would take the show's place: a browser opens a dropped file.
+window.addEventListener("dragover", (e) => {
+  e.preventDefault();
+  if (e.dataTransfer) e.dataTransfer.dropEffect = "none";
+});
+window.addEventListener("drop", (e) => e.preventDefault());
 
 const hint = document.getElementById("hint");
 window.setTimeout(() => hint?.classList.add("gone"), HINT_MS);

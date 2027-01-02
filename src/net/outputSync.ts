@@ -231,6 +231,8 @@ export interface CueController {
   differs(): boolean;
   /** What the output was last sent, null before any. */
   held(): OutputState | null;
+  /** What Play last put there, which a released Cue returns to; null before any. */
+  program(): OutputState | null;
 }
 
 /** Cue / Play, as on a DJ mixer. The output is the master: it keeps its
@@ -320,6 +322,7 @@ export function createCueController(
     },
     differs,
     held: () => sent,
+    program: () => program,
   };
 }
 

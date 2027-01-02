@@ -206,6 +206,7 @@ const PANEL: PanelSection[] = [
 export const card: SceneCard = {
   id: "alien",
   name: "Alien",
+  energy: 0,
   settings: SETTINGS,
   panel: PANEL,
   // One press: a few degrees round or over him, a twentieth of the way in.

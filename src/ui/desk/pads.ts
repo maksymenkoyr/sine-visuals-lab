@@ -5,6 +5,8 @@
  * Autopilot beside a grid of every pad. Both read one launch queue
  * (render/launchQueue.ts, run by app.ts), so a tap shows the same in both and
  * on the Timeline, and both show Autopilot's next pick (render/setAutopilot.ts).
+ * While it plays scenes instead of the pads (render/matchAutopilot.ts) it has
+ * no pad to mark, and only the Up next line says what comes.
  *
  * Tiles are rebuilt only when the pads' ids or names change. Each tick (at
  * most TICK_MS apart) updates classes and labels in place, so a tile under the
@@ -23,7 +25,15 @@ import {
   type QueuedLaunch,
 } from "../../render/launchQueue.ts";
 import { METRONOME_BEATS_PER_BAR } from "../../render/metronome.ts";
-import { AUTOPILOT_EVERY_BARS, AUTOPILOT_ORDERS, type AutopilotConfig, type AutopilotOrder, type SetPad } from "../../render/sceneSet.ts";
+import {
+  AUTOPILOT_EVERY_BARS,
+  AUTOPILOT_ORDERS,
+  AUTOPILOT_PLAYS,
+  type AutopilotConfig,
+  type AutopilotOrder,
+  type AutopilotPlays,
+  type SetPad,
+} from "../../render/sceneSet.ts";
 import { padStill, padStillAt } from "./padStills.ts";
 
 /** How many pads the row shows. Keys 1 to this many tap pads while the desk is up (app.ts). */
@@ -33,6 +43,7 @@ export const PADS_ROW_MAX = 8;
 const TICK_MS = 100;
 
 const ORDER_LABELS: Record<AutopilotOrder, string> = { inOrder: "In order", shuffle: "Shuffle" };
+const PLAYS_LABELS: Record<AutopilotPlays, string> = { scenes: "Scenes", pads: "Pads" };
 
 export interface PadsDeps {
   list(): readonly SetPad[];
@@ -43,6 +54,8 @@ export interface PadsDeps {
   /** The beat count the queue runs on (app.ts's deskBeats). */
   nowBeats(): number;
   pick(): { padId: string; inBars: number } | null;
+  /** What comes next while Autopilot plays scenes with the song; null while it doesn't. */
+  songLine(): string | null;
   tap(padId: string, shift: boolean): void;
   addPad(): string | null;
   autopilot(): AutopilotConfig;
@@ -240,6 +253,14 @@ export function createPadsView(deps: PadsDeps): { el: HTMLElement; tick(nowMs: n
     order: o,
     el: chip(ORDER_LABELS[o], () => deps.setAutopilot({ order: o })),
   }));
+  const playsChips = AUTOPILOT_PLAYS.map((p) => ({
+    plays: p,
+    el: chip(PLAYS_LABELS[p], () => deps.setAutopilot({ plays: p })),
+  }));
+  const fromChips = [false, true].map((unfinished) => ({
+    unfinished,
+    el: chip(unfinished ? "+ In development" : "Released", () => deps.setAutopilot({ unfinished })),
+  }));
   const pickBtn = button("desk-pads-btn", "Pick another");
   pickBtn.addEventListener("click", () => deps.skipPick());
   const autoHead = elm("div", "desk-pads-head");
@@ -248,7 +269,11 @@ export function createPadsView(deps: PadsDeps): { el: HTMLElement; tick(nowMs: n
   everyRow.append(elm("span", "desk-pads-label", "EVERY"), ...everyChips.map((c) => c.el));
   const orderRow = elm("div", "desk-pads-head");
   orderRow.append(elm("span", "desk-pads-label", "ORDER"), ...orderChips.map((c) => c.el));
-  side.append(elm("div", "desk-pads-label", "UP NEXT"), upText, autoHead, everyRow, orderRow, pickBtn);
+  const playsRow = elm("div", "desk-pads-head");
+  playsRow.append(elm("span", "desk-pads-label", "PLAYS"), ...playsChips.map((c) => c.el));
+  const fromRow = elm("div", "desk-pads-head");
+  fromRow.append(elm("span", "desk-pads-label", "FROM"), ...fromChips.map((c) => c.el));
+  side.append(elm("div", "desk-pads-label", "UP NEXT"), upText, autoHead, playsRow, fromRow, everyRow, orderRow, pickBtn);
 
   const body = elm("div", "desk-pads-body");
   body.append(grid.el, side);
@@ -267,6 +292,7 @@ export function createPadsView(deps: PadsDeps): { el: HTMLElement; tick(nowMs: n
     let line = "Nothing queued";
     if (upcoming) line = `${names.get(upcoming.padId)} ${barsWord(barsUntil(upcoming.atBeats, nowBeats))}`;
     else if (pick) line = `Autopilot: ${names.get(pick.padId) ?? ""} ${barsWord(pick.inBars)}`;
+    else line = deps.songLine() ?? line;
     if (upText.textContent !== line) upText.textContent = line;
 
     const launch = getLaunchOn();
@@ -277,6 +303,11 @@ export function createPadsView(deps: PadsDeps): { el: HTMLElement; tick(nowMs: n
     autoOn.classList.toggle("on", cfg.on);
     for (const c of everyChips) c.el.classList.toggle("on", c.everyBars === cfg.everyBars);
     for (const c of orderChips) c.el.classList.toggle("on", c.order === cfg.order);
+    for (const c of playsChips) c.el.classList.toggle("on", c.plays === cfg.plays);
+    for (const c of fromChips) c.el.classList.toggle("on", c.unfinished === cfg.unfinished);
+    const playsPads = cfg.plays === "pads";
+    fromRow.hidden = playsPads;
+    for (const el of [everyRow, orderRow, pickBtn]) el.hidden = !playsPads;
     pickBtn.disabled = !cfg.on;
   }
 
